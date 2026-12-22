@@ -43,7 +43,9 @@ scene, and its result is reconciled with a voxel raycast of the painted cells. S
 roofs and walls of generated buildings too: raise on a roof stacks onto it, and raise on a wall grows a
 wing out of it at that floor.
 `[` `]` set the brush size, alt-click picks style/hue/detail from a cell, right-drag looks around, and
-⌘Z / ⇧⌘Z undo/redo whole strokes. "voxelize → paint" on a selected lot converts it into editable cells.
+⌘Z / ⇧⌘Z undo/redo whole strokes. Brushing a generated building converts it into painted cells that follow
+its masses (setbacks and tiers) in the same stroke, then applies the brush; one undo restores the original.
+"voxelize → paint" on a selected lot does the conversion explicitly. Plazas aren't convertible.
 
 The brushes only paint *intent*: cells one bay wide (4 m) and one floor high (3.3 m), each with a style,
 hue and detail level. `src/paint.js` decomposes the cells into context-aware pieces and hands each piece
