@@ -556,7 +556,7 @@ function buildUI() {
   slider(v, 'fov', 30, 100, 1, () => state.view.fov, (x) => (state.view.fov = x));
   checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
   checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
-  selectBox(v, 'debug', ['off', 'steps', 'cell load'], () => ['off', 'steps', 'cell load'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load'].indexOf(x)));
+  selectBox(v, 'debug', ['off', 'steps', 'cell load', 'prim evals'], () => ['off', 'steps', 'cell load', 'prim evals'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load', 'prim evals'].indexOf(x)));
 
   const c = $('#cityPanel');
   slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));

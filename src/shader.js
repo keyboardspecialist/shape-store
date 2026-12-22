@@ -34,6 +34,8 @@ struct Light { p: vec4f, c: vec4f };
 @group(0) @binding(7) var<storage, read> mats: array<Mat>;
 
 const MACRO = 8;
+const BAND = 8.0; // vertical band height, must match accel.js
+var<private> evals: f32 = 0.0; // debug: primitive evaluations this pixel
 
 struct VSOut { @builtin(position) pos: vec4f, @location(0) ndc: vec2f };
 
@@ -122,26 +124,40 @@ fn primDist(p: vec3f, pr: Prim) -> f32 {
 // ------------------------------------------------------------------ scene
 struct MapRes { d: f32, id: i32, nd: f32, nid: i32 };
 
+// (start, count) of the prim list for the band containing height y
+fn bandRange(ci: u32, y: f32) -> vec2u {
+  let c = cells[ci];
+  let b = u32(max(floor(y / BAND), 0.0));
+  if (b >= c.y) { return vec2u(0u); }
+  let o = c.x + 2u * b;
+  return vec2u(primIdx[o], primIdx[o + 1u]);
+}
+
 fn mapCell(p: vec3f, ci: u32, wantGlow: bool) -> MapRes {
   var r = MapRes(1e9, -2, 1e9, -1);
   let my = cellMaxY[ci];
   if (p.y > my + 0.05) { r.d = p.y - my; return r; }
-  let c = cells[ci];
-  let end = c.x + c.y;
-  for (var k = c.x; k < end; k++) {
+  return mapBand(p, bandRange(ci, p.y), wantGlow);
+}
+
+fn mapBand(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
+  var r = MapRes(1e9, -2, 1e9, -1);
+  let end = br.x + br.y;
+  for (var k = br.x; k < end; k++) {
     let i = primIdx[k];
     let pr = prims[i];
     let glowing = pr.c.w > 7.5;
     let op = pr.c.w - select(0.0, 8.0, glowing);
     // cheap bounding-sphere lower bound; skip prims that can't change the result
-    var bc = pr.a.xyz; var br = length(pr.b.xyz);
-    if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); br = 0.5 * length(pr.b.xyz - pr.a.xyz) + pr.b.w; }
-    let lb = length(p - bc) - br;
+    var bc = pr.a.xyz; var rad = length(pr.b.xyz);
+    if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); rad = 0.5 * length(pr.b.xyz - pr.a.xyz) + pr.b.w; }
+    let lb = length(p - bc) - rad;
     var need: f32;
     if (op < 0.5) { need = r.d; } else if (op < 1.5) { need = -r.d; } else { need = r.d + mats[i].e.z; }
     if (wantGlow && glowing) { need = max(need, r.nd); }
     if (lb >= need) { continue; }
     let dd = primDist(p, pr);
+    evals += 1.0;
     if (op < 0.5) {
       if (dd < r.d) { r.d = dd; r.id = i32(i); }
     } else if (op < 1.5) {
@@ -217,7 +233,7 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
       let cmax = cmin + vec2f(cs);
       let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
       let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
-      let tExit = max(min(tx, tz), 0.0) + 0.01;
+      var tExit = max(min(tx, tz), 0.0) + 0.01;
       let cY = cellMaxY[ci];
       if (p.y > cY + 0.05) {
         // above everything in this cell: fly to the exit or until we sink to its top
@@ -226,7 +242,18 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
         t += stp;
         continue;
       }
-      let m = mapCell(p, ci, wantGlow);
+      // the cell is also bounded vertically by its band (band 0 reaches down forever)
+      let bnd = max(floor(p.y / BAND), 0.0);
+      if (rd.y > 1e-5) { tExit = min(tExit, ((bnd + 1.0) * BAND - p.y) / rd.y + 0.01); }
+      else if (rd.y < -1e-5 && bnd > 0.0) { tExit = min(tExit, (bnd * BAND - p.y) / rd.y + 0.01); }
+      let br = bandRange(ci, p.y);
+      if (br.y == 0u) {
+        // nothing at this height in this column (e.g. the air under a skybridge)
+        lastId = -2; lastD = 1e9;
+        t += tExit;
+        continue;
+      }
+      let m = mapBand(p, br, wantGlow);
       let eps = (0.0012 + t * 0.0005) * epsK;
       if (m.d < eps) { h.t = t; h.id = m.id; h.steps = f32(i); return h; }
       stp = min(m.d, tExit);
@@ -685,10 +712,11 @@ fn heat(v: f32) -> vec3f {
 
   if (u.misc.w > 0.5) {
     if (u.misc.w < 1.5) { return vec4f(heat(hit.steps / u.misc.y), 1.0); }
+    if (u.misc.w > 2.5) { return vec4f(heat(evals / 600.0), 1.0); }
     let pc = ro + rd * min(hit.t, 400.0);
     let ci = cellOf(pc);
     var cnt = 0.0;
-    if (ci >= 0) { cnt = f32(cells[u32(ci)].y); }
+    if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y); }
     return vec4f(heat(cnt / 64.0) * select(1.0, 0.4, hit.id == -2), 1.0);
   }
 

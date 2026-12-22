@@ -1,11 +1,19 @@
 // Uniform XZ grid acceleration structure for the raymarcher.
-// Each cell stores the indices of every primitive whose world AABB overlaps it
-// (in emission order, so CSG subtracts apply correctly) and the nearest lights.
+// Each XZ column is split into BAND-high slabs; every slab stores the indices of
+// the primitives whose world AABB overlaps it (in emission order, so CSG
+// subtracts apply correctly). Rays only test prims near their own height, and
+// empty slabs (the air under a skybridge, above a podium) are skipped outright.
+// Lights stay per column.
+//
+// primIdx layout: [per column: nBands x (start, count)] [prim refs...]
+// cells[ci] = (band header offset, nBands, light start, light count)
 import { PRIM, EMISSIVE } from './grammar.js';
 
 export const PRIM_FLOATS = 12; // geometry: a, b, c
 export const MAT_FLOATS = 8; // material: d, e
 export const MACRO = 8; // must match shader
+export const BAND = 8; // vertical band height in metres; must match shader
+const GLOW_PAD = 1.5; // glowing prims also go into nearby bands so their halo isn't cut at band edges
 export const LIGHT_FLOATS = 8;
 export const MAX_LIGHTS_PER_CELL = 12;
 
@@ -55,34 +63,64 @@ export function buildGrid(prims, lights, cellSize) {
     Math.min(n - 1, Math.floor((hi - mn) / cs)),
   ];
 
-  // counting sort of prim refs into cells (keeps emission order within a cell)
-  const span = new Int32Array(N * 4);
-  const counts = new Uint32Array(nCells);
-  let refs = 0;
+  // pass 1: column spans, band ranges, column heights
+  const span = new Int32Array(N * 6);
+  const nBands = new Uint32Array(nCells);
+  const bandOf = (y) => Math.max(0, Math.floor(y / BAND));
   for (let i = 0; i < N; i++) {
     const o = i * 6;
     const x0 = Math.max(0, Math.floor((bb[o] - minX) / cs)), x1 = Math.min(nx - 1, Math.floor((bb[o + 3] - minX) / cs));
     const z0 = Math.max(0, Math.floor((bb[o + 2] - minZ) / cs)), z1 = Math.min(nz - 1, Math.floor((bb[o + 5] - minZ) / cs));
-    span[i * 4] = x0; span[i * 4 + 1] = x1; span[i * 4 + 2] = z0; span[i * 4 + 3] = z1;
+    const pad = EMISSIVE.indexOf(prims[i].mat) >= 0 && prims[i].emit > 0.5 ? GLOW_PAD : 0;
+    const b0 = bandOf(bb[o + 1] - pad), b1 = bandOf(bb[o + 4] + pad);
+    span.set([x0, x1, z0, z1, b0, b1], i * 6);
     const isUnion = prims[i].op !== 1;
     const top = bb[o + 4];
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) {
         const ci = z * nx + x;
-        counts[ci]++;
+        if (b1 + 1 > nBands[ci]) nBands[ci] = b1 + 1;
         if (isUnion && top > cellMaxY[ci]) cellMaxY[ci] = top;
       }
     }
-    refs += (x1 - x0 + 1) * (z1 - z0 + 1);
   }
-  const starts = new Uint32Array(nCells);
-  let acc = 0, maxPerCell = 0;
-  for (let i = 0; i < nCells; i++) { starts[i] = acc; acc += counts[i]; if (counts[i] > maxPerCell) maxPerCell = counts[i]; }
-  const primIdx = new Uint32Array(Math.max(4, refs));
-  const fill = starts.slice();
+  // band headers come first in primIdx
+  const bandBase = new Uint32Array(nCells);
+  let nb = 0;
+  for (let i = 0; i < nCells; i++) { bandBase[i] = nb; nb += nBands[i]; }
+  // pass 2: count refs per band
+  const counts = new Uint32Array(Math.max(1, nb));
+  let refs = 0;
   for (let i = 0; i < N; i++) {
-    const x0 = span[i * 4], x1 = span[i * 4 + 1], z0 = span[i * 4 + 2], z1 = span[i * 4 + 3];
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) primIdx[fill[z * nx + x]++] = i;
+    const o = i * 6;
+    const x0 = span[o], x1 = span[o + 1], z0 = span[o + 2], z1 = span[o + 3], b0 = span[o + 4], b1 = span[o + 5];
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        const base = bandBase[z * nx + x];
+        for (let b = b0; b <= b1; b++) counts[base + b]++;
+      }
+    }
+    refs += (x1 - x0 + 1) * (z1 - z0 + 1) * (b1 - b0 + 1);
+  }
+  const head = nb * 2;
+  const primIdx = new Uint32Array(Math.max(4, head + refs));
+  const fill = new Uint32Array(Math.max(1, nb));
+  let acc = head, maxPerCell = 0;
+  for (let k = 0; k < nb; k++) {
+    primIdx[k * 2] = acc; primIdx[k * 2 + 1] = counts[k];
+    fill[k] = acc; acc += counts[k];
+    if (counts[k] > maxPerCell) maxPerCell = counts[k];
+  }
+  // pass 3: fill (emission order preserved within each band)
+  for (let i = 0; i < N; i++) {
+    const o = i * 6;
+    const x0 = span[o], x1 = span[o + 1], z0 = span[o + 2], z1 = span[o + 3], b0 = span[o + 4], b1 = span[o + 5];
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        const base = bandBase[z * nx + x];
+        for (let b = b0; b <= b1; b++) primIdx[fill[base + b]++] = i;
+      }
+    }
   }
 
   lights.forEach((l, i) => {
@@ -110,7 +148,7 @@ export function buildGrid(prims, lights, cellSize) {
   let lo = 0;
   for (let i = 0; i < nCells; i++) {
     const L = cellLights[i];
-    cells[i * 4] = starts[i]; cells[i * 4 + 1] = counts[i];
+    cells[i * 4] = bandBase[i] * 2; cells[i * 4 + 1] = nBands[i];
     cells[i * 4 + 2] = lo; cells[i * 4 + 3] = L.length;
     for (const k of L) lightIdx[lo++] = k[0];
   }
@@ -154,6 +192,6 @@ export function buildGrid(prims, lights, cellSize) {
   return {
     primF, matF, lightF, cells, primIdx, lightIdx, cellMaxY,
     grid: { minX, minZ, cs, nx, nz, maxY },
-    stats: { prims: N, lights: lights.length, refs, maxPerCell, cells: nCells },
+    stats: { prims: N, lights: lights.length, refs, maxPerCell, cells: nCells, bands: nb },
   };
 }

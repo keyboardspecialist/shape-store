@@ -38,7 +38,7 @@ try:
         while True:
             if deadline and time.time() > deadline:
                 return None
-            ws.settimeout(max(0.05, (deadline - time.time())) if deadline else 30)
+            ws.settimeout(max(0.05, (deadline - time.time())) if deadline else 180)
             try:
                 msg = json.loads(ws.recv())
             except websocket.WebSocketTimeoutException:

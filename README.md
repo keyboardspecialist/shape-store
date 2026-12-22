@@ -86,22 +86,24 @@ lit-window fraction), city layout parameters, render settings, and the rule edit
 | `src/city.js` | Block/lot layout, per-lot and per-chunk caches, cross-street cables between rule-placed anchors |
 | `src/paint.js` | Painted voxel layer (undo/redo, chunk versions, DDA raycast) and its decomposition into grammar pieces |
 | `src/brush.js` | Brush tools: dab planning, application, cursor preview |
-| `src/accel.js` | Uniform XZ grid: per-cell primitive and light lists, fine and 8×8 macro max-height fields, GPU packing |
+| `src/accel.js` | Uniform XZ grid split into 8 m height bands: per-band primitive lists, per-column light lists, fine and 8×8 macro max-height fields, GPU packing |
 | `src/shader.js` | WGSL: SDF primitives with CSG, grid-traversing sphere tracer, materials, lighting, reflections, glow |
 | `src/renderer.js` | WebGPU device, pipeline, and buffers (one fullscreen fragment pass) |
 | `src/main.js` | Camera, picking, tools, UI |
 
 ### Rendering
 - Primitives: box (rounded), Y/X/Z cylinders, sphere, gable prism, capsule segment. Ops: union, subtract (`carve`), smooth union.
-- Each march step evaluates only the primitives registered in the current grid cell, and the step is clamped
-  to the cell exit. A bounding-sphere test skips primitives that can't change the result.
+- The grid is XZ columns split into 8 m height bands. Each march step evaluates only the primitives registered
+  in the current band, and the step is clamped to the band's exit. Empty bands (open air under a skybridge, the
+  gap above a podium) are skipped without evaluating anything. A bounding-sphere test skips primitives that
+  can't change the result.
 - Height-field skipping: when the ray is above a cell's (or 8×8 macro cell's) tallest primitive, it jumps
   straight to the cell exit, or to the point where it sinks to that height.
 - Materials are procedural: windowed facades (lit and flickering windows, blinds), glass curtain walls, neon,
   animated billboard screens, glyph signs, holograms, wet asphalt with lane markings and puddles.
 - Lighting: per-cell point lights emitted by the grammar (signs, lamps, shops), a moon, and AO.
   Wet surfaces get one reflection bounce, and emissive primitives add volumetric-ish glow along the primary ray.
-- Debug views (View → debug): step heatmap and per-cell primitive load.
+- Debug views (View → debug): step heatmap, per-band primitive load, and primitive evaluations per pixel.
 
 ### Grammar cheat sheet
 ```js
