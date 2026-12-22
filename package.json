@@ -1,0 +1,6 @@
+{
+  "name": "shape-city",
+  "private": true,
+  "type": "module",
+  "scripts": { "serve": "python3 tools/serve.py 8080" }
+}

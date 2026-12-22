@@ -1,0 +1,758 @@
+import { compileRules } from './grammar.js';
+import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
+import { buildGrid } from './accel.js';
+import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
+import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#gpu');
+const statusEl = $('#status');
+
+const state = {
+  city: Object.assign({}, CITY_DEFAULTS),
+  view: {
+    resScale: 0.6, exposure: 1.3, fog: 0.0035, glow: 0.035, reflections: true,
+    wet: 0.8, lit: 1, steps: 200, cell: 4, rain: true, debug: 0, fov: 60,
+  },
+  mode: 'select', // select | place | grab | <brush tool id>
+  place: { type: 'Tower', w: 18, d: 18, height: 80 },
+  brush: {
+    radius: 1, round: true, style: 'concrete', hue: 0, detail: 1,
+    floors: 12, maxFloors: 120, sign: 'billboard', roof: 'antenna', bridgeW: 1,
+  },
+  stroke: null, // active brush stroke
+  pick: null, // last GPU pick under the cursor: {ro, rd, t, n}
+  cursor: null, // brush preview box
+  mouse: null,
+  selected: -1,
+  grab: null,
+  hover: null, // ground point under cursor
+};
+
+const cam = { pos: [0, 40, -190], yaw: 0, pitch: -0.12, vel: [0, 0, 0] };
+const keys = new Set();
+const scene = new Scene();
+let renderer = null;
+let grid = null;
+let dirty = true;
+let nextId = 1;
+let rulesSrc = '';
+let defaultRules = '';
+
+// ------------------------------------------------------------------ rules
+function applyRules(src) {
+  try {
+    const g = compileRules(src, defaultRules);
+    scene.setGrammar(g);
+    rulesSrc = src;
+    $('#ruleErr').textContent = g.inherited.length
+      ? `note: these rules aren't in the editor, using the defaults: ${g.inherited.join(', ')} (reset to default to see them)`
+      : '';
+    refreshTypeLists();
+    dirty = true;
+    return true;
+  } catch (e) {
+    $('#ruleErr').textContent = e.message;
+    return false;
+  }
+}
+
+function regenerateCity() {
+  scene.lots = layoutCity(state.city, scene.grammar.types);
+  nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+  select(-1);
+  dirty = true;
+}
+
+function rebuild() {
+  const t0 = performance.now();
+  const { prims, lights } = scene.assemble();
+  const t1 = performance.now();
+  grid = buildGrid(prims, lights, state.view.cell);
+  const t2 = performance.now();
+  renderer.setScene(grid);
+  const s = grid.stats;
+  $('#stats').textContent =
+    `lots ${scene.lots.length} · painted cells ${scene.paint.count} · prims ${s.prims} · lights ${s.lights}\n` +
+    `grid ${grid.grid.nx}×${grid.grid.nz} · refs ${s.refs} · max/cell ${s.maxPerCell}\n` +
+    `grammar ${(t1 - t0).toFixed(1)}ms · grid ${(t2 - t1).toFixed(1)}ms`;
+  $('#warn').textContent = scene.warnings.slice(0, 6).join('\n');
+  dirty = false;
+}
+
+// ------------------------------------------------------------------ camera
+function camBasis() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const fwd = [Math.sin(cam.yaw) * cp, sp, Math.cos(cam.yaw) * cp];
+  const right = [-Math.cos(cam.yaw), 0, Math.sin(cam.yaw)];
+  const up = [
+    right[1] * fwd[2] - right[2] * fwd[1],
+    right[2] * fwd[0] - right[0] * fwd[2],
+    right[0] * fwd[1] - right[1] * fwd[0],
+  ];
+  return { fwd, right, up };
+}
+
+function screenNdc(mx, my) {
+  const r = canvas.getBoundingClientRect();
+  return [((mx - r.left) / r.width) * 2 - 1, 1 - ((my - r.top) / r.height) * 2];
+}
+function rayFromScreen(mx, my) {
+  const r = canvas.getBoundingClientRect();
+  const [x, y] = screenNdc(mx, my);
+  const { fwd, right, up } = camBasis();
+  const tf = Math.tan((state.view.fov * Math.PI) / 360);
+  const aspect = r.width / r.height;
+  const d = [0, 1, 2].map((i) => fwd[i] + right[i] * x * tf * aspect + up[i] * y * tf);
+  const l = Math.hypot(d[0], d[1], d[2]);
+  return { ro: cam.pos.slice(), rd: d.map((v) => v / l) };
+}
+
+function groundHit(ray) {
+  if (ray.rd[1] >= -1e-4) return null;
+  const t = -ray.ro[1] / ray.rd[1];
+  return [ray.ro[0] + ray.rd[0] * t, ray.ro[2] + ray.rd[2] * t];
+}
+
+function pickLot(ray) {
+  let best = null, bestT = 1e9;
+  for (const lot of scene.lots) {
+    const yaw = (lot.rot * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
+    const dx = ray.ro[0] - lot.x, dz = ray.ro[2] - lot.z;
+    const o = [dx * c - dz * s, ray.ro[1], dx * s + dz * c];
+    const d = [ray.rd[0] * c - ray.rd[2] * s, ray.rd[1], ray.rd[0] * s + ray.rd[2] * c];
+    const lo = [-lot.w / 2, 0, -lot.d / 2], hi = [lot.w / 2, Math.max(1, lot.maxY || 1), lot.d / 2];
+    let t0 = 0, t1 = 1e9;
+    for (let i = 0; i < 3; i++) {
+      const inv = 1 / (Math.abs(d[i]) < 1e-9 ? 1e-9 : d[i]);
+      let a = (lo[i] - o[i]) * inv, b = (hi[i] - o[i]) * inv;
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+    }
+    if (t0 <= t1 && t0 < bestT) { bestT = t0; best = lot; }
+  }
+  return best;
+}
+
+function focusLot(lot) {
+  const h = Math.max(20, lot.maxY || lot.height);
+  const dist = Math.max(lot.w, lot.d, h) * 1.4 + 20;
+  const target = [lot.x, h * 0.5, lot.z];
+  const { fwd } = camBasis();
+  cam.pos = [target[0] - fwd[0] * dist, Math.max(3, target[1] - fwd[1] * dist), target[2] - fwd[2] * dist];
+  const d = [target[0] - cam.pos[0], target[1] - cam.pos[1], target[2] - cam.pos[2]];
+  cam.yaw = Math.atan2(d[0], d[2]);
+  cam.pitch = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+}
+
+// ------------------------------------------------------------------ input
+let drag = null;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+const isBrush = () => BRUSH_TOOLS.indexOf(state.mode) >= 0;
+const paintDims = () => scene.grammar.paint || { cell: 4, floor: 3.3 };
+
+// What the brush is pointing at. The voxel DDA only knows painted cells, so it
+// is reconciled with the GPU pick (true SDF depth of whatever is visible):
+// if something else (a generated building, a sign...) is in front, the brush
+// builds against that surface instead of tunnelling through to the ground.
+function brushHit(ray) {
+  const P = paintDims();
+  const st = state.stroke;
+  if (st && st.plane) return planeHit(ray, st.plane, P.cell, P.floor);
+  const vh = scene.paint.raycast(ray.ro, ray.rd, P.cell, P.floor);
+  const pk = state.pick;
+  if (!pk || pk.t < 0) return vh;
+  if (vh && !vh.ground && vh.t <= pk.t + 1.5) return vh; // painted cell is what we see (or sits right behind a decoration)
+  const p = [0, 1, 2].map((i) => pk.ro[i] + pk.rd[i] * pk.t);
+  // snap the surface normal to the dominant axis
+  const a = Math.abs(pk.n[0]) > Math.abs(pk.n[1]) ? (Math.abs(pk.n[0]) > Math.abs(pk.n[2]) ? 0 : 2) : (Math.abs(pk.n[1]) > Math.abs(pk.n[2]) ? 1 : 2);
+  const n = [0, 0, 0];
+  n[a] = pk.n[a] >= 0 ? 1 : -1;
+  if (n[1] > 0 && p[1] < 0.05) return { cell: [Math.floor(p[0] / P.cell), -1, Math.floor(p[2] / P.cell)], n, t: pk.t, ground: true };
+  // the cell just outside the surface becomes the build target; `cell` is the one behind it
+  const out = [Math.floor((p[0] + n[0] * 0.05) / P.cell), Math.floor((p[1] + n[1] * 0.05) / P.floor), Math.floor((p[2] + n[2] * 0.05) / P.cell)];
+  return { cell: [out[0] - n[0], out[1] - n[1], out[2] - n[2]], n, t: pk.t, ground: false, surface: true };
+}
+// key that decides whether a drag has moved far enough to dab again
+function dabKey(tool, hit) {
+  if (tool === 'raise' || tool === 'mass') {
+    const c = hit.ground || hit.n[1] !== 0 ? [hit.cell[0], hit.cell[2]] : [hit.cell[0] + hit.n[0], hit.cell[2] + hit.n[2]];
+    return c.join(',');
+  }
+  return hit.cell.join(',') + '|' + hit.n.join(',');
+}
+function dab(hit, erase) {
+  const ops = plan(scene.paint, state.mode, hit, state.brush, erase);
+  if (apply(scene.paint, ops)) dirty = true;
+}
+function eyedrop(hit) {
+  if (!hit || hit.ground) return;
+  const v = scene.paint.get(hit.cell[0], hit.cell[1], hit.cell[2]);
+  if (!v) return;
+  Object.assign(state.brush, { style: v.s, hue: v.h, detail: v.d });
+  syncBrushUI();
+  flash(`picked ${v.s} · hue ${v.h} · detail ${v.d}`);
+}
+function startStroke(e) {
+  const ray = rayFromScreen(e.clientX, e.clientY);
+  const hit = brushHit(ray);
+  if (e.altKey) { eyedrop(hit); return; }
+  if (!hit) return;
+  const P = paintDims();
+  scene.paint.begin();
+  const st = { tool: state.mode, erase: e.shiftKey, key: dabKey(state.mode, hit), t: performance.now(), plane: null };
+  if (state.mode === 'add' && !e.shiftKey) {
+    // lock the stroke to the plane of the face we started on
+    const axis = hit.n[0] !== 0 ? 0 : hit.n[1] !== 0 ? 1 : 2;
+    const size = axis === 1 ? P.floor : P.cell;
+    const cell = hit.ground ? -1 : hit.cell[axis];
+    const coord = (cell + (hit.n[axis] > 0 ? 1 : 0)) * size;
+    st.plane = { axis, coord, cell, n: hit.n.slice() };
+  }
+  state.stroke = st;
+  dab(hit, st.erase);
+}
+function continueStroke(e) {
+  const st = state.stroke;
+  const hit = brushHit(rayFromScreen(e.clientX, e.clientY));
+  if (!hit) return;
+  const k = dabKey(st.tool, hit);
+  if (k === st.key) return;
+  st.key = k; st.t = performance.now();
+  dab(hit, st.erase || e.shiftKey);
+}
+function endStroke() {
+  if (!state.stroke) return;
+  scene.paint.end();
+  state.stroke = null;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
+  drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
+  if (isBrush() && e.button === 0) startStroke(e);
+});
+canvas.addEventListener('pointermove', (e) => {
+  const ray = rayFromScreen(e.clientX, e.clientY);
+  state.hover = groundHit(ray);
+  state.mouse = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
+  if (state.stroke) continueStroke(e);
+  if (state.mode === 'grab' && state.grab && state.hover) {
+    const lot = lotById(state.selected);
+    if (lot) {
+      lot.x = Math.round((state.hover[0] + state.grab.off[0]) * 2) / 2;
+      lot.z = Math.round((state.hover[1] + state.grab.off[1]) * 2) / 2;
+      dirty = true;
+      syncSelectionUI();
+    }
+  }
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.moved > 4 && !(isBrush() && drag.button === 0)) {
+    cam.yaw -= dx * 0.004;
+    cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - dy * 0.004));
+  }
+});
+canvas.addEventListener('pointerup', (e) => {
+  const wasClick = drag && drag.moved <= 4 && drag.button === 0;
+  drag = null;
+  if (state.stroke) { endStroke(); return; }
+  if (!wasClick || isBrush()) return;
+  const ray = rayFromScreen(e.clientX, e.clientY);
+  if (state.mode === 'grab') { endGrab(true); return; }
+  if (state.mode === 'place') {
+    const g = groundHit(ray);
+    if (!g) return;
+    const lot = {
+      id: nextId++, x: Math.round(g[0] * 2) / 2, z: Math.round(g[1] * 2) / 2,
+      w: state.place.w, d: state.place.d, rot: 0, type: state.place.type,
+      seed: Math.floor(Math.random() * 1e9), height: state.place.height,
+      hue: -1, detail: 1, lit: 0.4,
+    };
+    scene.lots.push(lot);
+    select(lot.id);
+    dirty = true;
+    return;
+  }
+  const lot = pickLot(ray);
+  select(lot ? lot.id : -1);
+});
+canvas.addEventListener('pointerleave', () => { state.mouse = null; state.pick = null; });
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const { fwd } = camBasis();
+  const amt = -Math.sign(e.deltaY) * Math.min(40, Math.abs(e.deltaY) * 0.15) * (e.shiftKey ? 3 : 1);
+  for (let i = 0; i < 3; i++) cam.pos[i] += fwd[i] * amt;
+  cam.pos[1] = Math.max(0.5, cam.pos[1]);
+}, { passive: false });
+
+const typing = () => {
+  const a = document.activeElement;
+  return a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'range' && a.type !== 'checkbox') || a.tagName === 'SELECT');
+};
+
+window.addEventListener('keydown', (e) => {
+  if (typing()) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && document.activeElement.id === 'rules') {
+      applyRules($('#rules').value);
+      e.preventDefault();
+    }
+    return;
+  }
+  keys.add(e.code);
+  const lot = lotById(state.selected);
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
+  const tool = TOOLS.find((t) => t.key && 'Digit' + t.key === e.code);
+  if (tool) { setMode(tool.id); return; }
+  if (isBrush() && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+    state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + (e.code === 'BracketRight' ? 1 : -1)));
+    syncBrushUI();
+    return;
+  }
+  switch (e.code) {
+    case 'Digit1': setMode('select'); break;
+    case 'Digit2': setMode('place'); break;
+    case 'KeyG': if (lot) startGrab(lot); break;
+    case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
+    case 'KeyN': if (lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
+    case 'KeyF': if (lot) focusLot(lot); break;
+    case 'BracketRight': if (lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
+    case 'BracketLeft': if (lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
+    case 'Delete': case 'Backspace': if (lot) deleteLot(lot); break;
+    case 'Escape': if (state.mode === 'grab') endGrab(false); else select(-1); break;
+    default: break;
+  }
+});
+window.addEventListener('keyup', (e) => { keys.delete(e.code); if (state.mouse && e.key === 'Shift') state.mouse.shift = false; });
+window.addEventListener('keydown', (e) => { if (state.mouse && e.key === 'Shift') state.mouse.shift = true; });
+window.addEventListener('blur', () => keys.clear());
+
+function updateCamera(dt) {
+  const { fwd, right } = camBasis();
+  const flat = [Math.sin(cam.yaw), 0, Math.cos(cam.yaw)];
+  const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 140 : 40) * dt;
+  const mv = [0, 0, 0];
+  const add = (v, s) => { for (let i = 0; i < 3; i++) mv[i] += v[i] * s; };
+  if (keys.has('KeyW') || keys.has('ArrowUp')) add(fwd, 1);
+  if (keys.has('KeyS') || keys.has('ArrowDown')) add(fwd, -1);
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) add(right, -1);
+  if (keys.has('KeyD') || keys.has('ArrowRight')) add(right, 1);
+  if (keys.has('KeyE') || keys.has('Space')) mv[1] += 1;
+  if (keys.has('KeyQ')) mv[1] -= 1;
+  void flat;
+  for (let i = 0; i < 3; i++) cam.pos[i] += mv[i] * sp;
+  cam.pos[1] = Math.max(0.5, cam.pos[1]);
+}
+
+// ------------------------------------------------------------------ selection / tools
+function lotById(id) { return scene.lots.find((l) => l.id === id) || null; }
+
+function undo() { endStroke(); if (scene.paint.undo()) { dirty = true; flash('undo'); } }
+function redo() { endStroke(); if (scene.paint.redo()) { dirty = true; flash('redo'); } }
+
+// Convert a generated lot into painted cells so it can be edited with brushes.
+const LOT_STYLE = { Tower: 'concrete', Megablock: 'pods', Stack: 'shanty', Spire: 'glass', Plaza: null };
+function voxelizeLot(lot) {
+  const P = paintDims();
+  const style = LOT_STYLE[lot.type] === undefined ? 'concrete' : LOT_STYLE[lot.type];
+  const yaw = (lot.rot * Math.PI) / 180, c = Math.cos(yaw), sn = Math.sin(yaw);
+  const R = Math.hypot(lot.w, lot.d) / 2;
+  const floors = Math.max(1, Math.round((lot.height || 10) / P.floor));
+  const hue = lot.hue >= 0 ? lot.hue : lot.seed % 8;
+  scene.paint.begin();
+  if (style) {
+    for (let x = Math.floor((lot.x - R) / P.cell); x <= Math.ceil((lot.x + R) / P.cell); x++) {
+      for (let z = Math.floor((lot.z - R) / P.cell); z <= Math.ceil((lot.z + R) / P.cell); z++) {
+        const dx = (x + 0.5) * P.cell - lot.x, dz = (z + 0.5) * P.cell - lot.z;
+        const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+        if (Math.abs(lx) > lot.w / 2 || Math.abs(lz) > lot.d / 2) continue;
+        for (let y = 0; y < floors; y++) scene.paint.setVox(x, y, z, { s: style, h: hue, d: lot.detail === undefined ? 1 : lot.detail });
+      }
+    }
+  }
+  scene.paint.end();
+  deleteLot(lot);
+  flash('voxelized lot → painted cells');
+}
+
+function select(id) {
+  state.selected = id;
+  syncSelectionUI();
+}
+
+function deleteLot(lot) {
+  scene.lots = scene.lots.filter((l) => l !== lot);
+  select(-1);
+  dirty = true;
+}
+
+function startGrab(lot) {
+  state.mode = 'grab';
+  const off = state.hover ? [lot.x - state.hover[0], lot.z - state.hover[1]] : [0, 0];
+  state.grab = { orig: [lot.x, lot.z], off };
+  updateModeUI();
+}
+function endGrab(commit) {
+  const lot = lotById(state.selected);
+  if (!commit && lot && state.grab) { lot.x = state.grab.orig[0]; lot.z = state.grab.orig[1]; dirty = true; }
+  state.grab = null;
+  state.mode = 'select';
+  updateModeUI();
+  syncSelectionUI();
+}
+function setMode(m) {
+  if (state.mode === 'grab') endGrab(false);
+  endStroke();
+  state.mode = m;
+  updateModeUI();
+}
+function updateModeUI() {
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
+  $('#placeOpts').style.display = state.mode === 'place' ? '' : 'none';
+  $('#brushOpts').style.display = isBrush() ? '' : 'none';
+  for (const r of brushRows) r.row.style.display = !r.tools || r.tools.indexOf(state.mode) >= 0 ? '' : 'none';
+  const tool = TOOLS.find((t) => t.id === state.mode);
+  $('#modeHint').textContent = tool
+    ? tool.hint + ' · [ ] size · alt-click: pick · right-drag: look · ⌘Z / ⇧⌘Z undo/redo'
+    : {
+      select: 'click a building to select · G grab · R rotate · N reseed · [ ] height · F focus · Del delete',
+      place: 'click the ground to emplace a new lot',
+      grab: 'move the mouse to drag · click to drop · Esc cancel',
+    }[state.mode];
+}
+
+// ------------------------------------------------------------------ UI builders
+function slider(parent, label, min, max, step, get, set) {
+  const row = document.createElement('label');
+  row.className = 'row';
+  row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
+  const inp = row.querySelector('input'), out = row.querySelector('output');
+  const fmt = (v) => (Math.abs(v) >= 100 || step >= 1 ? Math.round(v) : (+v).toFixed(step < 0.01 ? 4 : 2));
+  const sync = () => { const v = get(); inp.value = v; out.textContent = fmt(v); };
+  inp.addEventListener('input', () => { set(parseFloat(inp.value)); out.textContent = fmt(inp.value); });
+  parent.appendChild(row);
+  sync();
+  return { sync, row };
+}
+function checkbox(parent, label, get, set) {
+  const row = document.createElement('label');
+  row.className = 'row';
+  row.innerHTML = `<span>${label}</span><input type="checkbox">`;
+  const inp = row.querySelector('input');
+  inp.checked = get();
+  inp.addEventListener('change', () => set(inp.checked));
+  parent.appendChild(row);
+  return { row, sync: () => { inp.checked = get(); } };
+}
+function selectBox(parent, label, options, get, set) {
+  const row = document.createElement('label');
+  row.className = 'row';
+  row.innerHTML = `<span>${label}</span><select></select>`;
+  const sel = row.querySelector('select');
+  const fill = (opts) => {
+    sel.innerHTML = opts.map((o) => `<option value="${o}">${o}</option>`).join('');
+    sel.value = get();
+  };
+  fill(options);
+  sel.addEventListener('change', () => { set(sel.value); sel.blur(); });
+  parent.appendChild(row);
+  return { fill, row, sync: () => { sel.value = get(); } };
+}
+
+let selControls = [];
+let typeSelects = [];
+let brushRows = []; // {row, sync, tools}
+const NEON_SWATCH = ['#ff2a6d', '#05d9e8', '#ff9e00', '#b300ff', '#39ff14', '#ff00c8', '#00ffa3', '#fff200'];
+
+function syncBrushUI() {
+  for (const r of brushRows) if (r.sync) r.sync();
+  const sw = $('#hueSwatch');
+  if (sw) sw.style.background = NEON_SWATCH[state.brush.hue % NEON_SWATCH.length];
+}
+
+function buildToolbox() {
+  const tb = $('#toolButtons');
+  for (const t of TOOLS) {
+    const b = document.createElement('button');
+    b.dataset.mode = t.id;
+    b.textContent = (t.key ? t.key + ' · ' : '') + t.label;
+    b.title = t.hint;
+    b.addEventListener('click', () => setMode(t.id));
+    tb.appendChild(b);
+  }
+  const o = $('#brushOpts');
+  const B = state.brush;
+  const G = scene.grammar;
+  const add = (ctrl, tools) => { ctrl.tools = tools || null; brushRows.push(ctrl); return ctrl; };
+  const ALL_AREA = ['raise', 'mass', 'add', 'erase', 'style', 'hue', 'detail', 'sign', 'roof'];
+  add(slider(o, 'size (cells)', 0, 8, 1, () => B.radius, (x) => (B.radius = x)), ALL_AREA);
+  add(checkbox(o, 'round brush', () => B.round, (x) => (B.round = x)), ALL_AREA);
+  add(selectBox(o, 'style', G.styles || ['concrete'], () => B.style, (x) => (B.style = x)), ['raise', 'mass', 'add', 'style', 'bridge']);
+  const hue = add(slider(o, 'hue <i id="hueSwatch"></i>', 0, 7, 1, () => B.hue, (x) => { B.hue = x; syncBrushUI(); }), ['raise', 'mass', 'add', 'hue', 'sign', 'bridge']);
+  void hue;
+  add(slider(o, 'detail', 0, 2, 0.5, () => B.detail, (x) => (B.detail = x)), ['raise', 'mass', 'add', 'detail']);
+  add(slider(o, 'floors', 1, 80, 1, () => B.floors, (x) => (B.floors = x)), ['mass']);
+  add(selectBox(o, 'sign', G.signs || ['billboard'], () => B.sign, (x) => (B.sign = x)), ['sign']);
+  add(selectBox(o, 'roof', G.roofs || ['auto'], () => B.roof, (x) => (B.roof = x)), ['roof']);
+  add(slider(o, 'bridge width', 1, 3, 1, () => B.bridgeW, (x) => (B.bridgeW = x)), ['bridge']);
+  $('#undoBtn').addEventListener('click', undo);
+  $('#redoBtn').addEventListener('click', redo);
+  $('#clearPaint').addEventListener('click', () => { endStroke(); scene.paint.clear(); dirty = true; });
+  syncBrushUI();
+}
+
+function refreshBrushLists() {
+  const G = scene.grammar;
+  for (const r of brushRows) {
+    if (!r.fill) continue;
+    const label = r.row.querySelector('span').textContent;
+    if (label === 'style' && G.styles) r.fill(G.styles);
+    if (label === 'sign' && G.signs) r.fill(G.signs);
+    if (label === 'roof' && G.roofs) r.fill(G.roofs);
+  }
+}
+
+function buildUI() {
+  const v = $('#viewPanel');
+  slider(v, 'resolution', 0.25, 2, 0.05, () => state.view.resScale, (x) => { state.view.resScale = x; resize(); });
+  slider(v, 'exposure', 0.3, 4, 0.05, () => state.view.exposure, (x) => (state.view.exposure = x));
+  slider(v, 'fog', 0, 0.015, 0.0005, () => state.view.fog, (x) => (state.view.fog = x));
+  slider(v, 'neon glow', 0, 0.15, 0.005, () => state.view.glow, (x) => (state.view.glow = x));
+  slider(v, 'wetness', 0, 1, 0.05, () => state.view.wet, (x) => (state.view.wet = x));
+  slider(v, 'lit windows', 0, 2, 0.05, () => state.view.lit, (x) => (state.view.lit = x));
+  slider(v, 'max steps', 48, 400, 8, () => state.view.steps, (x) => (state.view.steps = x));
+  slider(v, 'fov', 30, 100, 1, () => state.view.fov, (x) => (state.view.fov = x));
+  checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
+  checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
+  selectBox(v, 'debug', ['off', 'steps', 'cell load'], () => ['off', 'steps', 'cell load'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load'].indexOf(x)));
+
+  const c = $('#cityPanel');
+  slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));
+  slider(c, 'radius (blocks)', 0, 6, 1, () => state.city.radius, (x) => (state.city.radius = x));
+  slider(c, 'block size', 24, 80, 1, () => state.city.block, (x) => (state.city.block = x));
+  slider(c, 'street width', 6, 24, 1, () => state.city.street, (x) => (state.city.street = x));
+  slider(c, 'density', 0.1, 1, 0.01, () => state.city.density, (x) => (state.city.density = x));
+  slider(c, 'height scale', 0.2, 2.5, 0.05, () => state.city.heightScale, (x) => (state.city.heightScale = x));
+
+  const p = $('#placeOpts');
+  typeSelects.push(selectBox(p, 'type', scene.grammar.types, () => state.place.type, (x) => (state.place.type = x)));
+  slider(p, 'width', 6, 60, 0.5, () => state.place.w, (x) => (state.place.w = x));
+  slider(p, 'depth', 6, 60, 0.5, () => state.place.d, (x) => (state.place.d = x));
+  slider(p, 'height', 4, 250, 1, () => state.place.height, (x) => (state.place.height = x));
+
+  const s = $('#selPanel');
+  const L = () => lotById(state.selected) || {};
+  const setL = (k) => (x) => { const l = lotById(state.selected); if (l) { l[k] = x; dirty = true; } };
+  const ts = selectBox(s, 'type', scene.grammar.types, () => L().type, setL('type'));
+  typeSelects.push(ts);
+  selControls = [
+    ts,
+    slider(s, 'seed', 0, 999999999, 1, () => L().seed || 0, setL('seed')),
+    slider(s, 'height', 4, 300, 1, () => L().height || 0, setL('height')),
+    slider(s, 'width', 4, 80, 0.5, () => L().w || 0, setL('w')),
+    slider(s, 'depth', 4, 80, 0.5, () => L().d || 0, setL('d')),
+    slider(s, 'rotation', -180, 180, 1, () => L().rot || 0, setL('rot')),
+    slider(s, 'neon hue (-1 rnd)', -1, 7, 1, () => (L().hue === undefined ? -1 : L().hue), setL('hue')),
+    slider(s, 'detail', 0, 2, 0.05, () => (L().detail === undefined ? 1 : L().detail), setL('detail')),
+    slider(s, 'lit fraction', 0, 1, 0.01, () => L().lit || 0, setL('lit')),
+  ];
+
+  document.querySelectorAll('#ui > .panel [data-mode]:not(#toolButtons *)').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  buildToolbox();
+  $('#voxBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) voxelizeLot(l); });
+  $('#regen').addEventListener('click', regenerateCity);
+  $('#clear').addEventListener('click', () => { scene.lots = []; select(-1); dirty = true; });
+  $('#reseed').addEventListener('click', () => { const l = lotById(state.selected); if (l) { l.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } });
+  $('#grabBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) startGrab(l); });
+  $('#focusBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) focusLot(l); });
+  $('#delBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) deleteLot(l); });
+  $('#dupBtn').addEventListener('click', () => {
+    const l = lotById(state.selected);
+    if (!l) return;
+    const n = Object.assign({}, l, { id: nextId++, x: l.x + l.w + 4, seed: Math.floor(Math.random() * 1e9) });
+    scene.lots.push(n); select(n.id); dirty = true;
+  });
+  $('#applyRules').addEventListener('click', () => applyRules($('#rules').value));
+  $('#resetRules').addEventListener('click', () => { $('#rules').value = defaultRules; applyRules(defaultRules); });
+  $('#save').addEventListener('click', () => {
+    localStorage.setItem('shapecity', JSON.stringify({ lots: scene.lots.map(stripLot), paint: scene.paint.serialize(), rules: rulesSrc, city: state.city, cam }));
+    flash('saved to localStorage');
+  });
+  $('#load').addEventListener('click', () => {
+    const raw = localStorage.getItem('shapecity');
+    if (!raw) return flash('nothing saved');
+    const d = JSON.parse(raw);
+    if (d.rules) { $('#rules').value = d.rules; applyRules(d.rules); }
+    Object.assign(state.city, d.city || {});
+    scene.lots = d.lots || [];
+    scene.paint.load(d.paint);
+    nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+    if (d.cam) Object.assign(cam, d.cam);
+    select(-1); dirty = true;
+    flash('loaded');
+  });
+  $('#exportBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ lots: scene.lots.map(stripLot), paint: scene.paint.serialize(), rules: rulesSrc })], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'city.json'; a.click();
+  });
+  document.querySelectorAll('.panel h3').forEach((h) => h.addEventListener('click', () => h.parentElement.classList.toggle('collapsed')));
+  $('#toggleUI').addEventListener('click', () => document.body.classList.toggle('noui'));
+  updateModeUI();
+  syncSelectionUI();
+}
+
+function stripLot(l) {
+  const o = Object.assign({}, l);
+  delete o.maxY;
+  return o;
+}
+
+function refreshTypeLists() {
+  if (!scene.grammar) return;
+  for (const t of typeSelects) t.fill(scene.grammar.types);
+  refreshBrushLists();
+}
+
+function syncSelectionUI() {
+  const lot = lotById(state.selected);
+  $('#selPanel').style.display = lot ? '' : 'none';
+  $('#selTitle').textContent = lot ? `Selected · lot #${lot.id}` : '';
+  if (lot) for (const c of selControls) c.sync();
+}
+
+let flashTimer = 0;
+function flash(msg) {
+  statusEl.textContent = msg;
+  statusEl.style.opacity = 1;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => (statusEl.style.opacity = 0), 1500);
+}
+
+// ------------------------------------------------------------------ frame
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const s = state.view.resScale;
+  // resolution scale is relative to CSS pixels (1.0 = native on non-retina, use >1 for retina)
+  void dpr;
+  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * s));
+  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * s));
+}
+window.addEventListener('resize', resize);
+
+const U = new Float32Array(UNIFORM_VEC4S * 4);
+let lastPickKey = '', lastPickTime = 0;
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
+const t0 = performance.now();
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps · ${canvas.width}×${canvas.height}`; fpsAcc = 0; fpsN = 0; }
+
+  updateCamera(dt);
+  // holding the raise brush still keeps growing the columns
+  const st = state.stroke;
+  if (st && st.tool === 'raise' && state.mouse && now - st.t > 220) {
+    st.t = now;
+    const hit = brushHit(rayFromScreen(state.mouse.x, state.mouse.y));
+    if (hit) dab(hit, st.erase);
+  }
+  if (dirty) rebuild();
+  state.cursor = null;
+  if (isBrush() && state.mouse) {
+    const hit = brushHit(rayFromScreen(state.mouse.x, state.mouse.y));
+    if (hit) {
+      const P = paintDims();
+      const erase = st ? st.erase : state.mouse.shift;
+      state.cursor = preview(scene.paint, state.mode, hit, state.brush, erase, P.cell, P.floor);
+    }
+  }
+  const cur = state.cursor;
+  let pickReq = null, pickNdc = [0, 0];
+  const pickKey = state.mouse ? [state.mouse.x, state.mouse.y, cam.pos.join(), cam.yaw, cam.pitch, grid.stats.prims, grid.stats.refs].join('|') : '';
+  if (isBrush() && state.mouse && (pickKey !== lastPickKey || now - lastPickTime > 500)) {
+    lastPickKey = pickKey; lastPickTime = now;
+    pickNdc = screenNdc(state.mouse.x, state.mouse.y);
+    pickReq = {
+      meta: rayFromScreen(state.mouse.x, state.mouse.y),
+      onResult: (v, ray) => { state.pick = { ro: ray.ro, rd: ray.rd, t: v[0], n: [v[1], v[2], v[3]] }; },
+    };
+  } else if (!isBrush() || !state.mouse) {
+    state.pick = null;
+  }
+
+  const { fwd, right, up } = camBasis();
+  const v = state.view, g = grid.grid;
+  const time = (now - t0) / 1000;
+  const lotSel = lotById(state.selected);
+  let ghost = [0, 0, 0, 0], ghost2 = [1, 0, 0, v.lit];
+  if (isBrush()) {
+    ghost2 = [1, 0, 0, v.lit];
+  } else if (state.mode === 'place' && state.hover) {
+    ghost = [state.hover[0], state.hover[1], state.place.w / 2, state.place.d / 2];
+    ghost2 = [1, 0, 1, v.lit];
+  } else if (lotSel) {
+    const yaw = (lotSel.rot * Math.PI) / 180;
+    ghost = [lotSel.x, lotSel.z, lotSel.w / 2, lotSel.d / 2];
+    ghost2 = [Math.cos(yaw), Math.sin(yaw), 1, v.lit];
+  }
+  U.set([
+    cam.pos[0], cam.pos[1], cam.pos[2], time,
+    fwd[0], fwd[1], fwd[2], Math.tan((v.fov * Math.PI) / 360),
+    right[0], right[1], right[2], canvas.width / canvas.height,
+    up[0], up[1], up[2], 0,
+    g.minX, g.minZ, g.cs, g.maxY,
+    g.nx, g.nz, state.selected, v.reflections ? 1 : 0,
+    canvas.width, canvas.height, v.fog, v.glow,
+    state.city.block + state.city.street, state.city.street, state.city.sidewalk, v.wet,
+    ghost[0], ghost[1], ghost[2], ghost[3],
+    ghost2[0], ghost2[1], ghost2[2], ghost2[3],
+    v.exposure, v.steps, v.rain ? 1 : 0, v.debug,
+    cur ? cur.min[0] - 0.05 : 0, cur ? cur.min[1] - 0.05 : 0, cur ? cur.min[2] - 0.05 : 0, cur ? 1 : 0,
+    cur ? cur.max[0] + 0.05 : 0, cur ? cur.max[1] + 0.05 : 0, cur ? cur.max[2] + 0.05 : 0, cur ? cur.color : 0,
+    pickNdc[0], pickNdc[1], 0, 0,
+  ]);
+  renderer.render(U, pickReq);
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ boot
+async function main() {
+  try {
+    renderer = await createRenderer(canvas);
+  } catch (e) {
+    $('#fatal').style.display = 'block';
+    $('#fatal').textContent = e.message;
+    console.error(e);
+    return;
+  }
+  defaultRules = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();
+  if (defaultRules.indexOf("G.rule('PMass'") < 0) {
+    flash('src/rules.js looks stale (no painted-structure rules) — hard reload with ⌘⇧R');
+  }
+  $('#rules').value = defaultRules;
+  if (!applyRules(defaultRules)) return;
+  buildUI();
+  regenerateCity();
+  resize();
+  requestAnimationFrame(frame);
+}
+main();
+
+// debugging / console tweaking handle
+// scripting: app.brushAt('sign', {cell:[x,y,z], n:[0,0,-1]}, {sign:'billboard'})
+function brushAt(tool, hit, opts, erase) {
+  const b = Object.assign({}, state.brush, opts || {});
+  hit = Object.assign({ ground: false, n: [0, 1, 0] }, hit);
+  scene.paint.begin();
+  const changed = apply(scene.paint, plan(scene.paint, tool, hit, b, !!erase));
+  scene.paint.end();
+  if (changed) dirty = true;
+  return changed;
+}
+window.app = { state, cam, scene, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

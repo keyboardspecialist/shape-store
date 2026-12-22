@@ -1,0 +1,130 @@
+# SHAPE//CITY
+
+A WebGPU raymarcher that renders a cyberpunk city made entirely of signed distance fields.
+A CGA-style shape grammar generates the buildings, and you can edit the grammar live in the browser.
+
+```
+python3 tools/serve.py 8080     # (no-cache static server) then open http://localhost:8080 in Chrome/Edge (WebGPU)
+```
+
+No build step: plain ES modules.
+
+## Controls
+
+| input | action |
+|---|---|
+| drag | look |
+| WASD / arrows, Q/E | fly, down/up (shift = fast) |
+| wheel | dolly |
+| `1` / `2` | select / emplace mode |
+| click | select a building, or (emplace mode) drop a new lot of the chosen type |
+| `G` | grab the selected lot (move it with the mouse, click to drop, Esc to cancel) |
+| `R` / shift+`R` | rotate the selected lot ±15° |
+| `N` | reseed the selected lot |
+| `[` `]` | lower / raise the selected lot |
+| `F` | focus camera on selection |
+| Del | delete the selected lot |
+
+### Brushes (painted structures)
+
+| key | brush | what it does |
+|---|---|---|
+| `3` | raise | adds a floor to every column under the brush. Hold to keep growing; shift lowers |
+| `4` | mass | paints columns to a target floor count; shift clears them |
+| `5` | add | adds cells onto the clicked face. A drag stays on that plane, which gives you cantilevers, wings and slabs; shift erases |
+| `6` | erase | carves cells away: gates, arches, overhangs |
+| `7` / – / – | style / hue / detail | repaints the attributes of existing cells |
+| `8` | sign | paints signage regions on walls. The grammar fits one sign (billboard, glyph, blade, neon, holo) to each region |
+| `9` | roof | paints roof features (antenna, helipad, tanks, billboard, spire, garden, none) |
+| `0` | bridge | click a wall that faces another building to span a skybridge, with doors carved into both |
+
+The brush targets whatever is visible under the cursor. A 1-pixel GPU pick pass marches the same SDF
+scene, and its result is reconciled with a voxel raycast of the painted cells. So you can paint onto the
+roofs and walls of generated buildings too: raise on a roof stacks onto it, and raise on a wall grows a
+wing out of it at that floor.
+`[` `]` set the brush size, alt-click picks style/hue/detail from a cell, right-drag looks around, and
+⌘Z / ⇧⌘Z undo/redo whole strokes. "voxelize → paint" on a selected lot converts it into editable cells.
+
+The brushes only paint *intent*: cells one bay wide (4 m) and one floor high (3.3 m), each with a style,
+hue and detail level. `src/paint.js` decomposes the cells into context-aware pieces and hands each piece
+to a grammar rule:
+
+| rule | piece | context attrs |
+|---|---|---|
+| `PMass` | greedy-merged solid block | style, hue, detail, floor0 |
+| `PFacade` | merged exterior wall rect (+z outward) | ground (street level), sign |
+| `PRoof` | exposed roof rect | roof type, terrace (a wall rises beside it) |
+| `PSoffit` | underside of an overhang | drop height, toGround (gets pillars) |
+| `PCorner` | convex vertical corner run | outward diagonal |
+| `PEdge` | parapet / style seam / eave strip | kind |
+| `PBridge` | skybridge volume | span |
+
+Each painted style has its own wall and window treatment and its own silhouette features.
+**concrete** has light walls, punched windows, balconies and water tanks. **glass** has a tinted curtain
+wall, fins and a glowing crown. **pods** has capsule pods with porthole windows. **shanty** has rusted
+patchwork, container cladding, shacks and dishes. **industrial** has corrugated cladding, slit windows,
+ducts, pipes, loading bays and smokestacks. The grammar options behind these are `windows:
+'punched'|'curtain'|'slit'|'ribbon'|'porthole'` for facade/glass and `pattern:
+'panels'|'corrugated'|'hazard'|'rust'` for metal.
+
+This is why the pieces fit together. Trims appear only on exposed edges, shopfronts only at street level,
+support pillars only under low overhangs, and bridge doors are carved wherever a bridge lands. Windows,
+wall colours and per-cell (`eachCell`) randomness are keyed to world position and painted attributes,
+not to merge results or primitive order. So adjacent blocks match, and nothing reshuffles while you paint.
+Edits regenerate only the affected 8×8-cell chunks.
+
+The side panel exposes per-lot parameters (type, seed, height, footprint, rotation, neon hue, detail,
+lit-window fraction), city layout parameters, render settings, and the rule editor
+(⌘/Ctrl+Enter applies). Save/Load store the lots and rules in localStorage.
+
+## Architecture
+
+| file | role |
+|---|---|
+| `src/grammar.js` | Shape grammar engine: oriented scopes, transforms, split/repeat/comp, terminals → primitive list |
+| `src/rules.js` | The cyberpunk rule set (a function body, loaded as text so it can be edited live) |
+| `src/city.js` | Block/lot layout, per-lot and per-chunk caches, cross-street cables between rule-placed anchors |
+| `src/paint.js` | Painted voxel layer (undo/redo, chunk versions, DDA raycast) and its decomposition into grammar pieces |
+| `src/brush.js` | Brush tools: dab planning, application, cursor preview |
+| `src/accel.js` | Uniform XZ grid: per-cell primitive and light lists, fine and 8×8 macro max-height fields, GPU packing |
+| `src/shader.js` | WGSL: SDF primitives with CSG, grid-traversing sphere tracer, materials, lighting, reflections, glow |
+| `src/renderer.js` | WebGPU device, pipeline, and buffers (one fullscreen fragment pass) |
+| `src/main.js` | Camera, picking, tools, UI |
+
+### Rendering
+- Primitives: box (rounded), Y/X/Z cylinders, sphere, gable prism, capsule segment. Ops: union, subtract (`carve`), smooth union.
+- Each march step evaluates only the primitives registered in the current grid cell, and the step is clamped
+  to the cell exit. A bounding-sphere test skips primitives that can't change the result.
+- Height-field skipping: when the ray is above a cell's (or 8×8 macro cell's) tallest primitive, it jumps
+  straight to the cell exit, or to the point where it sinks to that height.
+- Materials are procedural: windowed facades (lit and flickering windows, blinds), glass curtain walls, neon,
+  animated billboard screens, glyph signs, holograms, wet asphalt with lane markings and puddles.
+- Lighting: per-cell point lights emitted by the grammar (signs, lamps, shops), a moon, and AO.
+  Wet surfaces get one reflection bounce, and emissive primitives add volumetric-ish glow along the primary ray.
+- Debug views (View → debug): step heatmap and per-cell primitive load.
+
+### Grammar cheat sheet
+```js
+G.rule('Mass', s => {
+  if (s.h > 34 && s.chance(0.75)) {
+    const h1 = s.h * s.rand(0.4, 0.65);
+    s.extrude(h1).to('Section');                                  // lower block
+    s.translate(0, h1, 0).extrude(s.h - h1).shrink(2, 2).to('Mass'); // recursive setback
+  } else { s.to('Section'); s.top().to('Crown'); }
+});
+G.rule('Section', s => {
+  s.box('facade', { color: s.attr.wall, win: 1.8 });
+  s.repeat('y', 13.2, 'Band');
+  s.comp({ sides: 'Facade' });     // face scopes: x along wall, +z outward
+});
+```
+Transforms return new shapes: `translate resize at extrude deep grow shrink centered rotate top with`.
+Invocations: `to pick split(axis,[S.abs|S.rel|S.rep]) repeat comp`.
+Terminals: `box cyl sphere prism seg carve neon light anchor`.
+Randomness (`rand randi chance choose`) is deterministic per lot seed and per derivation path.
+
+## Tools
+- `node --experimental-modules tools/test-grammar.js` runs the grammar, layout, and grid builder headlessly and prints stats.
+- `node --experimental-modules tools/test-paint.js` paints a test composition headlessly and checks decomposition, raycast, undo and serialization.
+- `tools/cdp.py URL out.png [wait] [js...]` drives headless Chrome over the DevTools protocol: console output,
+  JS eval, screenshot. It needs `websocket-client`.

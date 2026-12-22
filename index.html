@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SHAPE // neon grammar city</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg: #d7f6ff; --dim: #7a8aa0; --acc: #05d9e8; --hot: #ff2a6d; --bg: rgba(8, 8, 16, 0.82); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg); font: 12px/1.35 ui-monospace, Menlo, monospace; overflow: hidden; }
+  #gpu { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; }
+  #ui { position: fixed; top: 10px; right: 10px; width: 330px; max-height: calc(100vh - 20px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  body.noui #ui > :not(#topbar) { display: none; }
+  .panel { background: var(--bg); border: 1px solid #1d2a3a; border-left: 2px solid var(--acc); padding: 8px 10px; backdrop-filter: blur(6px); }
+  .panel h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--acc); cursor: pointer; user-select: none; }
+  .panel.collapsed > :not(h3) { display: none; }
+  .panel.collapsed h3 { margin: 0; }
+  .row { display: grid; grid-template-columns: 110px 1fr 56px; align-items: center; gap: 6px; margin: 3px 0; }
+  .row output { text-align: right; color: var(--dim); overflow: hidden; }
+  .row select { grid-column: span 2; background: #0c1220; color: var(--fg); border: 1px solid #23324a; padding: 2px; font: inherit; }
+  input[type=range] { width: 100%; accent-color: var(--hot); }
+  button { background: #0c1220; color: var(--fg); border: 1px solid #23324a; padding: 4px 8px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.on { background: var(--hot); border-color: var(--hot); color: #fff; }
+  .btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  #topbar { display: flex; justify-content: space-between; align-items: center; }
+  #topbar b { color: var(--hot); letter-spacing: 0.2em; }
+  #fps, #stats, #warn { color: var(--dim); white-space: pre-wrap; }
+  #warn { color: #ffb36b; }
+  #modeHint { color: var(--dim); margin-top: 4px; }
+  #rules { width: 100%; height: 340px; background: #05070d; color: #c9f1ff; border: 1px solid #1d2a3a; font: 11px/1.4 ui-monospace, Menlo, monospace; tab-size: 2; white-space: pre; resize: vertical; }
+  #ruleErr { color: var(--hot); white-space: pre-wrap; }
+  #hueSwatch { display: inline-block; width: 10px; height: 10px; vertical-align: middle; margin-left: 4px; border-radius: 2px; }
+  #toolButtons button { min-width: 62px; }
+  #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
+  body.noui #help { display: none; }
+  #status { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+  #fatal { display: none; position: fixed; inset: 0; margin: auto; width: 560px; height: max-content; padding: 20px; background: #1a0610; border: 1px solid var(--hot); color: #ffd0dc; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="gpu"></canvas>
+<div id="status"></div>
+<div id="fatal"></div>
+
+<div id="ui">
+  <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="toggleUI" title="toggle UI">◐</button></div>
+
+  <div class="panel">
+    <h3>Tools</h3>
+    <div class="btns">
+      <button data-mode="select">1 · select</button>
+      <button data-mode="place">2 · emplace</button>
+    </div>
+    <div id="placeOpts"></div>
+    <div id="modeHint"></div>
+  </div>
+
+  <div class="panel" id="toolbox">
+    <h3>Brushes · painted structures</h3>
+    <div class="btns" id="toolButtons"></div>
+    <div id="brushOpts"></div>
+    <div class="btns">
+      <button id="undoBtn">undo ⌘Z</button>
+      <button id="redoBtn">redo ⇧⌘Z</button>
+      <button id="clearPaint">clear paint</button>
+    </div>
+  </div>
+
+  <div class="panel" id="selPanel">
+    <h3 id="selTitle">Selected</h3>
+    <div class="btns">
+      <button id="reseed">reseed (N)</button>
+      <button id="grabBtn">grab (G)</button>
+      <button id="dupBtn">duplicate</button>
+      <button id="focusBtn">focus (F)</button>
+      <button id="delBtn">delete</button>
+      <button id="voxBtn" title="convert this generated lot into painted cells you can edit with brushes">voxelize → paint</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3>City</h3>
+    <div id="cityPanel"></div>
+    <div class="btns">
+      <button id="regen">regenerate layout</button>
+      <button id="clear">clear all</button>
+      <button id="save">save</button>
+      <button id="load">load</button>
+      <button id="exportBtn">export</button>
+    </div>
+    <div id="stats"></div>
+    <div id="warn"></div>
+  </div>
+
+  <div class="panel">
+    <h3>View</h3>
+    <div id="viewPanel"></div>
+  </div>
+
+  <div class="panel collapsed">
+    <h3>Shape grammar rules</h3>
+    <textarea id="rules" spellcheck="false"></textarea>
+    <div class="btns">
+      <button id="applyRules">apply (⌘/Ctrl+Enter)</button>
+      <button id="resetRules">reset to default</button>
+    </div>
+    <div id="ruleErr"></div>
+  </div>
+</div>
+
+<div id="help">drag / right-drag: look · WASD: move · Q/E: down/up · shift: fast · wheel: dolly</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
