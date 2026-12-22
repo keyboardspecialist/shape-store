@@ -126,17 +126,28 @@ export class PaintLayer {
     this.bridgeVer++;
   }
 
-  begin() { this.stroke = { v: new Map(), f: new Map(), b: null }; }
+  begin() { this.stroke = { v: new Map(), f: new Map(), b: null, l: null }; }
+  // A generated lot was replaced by painted cells in this stroke: undo brings it back.
+  // (Lots live in the scene, so the owner applies these through onLots(add, remove).)
+  recordLotRemoved(lot) {
+    if (!this.stroke) return;
+    if (!this.stroke.l) this.stroke.l = { add: [], remove: [] };
+    this.stroke.l.add.push(lot);
+  }
   end() {
     const s = this.stroke;
     this.stroke = null;
-    if (!s || (!s.v.size && !s.f.size && !s.b)) return;
+    if (!s || (!s.v.size && !s.f.size && !s.b && !s.l)) return;
     this.undoStack.push(s);
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
   }
   _apply(entry) {
-    const inv = { v: new Map(), f: new Map(), b: null };
+    const inv = { v: new Map(), f: new Map(), b: null, l: null };
+    if (entry.l) {
+      inv.l = { add: entry.l.remove, remove: entry.l.add };
+      if (this.onLots) this.onLots(entry.l.add, entry.l.remove);
+    }
     for (const [k, v] of entry.v) { inv.v.set(k, this.vox.get(k)); this._rawVox(k, v); }
     for (const [k, v] of entry.f) { inv.f.set(k, this.faces.get(k)); this._rawFace(k, v); }
     if (entry.b) { inv.b = this.bridges; this.bridges = entry.b; this.bridgeVer++; }

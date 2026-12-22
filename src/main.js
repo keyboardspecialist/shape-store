@@ -1,4 +1,4 @@
-import { compileRules } from './grammar.js';
+import { compileRules, MATERIALS, PRIM } from './grammar.js';
 import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
@@ -88,6 +88,8 @@ function applyRules(src) {
 
 function regenerateCity() {
   scene.lots = layoutCity(state.city, scene.grammar.types);
+  // converted lots from the old layout shouldn't come back on undo
+  for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) e.l = null;
   nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
   select(-1);
   dirty = true;
@@ -200,7 +202,7 @@ function brushHit(ray) {
   if (n[1] > 0 && p[1] < 0.05) return { cell: [Math.floor(p[0] / P.cell), -1, Math.floor(p[2] / P.cell)], n, t: pk.t, ground: true };
   // the cell just outside the surface becomes the build target; `cell` is the one behind it
   const out = [Math.floor((p[0] + n[0] * 0.05) / P.cell), Math.floor((p[1] + n[1] * 0.05) / P.floor), Math.floor((p[2] + n[2] * 0.05) / P.cell)];
-  return { cell: [out[0] - n[0], out[1] - n[1], out[2] - n[2]], n, t: pk.t, ground: false, surface: true };
+  return { cell: [out[0] - n[0], out[1] - n[1], out[2] - n[2]], n, t: pk.t, ground: false, surface: true, p, ray: { ro: pk.ro, rd: pk.rd } };
 }
 // key that decides whether a drag has moved far enough to dab again
 function dabKey(tool, hit) {
@@ -210,7 +212,32 @@ function dabKey(tool, hit) {
   }
   return hit.cell.join(',') + '|' + hit.n.join(',');
 }
+// A brush touching a generated building converts it to painted cells first
+// (same stroke, so one undo brings the original back), then edits those cells.
+function adoptGenerated(hit) {
+  if (!hit || !hit.surface || !hit.p) return hit;
+  const lot = lotAt(hit.p);
+  if (!lot || !voxelizeLot(lot, true)) return hit;
+  const P = paintDims();
+  let msg = `${lot.type} converted to painted cells (undo restores it)`;
+  // a bridge also needs the building it lands on
+  if (state.mode === 'bridge' && hit.n[1] === 0) {
+    for (let d = 2; d < 24 * P.cell; d += 1) {
+      const q = [hit.p[0] + hit.n[0] * d, hit.p[1], hit.p[2] + hit.n[2] * d];
+      if (scene.paint.has(Math.floor(q[0] / P.cell), Math.floor(q[1] / P.floor), Math.floor(q[2] / P.cell))) break;
+      const other = lotAt(q, 0);
+      if (other) { voxelizeLot(other, true); msg = 'both buildings converted to painted cells (undo restores them)'; break; }
+    }
+  }
+  flash(msg);
+  dirty = true;
+  // re-aim at the new cells: step the ray back a little so it starts outside them
+  const ro = hit.ray.ro, rd = hit.ray.rd;
+  const vh = scene.paint.raycast(ro, rd, P.cell, P.floor);
+  return vh && !vh.ground ? vh : hit;
+}
 function dab(hit, erase) {
+  hit = adoptGenerated(hit);
   const ops = plan(scene.paint, state.mode, hit, state.brush, erase);
   if (apply(scene.paint, ops)) dirty = true;
 }
@@ -383,29 +410,82 @@ function undo() { endStroke(); if (scene.paint.undo()) { dirty = true; flash('un
 function redo() { endStroke(); if (scene.paint.redo()) { dirty = true; flash('redo'); } }
 
 // Convert a generated lot into painted cells so it can be edited with brushes.
+// Cells follow the building's actual masses (setbacks, tiers, drums), not just
+// its footprint. Undo restores the generated lot. Works inside an open stroke.
 const LOT_STYLE = { Tower: 'concrete', Megablock: 'pods', Stack: 'shanty', Spire: 'glass', Plaza: null };
-function voxelizeLot(lot) {
+const SOLID_MATS = [MATERIALS.concrete, MATERIALS.metal, MATERIALS.facade, MATERIALS.glass];
+function lotCells(lot) {
   const P = paintDims();
-  const style = LOT_STYLE[lot.type] === undefined ? 'concrete' : LOT_STYLE[lot.type];
   const yaw = (lot.rot * Math.PI) / 180, c = Math.cos(yaw), sn = Math.sin(yaw);
   const R = Math.hypot(lot.w, lot.d) / 2;
-  const floors = Math.max(1, Math.round((lot.height || 10) / P.floor));
-  const hue = lot.hue >= 0 ? lot.hue : lot.seed % 8;
-  scene.paint.begin();
-  if (style) {
+  const inFoot = (x, z) => {
+    const dx = (x + 0.5) * P.cell - lot.x, dz = (z + 0.5) * P.cell - lot.z;
+    const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+    return Math.abs(lx) <= lot.w / 2 && Math.abs(lz) <= lot.d / 2;
+  };
+  const built = scene.cache.get(lot.id);
+  const solids = ((built && built.prims) || []).filter((p) => p.op === 0 && (p.type === PRIM.box || p.type === PRIM.cylY) &&
+    SOLID_MATS.indexOf(p.mat) >= 0 && Math.min(p.h[0], p.h[2]) >= 1.5 && p.h[1] >= 1.0);
+  const inside = (x, y, z) => {
+    const px = (x + 0.5) * P.cell, py = (y + 0.5) * P.floor, pz = (z + 0.5) * P.cell;
+    for (const p of solids) {
+      const dx = px - p.c[0], dz = pz - p.c[2], cy = Math.cos(p.yaw), sy = Math.sin(p.yaw);
+      const lx = dx * cy - dz * sy, lz = dx * sy + dz * cy, ly = py - p.c[1];
+      if (Math.abs(ly) > p.h[1]) continue;
+      if (p.type === PRIM.box ? Math.abs(lx) <= p.h[0] && Math.abs(lz) <= p.h[2] : (lx / p.h[0]) ** 2 + (lz / p.h[2]) ** 2 <= 1) return true;
+    }
+    return false;
+  };
+  const top = Math.max(1, Math.ceil(Math.max(lot.maxY || 0, lot.height || 10) / P.floor));
+  const out = [];
+  for (let x = Math.floor((lot.x - R) / P.cell); x <= Math.ceil((lot.x + R) / P.cell); x++) {
+    for (let z = Math.floor((lot.z - R) / P.cell); z <= Math.ceil((lot.z + R) / P.cell); z++) {
+      if (!inFoot(x, z)) continue;
+      for (let y = 0; y < top; y++) if (inside(x, y, z)) out.push([x, y, z]);
+    }
+  }
+  if (!out.length) {
+    // nothing chunky enough to sample: fall back to footprint x height
+    const floors = Math.max(1, Math.round((lot.height || 10) / P.floor));
     for (let x = Math.floor((lot.x - R) / P.cell); x <= Math.ceil((lot.x + R) / P.cell); x++) {
       for (let z = Math.floor((lot.z - R) / P.cell); z <= Math.ceil((lot.z + R) / P.cell); z++) {
-        const dx = (x + 0.5) * P.cell - lot.x, dz = (z + 0.5) * P.cell - lot.z;
-        const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
-        if (Math.abs(lx) > lot.w / 2 || Math.abs(lz) > lot.d / 2) continue;
-        for (let y = 0; y < floors; y++) scene.paint.setVox(x, y, z, { s: style, h: hue, d: lot.detail === undefined ? 1 : lot.detail });
+        if (inFoot(x, z)) for (let y = 0; y < floors; y++) out.push([x, y, z]);
       }
     }
   }
-  scene.paint.end();
-  deleteLot(lot);
-  flash('voxelized lot → painted cells');
+  return out;
 }
+function voxelizeLot(lot, quiet) {
+  const style = LOT_STYLE[lot.type] === undefined ? 'concrete' : LOT_STYLE[lot.type];
+  if (!style) { if (!quiet) flash(`${lot.type} lots can't be converted to painted cells`); return false; }
+  const hue = lot.hue >= 0 ? lot.hue : lot.seed % 8;
+  const v = { s: style, h: hue, d: lot.detail === undefined ? 1 : lot.detail };
+  const own = !scene.paint.stroke;
+  if (own) scene.paint.begin();
+  for (const [x, y, z] of lotCells(lot)) if (!scene.paint.has(x, y, z)) scene.paint.setVox(x, y, z, v);
+  scene.paint.recordLotRemoved(lot);
+  if (own) scene.paint.end();
+  deleteLot(lot);
+  if (!quiet) flash(`${lot.type} → painted ${style} cells (undo restores it)`);
+  return true;
+}
+// generated lot containing a world point (within a small margin)
+function lotAt(p, margin) {
+  const m = margin === undefined ? 0.6 : margin;
+  for (const lot of scene.lots) {
+    if (p[1] > (lot.maxY || lot.height || 0) + m) continue;
+    const yaw = (lot.rot * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
+    const dx = p[0] - lot.x, dz = p[2] - lot.z;
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    if (Math.abs(lx) <= lot.w / 2 + m && Math.abs(lz) <= lot.d / 2 + m) return lot;
+  }
+  return null;
+}
+scene.paint.onLots = (add, remove) => {
+  scene.lots = scene.lots.filter((l) => remove.indexOf(l) < 0).concat(add.filter((l) => scene.lots.indexOf(l) < 0));
+  select(-1);
+  dirty = true;
+};
 
 function select(id) {
   state.selected = id;
