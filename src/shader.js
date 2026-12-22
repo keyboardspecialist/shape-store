@@ -329,25 +329,48 @@ fn sky(rd: vec3f) -> vec3f {
 // ------------------------------------------------------------------ materials
 struct Surf { alb: vec3f, emit: vec3f, refl: f32, spec: f32, rough: f32 };
 
-fn glyph(c: vec2f, seed: f32) -> f32 {
-  // stroke "characters" on a 3x3 node lattice
-  if (c.x < 0.12 || c.x > 0.88 || c.y < 0.08 || c.y > 0.92) { return 0.0; }
-  let g = (c - vec2f(0.12, 0.08)) / vec2f(0.76, 0.84) * 2.0;
-  let w = 0.16;
-  var on = 0.0;
-  // horizontal strokes
-  let jy = round(g.y);
-  let ix = clamp(floor(g.x), 0.0, 1.0);
-  if (abs(g.y - jy) < w && hash21(vec2f(ix + jy * 3.0, seed)) > 0.45) { on = 1.0; }
-  // vertical strokes
-  let jx = round(g.x);
-  let iy = clamp(floor(g.y), 0.0, 1.0);
-  if (abs(g.x - jx) < w && hash21(vec2f(jx * 5.0 + iy + 17.0, seed)) > 0.5) { on = 1.0; }
-  return on;
+fn segDist(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let pa = p - a; let ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
 
-fn signPattern(q: vec3f, nl: vec3f, h: vec3f, col: vec3f, em: f32, seed: f32) -> Surf {
-  var s = Surf(col * 0.05, vec3f(0.0), 0.0, 0.3, 0.5);
+// Distance (in lattice units) to a "character" bent from neon tube: strokes
+// between the nodes of a 3x3 lattice (0..2 on each axis), chosen by seed.
+fn glyphDist(g: vec2f, seed: f32) -> f32 {
+  var d = 1e3;
+  for (var j = 0; j < 3; j++) {
+    let fj = f32(j);
+    for (var i = 0; i < 2; i++) {
+      let fi = f32(i);
+      // horizontal stroke (fi,fj)-(fi+1,fj), vertical stroke (fj,fi)-(fj,fi+1)
+      if (hash21(vec2f(fi + fj * 3.0, seed)) > 0.5) { d = min(d, segDist(g, vec2f(fi, fj), vec2f(fi + 1.0, fj))); }
+      if (hash21(vec2f(fj * 5.0 + fi + 17.0, seed)) > 0.52) { d = min(d, segDist(g, vec2f(fj, fi), vec2f(fj, fi + 1.0))); }
+    }
+  }
+  // a diagonal in some of the four lattice squares
+  for (var k = 0; k < 4; k++) {
+    let o = vec2f(f32(k & 1), f32(k >> 1u));
+    let r = hash21(vec2f(f32(k) + 41.0, seed));
+    if (r > 0.8) { d = min(d, segDist(g, o, o + vec2f(1.0))); }
+    else if (r < 0.12) { d = min(d, segDist(g, o + vec2f(1.0, 0.0), o + vec2f(0.0, 1.0))); }
+  }
+  // a dot accent now and then
+  if (hash21(vec2f(seed, 77.0)) > 0.7) { d = min(d, length(g - vec2f(1.0, 2.0 + 0.45))); }
+  return d;
+}
+
+// lit tube from a distance: white-hot core, coloured body, halo on the backing
+fn tube(d: f32, r: f32, aa: f32, col: vec3f, on: f32) -> vec3f {
+  let body = smoothstep(r + aa, r - aa, d);
+  let core = smoothstep(r * 0.55 + aa, 0.0, d);
+  let halo = exp(-max(d - r, 0.0) / (r * 2.2));
+  let lit = col * (body * 1.15 + halo * 0.35) + mix(col, vec3f(1.0), 0.75) * core * 0.9;
+  // switched-off tube: faint coloured glass, so the letters still read
+  return mix(col * body * 0.035, lit, on);
+}
+
+fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, seed: f32) -> Surf {
+  var s = Surf(vec3f(0.012, 0.012, 0.016), vec3f(0.0), 0.0, 0.5, 0.35);
   // glyph faces are those perpendicular to the thinnest axis
   var thin = 0; var ta = h.x;
   if (h.y < ta) { thin = 1; ta = h.y; }
@@ -355,29 +378,68 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, col: vec3f, em: f32, seed: f32) ->
   let an = abs(nl);
   var face = 0;
   if (an.y > an.x && an.y > an.z) { face = 1; } else if (an.z > an.x) { face = 2; }
-  if (face != thin) { s.alb = vec3f(0.05); s.spec = 0.6; return s; }
-  // 2D coords on the face (a: along first free axis, b: second)
+  if (face != thin) { s.alb = vec3f(0.04); s.spec = 0.6; return s; }
   var uvv: vec2f; var ext: vec2f;
   if (thin == 0) { uvv = q.zy; ext = h.zy; } else if (thin == 1) { uvv = q.xz; ext = h.xz; } else { uvv = q.xy; ext = h.xy; }
-  let st = (uvv + ext) / (2.0 * ext); // 0..1
-  // border tube
-  let edge = min(min(st.x, 1.0 - st.x) * ext.x, min(st.y, 1.0 - st.y) * ext.y) * 2.0;
-  var e = vec3f(0.0);
-  if (edge < 0.12) { e = col * em * 1.2; }
+  // size of a pixel on the sign, in metres (anti-aliasing without derivatives)
+  let px = max(length(p - u.camPos.xyz) * u.camFwd.w * 2.0 / u.res.y, 0.004);
+  let tm = time();
+  let h1 = hash11(seed + 3.1);
+  let h2 = hash11(seed * 1.7 + 9.2);
+  // second hue: a neighbour on the colour wheel, or warm white
+  let col2 = select(normalize(col.zxy + vec3f(0.05)) * length(col), vec3f(1.0, 0.86, 0.7) * length(col) * 0.75, h2 > 0.55);
+
+  // behaviour, per sign: 0 steady hum, 1 typing sequence, 2 broken letter, 3 two-tone marquee, 4 stutter
+  let mode = i32(floor(h1 * 5.0));
+  var master = 0.97 + 0.03 * sin(tm * 377.0 + seed);
+  if (mode == 4 && hash11(floor(tm * 9.0) + seed) > 0.8) { master *= 0.15; }
+
+  // border tube (second hue), sometimes doubled
+  let edge = min(min(uvv.x + ext.x, ext.x - uvv.x), min(uvv.y + ext.y, ext.y - uvv.y));
+  let br = clamp(min(ext.x, ext.y) * 0.035, 0.025, 0.06);
+  var e = tube(abs(edge - br * 2.6), br, px, col2, master);
+  if (h2 > 0.7) { e += tube(abs(edge - br * 5.6), br * 0.7, px, col, master); }
+
   // characters run along the long axis
   let vertical = ext.y > ext.x;
-  let cw = select(ext.y, ext.x, vertical) * 2.0 * 0.86;
-  var cc: vec2f;
-  var ci: f32;
-  if (vertical) { let v = (uvv.y + ext.y) / cw; ci = floor(v); cc = vec2f((uvv.x + ext.x * 0.86) / cw, fract(v)); }
-  else { let v = (uvv.x + ext.x) / cw; ci = floor(v); cc = vec2f(fract(v), (uvv.y + ext.y * 0.86) / cw); }
-  let gl = glyph(cc, ci * 7.13 + seed);
-  let alt = hash11(seed + 3.1);
-  let col2 = select(col, vec3f(1.0, 0.95, 0.9), alt > 0.6);
-  e += col2 * em * gl;
-  // animated chase on some signs
-  if (alt < 0.25) { e *= 0.55 + 0.45 * step(0.5, fract(ci * 0.25 - time() * 1.5)); }
-  s.emit = e + col * 0.04 * em;
+  let along = select(uvv.x, uvv.y, vertical);
+  let across = select(uvv.y, -uvv.x, vertical);
+  let len = select(ext.x, ext.y, vertical);
+  let wid = select(ext.y, ext.x, vertical);
+  let cw = wid * 2.0 * 0.8; // character cell (square)
+  let n = max(floor(len * 2.0 / cw), 1.0);
+  let pad = (len * 2.0 - n * cw) * 0.5;
+  let v = (along + len - pad) / cw;
+  let ci = clamp(floor(v), 0.0, n - 1.0);
+  // vertical signs read top-down
+  let idx = select(ci, n - 1.0 - ci, vertical);
+  let lc = vec2f(v - ci, across / cw + 0.5);           // 0..1 inside the cell
+  let g = (lc - vec2f(0.5)) * vec2f(2.0 / 0.62) + vec2f(1.0); // lattice 0..2 with margins
+  let dl = glyphDist(g, idx * 7.13 + seed) * cw * 0.62 * 0.5; // back to metres
+  let tr = clamp(cw * 0.06, 0.02, 0.1);
+
+  var on = master * (0.85 + 0.25 * hash11(idx + seed * 3.0)); // tubes age unevenly
+  var lcol = col;
+  if (mode == 1) {
+    // letters light one by one, hold, blink twice, go dark
+    let per = n * 0.18 + 3.2;
+    let ph = fract(tm / per + h2) * per;
+    let k = ph / 0.18;
+    on *= step(idx, k);
+    let tail = ph - n * 0.18;
+    if (tail > 1.6 && tail < 2.4) { on *= step(0.5, fract(tail * 2.5)); }
+    if (tail > 2.9) { on = 0.0; }
+  } else if (mode == 2) {
+    // one dying letter buzzes and drops out
+    let bad = floor(hash11(seed + 5.5) * n);
+    if (idx == bad) { on *= select(0.0, 0.9, hash11(floor(tm * 18.0) + seed) > 0.55) * step(0.25, fract(tm * 0.13 + h2)); }
+  } else if (mode == 3) {
+    // alternate letters in two colours, swapping
+    let sw = step(0.5, fract(tm * 0.5 + h2));
+    lcol = select(col, col2, abs(fract(idx * 0.5) - sw * 0.5) < 0.25);
+  }
+  e += tube(dl, tr, px, lcol, on);
+  s.emit = e * em;
   return s;
 }
 
@@ -622,7 +684,18 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
       var fl = 1.0;
       if (mt.e.x > 0.5 && mt.e.x < 1.5) { fl = step(0.5, fract(time() * 0.7 + f32(id) * 0.37)) + 0.05; }
       else if (hash11(mt.e.x) > 0.92) { fl = select(1.0, 0.1, hash11(floor(time() * 14.0) + mt.e.x) > 0.75); }
-      s.emit = col * em * fl;
+      // tube look: white-hot along the middle of the visible face
+      var core = 1.0;
+      if (tp != 6) {
+        let ax = abs(nl);
+        // the tube's length is its longest axis; the other free axis on this face is "across"
+        var cu = 0.0; var ch = 1.0;
+        if (ax.x > 0.5) { if (h.y < h.z) { cu = q.y; ch = h.y; } else { cu = q.z; ch = h.z; } }
+        else if (ax.z > 0.5) { if (h.y < h.x) { cu = q.y; ch = h.y; } else { cu = q.x; ch = h.x; } }
+        else { if (h.x < h.z) { cu = q.x; ch = h.x; } else { cu = q.z; ch = h.z; } }
+        core = 1.0 - (cu / ch) * (cu / ch);
+      }
+      s.emit = mix(col, mix(col, vec3f(1.0), 0.7), core * core * core) * em * fl * (0.6 + 0.55 * core);
       s.alb = col * 0.1;
     }
     case 4: { // glass curtain wall
@@ -640,7 +713,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
       else { s.emit = screenPattern(st, aspect, col, mt.e.x) * em; s.alb = vec3f(0.02); }
     }
     case 6: { // sign
-      s = signPattern(q, nl, h, col, em, mt.e.x);
+      s = signPattern(q, nl, h, p, col, em, mt.e.x);
     }
     case 7: { // hologram
       let scan = 0.45 + 0.55 * step(0.4, fract(p.y * 6.0 - time() * 2.0));
