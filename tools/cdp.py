@@ -16,7 +16,7 @@ prof = "/tmp/chrome-shape-cdp"
 shutil.rmtree(prof, ignore_errors=True)
 proc = subprocess.Popen([
     CHROME, "--headless=new", "--remote-debugging-port=9333", f"--user-data-dir={prof}",
-    "--enable-unsafe-webgpu", "--enable-gpu", "--window-size=1280,720", "--hide-scrollbars",
+    "--enable-unsafe-webgpu", "--enable-gpu", "--window-size=" + os.environ.get("SIZE", "1280,720"), "--hide-scrollbars",
     "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(50):
@@ -64,7 +64,8 @@ try:
         r = pump(send("Runtime.evaluate", {"expression": js, "awaitPromise": True, "returnByValue": True}))
         print("[eval]", json.dumps(r.get("result", {}).get("result", {}).get("value"))[:2000])
         pump(deadline=time.time() + 2.5)
-    r = pump(send("Page.captureScreenshot", {"format": "png"}))
+    fmt = "jpeg" if out.endswith((".jpg", ".jpeg")) else "png"
+    r = pump(send("Page.captureScreenshot", {"format": fmt, "quality": 88} if fmt == "jpeg" else {"format": fmt}))
     with open(out, "wb") as f:
         f.write(base64.b64decode(r["result"]["data"]))
     print("saved", out)

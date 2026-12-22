@@ -4,6 +4,22 @@
 <meta charset="utf-8">
 <title>SHAPE // neon grammar city</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<meta name="description" content="A cyberpunk city raymarched from signed distance fields in WebGPU, grown by a shape grammar you can paint with brushes.">
+<!-- X / Twitter Player Card: the post shows ?embed=1 inline as an iframe -->
+<meta name="twitter:card" content="player">
+<meta name="twitter:title" content="SHAPE//CITY — a cyberpunk city made of signed distance fields">
+<meta name="twitter:description" content="Live WebGPU raymarcher. Buildings grown by a shape grammar; paint new ones with brushes.">
+<meta name="twitter:image" content="https://keyboardspecialist.github.io/shape-store/poster.jpg">
+<meta name="twitter:image:alt" content="Neon-lit cyberpunk skyline at night in the rain">
+<meta name="twitter:player" content="https://keyboardspecialist.github.io/shape-store/?embed=1">
+<meta name="twitter:player:width" content="1280">
+<meta name="twitter:player:height" content="720">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://keyboardspecialist.github.io/shape-store/">
+<meta property="og:title" content="SHAPE//CITY — a cyberpunk city made of signed distance fields">
+<meta property="og:description" content="Live WebGPU raymarcher. Buildings grown by a shape grammar; paint new ones with brushes.">
+<meta property="og:image" content="https://keyboardspecialist.github.io/shape-store/poster.jpg">
 <style>
   :root { --fg: #d7f6ff; --dim: #7a8aa0; --acc: #05d9e8; --hot: #ff2a6d; --bg: rgba(8, 8, 16, 0.82); }
   * { box-sizing: border-box; }
@@ -35,6 +51,16 @@
   #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
   body.noui #help { display: none; }
   #status { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+  /* embed (player card) mode */
+  #embedBadge { display: none; }
+  body.embed #ui, body.embed #help { display: none; }
+  body.embed #embedBadge { display: block; position: fixed; left: 10px; bottom: 10px; color: var(--fg); background: var(--bg); padding: 5px 9px; border-left: 2px solid var(--hot); text-decoration: none; font-size: 11px; }
+  body.embed #embedBadge b { color: var(--hot); letter-spacing: 0.15em; }
+  body.embed #embedBadge span { color: var(--dim); }
+  body.poster #embedBadge, body.poster #status { display: none !important; }
+  body.nogpu { background: #000 url(poster.jpg) center / cover no-repeat; }
+  body.nogpu #gpu { display: none; }
+  body.embed #fatal { width: auto; height: auto; inset: auto 10px 44px 10px; margin: 0; padding: 8px 12px; background: rgba(26, 6, 16, 0.85); }
   #fatal { display: none; position: fixed; inset: 0; margin: auto; width: 560px; height: max-content; padding: 20px; background: #1a0610; border: 1px solid var(--hot); color: #ffd0dc; white-space: pre-wrap; }
 </style>
 </head>
@@ -42,6 +68,7 @@
 <canvas id="gpu"></canvas>
 <div id="status"></div>
 <div id="fatal"></div>
+<a id="embedBadge" href="./" target="_blank" rel="noopener"><b>SHAPE//CITY</b> <span>· drag to look · WASD to fly ·</span> open the editor ↗</a>
 
 <div id="ui">
   <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="toggleUI" title="toggle UI">◐</button></div>

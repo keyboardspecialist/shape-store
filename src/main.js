@@ -30,6 +30,35 @@ const state = {
 };
 
 const cam = { pos: [0, 40, -190], yaw: 0, pitch: -0.12, vel: [0, 0, 0] };
+
+// ?embed=1: chrome-less player (X Player Card / iframes). ?poster=1 also hides the badge.
+const params = new URLSearchParams(location.search);
+const EMBED = params.has('embed');
+const POSTER = params.has('poster');
+if (EMBED) {
+  document.body.classList.add('embed');
+  if (POSTER) document.body.classList.add('poster');
+  state.view.resScale = parseFloat(params.get('res')) || 0.5;
+  state.view.steps = 160;
+}
+// auto-orbit while nobody is interacting (embed mode only)
+let lastInput = -1e9;
+for (const ev of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(ev, () => { lastInput = performance.now(); }, { passive: true });
+const orbit = { a: -0.35 };
+function autoOrbit(now, dt) {
+  if (!EMBED || now - lastInput < 6000) return;
+  orbit.a += dt * 0.045;
+  const R = 175, h = 62 + 22 * Math.sin(orbit.a * 0.7);
+  const target = [Math.sin(orbit.a) * R, h, -Math.cos(orbit.a) * R];
+  const k = now - lastInput < 9000 ? 1 - Math.exp(-dt * 1.2) : 1; // ease back in after the user lets go
+  for (let i = 0; i < 3; i++) cam.pos[i] += (target[i] - cam.pos[i]) * k;
+  const yaw = Math.atan2(-cam.pos[0], -cam.pos[2]);
+  const pitch = Math.atan2(30 - cam.pos[1], Math.hypot(cam.pos[0], cam.pos[2]));
+  let dy = yaw - cam.yaw;
+  dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  cam.yaw += dy * k;
+  cam.pitch += (pitch - cam.pitch) * k;
+}
 const keys = new Set();
 const scene = new Scene();
 let renderer = null;
@@ -655,6 +684,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps · ${canvas.width}×${canvas.height}`; fpsAcc = 0; fpsN = 0; }
 
   updateCamera(dt);
+  autoOrbit(now, dt);
   // holding the raise brush still keeps growing the columns
   const st = state.stroke;
   if (st && st.tool === 'raise' && state.mouse && now - st.t > 220) {
@@ -726,9 +756,16 @@ async function main() {
   try {
     renderer = await createRenderer(canvas);
   } catch (e) {
+    console.error(e);
+    if (EMBED) {
+      // no WebGPU here (e.g. some in-app browsers): show the poster instead
+      document.body.classList.add('nogpu');
+      $('#fatal').style.display = 'block';
+      $('#fatal').textContent = 'Live 3D needs WebGPU — open in Chrome, Edge or Safari to explore.';
+      return;
+    }
     $('#fatal').style.display = 'block';
     $('#fatal').textContent = e.message;
-    console.error(e);
     return;
   }
   defaultRules = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();
