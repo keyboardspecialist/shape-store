@@ -214,8 +214,12 @@ function dabKey(tool, hit) {
 }
 // A brush touching a generated building converts it to painted cells first
 // (same stroke, so one undo brings the original back), then edits those cells.
-function adoptGenerated(hit) {
+// Only tools that edit an existing structure do this; raise / mass / add build
+// new cells against the generated surface and leave the building alone.
+const ADOPT_TOOLS = ['erase', 'style', 'hue', 'detail', 'sign', 'roof', 'bridge'];
+function adoptGenerated(hit, erase) {
   if (!hit || !hit.surface || !hit.p) return hit;
+  if (ADOPT_TOOLS.indexOf(state.mode) < 0 && !(state.mode === 'add' && erase)) return hit;
   const lot = lotAt(hit.p);
   if (!lot || !voxelizeLot(lot, true)) return hit;
   const P = paintDims();
@@ -237,7 +241,7 @@ function adoptGenerated(hit) {
   return vh && !vh.ground ? vh : hit;
 }
 function dab(hit, erase) {
-  hit = adoptGenerated(hit);
+  hit = adoptGenerated(hit, erase);
   const ops = plan(scene.paint, state.mode, hit, state.brush, erase);
   if (apply(scene.paint, ops)) dirty = true;
 }
@@ -455,8 +459,24 @@ function lotCells(lot) {
   }
   return out;
 }
+// painted style closest to what the generated building is mostly made of
+function lotStyle(lot) {
+  const base = LOT_STYLE[lot.type] === undefined ? 'concrete' : LOT_STYLE[lot.type];
+  if (!base || base === 'pods' || base === 'shanty') return base;
+  const built = scene.cache.get(lot.id);
+  const area = {};
+  for (const p of (built && built.prims) || []) {
+    if (p.op !== 0 || SOLID_MATS.indexOf(p.mat) < 0 || !p.h) continue;
+    const a = (p.h[0] + p.h[2]) * p.h[1]; // side area
+    area[p.mat] = (area[p.mat] || 0) + a;
+  }
+  const best = Object.keys(area).sort((x, y) => area[y] - area[x])[0];
+  if (+best === MATERIALS.glass) return 'glass';
+  if (+best === MATERIALS.metal) return 'industrial';
+  return base;
+}
 function voxelizeLot(lot, quiet) {
-  const style = LOT_STYLE[lot.type] === undefined ? 'concrete' : LOT_STYLE[lot.type];
+  const style = lotStyle(lot);
   if (!style) { if (!quiet) flash(`${lot.type} lots can't be converted to painted cells`); return false; }
   const hue = lot.hue >= 0 ? lot.hue : lot.seed % 8;
   const v = { s: style, h: hue, d: lot.detail === undefined ? 1 : lot.detail };
