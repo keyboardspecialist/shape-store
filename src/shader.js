@@ -570,6 +570,11 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
 
 fn groundSurf(p: vec3f) -> Surf {
   var s = Surf(vec3f(0.03), vec3f(0.0), 0.0, 0.4, 0.4);
+  if (u.city.x < 0.0) {
+    // level mode: the ground plane is the abyss outside the walls
+    s.alb = vec3f(0.004, 0.004, 0.006); s.spec = 0.0;
+    return s;
+  }
   let P = u.city.x; let st = u.city.y; let sw = u.city.z;
   let lp = p.xz - P * floor(p.xz / P);
   let dx = min(lp.x, P - lp.x);
@@ -616,6 +621,66 @@ fn groundSurf(p: vec3f) -> Surf {
     let sd = max(e.x, e.y);
     if (abs(sd) < 0.25) { s.emit = vec3f(0.1, 1.2, 1.5) * 2.0; }
     else if (sd < 0.0) { s.emit = vec3f(0.02, 0.12, 0.16) * (0.6 + 0.4 * step(0.5, fract((q.x + q.y) * 0.5 - time()))); }
+  }
+  return s;
+}
+
+fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
+  var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.5);
+  let grit = noise2(xz * 2.3);
+  let grime = fbm2(xz * 0.21);
+  s.alb = col * (0.75 + 0.35 * grit) * (1.0 - 0.35 * smoothstep(0.45, 0.8, grime));
+  if (pat == 0) {
+    // 1.5 m tiles with dark grout, a few cracked / missing
+    let t = fract(xz / 1.5); let ti = floor(xz / 1.5);
+    let seam = step(0.035, t.x) * step(0.035, t.y) * step(t.x, 0.965) * step(t.y, 0.965);
+    let odd = hash21(ti);
+    s.alb *= (0.55 + 0.45 * seam) * (0.85 + 0.3 * odd);
+    if (odd > 0.96) { s.alb *= 0.4; }
+  } else if (pat == 1) {
+    // grating over a glowing undercroft
+    let g = fract(xz * 2.5);
+    let bar = max(step(0.78, g.x), step(0.78, g.y));
+    let frame = max(step(0.95, fract(xz.x / 3.0)), step(0.95, fract(xz.y / 3.0)));
+    s.alb = mix(col * 0.12, col * (0.9 + 0.3 * grit), max(bar, frame));
+    s.emit = col * em * 0.25 * (1.0 - max(bar, frame)) * (0.5 + 0.5 * noise2(xz * 0.4));
+    s.spec = 0.6; s.rough = 0.3;
+  } else if (pat == 2) {
+    // big steel plates, rivets, hazard border every few plates
+    let t = fract(xz / 3.0);
+    let seam = step(0.02, t.x) * step(0.02, t.y);
+    let rv = length(fract(xz / 0.75) - 0.5);
+    s.alb *= (0.6 + 0.4 * seam) * (1.0 + 0.6 * step(rv, 0.07));
+    let ti = floor(xz / 3.0);
+    if (hash21(ti + 3.7) > 0.975 && min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)) < 0.12) {
+      s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), step(0.5, fract((xz.x + xz.y) * 1.2)));
+    }
+    s.spec = 0.7; s.rough = 0.35;
+  } else if (pat == 3) {
+    // polished stone with a faint lit grid
+    let t = fract(xz / 3.0);
+    let line = 1.0 - smoothstep(0.0, 0.025, min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)));
+    s.alb = col * (0.9 + 0.15 * grit);
+    s.emit = col * em * 0.6 * line;
+    s.refl = 0.28; s.spec = 0.9; s.rough = 0.12;
+  } else {
+    // hex tiles
+    let q = xz / 1.2;
+    let r = vec2f(1.0, 1.732);
+    let a = (q - r * floor(q / r)) - r * 0.5;
+    let b = ((q - r * 0.5) - r * floor((q - r * 0.5) / r)) - r * 0.5;
+    let gv = select(b, a, dot(a, a) < dot(b, b));
+    let ag = abs(gv);
+    let hx = max(dot(ag, vec2f(0.5, 0.866)), ag.x); // 0.5 at the cell edge
+    s.alb *= 0.6 + 0.4 * smoothstep(0.49, 0.45, hx);
+    s.emit = col * em * 0.35 * smoothstep(0.46, 0.5, hx);
+  }
+  // standing water
+  if (wet > 0.0) {
+    let pud = smoothstep(0.5, 0.65, fbm2(xz * 0.13 + 7.0)) * wet;
+    s.alb *= 1.0 - 0.5 * pud;
+    s.refl = max(s.refl, pud * 0.8);
+    s.rough = mix(s.rough, 0.05, pud);
   }
   return s;
 }
@@ -720,6 +785,10 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
       let fl = 0.85 + 0.15 * hash11(floor(time() * 20.0));
       s.emit = col * em * scan * fl;
       s.alb = vec3f(0.0);
+    }
+    case 9: { // floor: world-space patterns on top faces, plain sides
+      if (abs(nl.y) < 0.5) { s.alb = col * 0.5; s.spec = 0.2; }
+      else { s = floorSurf(p.xz, col, i32(mt.e.y + 0.5), mt.e.x, em); }
     }
     default: { // dark
       s.alb = col; s.spec = 0.3;

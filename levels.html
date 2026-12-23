@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SHAPE // descent — generated levels</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  :root { --fg: #d7f6ff; --dim: #7a8aa0; --acc: #05d9e8; --hot: #ff2a6d; --bg: rgba(8, 8, 16, 0.84); }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg); font: 12px/1.4 ui-monospace, Menlo, monospace; overflow: hidden; }
+  canvas#gpu { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .panel { background: var(--bg); border: 1px solid #1d2a3a; border-left: 2px solid var(--acc); padding: 8px 10px; backdrop-filter: blur(6px); }
+  #ui { position: fixed; top: 10px; right: 10px; width: 300px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100% - 20px); overflow-y: auto; }
+  h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.2em; color: var(--acc); }
+  #topbar { display: flex; justify-content: space-between; align-items: center; }
+  #topbar b { color: var(--hot); letter-spacing: 0.2em; }
+  #topbar a { color: var(--dim); text-decoration: none; }
+  #topbar a:hover { color: var(--fg); }
+  button { background: #101826; color: var(--fg); border: 1px solid #24344a; padding: 4px 8px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.on { background: var(--hot); border-color: var(--hot); color: #fff; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .row label { flex: 1; color: var(--dim); }
+  input[type=number] { width: 90px; background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; padding: 3px; }
+  #minimap { width: 100%; image-rendering: pixelated; background: #05070c; display: block; cursor: crosshair; }
+  #acts { display: flex; gap: 2px; margin: 6px 0 2px; }
+  #acts div { flex: 1; height: 6px; cursor: pointer; opacity: 0.45; }
+  #acts div.cur { opacity: 1; outline: 1px solid #fff; }
+  #checks { color: var(--dim); white-space: pre-wrap; }
+  #checks .ok { color: #5affa0; } #checks .bad { color: var(--hot); }
+  #title { position: fixed; left: 50%; top: 14%; transform: translateX(-50%); text-align: center; pointer-events: none; transition: opacity 1.2s; text-shadow: 0 0 18px rgba(0,0,0,0.9); }
+  #title .act { color: var(--dim); letter-spacing: 0.5em; font-size: 12px; }
+  #title .name { font-size: 30px; letter-spacing: 0.18em; margin: 4px 0; }
+  #title .sub { color: var(--dim); font-size: 12px; }
+  #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
+  #fatal { display: none; position: fixed; inset: 0; margin: auto; width: 560px; height: max-content; padding: 20px; background: #1a0610; border: 1px solid var(--hot); color: #ffd0dc; white-space: pre-wrap; }
+  body.noui #ui, body.noui #help { display: none; }
+</style>
+</head>
+<body>
+<canvas id="gpu"></canvas>
+<div id="title"><div class="act"></div><div class="name"></div><div class="sub"></div></div>
+<div id="ui">
+  <div class="panel" id="topbar"><b>SHAPE//DESCENT</b> <span id="fps">–</span> <a href="./" title="back to the city editor">city ↗</a></div>
+  <div class="panel">
+    <h3>CAMPAIGN</h3>
+    <div class="row"><label>seed</label><input type="number" id="seed"> <button id="newCampaign">new</button></div>
+    <div id="acts" title="acts — click to jump"></div>
+    <div class="row"><button id="prev">◂ prev</button><span id="levelLabel" style="flex:1;text-align:center"></span><button id="next">next ▸</button></div>
+    <div id="themeInfo" style="color:var(--dim)"></div>
+  </div>
+  <div class="panel">
+    <h3>MAP</h3>
+    <canvas id="minimap" width="256" height="256"></canvas>
+    <div style="color:var(--dim);margin-top:4px">● entrance · ◆ exit · ▪ vault · dots: critical path — click to fly there</div>
+  </div>
+  <div class="panel">
+    <h3>VIEW</h3>
+    <div class="row"><button id="rotL">⟲ Q</button><button id="rotR">E ⟳</button><button id="toEntrance">entrance</button><button id="toExit">exit</button></div>
+    <div class="row"><button id="cutaway" class="on">cutaway walls</button><button id="pathBtn">show path</button></div>
+  </div>
+  <div class="panel">
+    <h3>CHECKS</h3>
+    <div id="checks"></div>
+  </div>
+</div>
+<div id="help">WASD / drag: pan · wheel: zoom · Q/E: rotate · N/B: next/prev level · space: entrance · X: exit · H: hide UI</div>
+<div id="fatal"></div>
+<script type="module" src="src/levels/main.js"></script>
+</body>
+</html>

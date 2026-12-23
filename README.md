@@ -80,6 +80,29 @@ The side panel exposes per-lot parameters (type, seed, height, footprint, rotati
 lit-window fraction), city layout parameters, render settings, and the rule editor
 (⌘/Ctrl+Enter applies). Save/Load store the lots and rules in localStorage.
 
+## Levels: SHAPE//DESCENT (`levels.html`)
+A campaign of generated top-down dungeon levels in the same SDF renderer. Each act keeps one theme for 4–6 levels
+(5 on average), then the last level's exit descends into the next theme. Themes don't repeat until all six have
+been used: The Drowned Undercity, Lantern Bazaar, The Data Crypt, Chrome Foundry, Arcology Atrium, Chapel of the Signal.
+Deeper levels are larger, with more rooms and more loops.
+
+Two stages:
+1. **Layout** (`src/levels/layout.js`) is the logic. It places rooms (rect, octagon, L, cross), connects them with a
+   minimum spanning tree plus a few loops between rooms that are far apart in the graph, and routes corridors with
+   A* so they don't brush past unrelated rooms. It prunes corridor stubs and puts the entrance and exit at the two
+   ends of the level's longest path. Dead ends off the critical path become vaults. Prop slots are only accepted if
+   the room stays fully connected and no door or the entrance/exit is blocked, and a final flood fill checks that
+   every walkable tile is reachable.
+2. **Grammar** (`src/levels/rules.js`) is the look. `Floor`, `Wall` (cut low when it faces the camera), `Pillar`,
+   `Door`, `Room`, the `Entrance` lift, and the `Exit` stairwell (carved into the floor). `WallDeco_<theme>` and
+   prop rules (`ServerRack`, `Stall`, `Furnace`, `Pew`, `Cache`...) only draw inside the slot tile they're given.
+   Themes live in `src/levels/themes.js`.
+
+Controls: WASD / drag to pan, wheel to zoom, Q/E to rotate (rebuilds the cutaway), N/B for next/prev level,
+space/X to jump to the entrance/exit, and H to hide the UI. The minimap shows the critical path. Click it to fly there.
+`?seed=…&level=…` links to a specific level. `node --experimental-modules tools/test-levels.js [levels] [campaigns]`
+generates campaigns headlessly and checks every guarantee.
+
 ## Architecture
 
 | file | role |

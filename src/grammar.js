@@ -10,7 +10,7 @@
 
 export const MATERIALS = {
   concrete: 0, metal: 1, facade: 2, neon: 3, glass: 4,
-  screen: 5, sign: 6, holo: 7, dark: 8,
+  screen: 5, sign: 6, holo: 7, dark: 8, floor: 9,
 };
 export const MATERIAL_NAMES = Object.keys(MATERIALS);
 export const EMISSIVE = [3, 5, 6, 7];
@@ -21,11 +21,14 @@ export const OP = { union: 0, subtract: 1, smooth: 2 };
 const DEFAULT_COLOR = {
   concrete: '#3a3a44', metal: '#55565e', facade: '#2c2d36', neon: '#ff2a6d',
   glass: '#0d1824', screen: '#05d9e8', sign: '#ff2a6d', holo: '#05d9e8', dark: '#0b0b0e',
+  floor: '#2a2b30',
 };
 const DEFAULT_EMIT = { neon: 4, screen: 2.2, sign: 3, holo: 2.5 };
 // facade / glass window layouts (o.windows) and metal surface patterns (o.pattern)
 export const WINDOW_SHAPES = { punched: 0, curtain: 1, slit: 2, ribbon: 3, porthole: 4 };
 export const METAL_PATTERNS = { panels: 0, corrugated: 1, hazard: 2, rust: 3 };
+// floor surface patterns (o.floorPattern) for the 'floor' material; o.wet 0..1 adds puddles
+export const FLOOR_PATTERNS = { tiles: 0, grating: 1, plates: 2, polished: 3, hex: 4 };
 
 // ---------------------------------------------------------------- hashing / rng
 export function hash32(x) {
@@ -307,6 +310,10 @@ export class Shape {
     const ctr = this.local(this.s[0] / 2, this.s[1] / 2, this.s[2] / 2);
     let emit = or(o.emit, or(DEFAULT_EMIT[matName], 0));
     if (matId === MATERIALS.facade || matId === MATERIALS.glass) emit = or(o.lit, or(this.attr.lit, 0.35));
+    if (matId === MATERIALS.floor) {
+      o = Object.assign({}, o, { p0: or(o.p0, or(o.wet, 0)), p1: or(o.p1, or(FLOOR_PATTERNS[o.floorPattern], 0)) });
+      emit = or(o.emit, 0);
+    }
     em.prims.push({
       type, c: ctr, h, yaw: this.yaw,
       mat: matId, op: o.op || 0,
@@ -408,7 +415,7 @@ export class Grammar {
 // Compile rule source text. Source is a function body receiving (G, S, H).
 // If baseSrc is given it runs first, so rules missing from src (e.g. an older
 // saved rule set) fall back to the defaults; G.inherited lists those.
-export function compileRules(src, baseSrc) {
+export function compileRules(src, baseSrc, root) {
   const H = { hash32, hashMix, strHash, parseColor };
   const run = (G, code) => {
     // eslint-disable-next-line no-new-func
@@ -426,6 +433,7 @@ export function compileRules(src, baseSrc) {
   run(own, src); // to know which rules src itself defines
   run(G, src);
   if (base) G.inherited = base.filter((k) => !own.rules[k]);
-  if (!G.rules.Lot) throw new Error('rules must define a "Lot" rule');
+  root = root || 'Lot';
+  if (!G.rules[root]) throw new Error('rules must define a "' + root + '" rule');
   return G;
 }
