@@ -15,6 +15,8 @@ struct U {
   curMin: vec4f,   // brush cursor box min.xyz, active
   curMax: vec4f,   // brush cursor box max.xyz, color kind
   pick: vec4f,     // pick ray ndc.xy
+  player: vec4f,   // feet position xyz, visible
+  player2: vec4f,  // facing yaw, walk phase, speed 0..1, light on
 };
 
 struct Prim { a: vec4f, b: vec4f, c: vec4f };
@@ -103,6 +105,42 @@ fn dirToLocal(n: vec3f, pr: Prim) -> vec3f {
   return vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
 }
 
+// ---- player: an analytic figure that moves every frame without touching the grid
+fn playerLocal(p: vec3f) -> vec3f {
+  let q = p - u.player.xyz;
+  let c = cos(u.player2.x); let s = sin(u.player2.x);
+  return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c); // +z = facing
+}
+fn playerDist(p: vec3f) -> f32 {
+  if (u.player.w < 0.5) { return 1e9; }
+  let q = playerLocal(p);
+  let bound = length(q - vec3f(0.0, 0.95, 0.0)) - 1.15;
+  if (bound > 0.3) { return bound; }
+  let ph = u.player2.y; let sp = u.player2.z;
+  let sw = sin(ph) * 0.32 * sp;
+  var d = sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.21);          // torso
+  d = min(d, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15);                          // head
+  d = min(d, sdSeg(q, vec3f(-0.1, 0.92, 0.0), vec3f(-0.11, 0.08, sw), 0.075));    // legs
+  d = min(d, sdSeg(q, vec3f(0.1, 0.92, 0.0), vec3f(0.11, 0.08, -sw), 0.075));
+  d = min(d, sdSeg(q, vec3f(-0.27, 1.36, 0.0), vec3f(-0.31, 0.86, -sw * 0.7), 0.06)); // arms
+  d = min(d, sdSeg(q, vec3f(0.27, 1.36, 0.0), vec3f(0.31, 0.86, sw * 0.7), 0.06));
+  // long coat skirt and a backpack unit
+  let coat = max(sdSeg(q, vec3f(0.0, 0.62, -0.02), vec3f(0.0, 1.05, -0.02), 0.25), -q.z - 0.3);
+  d = min(d, coat);
+  d = min(d, sdBox(q - vec3f(0.0, 1.22, -0.24), vec3f(0.16, 0.18, 0.07), 0.02));
+  return d;
+}
+fn playerSurf(p: vec3f, n: vec3f) -> Surf {
+  let q = playerLocal(p);
+  var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35);
+  // visor band across the face
+  if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04) { s.emit = vec3f(0.2, 1.6, 2.0); s.alb = vec3f(0.0); }
+  // neon piping down the coat front and on the pack
+  if (abs(q.x) > 0.06 && abs(q.x) < 0.09 && q.z > 0.1 && q.y > 0.6 && q.y < 1.4) { s.emit = vec3f(1.6, 0.15, 0.6); }
+  if (q.z < -0.28 && abs(q.y - 1.22) < 0.03) { s.emit = vec3f(0.2, 1.6, 2.0); }
+  return s;
+}
+
 fn primDist(p: vec3f, pr: Prim) -> f32 {
   let t = i32(pr.a.w + 0.5);
   if (t == 6) { return sdSeg(p, pr.a.xyz, pr.b.xyz, pr.b.w); }
@@ -182,9 +220,10 @@ fn cellOf(p: vec3f) -> i32 {
 }
 
 fn mapScene(p: vec3f) -> f32 {
+  let dp = playerDist(p);
   let ci = cellOf(p);
-  if (ci < 0) { return 1e9; }
-  return mapCell(p, u32(ci), false).d;
+  if (ci < 0) { return dp; }
+  return min(mapCell(p, u32(ci), false).d, dp);
 }
 fn mapAll(p: vec3f) -> f32 { return min(mapScene(p), p.y); }
 
@@ -210,7 +249,10 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
   for (; i < maxSteps; i++) {
     if (t >= tEnd) { break; }
     let p = ro + rd * t;
-    if (p.y > topY && rd.y >= 0.0) { break; }
+    if (p.y > max(topY, select(-1e9, u.player.y + 2.2, u.player.w > 0.5)) && rd.y >= 0.0) { break; }
+    // the player is outside the grid: test it every step and never step past it
+    let dp = playerDist(p);
+    if (dp < (0.0012 + t * 0.0005) * epsK) { h.t = t; h.id = -3; h.steps = f32(i); return h; }
     var stp: f32;
     let g = (p.xz - gmin) / cs;
     if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
@@ -225,7 +267,7 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
         let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
         stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
         lastId = -2; lastD = 1e9;
-        t += stp;
+        t += min(stp, dp);
         continue;
       }
       let ci = u32(iz * nx + ix);
@@ -239,7 +281,7 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
         // above everything in this cell: fly to the exit or until we sink to its top
         stp = min(tExit, max((p.y - cY) * descend, 0.02));
         lastId = -2; lastD = 1e9;
-        t += stp;
+        t += min(stp, dp);
         continue;
       }
       // the cell is also bounded vertically by its band (band 0 reaches down forever)
@@ -250,7 +292,7 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
       if (br.y == 0u) {
         // nothing at this height in this column (e.g. the air under a skybridge)
         lastId = -2; lastD = 1e9;
-        t += tExit;
+        t += min(tExit, dp);
         continue;
       }
       let m = mapBand(p, br, wantGlow);
@@ -267,7 +309,7 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
       stp = length(q) + 0.05;
       lastId = -2; lastD = 1e9;
     }
-    t += stp;
+    t += min(stp, dp);
   }
   h.steps = f32(i);
   if (t >= tG && tG < tmax) { h.t = tG; h.id = -1; return h; }
@@ -825,6 +867,18 @@ fn shade(p: vec3f, n: vec3f, rd: vec3f, s: Surf, ao: f32) -> vec3f {
       spec += lc * pow(max(dot(n, normalize(l - rd)), 0.0), shin) * s.spec;
     }
   }
+  if (u.player.w > 0.5 && u.player2.w > 0.5) {
+    // a personal light so the player can always see around them
+    let lv = u.player.xyz + vec3f(0.0, 2.6, 0.0) - p;
+    let d2 = dot(lv, lv);
+    if (d2 < 100.0) {
+      let l = lv * inverseSqrt(d2);
+      let win = 1.0 - d2 / 100.0;
+      let lc = vec3f(0.55, 0.8, 1.0) * win * win * 9.0 / (d2 + 4.0);
+      diff += lc * max(dot(n, l), 0.0);
+      spec += lc * pow(max(dot(n, normalize(l - rd)), 0.0), shin) * s.spec;
+    }
+  }
   return s.alb * diff + spec + s.emit;
 }
 
@@ -835,6 +889,7 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
     return groundSurf(p);
   }
   *n = calcNormal(p, t);
+  if (id == -3) { return playerSurf(p, *n); }
   return primSurf(p, *n, id);
 }
 
@@ -902,6 +957,26 @@ fn heat(v: f32) -> vec3f {
     col = mix(col, fogColor(rd), 1.0 - exp(-hit.t * fd));
   }
   col += hit.glow * u.res.w;
+
+  // player hidden behind something: draw an x-ray silhouette
+  if (u.player.w > 0.5 && hit.id != -3) {
+    let oc = ro - (u.player.xyz + vec3f(0.0, 0.95, 0.0));
+    let b = dot(oc, rd);
+    let cc = dot(oc, oc) - 1.1 * 1.1;
+    let disc = b * b - cc;
+    if (disc > 0.0) {
+      var tp = max(-b - sqrt(disc), 0.0);
+      let tEndP = -b + sqrt(disc);
+      var hitP = false;
+      for (var k = 0; k < 24; k++) {
+        let d = playerDist(ro + rd * tp);
+        if (d < 0.004) { hitP = true; break; }
+        tp += d;
+        if (tp > tEndP) { break; }
+      }
+      if (hitP && tp > hit.t) { col = mix(col, vec3f(0.2, 0.9, 1.0), 0.45); }
+    }
+  }
 
   // brush cursor: analytic box overlay, dimmed where occluded by the scene
   if (u.curMin.w > 0.5) {

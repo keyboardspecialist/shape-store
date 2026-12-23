@@ -437,6 +437,37 @@ export function installLevelRules(G) {
     s.light(col, 12, 1.2, [c, 2.5, z0 - 1]);
   });
 
+  // the hub's descent elevator: scope is centred on the plaza, 14 x 30 x 14
+  G.rule('HubElevator', (s) => {
+    const c = s.w / 2;
+    const col = '#05d9e8', hot = '#ff2a6d';
+    s.at(c - 6.5, 0, c - 6.5, 13, 0.3, 13).cyl('metal', { color: '#24262e' });
+    s.at(c - 6.6, 0.3, c - 6.6, 13.2, 0.05, 13.2).cyl('neon', { color: col, emit: 1.4 });
+    s.at(c - 6.2, 0.3, c - 6.2, 12.4, 0.08, 12.4).cyl('metal', { color: '#2a2c34' });
+    // glass shaft with rings, pylons and a crown
+    s.at(c - 3.2, 0.3, c - 3.2, 6.4, 26, 6.4).cyl('glass', { color: '#08202c', win: 1.2, lit: 0.55 });
+    for (let i = 0; i < 6; i++) s.at(c - 3.35, 2 + i * 4.4, c - 3.35, 6.7, 0.18, 6.7).cyl('neon', { color: i % 2 ? hot : col, emit: 2.2 });
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      s.at(c + dx * 4.3 - 0.4, 0, c + dz * 4.3 - 0.4, 0.8, 28, 0.8).box('metal', { color: '#30323a' });
+      s.at(c + dx * 4.3 - 0.1, 0.5, c + dz * 4.3 - 0.45, 0.2, 27, 0.06).neon(col, { emit: 1.8 });
+    }
+    s.at(c - 5, 28, c - 5, 10, 1.2, 10).box('metal', { color: '#24262e' });
+    s.at(c - 5.1, 28.4, c - 5.1, 10.2, 0.2, 10.2).neon(hot, { emit: 2.5 });
+    // 'DESCENT' sign boards on the crown
+    s.at(c - 4, 29.4, c + 4.6, 8, 2.2, 0.3).box('sign', { color: hot, emit: 3.2 });
+    s.at(c - 4, 29.4, c - 4.9, 8, 2.2, 0.3).box('sign', { color: col, emit: 3.2 });
+    // the gate on the +z side, facing the plaza approach
+    s.at(c - 1.8, 0.3, c + 3.0, 0.4, 4.2, 0.6).box('metal', { color: '#30323a' });
+    s.at(c + 1.4, 0.3, c + 3.0, 0.4, 4.2, 0.6).box('metal', { color: '#30323a' });
+    s.at(c - 1.8, 4.5, c + 3.0, 3.6, 0.6, 0.6).box('metal', { color: '#30323a' });
+    s.at(c - 1.4, 0.35, c + 3.2, 2.8, 4.1, 0.05).box('holo', { color: col, emit: 1.1 });
+    // terminal kiosk in front of the gate
+    s.at(c + 2.4, 0.3, c + 4.6, 1.2, 1.2, 0.8).box('metal', { color: '#1e2028' });
+    s.at(c + 2.5, 1.5, c + 4.9, 1.0, 0.8, 0.08).box('screen', { color: col, emit: 2.0 });
+    s.light(col, 22, 2.0, [c, 4, c + 6]);
+    s.light(hot, 30, 1.4, [c, 30, c]);
+  });
+
   G.rule('PathMark', (s) => {
     s.at(s.w / 2 - 0.25, 0.01, s.d / 2 - 0.25, 0.5, 0.04, 0.5).neon(s.attr.theme.accent, { emit: 1.8 });
   });

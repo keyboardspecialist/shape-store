@@ -80,8 +80,21 @@ The side panel exposes per-lot parameters (type, seed, height, footprint, rotati
 lit-window fraction), city layout parameters, render settings, and the rule editor
 (⌘/Ctrl+Enter applies). Save/Load store the lots and rules in localStorage.
 
-## Levels: SHAPE//DESCENT (`levels.html`)
-A campaign of generated top-down dungeon levels in the same SDF renderer. Each act keeps one theme for 4–6 levels
+## SHAPE//DESCENT (`levels.html`)
+A small game built on the same renderer: you start in **the hub**, a low-rise neon district from the city generator
+with a descent elevator in a cleared plaza. Its terminal lists every depth you've reached. Each level's entrance
+lift takes you back up to the hub, and its exit stairwell takes you one level deeper.
+
+- **Player:** an animated SDF figure evaluated in the shader every frame (it isn't in the grid, so moving costs
+  nothing), with a personal light and an x-ray outline when walls or buildings hide it.
+- **Movement:** click or hold to move (A* over a 1 m walkability grid, smoothed by line of sight), or use WASD
+  with wall sliding. Z/C rotate the view, the wheel zooms, E interacts, M toggles the minimap (it fills in as you
+  explore), and Esc opens the menu.
+- **Menus:** title (Continue / New descent / Options), pause (Resume / Return to the hub / Options / Level
+  inspector / Save & quit), options (render scale, cutaway walls, path markers, minimap, rain), and the descent
+  terminal. Progress and options are saved in localStorage.
+
+The levels form a campaign of generated top-down dungeon levels. Each act keeps one theme for 4–6 levels
 (5 on average), then the last level's exit descends into the next theme. Themes don't repeat until all six have
 been used: The Drowned Undercity, Lantern Bazaar, The Data Crypt, Chrome Foundry, Arcology Atrium, Chapel of the Signal.
 Deeper levels are larger, with more rooms and more loops.
@@ -98,9 +111,7 @@ Two stages:
    prop rules (`ServerRack`, `Stall`, `Furnace`, `Pew`, `Cache`...) only draw inside the slot tile they're given.
    Themes live in `src/levels/themes.js`.
 
-Controls: WASD / drag to pan, wheel to zoom, Q/E to rotate (rebuilds the cutaway), N/B for next/prev level,
-space/X to jump to the entrance/exit, and H to hide the UI. The minimap shows the critical path. Click it to fly there.
-`?seed=…&level=…` links to a specific level. `node --experimental-modules tools/test-levels.js [levels] [campaigns]`
+`node --experimental-modules tools/test-levels.js [levels] [campaigns]`
 generates campaigns headlessly and checks every guarantee.
 
 ## Architecture

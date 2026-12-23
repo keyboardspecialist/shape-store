@@ -3,7 +3,7 @@
 // back the hit distance + normal (so tools hit exactly what you see).
 import { SHADER } from './shader.js';
 
-export const UNIFORM_VEC4S = 14;
+export const UNIFORM_VEC4S = 16;
 
 export async function createRenderer(canvas) {
   if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
