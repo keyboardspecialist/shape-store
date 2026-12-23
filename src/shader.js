@@ -1341,7 +1341,7 @@ fn sceneLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool, wantPick: b
         let w = lum(e);
         if (w > 0.0) {
           r.total += w;
-          if (rand() * r.total < w) { r.pick = l; r.pickDist = sqrt(d2); r.pickW = w; r.pickE = e; }
+          if (w > r.pickW) { r.pick = l; r.pickDist = sqrt(d2); r.pickW = w; r.pickE = e; } // the dominant light
         }
       }
     }
@@ -1488,8 +1488,10 @@ struct GOut {
     var Eind = ambientConst(p, n) * ao;
     if (q > 0.5 && L.pickW > 0.0) {
       // one shadow ray toward a light chosen in proportion to its contribution
+      // deterministic: the dominant light casts a shadow, the rest light unshadowed.
+      // (A randomly picked light per pixel needs many frames to average out: grain, then settling.)
       let vis = visible(p, n, L.pick, L.pickDist);
-      E = (L.pickE / L.pickW) * L.total * vis;
+      E = L.e - L.pickE * (1.0 - vis);
     }
     // with GI on, the bounce is traced at quarter resolution by fsGI and added in the
     // temporal pass; keep a little constant fill standing in for further bounces
@@ -1502,7 +1504,7 @@ struct GOut {
     let doRefl = u.gridDim.w > 0.5 && (P.r < 0.45) && lum(F) > 0.02;
     if (doRefl) {
       var dir = reflect(rd, n);
-      if (q > 0.5) { dir = ggxDir(n, v, P.a); }
+      // the mirror direction every frame (stable); the composite blurs it by roughness
       let range = select(350.0, 120.0, u.city.x < 0.0);
       var Lr = traceRadiance(p + n * 0.04, dir, range, select(48, 64, P.r < 0.3), hit.t, true);
       let lr = lum(Lr);

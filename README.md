@@ -218,21 +218,23 @@ generates campaigns headlessly and checks every guarantee.
 - Shading is PBR (metal/roughness, GGX specular, split-sum environment BRDF). Wetness smooths surfaces
   toward a mirror and lifts their reflectance.
 - Lighting: per-cell point lights emitted by the grammar (signs, lamps, shops), a moon, and per-frame
-  **dynamic lights** (attacks, effects, loot). Each pixel picks one grid light with probability proportional
-  to its contribution and traces **one shadow ray** to it. Every surface rougher than a mirror traces a
-  **glossy reflection** ray, sampled from the GGX lobe. **One-bounce diffuse GI** is traced at quarter
-  resolution (normals rebuilt from the depth buffer), so neon and lit windows spill coloured light onto
-  nearby walls and floors.
-- All of that is noisy at one sample per pixel. The renderer splits it into a small G-buffer (direct light,
-  diffuse irradiance, specular, albedo), reprojects last frame's lighting through the depth buffer (rejecting
-  disocclusions), accumulates diffuse light over up to 64 frames and reflections over fewer (history clipped
-  to the new samples), then runs an edge-aware spatial filter. Albedo is multiplied back in afterwards, so
-  textures stay sharp.
+  **dynamic lights** (attacks, effects, loot). The light contributing most at each pixel casts a **shadow
+  ray**; the others light it unshadowed. Shiny surfaces trace a **reflection** ray along the mirror direction,
+  and the composite blurs it over a footprint that grows with roughness. Both are deterministic, so direct
+  light and reflections are stable from the first frame: no grain, nothing to settle when the camera stops.
+  **One-bounce diffuse GI** is traced at quarter resolution (normals rebuilt from the depth buffer), so neon
+  and lit windows spill coloured light onto nearby walls and floors.
+- The GI bounce is the only Monte Carlo part. The renderer splits the image into a small G-buffer (direct
+  light, diffuse irradiance, specular, albedo), reprojects last frame's lighting through the depth buffer
+  (rejecting disocclusions) and accumulates the diffuse light over up to 64 frames, then runs an edge-aware
+  spatial filter. Moving things (player, enemies, props, effects) keep no history and don't emit into the
+  bounce. Albedo is multiplied back in afterwards, so textures stay sharp. Nothing non-finite is ever let
+  into the history.
 - HDR post: a 6-level bloom chain (13-tap downsample with a Karis-weighted first level, tent upsample), then a
   Catmull-Rom upscale from the render resolution to the full-resolution canvas, exposure, ACES and grain.
   The old ray-accumulated "neon glow" survives only as a faint airborne haze.
 - Lighting quality (View → lighting, or Options in DESCENT): *classic* (no shadows or GI), *shadows*
-  (shadows + glossy reflections), *full GI*.
+  (shadows + reflections), *full GI*.
 - Debug views (View → debug): step heatmap, per-band primitive load, and primitive evaluations per pixel.
 
 ### Grammar cheat sheet

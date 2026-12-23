@@ -98,7 +98,9 @@ fn ok3(v: vec3f) -> bool { let b = bitcast<vec3u>(v) & vec3u(0x7f800000u); retur
   // their samples are sparse, so a 3x3 of one noisy frame says little about the true value
   let kc = mix(1.5, 10.0, smoothstep(0.04, 0.2, rgh));
   let hsc = clamp(hs.rgb, m1 - kc * sg - 0.02 * kc, m1 + kc * sg + 0.02 * kc);
-  let aS = select(1.0, max(1.0 / n, mix(0.3, 0.035, smoothstep(0.02, 0.18, rgh))), ok && !dyn);
+  // reflections are traced along the mirror direction, so they're stable as they are: a light
+  // touch of history only takes the edge off aliasing, never anything that has to settle
+  let aS = select(1.0, 0.6, ok && !dyn);
   o.spec = vec4f(mix(hsc, cs.rgb, aS), cd.w);
   return o;
 }
@@ -129,13 +131,26 @@ export const COMPOSITE = VS + /* wgsl */ `
     for (var dx = -2; dx <= 2; dx++) {
       if (dx == 0 && dy == 0) { continue; }
       let q = clamp(px + vec2i(dx, dy) * stride, vec2i(0), dimi - 1);
-      let sq = textureLoad(accSpec, q, 0);
-      if (sq.w < 0.0) { continue; }
-      let k = exp(-f32(dx * dx + dy * dy) * 0.35) * exp(-abs(sq.w - dep) / tol);
-      e += textureLoad(accDiff, q, 0).rgb * k * nb; w += k * nb;
-      // glossy reflections get a footprint that grows with roughness
-      let ks = k * smoothstep(0.02, 0.25, rough) * select(0.35, 1.0, abs(dx) <= 1 && abs(dy) <= 1);
-      es += sq.rgb * ks; ws += ks;
+      let dq = textureLoad(accSpec, q, 0).w;
+      if (dq < 0.0) { continue; }
+      let k = exp(-f32(dx * dx + dy * dy) * 0.35) * exp(-abs(dq - dep) / tol) * nb;
+      e += textureLoad(accDiff, q, 0).rgb * k; w += k;
+    }
+  }
+  // glossy reflections: the mirror image, blurred over a footprint that grows with roughness
+  // (deterministic, so it's stable the moment the camera stops)
+  let sr = smoothstep(0.03, 0.45, rough);
+  if (sr > 0.0) {
+    let sstride = 1.0 + sr * 5.0;
+    for (var dy = -2; dy <= 2; dy++) {
+      for (var dx = -2; dx <= 2; dx++) {
+        if (dx == 0 && dy == 0) { continue; }
+        let q = clamp(px + vec2i(vec2f(f32(dx), f32(dy)) * sstride), vec2i(0), dimi - 1);
+        let sq = textureLoad(accSpec, q, 0);
+        if (sq.w < 0.0) { continue; }
+        let k = exp(-f32(dx * dx + dy * dy) * 0.3) * exp(-abs(sq.w - dep) / tol) * sr;
+        es += sq.rgb * k; ws += k;
+      }
     }
   }
   e /= w; es /= ws;
