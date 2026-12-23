@@ -94,11 +94,13 @@ function enterLevel(i) {
 function rebuildLevel() {
   const out = buildLevel(game.layout, game.level, grammar, { view: cam.view, cutaway: opts.cutaway, showPath: opts.showPath });
   const L = game.layout, T = LV.T;
+  const same = game.world && game.world.kind === 'level' && game.world.layout === L;
   const next = game.level.nextTheme ? THEME_BY_ID[game.level.nextTheme] : null;
   const exitLabel = game.levelIndex + 1 >= CAMPAIGN_LEN ? 'The bottom. (There is nothing deeper yet.)'
     : next ? `Descend into ${next.name}` : `Descend to depth ${game.level.depth + 2}`;
   setWorld({
-    kind: 'level', prims: out.prims, lights: out.lights, nav: game.world && game.world.kind === 'level' && game.world.layout === L ? game.world.nav : levelNav(L),
+    // physics props come from the first build only; later rebuilds (view turns) keep the live ones
+    kind: 'level', prims: out.prims, lights: out.lights, nav: same ? game.world.nav : levelNav(L, out.freeTiles), bodies: same ? game.world.bodies : out.bodies,
     floorY: LV.BASE, layout: L,
     interact: [
       { x: (L.entrance.tile[0] + 0.5) * T, z: (L.entrance.tile[1] + 0.5) * T, r: 3.2, label: 'Ride the lift back to the hub', act: () => transition(() => enterHub()) },
@@ -129,7 +131,7 @@ function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dy
 function makeSim(level) {
   game.sim = new Sim({
     nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
-    hero: game.hero, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent,
+    hero: game.hero, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent, bodies: game.world.bodies,
   });
 }
 function onSimEvent(type, d) {
@@ -836,6 +838,9 @@ function frame(now) {
 
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
   const pos = camPos();
+  // explosions shake the camera
+  const shk = sim && playing ? sim.shake : 0;
+  if (shk > 0.01) { const tt = now / 1000; pos[0] += Math.sin(tt * 53) * shk * 0.35; pos[1] += Math.sin(tt * 61 + 1) * shk * 0.3; pos[2] += Math.cos(tt * 47) * shk * 0.35; }
   const g = game.world.grid.grid;
   const isLevel = game.world.kind === 'level';
   const look = isLevel ? THEME_BY_ID[game.level.theme].look : null;

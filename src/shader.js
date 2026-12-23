@@ -38,15 +38,20 @@ struct Light { p: vec4f, c: vec4f };
 @group(0) @binding(3) var<storage, read> primIdx: array<u32>;
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var<storage, read> lightIdx: array<u32>;
-struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
+struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 // a: feet xyz, type | b: yaw, phase, scale, hit flash | c: colour rgb, emit | d: aux0, aux1, bound radius, bound centre y
+// e, f: per-type extras. props (type 8): a = centre, e = orientation quaternion, f = half extents, material;
+// d.x = shape, d.y = damage 0..1. Bursts (12 sparks, 13 debris): b.x seed, b.y age, d.x count, d.y speed,
+// e.x height above floor, e.y particle size, e.z material. Smoke (10): d.z radius, c.w density, e.x self-glow.
 @group(0) @binding(8) var<storage, read> actors: array<Actor>;
-// dynamic lights (attacks, effects, loot) live after the actors in the same buffer, two per slot
-const MAX_ACTORS_U = 96u;
+// dynamic lights (attacks, effects, fires, loot) live after the actors in the same buffer, three per slot
+const MAX_ACTORS_U = 160u;
 fn dlight(k: u32) -> Light {
-  let A = actors[MAX_ACTORS_U + k / 2u];
-  if ((k & 1u) == 0u) { return Light(A.a, A.b); }
-  return Light(A.c, A.d);
+  let A = actors[MAX_ACTORS_U + k / 3u];
+  let r = k % 3u;
+  if (r == 0u) { return Light(A.a, A.b); }
+  if (r == 1u) { return Light(A.c, A.d); }
+  return Light(A.e, A.f);
 }
 @group(0) @binding(6) var<storage, read> cellMaxY: array<f32>; // fine cells, then macro cells
 @group(0) @binding(7) var<storage, read> mats: array<Mat>;
@@ -158,14 +163,128 @@ fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
 }
 
 // ---- dynamic actors: enemies, projectiles, effects, loot
+fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 fn actorLocal(p: vec3f, A: Actor) -> vec3f {
   let q = p - A.a.xyz;
+  if (A.a.w > 7.5 && A.a.w < 8.5) { return qrot(vec4f(-A.e.xyz, A.e.w), q); }
   let c = cos(A.b.x); let s = sin(A.b.x);
   return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c) / A.b.z;
+}
+// ---- physics props (local frame centred on the body, half extents f.xyz)
+fn propShape(q: vec3f, A: Actor) -> f32 {
+  let h = A.f.xyz;
+  let r = min(h.x, h.z);
+  switch i32(A.d.x + 0.5) {
+    case 1: { // barrel with two rolling hoops
+      var d = sdCyl(q, r * 0.94, h.y - 0.02) - 0.02;
+      return min(d, sdCyl(vec3f(q.x, abs(q.y) - h.y * 0.5, q.z), r, 0.03));
+    }
+    case 2: { // pressurised canister: body, shoulder, valve
+      let d = sdCyl(q + vec3f(0.0, h.y * 0.12, 0.0), r * 0.92, h.y * 0.86) - 0.03;
+      let sh = length(q - vec3f(0.0, h.y * 0.62, 0.0)) - r * 0.75;
+      return min(min(d, sh), sdCyl(q - vec3f(0.0, h.y * 0.9, 0.0), r * 0.22, h.y * 0.1));
+    }
+    case 3: { return sdBox(q, h, 0.006); } // glass pane
+    case 4: { // terminal: cabinet + tilted screen
+      var d = sdBox(q + vec3f(0.0, h.y * 0.3, 0.0), vec3f(h.x, h.y * 0.7, h.z), 0.03);
+      var sq = q - vec3f(0.0, h.y * 0.62, -h.z * 0.1);
+      let c = cos(0.35); let s = sin(0.35);
+      sq = vec3f(sq.x, sq.y * c - sq.z * s, sq.y * s + sq.z * c);
+      return min(d, sdBox(sq, vec3f(h.x * 0.92, h.y * 0.36, 0.05), 0.02));
+    }
+    case 5: { // urn: lathed profile
+      let t = q.y / h.y;
+      let rr = r * (0.42 + 0.55 * exp(-pow((t + 0.15) * 1.7, 2.0)) + 0.18 * smoothstep(0.75, 1.0, t));
+      return max((length(q.xz) - rr) * 0.7, abs(q.y) - h.y);
+    }
+    case 6: { // paper lantern + cap
+      let d = (length(q / h) - 1.0) * min(h.x, min(h.y, h.z));
+      return min(d, sdCyl(q - vec3f(0.0, h.y, 0.0), r * 0.35, 0.04));
+    }
+    case 7: { // hand cart: open tub on two wheels
+      var d = sdBox(q - vec3f(0.0, h.y * 0.2, 0.0), vec3f(h.x, h.y * 0.5, h.z), 0.03);
+      d = max(d, -sdBox(q - vec3f(0.0, h.y * 0.55, 0.0), vec3f(h.x - 0.07, h.y * 0.5, h.z - 0.07), 0.0));
+      let w = vec3f(q.x - h.x * 0.35, q.y + h.y * 0.6, abs(q.z) - h.z * 0.95);
+      d = min(d, sdCyl(w.xzy, h.y * 0.38, 0.05) - 0.01);
+      return min(d, sdSeg(q, vec3f(-h.x, h.y * 0.5, -h.z * 0.6), vec3f(-h.x - 0.45, h.y * 0.75, -h.z * 0.6), 0.03));
+    }
+    case 8: { // debris chunk: a box with one bevelled corner
+      return max(sdBox(q, h, 0.01), dot(q, vec3f(0.62, 0.62, 0.48)) - min(h.x, min(h.y, h.z)) * 0.9);
+    }
+    case 9: { return sdPrism(q, h); } // shard
+    case 10: { // vitrine: pedestal, glass shell, glowing artefact
+      var d = sdBox(q + vec3f(0.0, h.y * 0.6, 0.0), vec3f(h.x, h.y * 0.4, h.z), 0.02);
+      d = min(d, abs(sdBox(q - vec3f(0.0, h.y * 0.4, 0.0), vec3f(h.x * 0.94, h.y * 0.6, h.z * 0.94), 0.0)) - 0.012);
+      return min(d, length(q - vec3f(0.0, h.y * 0.12, 0.0)) - min(h.x, h.z) * 0.22);
+    }
+    case 11: { // candelabra
+      var d = sdCyl(q + vec3f(0.0, h.y * 0.95, 0.0), h.x * 0.8, h.y * 0.05);
+      d = min(d, sdCyl(q, 0.035, h.y * 0.6));
+      d = min(d, sdSeg(q, vec3f(-h.x * 0.75, h.y * 0.55, 0.0), vec3f(h.x * 0.75, h.y * 0.55, 0.0), 0.025));
+      let cq = vec3f(abs(abs(q.x) - h.x * 0.375) - h.x * 0.375, q.y - h.y * 0.7, q.z);
+      d = min(d, sdCyl(cq, 0.04, h.y * 0.14));
+      return min(d, length((cq - vec3f(0.0, h.y * 0.2, 0.0)) / vec3f(0.03, 0.07, 0.03)) * 0.03 - 0.03);
+    }
+    default: { return sdBox(q, h, 0.025); } // crate
+  }
+}
+// flame tongue in unit space (scaled by b.z), licking upward
+fn flameShape(q: vec3f, A: Actor) -> f32 {
+  let t = time() * 9.0 + A.b.y * 6.0;
+  let w = q + vec3f(0.07 * sin(q.y * 7.0 - t), 0.0, 0.07 * cos(q.y * 6.0 - t * 1.3)) * q.y;
+  let a = (length((w - vec3f(0.0, 0.32, 0.0)) / vec3f(0.26, 0.42, 0.26)) - 1.0) * 0.22;
+  let b = (length((w - vec3f(0.06 * sin(t * 0.7), 0.75 + 0.08 * sin(t), 0.0)) / vec3f(0.12, 0.26, 0.12)) - 1.0) * 0.1;
+  return min(a, b);
+}
+// ballistic particle bursts: sparks (12) and debris / shards / embers (13), all analytic in time
+fn burstShape(q: vec3f, A: Actor, sparks: bool) -> f32 {
+  var d = 1e9;
+  let n = i32(A.d.x + 0.5);
+  let t = A.b.y;
+  let sd = A.b.x;
+  let oy = A.e.x;
+  let sz = A.e.y;
+  for (var k = 0; k < n; k++) {
+    let fk = f32(k);
+    let h1 = hash11(sd + fk * 7.13); let h2 = hash11(sd * 1.7 + fk * 3.71); let h3 = hash11(sd * 2.3 + fk * 1.97);
+    let az = h1 * 6.2832; let el = 0.15 + h2 * 1.15;
+    let v0 = vec3f(cos(az) * cos(el), sin(el), sin(az) * cos(el)) * A.d.y * (0.45 + 0.55 * h3);
+    // land on the floor and stop
+    let tl = (v0.y + sqrt(v0.y * v0.y + 19.6 * oy)) / 9.8;
+    let tt = min(t, tl);
+    var pos = v0 * tt + vec3f(0.0, -4.9 * tt * tt, 0.0);
+    if (sparks) {
+      if (t > tl) { continue; }
+      let vel = v0 + vec3f(0.0, -9.8 * tt, 0.0);
+      d = min(d, sdSeg(q, pos, pos - vel * 0.03, sz));
+    } else {
+      pos.y = max(pos.y, -oy + sz * 0.6);
+      var c = q - pos;
+      if (length(c) - sz * 1.7 > d) { continue; } // can't beat the nearest so far
+      let sp = (tt * 9.0 + h1 * 6.0) * (0.5 + h3);
+      let cs = cos(sp); let sn = sin(sp);
+      c = vec3f(c.x * cs - c.y * sn, c.x * sn + c.y * cs, c.z);
+      c = vec3f(c.x, c.y * cs - c.z * sn, c.y * sn + c.z * cs);
+      let s3 = sz * vec3f(0.6 + h2, 0.35 + 0.4 * h3, 0.5 + h1 * 0.8);
+      d = min(d, sdBox(c, s3, 0.0));
+    }
+  }
+  return d;
 }
 fn actorShape(q: vec3f, A: Actor) -> f32 {
   let ty = i32(A.a.w + 0.5);
   let ph = A.b.y;
+  if (ty == 8) { return propShape(q, A); }
+  if (ty == 9) { return flameShape(q, A); }
+  if (ty == 11) {
+    // fireball: churning sphere of radius d.x
+    let r = A.d.x;
+    let t = time() * 4.0;
+    let n = sin(q.x * 5.0 + t) * sin(q.y * 4.0 - t * 1.3) * sin(q.z * 5.0 + t * 0.7);
+    return (length(q) - r * (0.92 + 0.12 * n)) * 0.8;
+  }
+  if (ty == 12) { return burstShape(q, A, true); }
+  if (ty == 13) { return burstShape(q, A, false); }
   if (ty == 0) { return humanoid(q, ph, A.d.y, A.d.x, false); }
   if (ty == 3) { return humanoid(q, ph, A.d.y, 1.7, false); }
   if (ty == 1) {
@@ -213,14 +332,15 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
 }
 fn actorCount() -> u32 { return u32(u.pick.z + 0.5); }
 // actors whose bounding sphere the current ray crosses (set at the start of each march)
-const MAX_CAND = 12u;
-var<private> cand: array<u32, 12>;
+const MAX_CAND = 16u;
+var<private> cand: array<u32, 16>;
 var<private> candN: u32 = 0u;
 fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32) {
   candN = 0u;
   let n = actorCount();
   for (var i = 0u; i < n; i++) {
     let A = actors[i];
+    if (A.a.w > 9.5 && A.a.w < 10.5) { continue; } // smoke is a volume, not a surface
     let oc = ro - (A.a.xyz + vec3f(0.0, A.d.w, 0.0));
     let b = dot(oc, rd);
     let disc = b * b - (dot(oc, oc) - A.d.z * A.d.z);
@@ -252,6 +372,26 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
   let ty = i32(A.a.w + 0.5);
   let col = A.c.rgb; let em = A.c.w;
   var s = Surf(mix(vec3f(0.05, 0.05, 0.06), col * 0.25, 0.35), vec3f(0.0), 0.0, 0.5, 0.4, 0.55);
+  if (ty == 8) { return propSurf(q, A); }
+  if (ty == 9) {
+    let k = clamp(q.y / 1.05, 0.0, 1.0);
+    s = Surf(vec3f(0.0), mix(vec3f(1.0, 0.7, 0.3) * 1.3, col, smoothstep(0.0, 0.55, k)) * em * (1.0 - k * 0.7), 0.0, 0.0, 1.0, 0.0);
+    return s;
+  }
+  if (ty == 11) {
+    let k = clamp(length(q) / max(A.d.x, 0.01), 0.0, 1.0);
+    s = Surf(vec3f(0.02), mix(vec3f(1.0, 0.72, 0.35) * 1.2, col, smoothstep(0.2, 0.9, k)) * em, 0.0, 0.0, 1.0, 0.0);
+    return s;
+  }
+  if (ty == 12) { s = Surf(vec3f(0.0), col * em, 0.0, 0.0, 1.0, 0.0); return s; }
+  if (ty == 13) {
+    let m = i32(A.e.z + 0.5);
+    s = Surf(col, col * em, 0.0, 0.4, 0.7, 0.0);
+    if (m == 1) { s.metal = 0.7; s.rough = 0.4; }
+    if (m == 2) { s.alb = col * 0.3; s.refl = 0.9; s.rough = 0.05; s.spec = 1.0; }
+    if (m == 5) { s.rough = 0.35; s.spec = 0.6; }
+    return s;
+  }
   if (ty == 0 || ty == 3) {
     if (q.y > 1.58 && q.y < 1.7 && q.z > 0.04) { s.emit = col * em; }
     if (abs(q.x) < 0.04 && q.z > 0.1 && q.y > 0.9 && q.y < 1.4) { s.emit = col * em * 0.7; }
@@ -266,6 +406,81 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
     s.emit = col * em; s.alb = col * 0.2;
   }
   s.emit += vec3f(1.0, 0.95, 0.9) * A.b.w * 3.0; // hit flash
+  return s;
+}
+// materials (f.w): 0 wood, 1 metal, 2 glass, 3 hazard, 4 toxic, 5 ceramic, 6 paper, 7 electronics, 8 brass
+fn propSurf(q: vec3f, A: Actor) -> Surf {
+  let h = A.f.xyz;
+  let col = A.c.rgb;
+  let em = A.c.w;
+  let dmg = A.d.y;
+  let mat = i32(A.f.w + 0.5);
+  let sh = i32(A.d.x + 0.5);
+  var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.7, 0.0);
+  let gn = noise2(q.xz * 9.0 + q.y * 3.0);
+  if (mat == 0) {
+    // planks with a darker frame
+    let e = h - abs(q);
+    let frame = select(0.0, 1.0, (select(0.0, 1.0, e.x < 0.07) + select(0.0, 1.0, e.y < 0.07) + select(0.0, 1.0, e.z < 0.07)) >= 2.0);
+    let plank = step(0.9, fract(q.y * 4.5 + 0.5));
+    s.alb = col * (0.75 + 0.35 * noise2(vec2f(q.x + q.z, q.y * 0.3) * vec2f(3.0, 40.0))) * (1.0 - 0.35 * frame) * (1.0 - 0.45 * plank);
+    s.rough = 0.75;
+    if (sh == 7 && q.y < -h.y * 0.25) { s.alb = vec3f(0.06); s.metal = 0.6; s.rough = 0.45; }
+  } else if (mat == 1) {
+    let rib = 0.5 + 0.5 * cos((q.x + q.z) * 40.0);
+    s.alb = col * (0.8 + 0.2 * rib) * (0.85 + 0.3 * gn);
+    s.metal = 0.6; s.rough = 0.38 + 0.2 * gn;
+    if (sh == 1 && abs(abs(q.y) - h.y * 0.5) < 0.04) { s.rough = 0.25; s.alb = col * 1.3; }
+  } else if (mat == 2) {
+    s = Surf(vec3f(0.02, 0.03, 0.035), vec3f(0.0), 1.0, 1.0, 0.03, 0.0);
+    if (sh == 10 && q.y < -h.y * 0.2) { s = Surf(vec3f(0.05, 0.05, 0.06), vec3f(0.0), 0.0, 0.5, 0.35, 0.7); }
+    if (sh == 10 && length(q - vec3f(0.0, h.y * 0.12, 0.0)) < min(h.x, h.z) * 0.26) { s.emit = col * em; s.refl = 0.0; }
+  } else if (mat == 3) {
+    // explosive canister: red body, hazard band, white shoulder, a warning light
+    s.alb = vec3f(0.55, 0.06, 0.04); s.rough = 0.35; s.spec = 0.6;
+    let band = abs(q.y + h.y * 0.05) < h.y * 0.18;
+    if (band) { s.alb = select(vec3f(0.02), vec3f(0.9, 0.65, 0.05), fract((q.y + atan2(q.x, q.z) * 0.3) * 4.0) > 0.5); }
+    if (q.y > h.y * 0.5) { s.alb = vec3f(0.7); }
+    if (q.y > h.y * 0.82) { s.alb = vec3f(0.08); s.metal = 0.8; s.emit = vec3f(1.0, 0.1, 0.05) * em; }
+  } else if (mat == 4) {
+    // toxic drum: dark green, a glowing seep band and lid
+    s.alb = col * (0.7 + 0.4 * gn); s.metal = 0.4; s.rough = 0.5;
+    if (abs(q.y - h.y * 0.15) < 0.05 || q.y > h.y - 0.03) { s.emit = vec3f(0.45, 1.0, 0.2) * em * (0.7 + 0.3 * sin(time() * 3.0 + q.x * 8.0)); }
+  } else if (mat == 5) {
+    // glazed ceramic with painted bands
+    let band = step(0.82, fract(q.y / h.y * 2.5 + 0.2));
+    s.alb = mix(col, vec3f(0.85, 0.75, 0.5), band * 0.8);
+    s.rough = 0.28; s.spec = 0.7;
+  } else if (mat == 6) {
+    // paper lantern: glowing, with ribs
+    let rib = step(0.85, fract(q.y / h.y * 3.0));
+    s.alb = col * 0.4;
+    s.emit = col * em * (1.0 - 0.7 * rib) * (0.9 + 0.1 * sin(time() * 7.0 + A.b.y));
+    s.rough = 0.9;
+  } else if (mat == 7) {
+    // terminal: dark cabinet, a screen of scrolling text
+    s.alb = vec3f(0.05, 0.055, 0.065); s.metal = 0.5; s.rough = 0.4;
+    if (q.y > h.y * 0.3 && q.z > -h.z * 0.1 && abs(q.x) < h.x * 0.8) {
+      let row = floor(q.y * 30.0);
+      let txt = step(0.45, hash21(vec2f(floor(q.x * 22.0), row - floor(time() * 4.0)))) * step(0.3, fract(q.y * 30.0));
+      let dead = step(0.6, dmg) * step(0.5, hash11(floor(time() * 12.0)));
+      s.emit = col * em * (0.25 + 0.75 * txt) * (1.0 - dead);
+      s.alb = vec3f(0.01); s.refl = 0.4; s.rough = 0.08;
+    }
+  } else if (mat == 8) {
+    // brass candelabra, white wax, flames
+    s.alb = vec3f(0.75, 0.55, 0.25); s.metal = 1.0; s.rough = 0.3;
+    let cq = vec3f(abs(abs(q.x) - h.x * 0.375) - h.x * 0.375, q.y - h.y * 0.7, q.z);
+    if (abs(cq.y) < h.y * 0.15 && length(cq.xz) < 0.05) { s.alb = vec3f(0.85, 0.82, 0.75); s.metal = 0.0; s.rough = 0.6; }
+    if (cq.y > h.y * 0.14) { s.emit = vec3f(1.0, 0.6, 0.2) * em; s.alb = vec3f(0.0); }
+  }
+  // damage: scorch and grime
+  if (dmg > 0.01) {
+    let sc = smoothstep(0.3, 0.8, noise2(q.xy * 6.0 + q.z * 4.0) + dmg * 0.6);
+    s.alb *= 1.0 - 0.7 * sc * dmg;
+    s.refl *= 1.0 - dmg;
+  }
+  s.emit += mix(s.alb, vec3f(1.0, 0.95, 0.9), 0.5) * A.b.w * 0.8;
   return s;
 }
 fn playerSurf(p: vec3f, n: vec3f) -> Surf {
@@ -396,7 +611,8 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
     if (wantGlow && dyn.y < -99.0) {
       // glowing projectiles / effects light up the air around them
       let A = actors[u32(-100.0 - dyn.y)];
-      if (A.a.w > 3.5 && A.a.w < 5.5) { h.glow += A.c.rgb * A.c.w * exp(-dp * 2.5) * min(dp, 1.0) * 0.6; }
+      let ty = A.a.w;
+      if ((ty > 3.5 && ty < 5.5) || (ty > 8.5 && ty < 9.5) || (ty > 10.5 && ty < 12.5)) { h.glow += A.c.rgb * A.c.w * exp(-dp * 2.5) * min(dp, 1.0) * 0.6; }
     }
     var stp: f32;
     let g = (p.xz - gmin) / cs;
@@ -1289,6 +1505,42 @@ struct GOut {
     o.alb = vec4f(sqrt(P.diff), 1.0);
   }
   col += hit.glow * u.res.w * 0.2; // a hint of airborne glow; bloom does the rest
+
+  // smoke and gas clouds: analytic spheres of soft density, lit by the dynamic lights.
+  // They're packed last, so walk back from the end until the first non-smoke actor.
+  let nA = actorCount();
+  for (var j = 0u; j < nA; j++) {
+    let i = nA - 1u - j;
+    let A = actors[i];
+    if (A.a.w < 9.5 || A.a.w > 10.5) { break; }
+    let R = A.d.z;
+    let oc = ro - A.a.xyz;
+    let b = dot(oc, rd);
+    let h2 = dot(oc, oc) - b * b;
+    if (h2 > R * R) { continue; }
+    let half = sqrt(R * R - h2);
+    let t0 = max(-b - half, 0.0);
+    let t1 = min(-b + half, hit.t);
+    if (t1 <= t0) { continue; }
+    let pm = ro + rd * (0.5 * (t0 + t1));
+    let wisp = 0.45 + 0.9 * noise2(pm.xz * 1.3 + vec2f(pm.y * 0.7 + A.b.y, time() * 0.25 + A.b.y * 3.0));
+    let tau = A.c.w * (t1 - t0) * (1.0 - h2 / (R * R)) * wisp;
+    let a = 1.0 - exp(-tau);
+    var E = vec3f(0.03, 0.03, 0.035) + ambientConst(pm, vec3f(0.0, 1.0, 0.0)) * 0.4;
+    let nd = min(u32(u.frame.z + 0.5), 12u); // the nearest dozen lights are plenty for haze
+    for (var k = 0u; k < nd; k++) {
+      let L = dlight(k);
+      let lv = L.p.xyz - pm;
+      let d2 = dot(lv, lv);
+      let r2 = L.p.w * L.p.w;
+      if (d2 > r2) { continue; }
+      let win = 1.0 - d2 / r2;
+      E += L.c.rgb * L.c.w * win * win * 18.0 / (d2 + 1.0) * 0.5;
+    }
+    let sm = A.c.rgb * E + A.c.rgb * A.e.x;
+    col = col * (1.0 - a) + sm * a;
+    T *= 1.0 - a;
+  }
 
   // player hidden behind something: draw an x-ray silhouette
   if (u.player.w > 0.5 && hit.id != -3) {

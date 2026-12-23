@@ -10,7 +10,7 @@ import { mulberry } from './layout.js';
 // grammar reads; props: which rules furnish the rooms.
 export const THEMES = [
   {
-    id: 'drains', name: 'The Drowned Undercity', blurb: 'storm drains, pump halls and sludge vats under the city',
+    id: 'drains', clutter: 0.7, name: 'The Drowned Undercity', blurb: 'storm drains, pump halls and sludge vats under the city',
     layout: { roomMin: 4, roomMax: 8, bigRoom: 0.12, pad: 2, corridor: 1, loops: 0.5, turn: 1.0,
       shapes: { rect: 3, oct: 2, L: 2, cross: 0 }, center: 'center', wallDensity: 0.45, centerDensity: 1 },
     look: {
@@ -22,7 +22,7 @@ export const THEMES = [
     props: { wall: ['PipeRun', 'Barrels', 'Valve', 'Pump'], center: ['SludgeVat', 'Barrels'], vault: 'Cache', hall: 'SludgeVat' },
   },
   {
-    id: 'market', name: 'Lantern Bazaar', blurb: 'a night market of stalls, noodle bars and hawker signs',
+    id: 'market', clutter: 0.8, name: 'Lantern Bazaar', blurb: 'a night market of stalls, noodle bars and hawker signs',
     layout: { roomMin: 5, roomMax: 9, bigRoom: 0.3, pad: 2, corridor: 2, loops: 0.7, turn: 2.0,
       shapes: { rect: 4, oct: 1, L: 2, cross: 1 }, center: 'grid', wallDensity: 0.7, centerDensity: 0.7 },
     look: {
@@ -34,7 +34,7 @@ export const THEMES = [
     props: { wall: ['Stall', 'Stall', 'Crates', 'Lanterns'], center: ['NoodleBar', 'Crates', 'Lanterns'], vault: 'Cache', hall: 'NoodleBar' },
   },
   {
-    id: 'vault', name: 'The Data Crypt', blurb: 'cold server catacombs where dead corporations keep their memory',
+    id: 'vault', clutter: 0.9, name: 'The Data Crypt', blurb: 'cold server catacombs where dead corporations keep their memory',
     layout: { roomMin: 6, roomMax: 9, bigRoom: 0.2, pad: 3, corridor: 1, loops: 0.3, turn: 4.0,
       shapes: { rect: 6, oct: 0, L: 1, cross: 1 }, center: 'rows', wallDensity: 0.6, centerDensity: 0.95 },
     look: {
@@ -46,7 +46,7 @@ export const THEMES = [
     props: { wall: ['ServerRack', 'ServerRack', 'Terminal', 'CableTray'], center: ['ServerRack'], vault: 'Cache', hall: 'CoolingCore' },
   },
   {
-    id: 'foundry', name: 'Chrome Foundry', blurb: 'furnaces, conveyors and robot arms that never stop',
+    id: 'foundry', clutter: 0.6, name: 'Chrome Foundry', blurb: 'furnaces, conveyors and robot arms that never stop',
     layout: { roomMin: 6, roomMax: 10, bigRoom: 0.4, pad: 3, corridor: 2, loops: 0.35, turn: 3.0,
       shapes: { rect: 5, oct: 0, L: 3, cross: 0 }, center: 'rows', wallDensity: 0.5, centerDensity: 0.6 },
     look: {
@@ -58,7 +58,7 @@ export const THEMES = [
     props: { wall: ['Crates', 'Drums', 'RobotArm', 'Vent'], center: ['Conveyor', 'Furnace'], vault: 'Cache', hall: 'Furnace' },
   },
   {
-    id: 'arcology', name: 'Arcology Atrium', blurb: 'abandoned corporate gardens, glass and white stone',
+    id: 'arcology', clutter: 0.9, name: 'Arcology Atrium', blurb: 'abandoned corporate gardens, glass and white stone',
     layout: { roomMin: 6, roomMax: 10, bigRoom: 0.35, pad: 3, corridor: 2, loops: 0.4, turn: 3.0,
       shapes: { rect: 2, oct: 4, L: 1, cross: 2 }, center: 'grid', wallDensity: 0.4, centerDensity: 0.5 },
     look: {
@@ -70,7 +70,7 @@ export const THEMES = [
     props: { wall: ['Planter', 'Bench', 'GlassPanel'], center: ['Planter', 'HoloStatue'], vault: 'Cache', hall: 'HoloStatue' },
   },
   {
-    id: 'chapel', name: 'Chapel of the Signal', blurb: 'a cult cathedral built inside a dead broadcast tower',
+    id: 'chapel', clutter: 0.45, name: 'Chapel of the Signal', blurb: 'a cult cathedral built inside a dead broadcast tower',
     layout: { roomMin: 5, roomMax: 9, bigRoom: 0.3, pad: 2, corridor: 1, loops: 0.35, turn: 2.0,
       shapes: { rect: 2, oct: 2, L: 0, cross: 4 }, center: 'rows', wallDensity: 0.55, centerDensity: 0.8 },
     look: {

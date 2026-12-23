@@ -8,6 +8,7 @@ import { mulberry, VOID } from './layout.js';
 import { LV } from './rules.js';
 import { makeItem, heroStats, xpToNext, RARITY, INV_SIZE } from './items.js';
 import { MAX_ACTORS, ACTOR_FLOATS, MAX_DLIGHTS, DLIGHT_FLOATS } from '../renderer.js';
+import { Physics } from './physics.js';
 
 // shader actor types
 const A_HUMAN = 0, A_DRONE = 1, A_CRAWLER = 2, A_BRUTE = 3, A_BOLT = 4, A_RING = 5, A_LOOT = 6, A_CHIP = 7;
@@ -47,7 +48,7 @@ const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 1
 const angDiff = (a, b) => { const d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); };
 
 export class Sim {
-  // ctx: { nav, layout?, level?, theme?, hero, seed, floorY, events(type, data) }
+  // ctx: { nav, layout?, level?, theme?, hero, seed, floorY, bodies?, events(type, data) }
   constructor(ctx) {
     Object.assign(this, ctx);
     this.R = mulberry((ctx.seed || 1) ^ 0x51ed270b);
@@ -67,7 +68,9 @@ export class Sim {
     this.lightBuf = new Float32Array(MAX_DLIGHTS * DLIGHT_FLOATS);
     this.nLights = 0;
     this.count = 0;
+    this.phys = new Physics({ nav: this.nav, floorY: this.floorY, specs: ctx.bodies, sim: this });
   }
+  get shake() { return this.phys.shake; }
   refreshStats() {
     this.stats = heroStats(this.hero);
     this.hero.hp = Math.min(this.hero.hp ?? this.stats.maxHp, this.stats.maxHp);
@@ -220,6 +223,8 @@ export class Sim {
       this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), 3);
       hit++;
     }
+    const r = this.rollDamage(1);
+    hit += this.phys.swing(player.x, player.z, yaw, 2.3, 1.15, r.v, 75);
     if (hit) this.events('hit', { n: hit });
     return true;
   }
@@ -246,6 +251,7 @@ export class Sim {
       this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), 9);
       e.stun = 0.8;
     }
+    this.phys.blast(player.x, this.floorY + 0.8, player.z, R, this.rollDamage(1.5).v, 260, 'nova');
     this.events('nova', {});
     return true;
   }
@@ -255,7 +261,7 @@ export class Sim {
     if (l < 0.5) return false;
     this.cd.dash = SKILLS.dash.cd; this.hero.en -= SKILLS.dash.cost;
     const D = Math.min(SKILLS.dash.dist, l);
-    this.dashing = { vx: (dx / l) * 26, vz: (dz / l) * 26, left: D, hit: new Set() };
+    this.dashing = { vx: (dx / l) * 26, vz: (dz / l) * 26, left: D, hit: new Set(), hitB: new Set() };
     player.yaw = Math.atan2(dx, dz);
     player.path = null;
     this.invuln = 0.35;
@@ -306,6 +312,13 @@ export class Sim {
     this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1.8 }));
     if (R() < 0.6) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1 }));
     if (R() < 0.5) this.drop(x, z, 'stim', 1);
+  }
+  // a broken prop spills a little loot
+  spill(x, z, luck, item) {
+    const R = this.R;
+    if (item) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck }));
+    else if (R() < 0.15) this.drop(x, z, 'stim', 1);
+    else this.drop(x, z, 'credits', Math.round((2 + R() * 6) * (1 + this.depth * 0.3)));
   }
   drop(x, z, kind, amount, item) {
     // scatter onto a walkable spot nearby
@@ -377,6 +390,11 @@ export class Sim {
         D.hit.add(e);
         const r = this.rollDamage(0.8);
         this.damage(e, r.v, r.crit, D.vx / 26, D.vz / 26, 4);
+      }
+      for (const b of this.phys.bodies) {
+        if (b.dead || D.hitB.has(b) || Math.hypot(b.x - nx, b.z - nz) > b.bound + 0.6) continue;
+        D.hitB.add(b);
+        this.phys.hit(b, this.rollDamage(0.8).v, [(D.vx / 26) * 160, 50, (D.vz / 26) * 160], [b.x, b.y + b.h[1] * 0.5, b.z], 'melee');
       }
       if (D.left <= 1e-3 || moved < s * 0.2) this.dashing = null;
     }
@@ -483,6 +501,13 @@ export class Sim {
       if (A.type === A_DRONE) e.phase += dt * 1.5;
     }
     this.enemies = this.enemies.filter((e) => !e.dying || e.dying < 0.7);
+    // props: walking into them shoves them, then they simulate (and may hurt things)
+    const P = this.phys;
+    if (P.bodies.length) {
+      if (h.hp > 0) P.pushCharacter(player, 0.35, 80, dt);
+      for (const e of this.enemies) if (!e.dying && Math.abs(e.x - player.x) < 40 && Math.abs(e.z - player.z) < 40) P.pushCharacter(e, e.r, 60 * (e.A.bulk || 1) * (e.boss ? 4 : 1), dt);
+    }
+    P.update(dt, player);
     // projectiles
     for (const s of this.shots) {
       s.life -= dt;
@@ -491,6 +516,14 @@ export class Sim {
         s.x += (s.vx * dt) / steps; s.z += (s.vz * dt) / steps;
         const [cx, cz] = nav.toCell(s.x, s.z);
         if (!nav.ok(cx, cz)) { s.life = 0; this.fx.push({ kind: 'spark', x: s.x, z: s.z, y: s.y, r: 0.1, t: 0, life: 0.15, col: s.col, emit: 6 }); break; }
+        const b = this.phys.shotHit(s.x, this.floorY + s.y, s.z);
+        if (b) {
+          const l = Math.hypot(s.vx, s.vz);
+          this.phys.hit(b, s.mine ? s.dmg : s.dmg * 0.6, [(s.vx / l) * 30, 6, (s.vz / l) * 30], [s.x, this.floorY + s.y, s.z], 'shot');
+          this.phys.sparks([s.x, this.floorY + s.y, s.z], 5, 3, s.col, 7);
+          s.life = 0;
+          break;
+        }
         if (s.mine) {
           for (const e of this.enemies) {
             if (e.dying || (s.hitSet && s.hitSet.has(e))) continue;
@@ -522,13 +555,15 @@ export class Sim {
   pack(player) {
     const B = this.buf, F = ACTOR_FLOATS;
     let n = 0;
-    const put = (x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by) => {
+    const put = (x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by, e4, f4) => {
       if (n >= MAX_ACTORS) return;
       const o = n * F;
       B[o] = x; B[o + 1] = y; B[o + 2] = z; B[o + 3] = type;
       B[o + 4] = yaw; B[o + 5] = phase; B[o + 6] = scale; B[o + 7] = flash;
       B[o + 8] = col[0]; B[o + 9] = col[1]; B[o + 10] = col[2]; B[o + 11] = emit;
       B[o + 12] = aux0; B[o + 13] = aux1; B[o + 14] = br; B[o + 15] = by;
+      if (e4) { B[o + 16] = e4[0]; B[o + 17] = e4[1]; B[o + 18] = e4[2]; B[o + 19] = e4[3]; }
+      if (f4) { B[o + 20] = f4[0]; B[o + 21] = f4[1]; B[o + 22] = f4[2]; B[o + 23] = f4[3]; }
       n++;
     };
     const fy = this.floorY;
@@ -549,6 +584,9 @@ export class Sim {
     for (const s of this.shots) light(s.x, fy + s.y, s.z, s.mine ? 8 : 7, s.col, s.mine ? 0.45 : 0.35);
     for (const e of this.enemies) if (e.flash > 0.05 && !e.dying) light(e.x, fy + e.A.by * e.scale, e.z, 4, [1, 0.9, 0.8], 0.35 * e.flash);
     for (const l of this.loot) if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, hex(RARITY[l.item.rarity].color), 0.06 * l.item.rarity);
+    // props: collect their lights now, their actors after ours (see below)
+    const deferred = [];
+    this.phys.pack((...a) => deferred.push(a), light, near, player);
     lights.sort((a, b) => (Math.hypot(a[0] - player.x, a[2] - player.z) - a[3]) - (Math.hypot(b[0] - player.x, b[2] - player.z) - b[3]));
     this.nLights = Math.min(lights.length, MAX_DLIGHTS);
     for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
@@ -583,6 +621,7 @@ export class Sim {
       else if (l.kind === 'stim') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3, 0.6, 0, [0.22, 1, 0.55], 3, 0, 0, 0.35, 0.2);
       else put(l.x, fy, l.z, A_CHIP, l.phase + this.time * 2, 0, 1, 0, [1, 0.8, 0.15], 3, 0, 0, 0.3, 0.1);
     }
+    for (const a of deferred) put(...a);
     this.count = n;
     return n;
   }

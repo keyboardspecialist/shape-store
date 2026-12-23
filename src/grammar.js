@@ -369,6 +369,18 @@ export class Shape {
     this.em.lights.push({ p, r: radius || 10, color: parseColor(color || '#ffffff'), i: intensity === undefined ? 1 : intensity });
     return this;
   }
+  // physics body: a dynamic object filling this scope (kinds: see levels/physics.js).
+  // Emitters that don't simulate (the city) ignore it.
+  body(kind, o) {
+    const em = this.em;
+    if (!em.bodies || em.bodies.length >= (em.maxBodies || 1e9)) return this;
+    o = o || {};
+    em.bodies.push({
+      kind, c: this.center(), h: [this.s[0] / 2, this.s[1] / 2, this.s[2] / 2], yaw: this.yaw + (o.yaw || 0),
+      color: o.color ? parseColor(o.color) : null, opts: o, seed: this.seed,
+    });
+    return this;
+  }
   // register a cable anchor (local offset, default scope center)
   anchor(at) {
     const p = at ? this.local(at[0], at[1], at[2]) : this.center();

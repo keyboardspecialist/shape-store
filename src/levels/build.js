@@ -8,6 +8,7 @@ import { THEME_BY_ID } from './themes.js';
 
 const FACE = ['right', 'left', 'back', 'front']; // DIRS index -> faceScope (+x, -x, +z, -z)
 const YAW_DEG = [90, -90, 0, 180]; // slot rotation so local +z points along DIRS[d]
+const MAX_BODIES = 80; // physics props per level (clutter stops here; slot props may add a few)
 
 // view: 0..3 quarter turns of the camera (it looks along +x+z at view 0)
 export function viewYaw(view) { return Math.PI / 4 + view * Math.PI / 2; }
@@ -18,7 +19,7 @@ export function buildLevel(L, level, grammar, opts) {
   const next = level.nextTheme ? THEME_BY_ID[level.nextTheme] : null;
   const { T, BASE, WALL, THICK } = LV;
   const W = L.W, H = L.H;
-  const em = { grammar, prims: [], lights: [], anchors: [], lotId: 0, maxPrims: 80000, truncated: false };
+  const em = { grammar, prims: [], lights: [], anchors: [], bodies: [], maxBodies: 140, freeTiles: [], lotId: 0, maxPrims: 80000, truncated: false };
   grammar.warnings = [];
   const yaw = viewYaw(opts.view);
   const f = [Math.sin(yaw), Math.cos(yaw)];
@@ -111,6 +112,39 @@ export function buildLevel(L, level, grammar, opts) {
     run('Door', face);
   }
 
+  // ---- clutter (before the slots, so it gets its share of the body budget): breakable physics objects along room walls. The layout picks the
+  // tiles (never by a door, a prop slot, or the lifts); the Clutter rules pick what.
+  const density = theme.clutter === undefined ? 0.6 : theme.clutter; // clutter tiles per sqrt(room tiles)
+  const nearMarker = (x, z) => [L.entrance, L.exit].some((m) => m && Math.abs(m.tile[0] - x) <= 2 && Math.abs(m.tile[1] - z) <= 2);
+  const doorTiles = new Set();
+  for (const dr of L.doors) {
+    const [ax, az] = dr.dir < 2 ? [0, 1] : [1, 0];
+    const [dx, dz] = DIRS[dr.dir];
+    for (let k = -1; k <= dr.len; k++) for (let dd = -1; dd <= 1; dd++) doorTiles.add((dr.z + az * k - dz * dd) * W + dr.x + ax * k - dx * dd);
+  }
+  for (const r of L.live) {
+    if (r.role === 'entrance') continue;
+    let budget = Math.round(Math.sqrt(r.tiles.length) * density * (r.role === 'hall' ? 1.3 : 1));
+    const cand = [];
+    for (const [x, z] of r.tiles) {
+      const i = z * W + x;
+      if (L.blocked[i] || doorTiles.has(i) || nearMarker(x, z)) continue;
+      const dirs = [];
+      DIRS.forEach(([dx, dz], d) => { if (!isFloor(x + dx, z + dz)) dirs.push(d); });
+      if (dirs.length) cand.push([x, z, dirs[0]]);
+    }
+    // deterministic shuffle by position
+    cand.sort((a, b) => posSeed([a[0], 0, a[1]], 0, 91) - posSeed([b[0], 0, b[1]], 0, 91));
+    for (const [x, z, d] of cand) {
+      if (budget-- <= 0 || em.bodies.length >= MAX_BODIES) break;
+      const t = scope([x * T, BASE, z * T], [T, WALL, T], { room: r, role: r.role, cut: near(d) }, 93);
+      const s = t.rotate(YAW_DEG[d]);
+      s.seed = posSeed(s.center(), 0, 95);
+      s._ctr = 0;
+      run('Clutter', s);
+    }
+  }
+
   // ---- rooms and their prop slots
   for (const r of L.live) {
     const slots = r.slots.map((sl) => {
@@ -135,5 +169,5 @@ export function buildLevel(L, level, grammar, opts) {
       run('PathMark', scope([x * T, BASE, z * T], [T, 0, T], {}, 81));
     });
   }
-  return { prims: em.prims, lights: em.lights, warnings: grammar.warnings.slice(), truncated: em.truncated };
+  return { prims: em.prims, lights: em.lights, bodies: em.bodies, freeTiles: em.freeTiles, warnings: grammar.warnings.slice(), truncated: em.truncated };
 }

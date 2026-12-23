@@ -164,14 +164,29 @@ export function installLevelRules(G) {
   // helpers in slot space: x across the tile, z toward the wall (z = T is the wall)
   const tall = (s, h) => (s.attr.cut ? Math.min(h, 1.2) : h);
 
+  // ---- physics props: body() emits a dynamic object instead of static geometry.
+  // A slot furnished only with bodies is marked free so it stays walkable once
+  // they're pushed away or smashed.
+  const freeTile = (s) => {
+    if (!s.em.freeTiles) return;
+    const c = s.center();
+    s.em.freeTiles.push([Math.floor(c[0] / T), Math.floor(c[2] / T)]);
+  };
+  // n non-overlapping footprints of size w x d inside the tile (best effort)
+  const scatter = (s, n, w, d, margin) => {
+    const out = [];
+    margin = margin === undefined ? 0.2 : margin;
+    for (let k = 0; k < n * 6 && out.length < n; k++) {
+      const x = s.rand(margin, T - w - margin), z = s.rand(margin, T - d - margin);
+      if (out.every(([a, b]) => Math.abs(a - x) > (w + 0.08) || Math.abs(b - z) > (d + 0.08))) out.push([x, z]);
+    }
+    return out;
+  };
   G.rule('Barrels', (s) => {
-    const n = s.randi(2, 4);
-    for (let i = 0; i < n; i++) {
-      const x = 0.4 + s.rand(0, 1.6), z = 0.6 + s.rand(0, 1.6);
-      const b = s.at(x, 0, z, 0.8, 1.1, 0.8);
-      const toxic = s.chance(0.3);
-      b.cyl('metal', { color: toxic ? '#3a5a2a' : s.choose(['#6a4a2a', '#5a5a5e', '#7a6a2a']), pattern: toxic ? undefined : 'rust' });
-      if (toxic) { s.at(x + 0.1, 1.1, z + 0.1, 0.6, 0.03, 0.6).cyl('neon', { color: '#7aff3a', emit: 2.5 }); s.light('#7aff3a', 4, 0.5, [x + 0.4, 1.4, z + 0.4]); }
+    freeTile(s);
+    for (const [x, z] of scatter(s, s.randi(2, 4), 0.8, 0.8)) {
+      const k = s.choose([[5, 'barrel'], [3, 'toxic'], [1, 'explosive']]);
+      s.at(x, 0, z, 0.8, k === 'explosive' ? 1.0 : 1.1, 0.8).body(k, { color: k === 'barrel' ? s.choose(['#6a4a2a', '#5a5a5e', '#7a6a2a']) : undefined });
     }
   });
   G.rule('PipeRun', (s) => {
@@ -216,13 +231,13 @@ export function installLevelRules(G) {
     s.light(L.light, 6, 0.8, [T / 2, 2.0, 1.4]);
   });
   G.rule('Crates', (s) => {
-    const n = s.randi(2, 4);
-    let y = 0;
-    for (let i = 0; i < n; i++) {
-      const w = s.rand(0.8, 1.3);
-      const x = s.rand(0.2, T - w - 0.2), z = s.rand(0.3, T - w - 0.2);
-      if (i && s.chance(0.5) && !s.attr.cut) y += 0.9; else y = 0;
-      s.at(x, y, z, w, 0.9, w).box('metal', { color: s.choose(['#5a4a32', '#3a4a5a', '#5a3a32', '#4a4a4a']), pattern: 'corrugated' });
+    freeTile(s);
+    for (const [x, z] of scatter(s, s.randi(2, 3), 1.0, 1.0)) {
+      const metal = s.chance(0.35);
+      const w = s.rand(0.8, 1.0);
+      s.at(x, 0, z, w, 0.85, w).body(metal ? 'metalcrate' : 'crate', { color: metal ? s.choose(['#3a4a5a', '#4a4a4a', '#5a3a32']) : s.choose(['#7a5a36', '#6a4e30', '#856440']) });
+      // sometimes a smaller crate stacked on top
+      if (s.chance(0.4)) s.at(x + 0.1, 0.86, z + 0.1, w - 0.2, 0.65, w - 0.2).body('crate', { color: '#7a5a36' });
     }
   });
   G.rule('Lanterns', (s) => {
@@ -282,7 +297,69 @@ export function installLevelRules(G) {
   });
 
   G.rule('Drums', (s) => {
-    for (let i = 0; i < s.randi(2, 4); i++) s.at(0.3 + s.rand(0, 1.7), 0, 0.5 + s.rand(0, 1.5), 0.9, 1.2, 0.9).cyl('metal', { pattern: s.chance(0.5) ? 'hazard' : 'rust', color: '#7a4a1a' });
+    freeTile(s);
+    for (const [x, z] of scatter(s, s.randi(2, 4), 0.85, 0.85)) {
+      s.at(x, 0, z, 0.85, 1.15, 0.85).body(s.chance(0.45) ? 'explosive' : 'barrel', { color: '#7a4a1a' });
+    }
+  });
+
+  // ---- clutter: breakables scattered along room walls. Scope: one floor tile
+  // [T, WALL, T], local +z toward the wall. build.js decides which tiles.
+  G.rule('Clutter', (s) => themed('Clutter', s));
+  // n footprints in a row along the wall (local +z), not overlapping
+  const along = (s, n, w, d) => {
+    const out = [];
+    for (let k = 0; k < n * 6 && out.length < n; k++) {
+      const x = s.rand(0.2, T - w - 0.2);
+      if (out.every(([a]) => Math.abs(a - x) > w + 0.1)) out.push([x, T - d - 0.25 - s.rand(0, 0.35)]);
+    }
+    return out;
+  };
+  G.rule('Clutter_default', (s) => {
+    for (const [x, z] of along(s, s.randi(1, 2), 0.8, 0.8)) s.at(x, 0, z, 0.8, 0.8, 0.8).body('crate', { color: '#6a5034' });
+  });
+  G.rule('Clutter_drains', (s) => {
+    const pick = s.choose([[4, 'barrel'], [3, 'toxic'], [2, 'crate'], [1, 'explosive']]);
+    for (const [x, z] of along(s, s.randi(1, 3), 0.8, 0.8)) {
+      if (pick === 'crate') s.at(x, 0, z, 0.8, 0.75, 0.8).body('crate', { color: '#5a4a34' });
+      else s.at(x, 0, z, 0.75, 1.05, 0.75).body(pick, { color: '#5a5a4e' });
+    }
+  });
+  G.rule('Clutter_market', (s) => {
+    const pick = s.choose([[4, 'crate'], [3, 'urn'], [2, 'lantern'], [2, 'cart']]);
+    if (pick === 'cart') { s.at(0.4, 0, T - 1.5, 2.0, 1.0, 1.1).body('cart', { color: s.choose(['#7a3a2a', '#3a5a6a', '#7a6a2a']) }); return; }
+    for (const [x, z] of along(s, s.randi(1, 3), 0.7, 0.7)) {
+      if (pick === 'crate') s.at(x, 0, z, 0.7, 0.6, 0.7).body('crate', { color: s.choose(['#8a6a40', '#7a5a36']) });
+      else if (pick === 'urn') s.at(x + 0.1, 0, z + 0.1, 0.55, 0.8, 0.55).body('urn', { color: s.choose(['#9a5a3a', '#3a6a7a', '#a08060']) });
+      else s.at(x + 0.15, 0, z + 0.15, 0.45, 0.7, 0.45).body('lantern', { color: s.choose(s.attr.theme.neon) });
+    }
+  });
+  G.rule('Clutter_vault', (s) => {
+    const pick = s.choose([[3, 'terminal'], [3, 'glass'], [2, 'metalcrate']]);
+    if (pick === 'terminal') { s.at(0.7, 0, T - 1.1, 1.0, 1.3, 0.7).body('terminal', { color: s.attr.theme.neon[0] }); return; }
+    if (pick === 'glass') { s.at(0.6, 0, T - 1.3, 1.2, 1.4, 0.9).body('vitrine', { color: s.attr.theme.neon[0] }); return; }
+    for (const [x, z] of along(s, s.randi(1, 2), 0.9, 0.9)) s.at(x, 0, z, 0.9, 0.8, 0.9).body('metalcrate', { color: '#2a3442' });
+  });
+  G.rule('Clutter_foundry', (s) => {
+    const pick = s.choose([[3, 'explosive'], [3, 'barrel'], [2, 'metalcrate']]);
+    for (const [x, z] of along(s, s.randi(1, 3), 0.75, 0.75)) {
+      if (pick === 'metalcrate') s.at(x, 0, z, 0.9, 0.8, 0.9).body('metalcrate', { color: s.choose(['#5a4a32', '#4a4a4a']) });
+      else s.at(x, 0, z, 0.7, pick === 'explosive' ? 1.0 : 1.1, 0.7).body(pick, { color: '#6a4a2a' });
+    }
+  });
+  G.rule('Clutter_arcology', (s) => {
+    const pick = s.choose([[3, 'vitrine'], [3, 'urn'], [2, 'pane']]);
+    if (pick === 'pane') { s.at(0.3, 0, T - 0.55, 2.4, 1.9, 0.12).body('pane', { color: '#9adfe0' }); return; }
+    if (pick === 'vitrine') { s.at(0.8, 0, T - 1.2, 1.0, 1.3, 0.8).body('vitrine', { color: s.attr.theme.neon[0] }); return; }
+    for (const [x, z] of along(s, s.randi(1, 2), 0.7, 0.7)) s.at(x, 0, z, 0.7, 0.9, 0.7).body('urn', { color: s.choose(['#e8e4dc', '#c8c0b0', '#6a8a7a']) });
+  });
+  G.rule('Clutter_chapel', (s) => {
+    const pick = s.choose([[4, 'urn'], [3, 'candles'], [1, 'crate']]);
+    for (const [x, z] of along(s, s.randi(1, 3), 0.6, 0.6)) {
+      if (pick === 'candles') s.at(x, 0, z, 0.5, 1.3, 0.5).body('candles', { color: '#ffb060' });
+      else if (pick === 'urn') s.at(x, 0, z, 0.6, 0.85, 0.6).body('urn', { color: s.choose(['#5a3a5a', '#8a7a5a', '#3a2a3a']) });
+      else s.at(x, 0, z, 0.6, 0.55, 0.6).body('crate', { color: '#4a3424' });
+    }
   });
   G.rule('RobotArm', (s) => {
     const h = s.attr.cut ? 1.2 : 2.6;

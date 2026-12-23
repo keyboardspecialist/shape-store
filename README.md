@@ -116,10 +116,53 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
   enemy. Pinch to zoom. The top buttons open the menu and inventory and rotate the view. Tapping an item opens a
   card with Equip / Drop / Sell / Buy, and the interaction prompt is tappable.
 - **Death:** you flatline, wake up in the hub and lose 10% of your credits. Level, XP, gear and credits are saved.
+- **Physics props:** crates, barrels, glass and the rest are rigid bodies (below). Walk into them to shove them,
+  and hit them with anything to break them. Some drop loot, some explode, and tall ones stop enemy bolts.
 
-Enemies, projectiles, effects and loot are **actors**: up to 96 records in a storage buffer that the shader draws
-as analytic SDFs (`actorShape` in `src/shader.js`). They aren't in the grid. Each ray first collects the few actors
-whose bounding spheres it crosses (at most 12), and only those are evaluated while it marches, so a crowded fight
+### Physics props
+The level grammar places dynamic objects with the `body(kind, opts)` terminal instead of static geometry. The
+scope's box becomes the body (centre, half extents, yaw). The `Barrels`, `Crates` and `Drums` slot props are now
+all bodies, so their tiles stay walkable once you clear them. A themed `Clutter_<theme>` rule also puts breakables
+along room walls, never next to a door, a prop slot or the lifts:
+
+| theme | clutter |
+|---|---|
+| Drowned Undercity | rusted barrels, leaking toxic drums, a few explosive canisters, crates |
+| Lantern Bazaar | crates, hand carts, glazed urns, paper lanterns |
+| Data Crypt | terminals, glass vitrines with something glowing inside, metal crates |
+| Chrome Foundry | explosive canisters, drums, metal crates |
+| Arcology Atrium | glass vitrines, freestanding glass panes, porcelain urns |
+| Chapel of the Signal | urns, brass candelabras, old crates |
+
+`src/levels/physics.js` simulates them. Each body is an oriented box with a quaternion and angular velocity. It has
+corner contact points, or two rings of them for round things so barrels roll. Floor contacts are solved with
+sequential impulses and friction. Walls come from the nav grid, overlapping bodies are pushed apart along their
+AABBs so crates stack, and resting bodies go to sleep. The player and enemies shove bodies by mass ratio. A body
+pinned against a wall pushes back. Blade swings, pulses, novas, dashes, enemy bolts, explosions and hard landings
+all deal damage and apply impulses. Each kind breaks its own way:
+
+- **wood** (crates, carts) splinters into planks and dust and may spill credits or gear; it burns
+- **metal** (crates, barrels) bursts into chunks, sparks and smoke
+- **glass** (panes, vitrines) shatters into shards; vitrines usually hold an item
+- **ceramic** (urns) bursts into pieces and dust, sometimes with credits inside
+- **toxic drums** leak a glowing gas cloud that hurts anything inside it
+- **explosive canisters** blink, hiss and blow up: a fireball, shock ring, hot debris, a smoke column, fires, camera
+  shake, radial damage and knockback to enemies, the player and other props. Canisters set each other off, so a
+  stack of them chains.
+- **terminals** short out: arcs zap anyone close for a few seconds, the screen dies, and smoke rises
+- **lanterns and candelabras** start fires that burn whoever stands in them and spread to anything flammable
+
+Everything renders through the actor buffer. Props are actor type 8: an analytic SDF per shape (crate, barrel,
+canister, pane, terminal, urn, lantern, cart, vitrine, candelabra, debris, shard) with a per-material surface,
+scorch marks and a hit flash. Effects add flame tongues (9), fireballs (11), and ballistic spark (12) and debris
+(13) bursts. A burst is one actor whose particles are evaluated in closed form from a seed and their age. Smoke and
+gas (10) are soft density spheres, composited analytically along the primary ray and lit by the dynamic lights.
+Fires, fuses, explosions, lanterns, terminals and toxic drums all add dynamic lights. The renderer's actor records
+are 6 vec4 (up to 160 actors), with 48 dynamic lights packed three per slot after them.
+
+Enemies, projectiles, effects, props and loot are **actors**: up to 160 records in a storage buffer that the shader
+draws as analytic SDFs (`actorShape` in `src/shader.js`). They aren't in the grid. Each ray first collects the few
+actors whose bounding spheres it crosses (at most 16), and only those are evaluated while it marches, so a crowded fight
 costs about the same as an empty room. The simulation is in `src/levels/combat.js`, items in `src/levels/items.js`,
 and the HUD, inventory and vendor in `src/levels/hud.js`.
 
@@ -206,7 +249,7 @@ G.rule('Section', s => {
 ```
 Transforms return new shapes: `translate resize at extrude deep grow shrink centered rotate top with`.
 Invocations: `to pick split(axis,[S.abs|S.rel|S.rep]) repeat comp`.
-Terminals: `box cyl sphere prism seg carve neon light anchor`.
+Terminals: `box cyl sphere prism seg carve neon light anchor body` (`body` = a physics prop, levels only).
 Randomness (`rand randi chance choose`) is deterministic per lot seed and per derivation path.
 
 ## Tools

@@ -16,9 +16,9 @@ import { TEMPORAL, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 
 export const UNIFORM_VEC4S = 16; // what callers fill in; the renderer appends 5 more
 const U_VEC4S = UNIFORM_VEC4S + 5;
-export const MAX_ACTORS = 96; // dynamic actors (enemies, projectiles, fx, loot): 4 vec4 each
-export const ACTOR_FLOATS = 16;
-export const MAX_DLIGHTS = 32; // dynamic point lights: 2 vec4 each (pos, radius | rgb, intensity)
+export const MAX_ACTORS = 160; // dynamic actors (enemies, projectiles, fx, props, loot): 6 vec4 each
+export const ACTOR_FLOATS = 24;
+export const MAX_DLIGHTS = 48; // dynamic point lights: 2 vec4 each (pos, radius | rgb, intensity), 3 per actor slot
 export const DLIGHT_FLOATS = 8;
 const BLOOM_LEVELS = 6;
 
@@ -97,7 +97,7 @@ export async function createRenderer(canvas) {
   let bindGroup = null;
   // actors, then dynamic lights (one buffer: the default limit is 8 storage buffers per stage)
   const ACTOR_BYTES = MAX_ACTORS * ACTOR_FLOATS * 4;
-  const actorBuf = device.createBuffer({ size: ACTOR_BYTES + MAX_DLIGHTS * DLIGHT_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const actorBuf = device.createBuffer({ size: ACTOR_BYTES + Math.ceil(MAX_DLIGHTS / 3) * ACTOR_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
   function storage(data) {
     const size = Math.max(16, Math.ceil(data.byteLength / 16) * 16);

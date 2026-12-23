@@ -130,13 +130,15 @@ export class NavGrid {
 }
 
 // dungeon level: floor tiles minus prop slots and the exit stairwell
-export function levelNav(L) {
+// freeTiles: prop slots furnished only with physics bodies (walkable once cleared)
+export function levelNav(L, freeTiles) {
   const T = LV.T, K = 3; // 3x3 nav cells per tile
   const nav = new NavGrid(0, 0, L.W * K, L.H * K, T / K, LV.BASE);
+  const free = new Set((freeTiles || []).map(([x, z]) => z * L.W + x));
   for (let z = 0; z < L.H; z++) {
     for (let x = 0; x < L.W; x++) {
       const i = z * L.W + x;
-      if (L.tile[i] === VOID || L.blocked[i]) continue;
+      if (L.tile[i] === VOID || (L.blocked[i] && !free.has(i))) continue;
       for (let j = 0; j < K; j++) for (let k = 0; k < K; k++) nav.walk[nav.idx(x * K + k, z * K + j)] = 1;
     }
   }
