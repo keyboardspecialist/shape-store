@@ -31,6 +31,13 @@
   #title-menu h1 { font-size: 52px; }
   .opt { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 8px 0; }
   .opt label { color: var(--dim); }
+  #keyList { max-height: 48vh; overflow-y: auto; padding-right: 6px; min-width: 460px; }
+  .keyrow { margin: 4px 0; }
+  .keyrow > span { white-space: nowrap; flex-shrink: 0; }
+  .keyslot { min-width: 92px; margin-left: 6px; padding: 3px 8px; background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; cursor: pointer; }
+  .keyslot:hover { border-color: var(--hot); }
+  .keyslot.empty { color: #4a5a70; }
+  .keyslot.wait { border-color: var(--hot); color: var(--hot); }
   .opt select { background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; padding: 3px; }
   #terminal .acts { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
   #terminal .act { border-left: 3px solid; padding-left: 10px; }
@@ -241,7 +248,16 @@
     <div class="opt"><label>mark the path to the exit</label><input type="checkbox" id="optPath"></div>
     <div class="opt"><label>minimap</label><input type="checkbox" id="optMap"></div>
     <div class="opt"><label>rain in the hub</label><input type="checkbox" id="optRain"></div>
-    <div class="items" style="margin-top:16px"><button data-act="back">Back</button></div>
+    <div class="items" style="margin-top:16px"><button data-act="controls">Controls…</button><button data-act="back">Back</button></div>
+  </div>
+</div>
+
+<div id="keys-menu" class="menu hidden">
+  <div class="box">
+    <h2>CONTROLS</h2>
+    <div class="sub">Click a slot and press a key. Backspace clears it, Esc cancels. Mouse: click moves / attacks, shift+click attacks in place, right-click fires a pulse.</div>
+    <div id="keyList"></div>
+    <div class="items" style="margin-top:14px"><button data-act="keys-reset">Reset to defaults</button><button data-act="back">Back</button></div>
   </div>
 </div>
 

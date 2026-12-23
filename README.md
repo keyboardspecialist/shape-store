@@ -110,6 +110,9 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
   tech damage). Vault rooms hold a cache you can crack with E. Hold Alt to label every drop.
 - **Hub:** walking back to the city restores you. Mags, the fixer at the market stalls, buys and sells gear and
   stims. **I** (or Tab) opens the inventory: click to equip, shift-click or right-click to drop.
+- **Controls:** WASD / arrows move, F (or right-click) pulse, 1 nova, 2 / Space dash, Q stim, E interact, I inventory,
+  Alt shows loot labels, Z / C rotate the view, M minimap. Everything is rebindable (two keys per action) under
+  Options → Controls; bindings are saved in the browser (`src/levels/keys.js`).
 - **Touch:** on phones and tablets (or on the first touch) the HUD switches to touch controls. The left stick
   moves, and tapping the world still moves you or attacks. Hold the big blade button to lock onto the nearest
   enemy and keep swinging. Pulse, nova, dash and stim are round buttons that aim along the stick or at the nearest

@@ -11,6 +11,7 @@ import { installLevelRules, LV } from './rules.js';
 import { buildLevel, viewYaw } from './build.js';
 import { levelNav } from './nav.js';
 import { buildHub, loadCityGrammar, HUB } from './hub.js';
+import { ACTIONS, loadBinds, saveBinds, defaultBinds, assign, actionsFor, keyName, bindLabel } from './keys.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -163,6 +164,7 @@ function persist() {
 
 // ------------------------------------------------------------------ menus / HUD
 function showMenu(id) {
+  game.capture = null; // a controls slot waiting for a key
   for (const m of $$('.menu')) m.classList.add('hidden');
   $('#itemPop').classList.add('hidden');
   attackHeld.on = false;
@@ -327,6 +329,8 @@ function bindMenus() {
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { save = null; startGame((Math.random() * 1e9) >>> 0, 0, null); },
     options: () => { syncOptions(); pushMenu('options-menu'); },
+    controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
+    'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
     editor: () => { location.href = './'; },
     back: () => popMenu(),
     resume: () => showMenu(null),
@@ -347,6 +351,39 @@ function bindMenus() {
   $('#optMap').onchange = (e) => { opts.minimap = e.target.checked; store(OPT_KEY, opts); syncOptions(); };
   $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); };
   $('#prompt').addEventListener('click', () => interact());
+  refreshKeyHints();
+}
+// the controls menu: one row per action, two key slots each; click a slot, press a key
+function renderKeys() {
+  const box = $('#keyList');
+  box.innerHTML = '';
+  for (const a of ACTIONS) {
+    const row = document.createElement('div');
+    row.className = 'opt keyrow';
+    const lab = document.createElement('label');
+    lab.textContent = a.label;
+    row.appendChild(lab);
+    const slots = document.createElement('span');
+    for (let i = 0; i < 2; i++) {
+      const b = document.createElement('button');
+      const waiting = game.capture && game.capture.id === a.id && game.capture.slot === i;
+      b.className = 'keyslot' + (waiting ? ' wait' : '') + (binds[a.id][i] ? '' : ' empty');
+      b.textContent = waiting ? 'press a key…' : keyName(binds[a.id][i]) || '—';
+      b.title = 'Click, then press a key (Backspace clears, Esc cancels)';
+      b.addEventListener('click', (e) => { e.stopPropagation(); game.capture = { id: a.id, slot: i }; renderKeys(); });
+      slots.appendChild(b);
+    }
+    row.appendChild(slots);
+    box.appendChild(row);
+  }
+}
+// HUD hints follow the bindings
+function refreshKeyHints() {
+  const L = (id) => bindLabel(binds, id);
+  const move = ['up', 'left', 'down', 'right'].map(L).join('');
+  $('#hint').textContent = `click: move / attack · shift+click: attack in place · ${move}: move · RMB/${L('pulse')}: pulse · ${L('nova')} nova · ${L('dash')} dash · ${L('stim')} stim · ${L('inventory')} inventory · ${L('labels')}: loot · ${L('interact')}: interact · ${L('rotL')}/${L('rotR')}: rotate · ${L('map')}: map · Esc: menu`;
+  for (const [id, a] of [['nova', 'nova'], ['dash', 'dash'], ['stim', 'stim']]) $(`#sk-${id} .k`).textContent = L(a);
+  $('#sk-pulse .k').textContent = binds.pulse[0] ? `RMB/${L('pulse')}` : 'RMB';
 }
 function startGame(seed, deepest, levelIndex) {
   game.seed = seed; game.deepest = deepest;
@@ -367,17 +404,32 @@ function enterHubBackdrop() {
 
 // ------------------------------------------------------------------ input
 const keys = new Set();
+let binds = loadBinds();
+const held = (id) => binds[id].some((k) => k && keys.has(k));
 let mouse = null; // {x, y, down}
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
+  if (game.capture) {
+    // rebinding: Escape cancels, Backspace / Delete clears the slot, anything else binds
+    e.preventDefault(); e.stopPropagation();
+    if (k !== 'escape') {
+      assign(binds, game.capture.id, game.capture.slot, k === 'backspace' || k === 'delete' ? '' : k);
+      saveBinds(binds);
+    }
+    game.capture = null;
+    renderKeys(); refreshKeyHints();
+    return;
+  }
   if (k === 'escape') {
     if (game.menu === 'death-menu') return;
     if (game.menu && game.menu !== 'title-menu') { if (game.menuStack.length) popMenu(); else showMenu(null); }
     else if (!game.menu) openPause();
     return;
   }
-  if (k === 'i' || k === 'tab') {
+  const acts = actionsFor(binds, k);
+  if (acts.length && (k === 'tab' || k === 'alt' || k === ' ' || k.startsWith('arrow'))) e.preventDefault();
+  if (acts.includes('inventory')) {
     e.preventDefault();
     if (game.menu === 'inventory-menu') showMenu(null);
     else if (!game.menu && game.sim && game.hero.hp > 0) openInventory();
@@ -385,14 +437,14 @@ window.addEventListener('keydown', (e) => {
   }
   if (game.menu) return;
   keys.add(k);
-  if (k === 'alt') e.preventDefault();
-  if (k === 'e' || k === 'enter') interact();
-  if (k === '1') useSkill('nova');
-  if (k === '2') useSkill('dash');
-  if (k === 'q') useSkill('stim');
-  if (k === 'z' || k === '[') rotate(-1);
-  if (k === 'c' || k === ']') rotate(1);
-  if (k === 'm') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
+  if (e.repeat) return;
+  for (const a of acts) {
+    if (a === 'interact') interact();
+    else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'stim') useSkill(a);
+    else if (a === 'rotL') rotate(-1);
+    else if (a === 'rotR') rotate(1);
+    else if (a === 'map') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
+  }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
@@ -672,10 +724,10 @@ function updatePlayer(dt, now) {
   const f = [fwd[0], fwd[2]], fl = Math.hypot(f[0], f[1]);
   f[0] /= fl; f[1] /= fl;
   const rt = [right[0], right[2]];
-  if (keys.has('w')) { mx += f[0]; mz += f[1]; }
-  if (keys.has('s')) { mx -= f[0]; mz -= f[1]; }
-  if (keys.has('d')) { mx += rt[0]; mz += rt[1]; }
-  if (keys.has('a')) { mx -= rt[0]; mz -= rt[1]; }
+  if (held('up')) { mx += f[0]; mz += f[1]; }
+  if (held('down')) { mx -= f[0]; mz -= f[1]; }
+  if (held('right')) { mx += rt[0]; mz += rt[1]; }
+  if (held('left')) { mx -= rt[0]; mz -= rt[1]; }
   if (Math.hypot(stick.x, stick.y) > 0.15) { const w = stickWorld(); mx += w[0]; mz += w[1]; }
   let moved = 0;
   const ox = player.x, oz = player.z;
@@ -827,14 +879,14 @@ function frame(now) {
     nActors = sim.pack(player);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
-    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, keys.has('alt'));
+    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, held('labels'));
     updateHud(sim, game.hero);
     canvas.style.cursor = hover.enemy ? 'pointer' : hover.loot ? 'pointer' : 'crosshair';
   } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
   const it = playing ? nearestInteract() : null;
   const pr = $('#prompt');
-  if (it) { pr.innerHTML = `<kbd>E</kbd>${it.label}`; pr.classList.remove('hidden'); } else pr.classList.add('hidden');
+  if (it) { pr.innerHTML = `<kbd>${bindLabel(binds, 'interact')}</kbd>${it.label}`; pr.classList.remove('hidden'); } else pr.classList.add('hidden');
 
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
   const pos = camPos();
