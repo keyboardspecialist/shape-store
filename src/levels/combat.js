@@ -7,7 +7,7 @@
 import { mulberry, VOID } from './layout.js';
 import { LV } from './rules.js';
 import { makeItem, heroStats, xpToNext, RARITY, INV_SIZE } from './items.js';
-import { MAX_ACTORS, ACTOR_FLOATS } from '../renderer.js';
+import { MAX_ACTORS, ACTOR_FLOATS, MAX_DLIGHTS, DLIGHT_FLOATS } from '../renderer.js';
 
 // shader actor types
 const A_HUMAN = 0, A_DRONE = 1, A_CRAWLER = 2, A_BRUTE = 3, A_BOLT = 4, A_RING = 5, A_LOOT = 6, A_CHIP = 7;
@@ -64,6 +64,8 @@ export class Sim {
     if (this.hero.hp === null || this.hero.hp === undefined) this.hero.hp = this.stats.maxHp;
     if (this.hero.en === undefined) this.hero.en = this.stats.maxEn;
     this.buf = new Float32Array(MAX_ACTORS * ACTOR_FLOATS);
+    this.lightBuf = new Float32Array(MAX_DLIGHTS * DLIGHT_FLOATS);
+    this.nLights = 0;
     this.count = 0;
   }
   refreshStats() {
@@ -531,6 +533,25 @@ export class Sim {
     };
     const fy = this.floorY;
     const near = (x, z, r) => Math.abs(x - player.x) < r && Math.abs(z - player.z) < r;
+    // dynamic lights: attacks and effects light the world (and show up in reflections)
+    const lights = [];
+    const light = (x, y, z, radius, col, inten) => { if (inten > 0.01 && near(x, z, 40)) lights.push([x, y, z, radius, col[0], col[1], col[2], inten]); };
+    for (const f of this.fx) {
+      const k = f.t / f.life;
+      if (f.kind === 'arc') {
+        light(f.x + Math.sin(f.yaw) * f.r * 0.7, fy + 1.0, f.z + Math.cos(f.yaw) * f.r * 0.7, 7, f.col, 0.9 * (1 - k));
+      } else if (f.kind === 'nova') {
+        const r = 0.5 + ((f.max || SKILLS.nova.radius) - 0.5) * Math.sqrt(k);
+        light(f.x, fy + 1.2, f.z, r + 6, f.col, 1.6 * (1 - k));
+      } else if (f.kind === 'spark') light(f.x, fy + f.y, f.z, 4.5, f.col, 0.7 * (1 - k));
+      else if (f.kind === 'trail') light(f.x, fy + 1.0, f.z, 4, f.col, 0.25 * (1 - k));
+    }
+    for (const s of this.shots) light(s.x, fy + s.y, s.z, s.mine ? 8 : 7, s.col, s.mine ? 0.45 : 0.35);
+    for (const e of this.enemies) if (e.flash > 0.05 && !e.dying) light(e.x, fy + e.A.by * e.scale, e.z, 4, [1, 0.9, 0.8], 0.35 * e.flash);
+    for (const l of this.loot) if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, hex(RARITY[l.item.rarity].color), 0.06 * l.item.rarity);
+    lights.sort((a, b) => (Math.hypot(a[0] - player.x, a[2] - player.z) - a[3]) - (Math.hypot(b[0] - player.x, b[2] - player.z) - b[3]));
+    this.nLights = Math.min(lights.length, MAX_DLIGHTS);
+    for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
     for (const f of this.fx) {
       const k = f.t / f.life;
       if (f.kind === 'arc') {

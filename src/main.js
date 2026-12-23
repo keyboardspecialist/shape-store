@@ -11,7 +11,7 @@ const statusEl = $('#status');
 const state = {
   city: Object.assign({}, CITY_DEFAULTS),
   view: {
-    resScale: 0.6, exposure: 1.3, fog: 0.0035, glow: 0.035, reflections: true,
+    resScale: 0.6, exposure: 1.3, fog: 0.0035, glow: 0.035, bloom: 0.045, reflections: true,
     wet: 0.8, lit: 1, steps: 200, cell: 4, rain: true, debug: 0, fov: 60,
   },
   mode: 'select', // select | place | grab | <brush tool id>
@@ -654,6 +654,9 @@ function buildUI() {
   slider(v, 'lit windows', 0, 2, 0.05, () => state.view.lit, (x) => (state.view.lit = x));
   slider(v, 'max steps', 48, 400, 8, () => state.view.steps, (x) => (state.view.steps = x));
   slider(v, 'fov', 30, 100, 1, () => state.view.fov, (x) => (state.view.fov = x));
+  const LIGHT = ['classic', 'shadows', 'full GI'];
+  selectBox(v, 'lighting', LIGHT, () => LIGHT[renderer ? renderer.quality : 2], (x) => renderer && renderer.setQuality(LIGHT.indexOf(x)));
+  slider(v, 'bloom', 0, 0.2, 0.005, () => state.view.bloom, (x) => { state.view.bloom = x; if (renderer) renderer.setBloom(x); });
   checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
   checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
   selectBox(v, 'debug', ['off', 'steps', 'cell load', 'prim evals'], () => ['off', 'steps', 'cell load', 'prim evals'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load', 'prim evals'].indexOf(x)));
@@ -763,12 +766,13 @@ function flash(msg) {
 
 // ------------------------------------------------------------------ frame
 function resize() {
-  const dpr = window.devicePixelRatio || 1;
+  // the canvas is full resolution; the renderer marches resScale (relative to CSS pixels)
+  // of it and upscales sharply
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
   const s = state.view.resScale;
-  // resolution scale is relative to CSS pixels (1.0 = native on non-retina, use >1 for retina)
-  void dpr;
-  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * s));
-  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * s));
+  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * dpr));
+  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * dpr));
+  if (renderer) renderer.setRenderScale(s / dpr);
 }
 window.addEventListener('resize', resize);
 
@@ -892,4 +896,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { state, cam, scene, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { get renderer() { return renderer; }, state, cam, scene, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

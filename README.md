@@ -155,7 +155,8 @@ generates campaigns headlessly and checks every guarantee.
 | `src/brush.js` | Brush tools: dab planning, application, cursor preview |
 | `src/accel.js` | Uniform XZ grid split into 8 m height bands: per-band primitive lists, per-column light lists, fine and 8×8 macro max-height fields, GPU packing |
 | `src/shader.js` | WGSL: SDF primitives with CSG, grid-traversing sphere tracer, materials, lighting, reflections, glow |
-| `src/renderer.js` | WebGPU device, pipeline, and buffers (one fullscreen fragment pass) |
+| `src/renderer.js` | WebGPU device, pipelines, render targets and the per-frame pass sequence |
+| `src/post.js` | WGSL for the passes after the raymarch: temporal accumulation, denoise/composite, bloom, final upscale + tonemap |
 | `src/main.js` | Camera, picking, tools, UI |
 
 ### Rendering
@@ -168,8 +169,24 @@ generates campaigns headlessly and checks every guarantee.
   straight to the cell exit, or to the point where it sinks to that height.
 - Materials are procedural: windowed facades (lit and flickering windows, blinds), glass curtain walls, neon,
   animated billboard screens, glyph signs, holograms, wet asphalt with lane markings and puddles.
-- Lighting: per-cell point lights emitted by the grammar (signs, lamps, shops), a moon, and AO.
-  Wet surfaces get one reflection bounce, and emissive primitives add volumetric-ish glow along the primary ray.
+- Shading is PBR (metal/roughness, GGX specular, split-sum environment BRDF). Wetness smooths surfaces
+  toward a mirror and lifts their reflectance.
+- Lighting: per-cell point lights emitted by the grammar (signs, lamps, shops), a moon, and per-frame
+  **dynamic lights** (attacks, effects, loot). Each pixel picks one grid light with probability proportional
+  to its contribution and traces **one shadow ray** to it. Every surface rougher than a mirror traces a
+  **glossy reflection** ray, sampled from the GGX lobe. **One-bounce diffuse GI** is traced at quarter
+  resolution (normals rebuilt from the depth buffer), so neon and lit windows spill coloured light onto
+  nearby walls and floors.
+- All of that is noisy at one sample per pixel. The renderer splits it into a small G-buffer (direct light,
+  diffuse irradiance, specular, albedo), reprojects last frame's lighting through the depth buffer (rejecting
+  disocclusions), accumulates diffuse light over up to 64 frames and reflections over fewer (history clipped
+  to the new samples), then runs an edge-aware spatial filter. Albedo is multiplied back in afterwards, so
+  textures stay sharp.
+- HDR post: a 6-level bloom chain (13-tap downsample with a Karis-weighted first level, tent upsample), then a
+  Catmull-Rom upscale from the render resolution to the full-resolution canvas, exposure, ACES and grain.
+  The old ray-accumulated "neon glow" survives only as a faint airborne haze.
+- Lighting quality (View → lighting, or Options in DESCENT): *classic* (no shadows or GI), *shadows*
+  (shadows + glossy reflections), *full GI*.
 - Debug views (View → debug): step heatmap, per-band primitive load, and primitive evaluations per pixel.
 
 ### Grammar cheat sheet

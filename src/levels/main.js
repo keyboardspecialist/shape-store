@@ -22,7 +22,7 @@ const PLAYER_R = 0.35, RUN = 6.5;
 // ------------------------------------------------------------------ persistent state
 const load = (k, d) => { try { return Object.assign({}, d, JSON.parse(localStorage.getItem(k) || 'null') || {}); } catch (e) { return Object.assign({}, d); } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
-const opts = load(OPT_KEY, { resScale: 0.75, cutaway: true, showPath: false, minimap: true, rain: true });
+const opts = load(OPT_KEY, { resScale: 0.75, cutaway: true, showPath: false, minimap: true, rain: true, lighting: matchMedia('(pointer: coarse)').matches ? 1 : 2 });
 let save = load(SAVE_KEY, null);
 if (!save || !save.seed) save = null;
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
@@ -312,6 +312,7 @@ function transition(fn) {
 }
 function syncOptions() {
   $('#optRes').value = String(opts.resScale);
+  $('#optLight').value = String(opts.lighting);
   $('#optCut').checked = opts.cutaway;
   $('#optPath').checked = opts.showPath;
   $('#optMap').checked = opts.minimap;
@@ -338,6 +339,7 @@ function bindMenus() {
   };
   for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => act[b.dataset.act] && act[b.dataset.act]());
   $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; store(OPT_KEY, opts); resize(); };
+  $('#optLight').onchange = (e) => { opts.lighting = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optCut').onchange = (e) => { opts.cutaway = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optPath').onchange = (e) => { opts.showPath = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optMap').onchange = (e) => { opts.minimap = e.target.checked; store(OPT_KEY, opts); syncOptions(); };
@@ -791,9 +793,11 @@ function dot(g, x, y) {
 
 // ------------------------------------------------------------------ frame
 function resize() {
-  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * opts.resScale));
-  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * opts.resScale));
+  // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * dpr));
+  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * dpr));
+  if (renderer) { renderer.setRenderScale(opts.resScale / dpr); renderer.setQuality(opts.lighting); }
   fxCanvas.width = Math.floor(fxCanvas.clientWidth * dpr);
   fxCanvas.height = Math.floor(fxCanvas.clientHeight * dpr);
 }
@@ -819,7 +823,7 @@ function frame(now) {
   let nActors = 0;
   if (sim && (game.mode === 'hub' || game.mode === 'level')) {
     nActors = sim.pack(player);
-    renderer.setActors(sim.buf, nActors);
+    renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
     labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, keys.has('alt'));
     updateHud(sim, game.hero);
@@ -881,4 +885,4 @@ async function main() {
 }
 main();
 
-window.descent = { setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };

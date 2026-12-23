@@ -17,6 +17,12 @@ struct U {
   pick: vec4f,     // pick ray ndc.xy
   player: vec4f,   // feet position xyz, visible
   player2: vec4f,  // facing yaw, walk phase, speed 0..1, light on
+  // appended by the renderer
+  prevPos: vec4f,  // previous frame camera (for reprojection)
+  prevFwd: vec4f,
+  prevRight: vec4f,
+  prevUp: vec4f,
+  frame: vec4f,    // frame index, lighting quality 0..2, dynamic light count, history reset
 };
 
 struct Prim { a: vec4f, b: vec4f, c: vec4f };
@@ -35,6 +41,13 @@ struct Light { p: vec4f, c: vec4f };
 struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 // a: feet xyz, type | b: yaw, phase, scale, hit flash | c: colour rgb, emit | d: aux0, aux1, bound radius, bound centre y
 @group(0) @binding(8) var<storage, read> actors: array<Actor>;
+// dynamic lights (attacks, effects, loot) live after the actors in the same buffer, two per slot
+const MAX_ACTORS_U = 96u;
+fn dlight(k: u32) -> Light {
+  let A = actors[MAX_ACTORS_U + k / 2u];
+  if ((k & 1u) == 0u) { return Light(A.a, A.b); }
+  return Light(A.c, A.d);
+}
 @group(0) @binding(6) var<storage, read> cellMaxY: array<f32>; // fine cells, then macro cells
 @group(0) @binding(7) var<storage, read> mats: array<Mat>;
 
@@ -238,7 +251,7 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
   let q = actorLocal(p, A);
   let ty = i32(A.a.w + 0.5);
   let col = A.c.rgb; let em = A.c.w;
-  var s = Surf(mix(vec3f(0.05, 0.05, 0.06), col * 0.25, 0.35), vec3f(0.0), 0.0, 0.5, 0.4);
+  var s = Surf(mix(vec3f(0.05, 0.05, 0.06), col * 0.25, 0.35), vec3f(0.0), 0.0, 0.5, 0.4, 0.55);
   if (ty == 0 || ty == 3) {
     if (q.y > 1.58 && q.y < 1.7 && q.z > 0.04) { s.emit = col * em; }
     if (abs(q.x) < 0.04 && q.z > 0.1 && q.y > 0.9 && q.y < 1.4) { s.emit = col * em * 0.7; }
@@ -257,7 +270,7 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
 }
 fn playerSurf(p: vec3f, n: vec3f) -> Surf {
   let q = playerLocal(p);
-  var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35);
+  var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35, 0.3);
   // visor band across the face
   if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04) { s.emit = vec3f(0.2, 1.6, 2.0); s.alb = vec3f(0.0); }
   // neon piping down the coat front and on the pack
@@ -501,7 +514,8 @@ fn sky(rd: vec3f) -> vec3f {
 }
 
 // ------------------------------------------------------------------ materials
-struct Surf { alb: vec3f, emit: vec3f, refl: f32, spec: f32, rough: f32 };
+// alb, emission, refl = wetness / mirror-ness, spec = dielectric specular level, rough = perceptual roughness, metal
+struct Surf { alb: vec3f, emit: vec3f, refl: f32, spec: f32, rough: f32, metal: f32 };
 
 fn segDist(p: vec2f, a: vec2f, b: vec2f) -> f32 {
   let pa = p - a; let ba = b - a;
@@ -544,7 +558,7 @@ fn tube(d: f32, r: f32, aa: f32, col: vec3f, on: f32) -> vec3f {
 }
 
 fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, seed: f32) -> Surf {
-  var s = Surf(vec3f(0.012, 0.012, 0.016), vec3f(0.0), 0.0, 0.5, 0.35);
+  var s = Surf(vec3f(0.012, 0.012, 0.016), vec3f(0.0), 0.0, 0.5, 0.35, 0.0);
   // glyph faces are those perpendicular to the thinnest axis
   var thin = 0; var ta = h.x;
   if (h.y < ta) { thin = 1; ta = h.y; }
@@ -665,7 +679,7 @@ fn screenPattern(st: vec2f, aspect: f32, col: vec3f, p0: f32) -> vec3f {
 
 // window layouts: 0 punched, 1 curtain wall, 2 slit (industrial), 3 ribbon, 4 porthole
 fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i32, p: vec3f, tw: vec3f) -> Surf {
-  var s = Surf(wall, vec3f(0.0), 0.0, 0.15, 0.7);
+  var s = Surf(wall, vec3f(0.0), 0.0, 0.15, 0.7, 0.0);
   let glass = shape == 1;
   let g = uv / spacing;
   let cell = floor(g);
@@ -743,7 +757,7 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
 }
 
 fn groundSurf(p: vec3f) -> Surf {
-  var s = Surf(vec3f(0.03), vec3f(0.0), 0.0, 0.4, 0.4);
+  var s = Surf(vec3f(0.03), vec3f(0.0), 0.0, 0.4, 0.4, 0.0);
   if (u.city.x < 0.0) {
     // level mode: the ground plane is the abyss outside the walls
     s.alb = vec3f(0.004, 0.004, 0.006); s.spec = 0.0;
@@ -761,7 +775,7 @@ fn groundSurf(p: vec3f) -> Surf {
     // asphalt
     s.alb = vec3f(0.028, 0.028, 0.032) * (0.8 + 0.4 * grit);
     s.refl = u.city.w * mix(0.3, 0.95, puddle);
-    s.rough = 0.25;
+    s.rough = 0.55;
     if (inX && !inZ) {
       let along = p.z;
       if (abs(dx) < 0.12 && fract(along / 6.0) < 0.5) { s.alb = vec3f(0.5, 0.38, 0.05); }
@@ -800,7 +814,7 @@ fn groundSurf(p: vec3f) -> Surf {
 }
 
 fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
-  var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.5);
+  var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.5, 0.0);
   let grit = noise2(xz * 2.3);
   let grime = fbm2(xz * 0.21);
   s.alb = col * (0.75 + 0.35 * grit) * (1.0 - 0.35 * smoothstep(0.45, 0.8, grime));
@@ -818,7 +832,7 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     let frame = max(step(0.95, fract(xz.x / 3.0)), step(0.95, fract(xz.y / 3.0)));
     s.alb = mix(col * 0.12, col * (0.9 + 0.3 * grit), max(bar, frame));
     s.emit = col * em * 0.25 * (1.0 - max(bar, frame)) * (0.5 + 0.5 * noise2(xz * 0.4));
-    s.spec = 0.6; s.rough = 0.3;
+    s.spec = 0.6; s.rough = 0.35; s.metal = 0.5;
   } else if (pat == 2) {
     // big steel plates, rivets, hazard border every few plates
     let t = fract(xz / 3.0);
@@ -829,7 +843,7 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     if (hash21(ti + 3.7) > 0.975 && min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)) < 0.12) {
       s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), step(0.5, fract((xz.x + xz.y) * 1.2)));
     }
-    s.spec = 0.7; s.rough = 0.35;
+    s.spec = 0.7; s.rough = 0.38; s.metal = 0.3;
   } else if (pat == 3) {
     // polished stone with a faint lit grid
     let t = fract(xz / 3.0);
@@ -865,7 +879,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   let mid = i32(pr.c.z + 0.5);
   let col = mt.d.rgb;
   let em = mt.d.w;
-  var s = Surf(col, vec3f(0.0), 0.0, 0.25, 0.6);
+  var s = Surf(col, vec3f(0.0), 0.0, 0.25, 0.6, 0.0);
   let tp = i32(pr.a.w + 0.5);
   var q = p; var nl = n;
   if (tp != 6) { q = toLocal(p, pr); nl = dirToLocal(n, pr); }
@@ -894,24 +908,26 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
       let gr = noise2(vec2f(wu * 0.8, p.y * 0.1) + seed);
       let streak = smoothstep(0.6, 1.0, noise2(vec2f(wu * 2.5, p.y * 0.03 + seed)));
       s.alb = col * (0.7 + 0.5 * gr) * (1.0 - 0.3 * streak);
-      s.spec = 0.1;
+      s.spec = 0.4; s.rough = 0.8;
     }
     case 1: { // metal: p1 >= 10 selects a pattern (11 corrugated, 12 hazard, 13 rust)
       let pat = i32(mt.e.y + 0.5) - 10;
       let panel = step(0.04, fract(uv.x * 0.5)) * step(0.04, fract(uv.y * 0.5));
       s.alb = col * (0.75 + 0.25 * panel) * (0.85 + 0.3 * noise2(uv * 2.0 + seed));
-      s.spec = 0.8; s.rough = 0.3;
+      s.spec = 0.8; s.rough = 0.32 + 0.2 * noise2(uv * 0.7 + seed); s.metal = 0.45;
       if (pat == 1) {
         s.alb = col * (0.65 + 0.35 * abs(sin(wu * 12.566))) * (0.85 + 0.3 * noise2(vec2f(wu, p.y) * 0.7));
+        s.metal = 0.15; s.rough = 0.45;
       } else if (pat == 2) {
         let st = step(0.5, fract((wu + p.y) * 0.9));
         s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), st);
+        s.metal = 0.0; s.rough = 0.5;
       } else if (pat == 3) {
         let n1 = fbm2(vec2f(wu, p.y) * 0.45 + seed);
         let blot = floor(noise2(vec2f(wu * 0.35, p.y * 0.5)) * 4.0);
         let tint = mix(vec3f(0.30, 0.13, 0.06), vec3f(0.22, 0.22, 0.2), fract(blot * 0.37));
         s.alb = mix(col, tint, smoothstep(0.35, 0.75, n1)) * (0.7 + 0.3 * abs(sin(wu * 9.0)));
-        s.spec = 0.35; s.rough = 0.6;
+        s.spec = 0.35; s.rough = 0.7; s.metal = 0.0;
       }
     }
     case 2: { // facade with windows
@@ -972,15 +988,100 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
 }
 
 // ------------------------------------------------------------------ lighting
-fn shade(p: vec3f, n: vec3f, rd: vec3f, s: Surf, ao: f32) -> vec3f {
+const PI = 3.14159265;
+
+// ---- random numbers (PCG), seeded per pixel and frame
+var<private> rngState: u32 = 1u;
+fn rinit(px: vec2f, frame: f32) {
+  rngState = (u32(px.x) * 1973u + u32(px.y) * 9277u + u32(frame) * 26699u) | 1u;
+}
+fn rand() -> f32 {
+  rngState = rngState * 747796405u + 2891336453u;
+  var w = ((rngState >> ((rngState >> 28u) + 4u)) ^ rngState) * 277803737u;
+  w = (w >> 22u) ^ w;
+  return f32(w) / 4294967296.0;
+}
+fn basis(n: vec3f) -> mat3x3f {
+  let sg = select(-1.0, 1.0, n.z >= 0.0);
+  let a = -1.0 / (sg + n.z);
+  let b = n.x * n.y * a;
+  return mat3x3f(vec3f(1.0 + sg * n.x * n.x * a, sg * b, -sg * n.x), vec3f(b, sg + n.y * n.y * a, -n.y), n);
+}
+fn cosineDir(n: vec3f) -> vec3f {
+  let r1 = rand(); let r2 = rand();
+  let ph = 2.0 * PI * r1;
+  let st = sqrt(r2);
+  return normalize(basis(n) * vec3f(cos(ph) * st, sin(ph) * st, sqrt(max(1.0 - r2, 0.0))));
+}
+// a GGX half vector around n, reflected: a glossy reflection direction
+fn ggxDir(n: vec3f, v: vec3f, a: f32) -> vec3f {
+  let r1 = rand(); let r2 = rand();
+  let ph = 2.0 * PI * r1;
+  let ct = sqrt((1.0 - r2) / (1.0 + (a * a - 1.0) * r2));
+  let st = sqrt(max(1.0 - ct * ct, 0.0));
+  let h = basis(n) * vec3f(cos(ph) * st, sin(ph) * st, ct);
+  let l = reflect(-v, h);
+  return select(reflect(-v, n), l, dot(l, n) > 0.0);
+}
+fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// ---- PBR (metal / roughness). Our convention: diffuse radiance = albedo * irradiance,
+// so the specular BRDF is scaled by PI to match.
+struct PBR { diff: vec3f, f0: vec3f, r: f32, a: f32 };
+fn pbrOf(s: Surf) -> PBR {
+  // wetness (refl) smooths the surface quickly: a thin film of water is a mirror
+  let r = clamp(mix(s.rough, 0.03, sqrt(clamp(s.refl, 0.0, 1.0))), 0.03, 1.0);
+  // standing water over dark ground reads brighter than its 2% Fresnel: lift F0 with wetness
+  let f0 = mix(vec3f(0.02 + 0.03 * s.spec + 0.16 * clamp(s.refl, 0.0, 1.0)), s.alb, s.metal);
+  return PBR(s.alb * (1.0 - s.metal), f0, r, r * r);
+}
+fn fresnel(f0: vec3f, c: f32) -> vec3f { return f0 + (1.0 - f0) * pow(1.0 - c, 5.0); }
+fn ggxSpec(n: vec3f, v: vec3f, l: vec3f, P: PBR) -> vec3f {
+  let h = normalize(v + l);
+  let nl = max(dot(n, l), 0.0);
+  let nv = max(dot(n, v), 1e-3);
+  let nh = max(dot(n, h), 0.0);
+  let vh = max(dot(v, h), 0.0);
+  let al = max(P.a, 0.03); // lights have size: no infinitely sharp highlights (they sparkle)
+  let a2 = al * al;
+  let dd = nh * nh * (a2 - 1.0) + 1.0;
+  let D = a2 / (PI * dd * dd);
+  let k = al * 0.5;
+  let V = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+  return fresnel(P.f0, vh) * min(D * V, 60.0) * nl * PI;
+}
+// split-sum environment BRDF (Karis' analytic fit)
+fn envBRDF(f0: vec3f, nv: f32, r: f32) -> vec3f {
+  let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
+  let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+  let q = r * c0 + c1;
+  let a004 = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+  let ab = vec2f(-1.04, 1.04) * a004 + q.zw;
+  return f0 * ab.x + ab.y;
+}
+
+fn ambientConst(p: vec3f, n: vec3f) -> vec3f {
+  var a = mix(vec3f(0.03, 0.015, 0.035), vec3f(0.025, 0.03, 0.06), n.y * 0.5 + 0.5);
+  a += vec3f(0.04, 0.012, 0.035) * exp(-max(p.y, 0.0) * 0.03); // street-level smog glow
+  return a;
+}
+fn moonCol() -> vec3f { return select(vec3f(0.07, 0.08, 0.15), vec3f(0.02, 0.02, 0.04), u.city.x < 0.0); }
+
+// all grid lights (+ moon) at p, unshadowed. Also picks one of them with probability
+// proportional to its diffuse contribution, so a single shadow ray can estimate the
+// shadowed sum without bias.
+struct Lit { e: vec3f, spec: vec3f, pick: vec3f, pickDist: f32, pickW: f32, total: f32, pickE: vec3f };
+fn sceneLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool, wantPick: bool) -> Lit {
+  var r = Lit(vec3f(0.0), vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, vec3f(0.0));
   let md = normalize(MOON_DIR);
-  var diff = vec3f(0.07, 0.08, 0.15) * max(dot(n, md), 0.0);
-  diff += mix(vec3f(0.03, 0.015, 0.035), vec3f(0.025, 0.03, 0.06), n.y * 0.5 + 0.5) * ao;
-  // street-level smog glow
-  diff += vec3f(0.04, 0.012, 0.035) * exp(-max(p.y, 0.0) * 0.03) * ao;
-  var spec = vec3f(0.0);
-  let shin = mix(8.0, 160.0, 1.0 - s.rough);
-  spec += vec3f(0.07, 0.08, 0.15) * pow(max(dot(n, normalize(md - rd)), 0.0), shin) * s.spec;
+  let em = moonCol() * max(dot(n, md), 0.0);
+  r.e = em;
+  if (wantSpec) { r.spec += ggxSpec(n, v, md, P) * moonCol(); }
+  if (wantPick) {
+    let w = lum(em);
+    r.total = w;
+    if (w > 0.0) { r.pick = md; r.pickDist = select(160.0, 60.0, u.city.x < 0.0); r.pickW = w; r.pickE = em; }
+  }
   let ci = cellOf(p);
   if (ci >= 0) {
     let c = cells[u32(ci)];
@@ -995,23 +1096,73 @@ fn shade(p: vec3f, n: vec3f, rd: vec3f, s: Surf, ao: f32) -> vec3f {
       let win = 1.0 - d2 / r2;
       let att = win * win * 18.0 / (d2 + 4.0);
       let lc = L.c.rgb * L.c.w * att;
-      diff += lc * max(dot(n, l), 0.0);
-      spec += lc * pow(max(dot(n, normalize(l - rd)), 0.0), shin) * s.spec;
+      let e = lc * max(dot(n, l), 0.0);
+      r.e += e;
+      if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
+      if (wantPick) {
+        let w = lum(e);
+        if (w > 0.0) {
+          r.total += w;
+          if (rand() * r.total < w) { r.pick = l; r.pickDist = sqrt(d2); r.pickW = w; r.pickE = e; }
+        }
+      }
     }
   }
+  return r;
+}
+// dynamic lights (attacks, effects) and the player's own lamp: deterministic, unshadowed
+struct DynLit { e: vec3f, spec: vec3f };
+fn dynLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool) -> DynLit {
+  var r = DynLit(vec3f(0.0), vec3f(0.0));
+  let nd = u32(u.frame.z + 0.5);
+  for (var k = 0u; k < nd; k++) {
+    let L = dlight(k);
+    let lv = L.p.xyz - p;
+    let d2 = dot(lv, lv);
+    let r2 = L.p.w * L.p.w;
+    if (d2 > r2) { continue; }
+    let l = lv * inverseSqrt(max(d2, 1e-4));
+    let win = 1.0 - d2 / r2;
+    let lc = L.c.rgb * L.c.w * win * win * 18.0 / (d2 + 1.0);
+    r.e += lc * max(dot(n, l), 0.0);
+    if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
+  }
   if (u.player.w > 0.5 && u.player2.w > 0.5) {
-    // a personal light so the player can always see around them
     let lv = u.player.xyz + vec3f(0.0, 2.6, 0.0) - p;
     let d2 = dot(lv, lv);
     if (d2 < 100.0) {
       let l = lv * inverseSqrt(d2);
       let win = 1.0 - d2 / 100.0;
       let lc = vec3f(0.55, 0.8, 1.0) * win * win * 9.0 / (d2 + 4.0);
-      diff += lc * max(dot(n, l), 0.0);
-      spec += lc * pow(max(dot(n, normalize(l - rd)), 0.0), shin) * s.spec;
+      r.e += lc * max(dot(n, l), 0.0);
+      if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
     }
   }
-  return s.alb * diff + spec + s.emit;
+  return r;
+}
+// radiance leaving a surface seen by a secondary ray (reflection / bounce): unshadowed lights
+fn shadeSecondary(p: vec3f, n: vec3f, rd: vec3f, s: Surf, wantSpec: bool) -> vec3f {
+  let P = pbrOf(s);
+  let v = -rd;
+  let L = sceneLights(p, n, v, P, wantSpec, false);
+  let D = dynLights(p, n, v, P, wantSpec);
+  return s.emit + P.diff * (L.e + D.e + ambientConst(p, n) * 0.8) + L.spec + D.spec;
+}
+// trace a secondary ray and return the radiance it brings back (fogged)
+fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, wantSpec: bool) -> vec3f {
+  let h = march(ro, rd, tmax, steps, false, 4.0);
+  if (h.id == -2) { return select(sky(rd), fogColor(rd), u.city.x < 0.0); }
+  let p2 = ro + rd * h.t;
+  var n2 = vec3f(0.0, 1.0, 0.0);
+  let s2 = surfaceAt(p2, rd, h.id, h.t + tAcc, &n2);
+  let c = shadeSecondary(p2, n2, rd, s2, wantSpec);
+  return mix(c, fogColor(rd), 1.0 - exp(-h.t * u.res.z));
+}
+// 1 if nothing blocks the way from p toward l (up to dist)
+fn visible(p: vec3f, n: vec3f, l: vec3f, dist: f32) -> f32 {
+  let o = p + n * 0.05 + l * 0.02;
+  let h = march(o, l, max(dist - 0.7, 0.05), 44, false, 4.0);
+  return select(0.0, 1.0, h.id == -2);
 }
 
 fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> Surf {
@@ -1034,62 +1185,110 @@ fn heat(v: f32) -> vec3f {
   return clamp(vec3f(v * 3.0 - 1.5, 1.5 - abs(v * 3.0 - 1.5), 1.5 - v * 3.0), vec3f(0.0), vec3f(1.0));
 }
 
-@fragment fn fs(vin: VSOut) -> @location(0) vec4f {
+struct GOut {
+  @location(0) direct: vec4f, // emission + direct light + overlays, fogged (linear HDR)
+  @location(1) diff: vec4f,   // diffuse irradiance sample (shadowed lights + bounce), view distance (-1 = sky)
+  @location(2) spec: vec4f,   // indirect specular sample (already weighted), perceptual roughness
+  @location(3) alb: vec4f,    // sqrt(diffuse albedo), transmittance through fog / overlays
+};
+
+@fragment fn fs(vin: VSOut) -> GOut {
   let ro = u.camPos.xyz;
   let tf = u.camFwd.w;
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * vin.ndc.x * tf * u.camRight.w + u.camUp.xyz * vin.ndc.y * tf);
+  rinit(vin.pos.xy, u.frame.x);
   let hit = march(ro, rd, 1200.0, i32(u.misc.y), true, 1.0);
+  var o: GOut;
+  o.diff = vec4f(0.0, 0.0, 0.0, -1.0);
+  o.spec = vec4f(0.0);
+  o.alb = vec4f(0.0, 0.0, 0.0, 1.0);
 
   if (u.misc.w > 0.5) {
-    if (u.misc.w < 1.5) { return vec4f(heat(hit.steps / u.misc.y), 1.0); }
-    if (u.misc.w > 2.5) { return vec4f(heat(evals / 600.0), 1.0); }
-    let pc = ro + rd * min(hit.t, 400.0);
-    let ci = cellOf(pc);
-    var cnt = 0.0;
-    if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y); }
-    return vec4f(heat(cnt / 64.0) * select(1.0, 0.4, hit.id == -2), 1.0);
+    var dbg: vec3f;
+    if (u.misc.w < 1.5) { dbg = heat(hit.steps / u.misc.y); }
+    else if (u.misc.w > 2.5) { dbg = heat(evals / 600.0); }
+    else {
+      let pc = ro + rd * min(hit.t, 400.0);
+      let ci = cellOf(pc);
+      var cnt = 0.0;
+      if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y); }
+      dbg = heat(cnt / 64.0) * select(1.0, 0.4, hit.id == -2);
+    }
+    // undo the tonemap roughly so the debug colours read as-is
+    o.direct = vec4f(dbg * 0.6 / max(u.misc.x, 0.1), 1.0);
+    return o;
   }
 
   var col: vec3f;
+  var T = 1.0; // how much of the surface's indirect light survives fog / overlays
+  let q = u.frame.y;
   if (hit.id == -2) {
     col = sky(rd);
   } else {
     let p = ro + rd * hit.t;
     var n = vec3f(0.0, 1.0, 0.0);
     let s = surfaceAt(p, rd, hit.id, hit.t, &n);
-    let ao = calcAO(p, n);
-    col = shade(p, n, rd, s, ao);
+    // with GI the bounce ray handles ambient occlusion; a cheap 2-tap AO is enough for specular
+    var ao: f32;
+    if (q > 1.5) { ao = clamp(0.5 + 2.2 * (mapAll(p + n * 0.25) - 0.0), 0.0, 1.0) * clamp(0.6 + 0.4 * mapAll(p + n * 1.0), 0.0, 1.0); }
+    else { ao = calcAO(p, n); }
+    let P = pbrOf(s);
+    let v = -rd;
+    let nv = max(dot(n, v), 1e-3);
+    let specOcc = clamp(pow(nv + ao, exp2(-16.0 * P.r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 
-    let fres = s.refl * (0.2 + 0.8 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0));
-    if (u.gridDim.w > 0.5 && fres > 0.03) {
-      let rr = reflect(rd, n);
-      let h2 = march(p + n * 0.04, rr, 350.0, 64, false, 4.0);
-      var rc: vec3f;
-      if (h2.id == -2) { rc = sky(rr); }
-      else {
-        let p2 = p + n * 0.04 + rr * h2.t;
-        var n2 = vec3f(0.0, 1.0, 0.0);
-        let s2 = surfaceAt(p2, rr, h2.id, h2.t + hit.t, &n2);
-        rc = shade(p2, n2, rr, s2, 1.0);
-        rc = mix(rc, fogColor(rr), 1.0 - exp(-h2.t * u.res.z));
-      }
-      col = col * (1.0 - fres * 0.5) + rc * fres;
+    // direct, deterministic: emission, specular highlights, dynamic lights
+    let L = sceneLights(p, n, v, P, true, q > 0.5);
+    let D = dynLights(p, n, v, P, true);
+    col = s.emit + (L.spec + D.spec) * specOcc + P.diff * D.e;
+
+    // diffuse irradiance: grid lights with one stochastic shadow ray, plus a bounce
+    var E = L.e;
+    var Eind = ambientConst(p, n) * ao;
+    if (q > 0.5 && L.pickW > 0.0) {
+      // one shadow ray toward a light chosen in proportion to its contribution
+      let vis = visible(p, n, L.pick, L.pickDist);
+      E = (L.pickE / L.pickW) * L.total * vis;
     }
+    // with GI on, the bounce is traced at quarter resolution by fsGI and added in the
+    // temporal pass; keep a little constant fill standing in for further bounces
+    if (q > 1.5) { Eind *= select(0.35, 0.55, u.city.x < 0.0); }
+    E += Eind;
+
+    // indirect specular: a (glossy) reflection ray, or the bounce light for rough surfaces
+    let F = envBRDF(P.f0, nv, P.r);
+    var S = F * Eind / PI;
+    let doRefl = u.gridDim.w > 0.5 && (P.r < 0.45) && lum(F) > 0.02;
+    if (doRefl) {
+      var dir = reflect(rd, n);
+      if (q > 0.5) { dir = ggxDir(n, v, P.a); }
+      let range = select(350.0, 120.0, u.city.x < 0.0);
+      var Lr = traceRadiance(p + n * 0.04, dir, range, select(48, 64, P.r < 0.3), hit.t, true);
+      let lr = lum(Lr);
+      if (lr > 12.0) { Lr *= 12.0 / lr; }
+      S = mix(F * Lr, S, smoothstep(0.3, 0.45, P.r));
+    }
+    S *= specOcc;
 
     // selection highlight
     if (hit.id >= 0) {
       if (abs(mats[hit.id].e.w - u.gridDim.z) < 0.5) {
         let rim = pow(1.0 - abs(dot(n, -rd)), 3.0);
         let stripes = step(0.85, fract(p.y * 0.5 - time() * 0.8));
-        col = col * 0.8 + vec3f(0.1, 0.8, 1.0) * (0.06 + rim * 0.5 + stripes * 0.15);
+        col += vec3f(0.1, 0.8, 1.0) * (0.06 + rim * 0.5 + stripes * 0.15);
       }
     }
 
     // fog: distance + height
     let fd = u.res.z * (0.55 + 0.45 * exp(-max(p.y, 0.0) * 0.02));
-    col = mix(col, fogColor(rd), 1.0 - exp(-hit.t * fd));
+    let fogT = exp(-hit.t * fd);
+    col = col * fogT + fogColor(rd) * (1.0 - fogT);
+    T = fogT;
+    o.diff = vec4f(E, hit.t);
+    o.spec = vec4f(S, P.r);
+    o.alb = vec4f(sqrt(P.diff), 1.0);
   }
-  col += hit.glow * u.res.w;
+  col += hit.glow * u.res.w * 0.2; // a hint of airborne glow; bloom does the rest
 
   // player hidden behind something: draw an x-ray silhouette
   if (u.player.w > 0.5 && hit.id != -3) {
@@ -1107,7 +1306,7 @@ fn heat(v: f32) -> vec3f {
         tp += d;
         if (tp > tEndP) { break; }
       }
-      if (hitP && tp > hit.t) { col = mix(col, vec3f(0.2, 0.9, 1.0), 0.45); }
+      if (hitP && tp > hit.t) { col = mix(col, vec3f(0.2, 0.9, 1.0), 0.45); T *= 0.55; }
     }
   }
 
@@ -1116,9 +1315,9 @@ fn heat(v: f32) -> vec3f {
     let bmin = u.curMin.xyz; let bmax = u.curMax.xyz;
     let ird = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
     let ta = (bmin - ro) * ird; let tb = (bmax - ro) * ird;
-    let tn = min(ta, tb); let tf = max(ta, tb);
+    let tn = min(ta, tb); let tfr = max(ta, tb);
     let tN = max(max(tn.x, tn.y), max(tn.z, 0.0));
-    let tF = min(tf.x, min(tf.y, tf.z));
+    let tF = min(tfr.x, min(tfr.y, tfr.z));
     if (tF > tN) {
       let kind = u.curMax.w;
       var cc = vec3f(0.1, 0.9, 1.0);
@@ -1126,16 +1325,17 @@ fn heat(v: f32) -> vec3f {
       if (kind > 1.5 && kind < 2.5) { cc = vec3f(1.0, 0.75, 0.1); }
       if (kind > 2.5) { cc = vec3f(0.6, 0.6, 0.7); }
       let occl = select(1.0, 0.3, tN > hit.t);
-      // distance to the nearest box edge on the entry face
       let ph = ro + rd * tN;
-      let q = min(ph - bmin, bmax - ph);
-      let mn = min(q.x, min(q.y, q.z));
-      let mxx = max(q.x, max(q.y, q.z));
-      let mid = q.x + q.y + q.z - mn - mxx;
+      let qq = min(ph - bmin, bmax - ph);
+      let mn = min(qq.x, min(qq.y, qq.z));
+      let mxx = max(qq.x, max(qq.y, qq.z));
+      let mid = qq.x + qq.y + qq.z - mn - mxx;
       let ew = 0.06 + tN * 0.0025;
       let edge = 1.0 - smoothstep(ew * 0.5, ew, mid);
       let thick = clamp((min(tF, hit.t) - tN) * 0.05, 0.0, 1.0);
-      col = mix(col, cc, (0.05 + 0.1 * thick) * occl);
+      let a = (0.05 + 0.1 * thick) * occl;
+      col = mix(col, cc, a);
+      T *= 1.0 - a;
       col += cc * edge * 0.8 * occl;
     }
   }
@@ -1153,14 +1353,46 @@ fn heat(v: f32) -> vec3f {
       col += vec3f(0.5, 0.55, 0.7) * streak * (0.05 - fl * 0.02);
     }
   }
+  o.direct = vec4f(col, 1.0);
+  o.alb.w = T;
+  return o;
+}
 
-  col *= u.misc.x;
-  col = aces(col);
-  let vg = 1.0 - 0.25 * dot(vin.ndc * 0.7, vin.ndc * 0.7);
-  col *= vg;
-  col = pow(col, vec3f(1.0 / 2.2));
-  col += (hash21(vin.pos.xy + vec2f(time() * 60.0, 0.0)) - 0.5) * 0.015;
-  return vec4f(col, 1.0);
+// ---- one-bounce diffuse GI at quarter resolution: each half-res pixel picks one of its
+// four full-res pixels (rotating every frame), rebuilds the surface point from the
+// G-buffer and traces one cosine-weighted ray. Output: irradiance estimate, distance.
+@group(1) @binding(0) var gDepth: texture_2d<f32>; // the diffuse target (w = view distance)
+fn gPos(fp: vec2i, fd: vec2i) -> vec4f {
+  let t = textureLoad(gDepth, clamp(fp, vec2i(0), fd - 1), 0).w;
+  let ndc = vec2f((f32(fp.x) + 0.5) / f32(fd.x) * 2.0 - 1.0, 1.0 - (f32(fp.y) + 0.5) / f32(fd.y) * 2.0);
+  let tf = u.camFwd.w;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * ndc.x * tf * u.camRight.w + u.camUp.xyz * ndc.y * tf);
+  return vec4f(u.camPos.xyz + rd * t, t);
+}
+@fragment fn fsGI(vin: VSOut) -> @location(0) vec4f {
+  let hp = vec2i(vin.pos.xy);
+  let fd = vec2i(textureDimensions(gDepth));
+  let k = (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u;
+  let fp = min(hp * 2 + vec2i(i32(k & 1u), i32(k >> 1u)), fd - 1);
+  let c = gPos(fp, fd);
+  let t = c.w;
+  if (t < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+  let p = c.xyz;
+  // normal from the depth buffer: on each axis use the neighbour on the same surface
+  let xl = gPos(fp - vec2i(1, 0), fd); let xr = gPos(fp + vec2i(1, 0), fd);
+  let yu = gPos(fp - vec2i(0, 1), fd); let yd = gPos(fp + vec2i(0, 1), fd);
+  let dx = select(p - xl.xyz, xr.xyz - p, abs(xr.w - t) < abs(xl.w - t) && xr.w > 0.0);
+  let dy = select(p - yu.xyz, yd.xyz - p, abs(yd.w - t) < abs(yu.w - t) && yd.w > 0.0);
+  var n = normalize(cross(dy, dx));
+  let rd = normalize(p - u.camPos.xyz);
+  if (dot(n, rd) > 0.0) { n = -n; }
+  rinit(vin.pos.xy * 3.0 + vec2f(17.0, 5.0), u.frame.x);
+  let bd = cosineDir(n);
+  let range = select(45.0, 22.0, u.city.x < 0.0);
+  var Lb = traceRadiance(p + n * 0.05, bd, range, 32, t, false);
+  let lb = lum(Lb);
+  if (lb > 2.5) { Lb *= 2.5 / lb; } // firefly clamp
+  return vec4f(Lb * PI, t);
 }
 
 // 1-pixel pick pass: distance + normal of whatever is visible under the cursor
