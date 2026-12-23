@@ -4,7 +4,7 @@ import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim, SKILLS } from './combat.js';
 import { newHero, RARITY, INV_SIZE } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderVendor, vendorStock } from './hud.js';
+import { drawOverlay, updateHud, renderInventory, renderVendor, vendorStock, setTouchMode } from './hud.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
@@ -162,6 +162,8 @@ function persist() {
 // ------------------------------------------------------------------ menus / HUD
 function showMenu(id) {
   for (const m of $$('.menu')) m.classList.add('hidden');
+  $('#itemPop').classList.add('hidden');
+  attackHeld.on = false;
   if (id) $('#' + id).classList.remove('hidden');
   game.menu = id;
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
@@ -393,7 +395,20 @@ window.addEventListener('blur', () => keys.clear());
 const hover = { x: -1, y: -1, enemy: null, loot: null };
 let labels = [];
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// ---- touch: two-finger pinch zooms; a lone finger acts like the left mouse button
+const touches = new Map();
+let pinch = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    setTouch(true);
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.dist };
+      mouse = null; player.path = null; player.target = null;
+      return;
+    }
+  }
   if (game.menu) return;
   hover.x = e.clientX; hover.y = e.clientY;
   pickHover();
@@ -408,23 +423,108 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.shiftKey) { mouse.mode = 'stand'; standAttack(); return; }
   moveToCursor(true);
 });
-canvas.addEventListener('pointermove', (e) => { hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; } });
-canvas.addEventListener('pointerup', (e) => { if (e.button === 0) mouse = null; });
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      cam.dist = Math.max(18, Math.min(110, pinch.dist * (pinch.d / Math.max(20, d))));
+      return;
+    }
+  }
+  hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
+});
+const endPointer = (e) => {
+  if (e.pointerType === 'touch') {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    hover.x = -1; hover.y = -1; // no hover without a finger down
+  }
+  if (e.button === 0 || e.pointerType === 'touch') mouse = null;
+};
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
 
-function useSkill(id) {
+// ---- touch mode: on-screen stick and buttons
+let touchMode = false;
+const stick = { x: 0, y: 0, id: null };
+const attackHeld = { on: false };
+function setTouch(on) {
+  if (touchMode === on) return;
+  touchMode = on;
+  document.body.classList.toggle('touch', on);
+  setTouchUI(on);
+}
+function nearestEnemy(maxD) {
+  if (!game.sim) return null;
+  let best = null, bd = maxD;
+  for (const e of game.sim.enemies) {
+    if (e.dying || e.hp <= 0) continue;
+    const d = Math.hypot(e.x - player.x, e.z - player.z);
+    if (d < bd && game.world.nav.los(player.x, player.z, e.x, e.z, 0.05)) { bd = d; best = e; }
+  }
+  return best;
+}
+function bindTouchUI() {
+  const base = $('#stick'), knob = base.querySelector('.knob');
+  const R = 52;
+  const moveStick = (e) => {
+    const r = base.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const l = Math.hypot(dx, dy);
+    if (l > R) { dx *= R / l; dy *= R / l; }
+    stick.x = dx / R; stick.y = dy / R;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  };
+  base.addEventListener('pointerdown', (e) => { setTouch(true); stick.id = e.pointerId; base.setPointerCapture(e.pointerId); moveStick(e); e.preventDefault(); });
+  base.addEventListener('pointermove', (e) => { if (e.pointerId === stick.id) moveStick(e); });
+  const end = (e) => { if (e.pointerId !== stick.id) return; stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; };
+  base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
+  // skill buttons are the HUD's skill slots
+  for (const id of ['pulse', 'nova', 'dash', 'stim']) {
+    $(`#sk-${id}`).addEventListener('pointerdown', (e) => { e.preventDefault(); useSkill(id, true); });
+  }
+  const atk = $('#sk-attack');
+  atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attackHeld.on = true; try { atk.setPointerCapture(e.pointerId); } catch (err) { /* */ } });
+  const stop = () => { attackHeld.on = false; };
+  atk.addEventListener('pointerup', stop); atk.addEventListener('pointercancel', stop);
+  $('#tbInv').addEventListener('click', () => { if (game.menu === 'inventory-menu') showMenu(null); else if (!game.menu && game.sim && game.hero.hp > 0) openInventory(); });
+  $('#tbMenu').addEventListener('click', () => { if (!game.menu) openPause(); });
+  $('#tbRotL').addEventListener('click', () => rotate(-1));
+  $('#tbRotR').addEventListener('click', () => rotate(1));
+  window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') setTouch(true); else if (e.pointerType === 'mouse' && touchMode) setTouch(false); }, true);
+}
+function setTouchUI(on) { setTouchMode(on); }
+
+function useSkill(id, auto) {
   const sim = game.sim;
   if (!sim || game.menu || busy || game.hero.hp <= 0) return;
-  const c = cursorFloor(hover.x, hover.y) || [player.x + Math.sin(player.yaw), player.z + Math.cos(player.yaw)];
+  let c = !auto && cursorFloor(hover.x, hover.y);
+  if (!c) {
+    // touch: aim along the stick, else at the nearest enemy, else straight ahead
+    const sl = Math.hypot(stick.x, stick.y);
+    let yaw = player.yaw;
+    if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
+    else if (id !== 'dash') { const e = nearestEnemy(14); if (e) yaw = Math.atan2(e.x - player.x, e.z - player.z); }
+    c = [player.x + Math.sin(yaw) * 8, player.z + Math.cos(yaw) * 8];
+  }
   let ok = false;
   if (id === 'pulse') {
     // aim at the hovered enemy if there is one
-    const t = hover.enemy && !hover.enemy.dying ? [hover.enemy.x, hover.enemy.z] : c;
+    const t = !auto && hover.enemy && !hover.enemy.dying ? [hover.enemy.x, hover.enemy.z] : c;
     ok = sim.pulse(player, t[0], t[1]);
     if (ok) player.path = null;
   } else if (id === 'nova') ok = sim.nova(player);
   else if (id === 'dash') ok = sim.dash(player, c[0], c[1]);
   else if (id === 'stim') ok = sim.stim();
   if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (SKILLS[id].cost || 0)) flashSkill(id);
+}
+// the stick direction on the floor: up on screen = away from the camera
+function stickWorld() {
+  const { fwd, right } = camBasis(cam.yaw, cam.pitch);
+  const fl = Math.hypot(fwd[0], fwd[2]);
+  return [(fwd[0] / fl) * -stick.y + right[0] * stick.x, (fwd[2] / fl) * -stick.y + right[2] * stick.x];
 }
 function flashSkill(id) { const el = $(`#sk-${id}`); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
 function standAttack() {
@@ -538,6 +638,12 @@ function updatePlayer(dt, now) {
     revealAround();
     return;
   }
+  // touch attack button: lock onto the nearest enemy, or swing at the air
+  if (sim && attackHeld.on && !player.target) {
+    const e = Math.hypot(stick.x, stick.y) < 0.2 ? nearestEnemy(9) : null;
+    if (e) player.target = e;
+    else { player.path = null; sim.attack(player, Math.hypot(stick.x, stick.y) > 0.2 ? Math.atan2(...stickWorld()) : player.yaw); }
+  }
   // chase and hit the clicked enemy
   if (sim && player.target) {
     const e = player.target;
@@ -548,7 +654,7 @@ function updatePlayer(dt, now) {
         player.path = null;
         const yaw = Math.atan2(e.x - player.x, e.z - player.z);
         player.yaw = turn(player.yaw, yaw, dt);
-        if (sim.attack(player, yaw) && !(mouse && mouse.mode === 'attack')) player.target = null;
+        if (sim.attack(player, yaw) && !(mouse && mouse.mode === 'attack') && !attackHeld.on) player.target = null;
       } else if (!player.path || now - (player.repath || 0) > 200) {
         player.repath = now;
         walkTo(e.x, e.z);
@@ -566,12 +672,13 @@ function updatePlayer(dt, now) {
   if (keys.has('s')) { mx -= f[0]; mz -= f[1]; }
   if (keys.has('d')) { mx += rt[0]; mz += rt[1]; }
   if (keys.has('a')) { mx -= rt[0]; mz -= rt[1]; }
+  if (Math.hypot(stick.x, stick.y) > 0.15) { const w = stickWorld(); mx += w[0]; mz += w[1]; }
   let moved = 0;
   const ox = player.x, oz = player.z;
   if (mx || mz) {
     player.path = null; player.target = null;
     const l = Math.hypot(mx, mz);
-    const s = run * dt / l;
+    const s = run * dt * Math.min(1, l) / l; // the stick is analogue
     [player.x, player.z] = nav.step(player.x, player.z, mx * s, mz * s, PLAYER_R);
     player.yaw = turn(player.yaw, Math.atan2(mx, mz), dt);
   } else {
@@ -762,6 +869,8 @@ async function main() {
   }
   await loadCityGrammar();
   bindMenus();
+  bindTouchUI();
+  if (matchMedia('(pointer: coarse)').matches) setTouch(true);
   syncOptions();
   resize();
   game.seed = save ? save.seed : 1337;
@@ -772,4 +881,4 @@ async function main() {
 }
 main();
 
-window.descent = { game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };
+window.descent = { setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };

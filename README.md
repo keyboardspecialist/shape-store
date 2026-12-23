@@ -110,6 +110,11 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
   tech damage). Vault rooms hold a cache you can crack with E. Hold Alt to label every drop.
 - **Hub:** walking back to the city restores you. Mags, the fixer at the market stalls, buys and sells gear and
   stims. **I** (or Tab) opens the inventory: click to equip, shift-click or right-click to drop.
+- **Touch:** on phones and tablets (or on the first touch) the HUD switches to touch controls. The left stick
+  moves, and tapping the world still moves you or attacks. Hold the big blade button to lock onto the nearest
+  enemy and keep swinging. Pulse, nova, dash and stim are round buttons that aim along the stick or at the nearest
+  enemy. Pinch to zoom. The top buttons open the menu and inventory and rotate the view. Tapping an item opens a
+  card with Equip / Drop / Sell / Buy, and the interaction prompt is tappable.
 - **Death:** you flatline, wake up in the hub and lose 10% of your credits. Level, XP, gear and credits are saved.
 
 Enemies, projectiles, effects and loot are **actors**: up to 96 records in a storage buffer that the shader draws

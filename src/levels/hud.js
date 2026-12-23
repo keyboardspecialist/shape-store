@@ -5,6 +5,27 @@ import { RARITY, itemLines, heroStats, xpToNext, makeItem, SLOTS, INV_SIZE } fro
 import { SKILLS } from './combat.js';
 
 const $ = (s) => document.querySelector(s);
+let touch = false;
+export function setTouchMode(on) { touch = on; if (!on) closePop(); }
+// touch: tapping an item opens a card with its actions (no hover, no right-click)
+function closePop() { const p = document.querySelector('#itemPop'); if (p) p.classList.add('hidden'); }
+function popItem(it, cmp, actions) {
+  const p = $('#itemPop');
+  p.innerHTML = tooltip(it, cmp) + '<div class="pop-acts"></div>';
+  const row = p.querySelector('.pop-acts');
+  for (const a of actions.concat([{ label: 'Cancel', fn: () => {} }])) {
+    const b = document.createElement('button');
+    b.textContent = a.label;
+    b.onclick = (e) => { e.stopPropagation(); closePop(); a.fn(); };
+    row.appendChild(b);
+  }
+  p.classList.remove('hidden');
+}
+// wire a cell: mouse = hover tooltip + click; touch = tap opens the action card
+function wire(c, it, cmp, click, actions) {
+  bindTip(c, it, cmp);
+  c.onclick = (e) => { if (touch) popItem(it, cmp, actions); else click(e); };
+}
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // ---------------------------------------------------------------- world overlay
@@ -133,7 +154,8 @@ function cell(it, cls) {
 }
 function bindTip(el, it, cmp) {
   const tip = $('#tip');
-  el.addEventListener('mouseenter', () => { tip.innerHTML = tooltip(it, cmp); tip.classList.remove('hidden'); });
+  el.addEventListener('mouseenter', () => {
+    if (touch) return; tip.innerHTML = tooltip(it, cmp); tip.classList.remove('hidden'); });
   el.addEventListener('mousemove', (e) => {
     const r = tip.getBoundingClientRect();
     tip.style.left = `${Math.min(innerWidth - r.width - 8, e.clientX + 16)}px`;
@@ -163,8 +185,7 @@ export function renderInventory(root, hero, mode, on) {
     c.dataset.slot = slot;
     if (!it) c.innerHTML = `<span class="empty">${slot}</span>`;
     else {
-      bindTip(c, it, null);
-      c.onclick = () => on.unequip(slot);
+      wire(c, it, null, () => on.unequip(slot), [{ label: 'Unequip', fn: () => on.unequip(slot) }]);
     }
     eq.appendChild(c);
   }
@@ -176,8 +197,9 @@ export function renderInventory(root, hero, mode, on) {
     const it = hero.inv[i];
     const c = cell(it);
     if (it) {
-      bindTip(c, it, hero.eq[it.slot]);
-      c.onclick = (e) => (mode === 'vendor' ? on.sell(i) : e.shiftKey ? on.drop(i) : on.equip(i));
+      wire(c, it, hero.eq[it.slot], (e) => (mode === 'vendor' ? on.sell(i) : e.shiftKey ? on.drop(i) : on.equip(i)),
+        mode === 'vendor' ? [{ label: `Sell · ${it.value} ¢`, fn: () => on.sell(i) }, { label: 'Equip', fn: () => on.equip(i) }]
+          : [{ label: 'Equip', fn: () => on.equip(i) }, { label: 'Drop', fn: () => on.drop(i) }]);
       c.oncontextmenu = (e) => { e.preventDefault(); if (mode === 'vendor') on.sell(i); else on.drop(i); };
     }
     grid.appendChild(c);
@@ -191,8 +213,7 @@ export function renderVendor(root, stock, hero, on) {
     const c = cell(it);
     const price = it.value * 4;
     c.insertAdjacentHTML('beforeend', `<span class="price ${hero.credits < price ? 'poor' : ''}">${price} ¢</span>`);
-    bindTip(c, it, hero.eq[it.slot]);
-    c.onclick = () => on.buy(i, price);
+    wire(c, it, hero.eq[it.slot], () => on.buy(i, price), [{ label: `Buy · ${price} ¢`, fn: () => on.buy(i, price) }]);
     grid.appendChild(c);
   });
   root.appendChild(grid);
