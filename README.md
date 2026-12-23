@@ -235,7 +235,7 @@ generates campaigns headlessly and checks every guarantee.
 - HDR post: a 6-level bloom chain (13-tap downsample with a Karis-weighted first level, tent upsample), then a
   Catmull-Rom upscale from the render resolution to the full-resolution canvas, exposure, ACES and grain.
   The old ray-accumulated "neon glow" survives only as a faint airborne haze.
-- Lighting quality (View → lighting, or Options in DESCENT): *classic* (no shadows or GI), *shadows*
+- Lighting quality (View → lighting, or Options in DESCENT): *classic* (no shadows, reflection rays or GI), *shadows*
   (shadows + reflections), *full GI*.
 - Debug views (View → debug): step heatmap, per-band primitive load, and primitive evaluations per pixel.
 

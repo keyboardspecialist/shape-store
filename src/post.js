@@ -139,7 +139,7 @@ export const COMPOSITE = VS + /* wgsl */ `
   }
   // glossy reflections: the mirror image, blurred over a footprint that grows with roughness
   // (deterministic, so it's stable the moment the camera stops)
-  let sr = smoothstep(0.03, 0.45, rough);
+  let sr = smoothstep(0.03, 0.5, rough);
   if (sr > 0.0) {
     let sstride = 1.0 + sr * 5.0;
     for (var dy = -2; dy <= 2; dy++) {

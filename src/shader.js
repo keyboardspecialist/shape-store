@@ -1043,6 +1043,8 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     let odd = hash21(ti);
     s.alb *= (0.55 + 0.45 * seam) * (0.85 + 0.3 * odd);
     if (odd > 0.96) { s.alb *= 0.4; }
+    // sealed tiles: glossy, the grout matte
+    s.spec = 0.8; s.rough = mix(0.6, 0.26, seam);
   } else if (pat == 1) {
     // grating over a glowing undercroft
     let g = fract(xz * 2.5);
@@ -1061,7 +1063,7 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     if (hash21(ti + 3.7) > 0.975 && min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)) < 0.12) {
       s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), step(0.5, fract((xz.x + xz.y) * 1.2)));
     }
-    s.spec = 0.7; s.rough = 0.38; s.metal = 0.3;
+    s.spec = 0.7; s.rough = 0.3; s.metal = 0.3;
   } else if (pat == 3) {
     // polished stone with a faint lit grid
     let t = fract(xz / 3.0);
@@ -1078,8 +1080,10 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     let gv = select(b, a, dot(a, a) < dot(b, b));
     let ag = abs(gv);
     let hx = max(dot(ag, vec2f(0.5, 0.866)), ag.x); // 0.5 at the cell edge
-    s.alb *= 0.6 + 0.4 * smoothstep(0.49, 0.45, hx);
+    let tile = smoothstep(0.49, 0.45, hx);
+    s.alb *= 0.6 + 0.4 * tile;
     s.emit = col * em * 0.35 * smoothstep(0.46, 0.5, hx);
+    s.spec = 0.9; s.rough = mix(0.5, 0.2, tile); // polished hex tiles
   }
   // standing water
   if (wet > 0.0) {
@@ -1501,7 +1505,8 @@ struct GOut {
     // indirect specular: a (glossy) reflection ray, or the bounce light for rough surfaces
     let F = envBRDF(P.f0, nv, P.r);
     var S = F * Eind / PI;
-    let doRefl = u.gridDim.w > 0.5 && (P.r < 0.45) && lum(F) > 0.02;
+    // classic lighting: no reflection rays, only the ambient estimate
+    let doRefl = q > 0.5 && u.gridDim.w > 0.5 && (P.r < 0.5) && lum(F) > 0.012;
     if (doRefl) {
       var dir = reflect(rd, n);
       // the mirror direction every frame (stable); the composite blurs it by roughness
@@ -1509,7 +1514,7 @@ struct GOut {
       var Lr = traceRadiance(p + n * 0.04, dir, range, select(48, 64, P.r < 0.3), hit.t, true);
       let lr = lum(Lr);
       if (lr > 12.0) { Lr *= 12.0 / lr; }
-      S = mix(F * Lr, S, smoothstep(0.3, 0.45, P.r));
+      S = mix(F * Lr, S, smoothstep(0.35, 0.5, P.r));
     }
     S *= specOcc;
 
