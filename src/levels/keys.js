@@ -1,16 +1,19 @@
-// Rebindable keyboard controls for SHAPE//DESCENT. Every action has two slots
-// (primary, secondary), stored in localStorage. Keys are KeyboardEvent.key,
-// lowercased ('w', 'arrowup', ' ', 'shift', ...). Escape is never rebindable:
-// it always backs out of menus.
+// Rebindable controls for SHAPE//DESCENT. Every action has two slots (primary,
+// secondary), stored in localStorage. A binding is a KeyboardEvent.key, lowercased
+// ('w', 'arrowup', ' ', 'shift', ...), or a mouse button: 'mouse0' (left),
+// 'mouse1' (middle), 'mouse2' (right), 'mouse3' / 'mouse4' (side buttons).
+// Escape is never rebindable: it always backs out of menus.
 
 const STORE = 'shape.descent.keys.v1';
 
 export const ACTIONS = [
+  { id: 'click', label: 'Move / attack / pick up (at the cursor)', def: ['mouse0', ''] },
+  { id: 'attack', label: 'Attack in place (hold, toward the cursor)', def: ['', ''] },
   { id: 'up', label: 'Move up', def: ['w', 'arrowup'] },
   { id: 'down', label: 'Move down', def: ['s', 'arrowdown'] },
   { id: 'left', label: 'Move left', def: ['a', 'arrowleft'] },
   { id: 'right', label: 'Move right', def: ['d', 'arrowright'] },
-  { id: 'pulse', label: 'Pulse (also right mouse)', def: ['f', ''] },
+  { id: 'pulse', label: 'Pulse (at the cursor)', def: ['mouse2', 'f'] },
   { id: 'nova', label: 'Nova', def: ['1', ''] },
   { id: 'dash', label: 'Dash (toward the cursor)', def: ['2', ' '] },
   { id: 'stim', label: 'Stim', def: ['q', ''] },
@@ -32,6 +35,8 @@ export function loadBinds() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (s) for (const a of ACTIONS) if (Array.isArray(s[a.id])) b[a.id] = [String(s[a.id][0] || ''), String(s[a.id][1] || '')];
+    // saved before mouse buttons were bindable: right-click still pulses
+    if (s && !s.click) { b.pulse = ['mouse2', b.pulse[0] && b.pulse[0] !== 'mouse2' ? b.pulse[0] : 'f']; }
   } catch (e) { /* corrupt: defaults */ }
   return b;
 }
@@ -52,6 +57,7 @@ export function actionsFor(b, key) {
 const NAMES = {
   ' ': 'Space', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→', enter: 'Enter', tab: 'Tab',
   shift: 'Shift', control: 'Ctrl', alt: 'Alt', meta: 'Cmd', backspace: 'Bksp', capslock: 'Caps',
+  mouse0: 'LMB', mouse1: 'MMB', mouse2: 'RMB', mouse3: 'Mouse 4', mouse4: 'Mouse 5',
 };
 export function keyName(k) {
   if (!k) return '';

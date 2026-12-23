@@ -353,6 +353,24 @@ function bindMenus() {
   $('#prompt').addEventListener('click', () => interact());
   refreshKeyHints();
 }
+// while a controls slot waits, the next mouse press is the binding (and is swallowed)
+let swallowClick = false;
+window.addEventListener('pointerdown', (e) => {
+  if (!game.capture || e.pointerType === 'touch') return;
+  e.preventDefault(); e.stopPropagation();
+  assign(binds, game.capture.id, game.capture.slot, 'mouse' + e.button);
+  saveBinds(binds);
+  game.capture = null;
+  swallowClick = true;
+  renderKeys(); refreshKeyHints();
+}, true);
+// the press that set a binding mustn't also click a menu button / open a context menu
+for (const ev of ['click', 'auxclick', 'contextmenu']) {
+  window.addEventListener(ev, (e) => {
+    if (swallowClick || (ev === 'contextmenu' && game.menu === 'keys-menu')) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+window.addEventListener('pointerup', () => { if (swallowClick) setTimeout(() => { swallowClick = false; }, 0); }, true);
 // the controls menu: one row per action, two key slots each; click a slot, press a key
 function renderKeys() {
   const box = $('#keyList');
@@ -369,7 +387,7 @@ function renderKeys() {
       const waiting = game.capture && game.capture.id === a.id && game.capture.slot === i;
       b.className = 'keyslot' + (waiting ? ' wait' : '') + (binds[a.id][i] ? '' : ' empty');
       b.textContent = waiting ? 'press a key…' : keyName(binds[a.id][i]) || '—';
-      b.title = 'Click, then press a key (Backspace clears, Esc cancels)';
+      b.title = 'Click, then press a key or mouse button (Backspace clears, Esc cancels)';
       b.addEventListener('click', (e) => { e.stopPropagation(); game.capture = { id: a.id, slot: i }; renderKeys(); });
       slots.appendChild(b);
     }
@@ -381,9 +399,10 @@ function renderKeys() {
 function refreshKeyHints() {
   const L = (id) => bindLabel(binds, id);
   const move = ['up', 'left', 'down', 'right'].map(L).join('');
-  $('#hint').textContent = `click: move / attack · shift+click: attack in place · ${move}: move · RMB/${L('pulse')}: pulse · ${L('nova')} nova · ${L('dash')} dash · ${L('stim')} stim · ${L('inventory')} inventory · ${L('labels')}: loot · ${L('interact')}: interact · ${L('rotL')}/${L('rotR')}: rotate · ${L('map')}: map · Esc: menu`;
-  for (const [id, a] of [['nova', 'nova'], ['dash', 'dash'], ['stim', 'stim']]) $(`#sk-${id} .k`).textContent = L(a);
-  $('#sk-pulse .k').textContent = binds.pulse[0] ? `RMB/${L('pulse')}` : 'RMB';
+  const atk = binds.attack[0] ? ` · ${L('attack')}: attack in place` : ` · shift+${L('click')}: attack in place`;
+  $('#hint').textContent = `${L('click')}: move / attack${atk} · ${move}: move · ${bindLabel(binds, 'pulse', true)}: pulse · ${L('nova')} nova · ${L('dash')} dash · ${L('stim')} stim · ${L('inventory')} inventory · ${L('labels')}: loot · ${L('interact')}: interact · ${L('rotL')}/${L('rotR')}: rotate · ${L('map')}: map · Esc: menu`;
+  for (const id of ['nova', 'dash', 'stim', 'pulse']) $(`#sk-${id} .k`).textContent = L(id);
+  $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
 function startGame(seed, deepest, levelIndex) {
   game.seed = seed; game.deepest = deepest;
@@ -438,15 +457,14 @@ window.addEventListener('keydown', (e) => {
   if (game.menu) return;
   keys.add(k);
   if (e.repeat) return;
-  for (const a of acts) {
-    if (a === 'interact') interact();
-    else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'stim') useSkill(a);
-    else if (a === 'rotL') rotate(-1);
-    else if (a === 'rotR') rotate(1);
-    else if (a === 'map') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
-  }
+  pickHover();
+  runActions(acts.filter((a) => a !== 'inventory'), { shift: e.shiftKey, button: -1, x: hover.x, y: hover.y });
 });
-window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  keys.delete(k);
+  if (mouse && mouse.button === -1 && actionsFor(binds, k).includes('click')) mouse = null;
+});
 window.addEventListener('blur', () => keys.clear());
 const hover = { x: -1, y: -1, enemy: null, loot: null };
 let labels = [];
@@ -468,17 +486,38 @@ canvas.addEventListener('pointerdown', (e) => {
   if (game.menu) return;
   hover.x = e.clientX; hover.y = e.clientY;
   pickHover();
-  if (e.button === 2) { useSkill('pulse'); return; }
-  if (e.button !== 0) return;
-  mouse = { x: e.clientX, y: e.clientY, down: true, t: 0, mode: 'move' };
+  // a finger is always the "click" action; mouse buttons go through the bindings
+  const tok = e.pointerType === 'touch' ? null : 'mouse' + e.button;
+  const acts = tok ? actionsFor(binds, tok) : ['click'];
+  if (tok) keys.add(tok);
+  if (!acts.length) return;
+  if (tok) e.preventDefault(); // bound side buttons shouldn't navigate back / forward
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
+  runActions(acts, { shift: e.shiftKey, button: e.button, x: e.clientX, y: e.clientY });
+});
+// the cursor action ("click"): walk / attack the hovered enemy / pick up; shift = attack in place
+function clickAction(o) {
+  mouse = { x: o.x, y: o.y, down: true, t: 0, mode: 'move', button: o.button };
   if (!game.sim || game.hero.hp <= 0) { moveToCursor(true); return; }
   player.target = null; player.loot = null;
   if (hover.loot) { mouse.mode = 'loot'; player.loot = hover.loot; walkTo(hover.loot.x, hover.loot.z); return; }
   if (hover.enemy) { mouse.mode = 'attack'; player.target = hover.enemy; player.path = null; return; }
-  if (e.shiftKey) { mouse.mode = 'stand'; standAttack(); return; }
+  if (o.shift) { mouse.mode = 'stand'; standAttack(); return; }
   moveToCursor(true);
-});
+}
+// one press of a binding (key or mouse button)
+function runActions(acts, o) {
+  for (const a of acts) {
+    if (a === 'click') clickAction(o);
+    else if (a === 'attack') { if (game.sim && game.hero.hp > 0) { player.target = null; standAttack(); } }
+    else if (a === 'interact') interact();
+    else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'stim') useSkill(a);
+    else if (a === 'rotL') rotate(-1);
+    else if (a === 'rotR') rotate(1);
+    else if (a === 'map') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
+    else if (a === 'inventory') { if (game.menu === 'inventory-menu') showMenu(null); else if (!game.menu && game.sim && game.hero.hp > 0) openInventory(); }
+  }
+}
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
     touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -497,7 +536,8 @@ const endPointer = (e) => {
     if (touches.size < 2) pinch = null;
     hover.x = -1; hover.y = -1; // no hover without a finger down
   }
-  if (e.button === 0 || e.pointerType === 'touch') mouse = null;
+  if (e.pointerType !== 'touch') keys.delete('mouse' + e.button);
+  if (e.pointerType === 'touch' || (mouse && mouse.button === e.button)) mouse = null;
 };
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
@@ -718,7 +758,7 @@ function updatePlayer(dt, now) {
     }
   }
   if (sim && player.loot && !player.path) { sim.pickup(player, player.loot); player.loot = null; }
-  if (mouse && mouse.mode === 'stand' && sim) standAttack();
+  if (sim && ((mouse && mouse.mode === 'stand') || held('attack'))) standAttack();
   let mx = 0, mz = 0;
   const { fwd, right } = camBasis(cam.yaw, cam.pitch);
   const f = [fwd[0], fwd[2]], fl = Math.hypot(f[0], f[1]);
