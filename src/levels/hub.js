@@ -70,5 +70,5 @@ export function buildHub(seed, levelGrammar) {
   // edge of the map: stay within the district
   for (let z = 0; z < nav.h; z++) for (let x = 0; x < nav.w; x++) if (x < 2 || z < 2 || x >= nav.w - 2 || z >= nav.h - 2) nav.walk[nav.idx(x, z)] = 0;
 
-  return { prims, lights, nav, lots, elevator: [0, 7.5], terminal: [3, 6.5], spawn: [0, 16], P };
+  return { prims, lights, nav, lots, stalls, elevator: [0, 7.5], terminal: [3, 6.5], spawn: [0, 16], P };
 }

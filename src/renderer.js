@@ -4,6 +4,8 @@
 import { SHADER } from './shader.js';
 
 export const UNIFORM_VEC4S = 16;
+export const MAX_ACTORS = 96; // dynamic actors (enemies, projectiles, fx, loot): 4 vec4 each
+export const ACTOR_FLOATS = 16;
 
 export async function createRenderer(canvas) {
   if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
@@ -27,7 +29,7 @@ export async function createRenderer(canvas) {
   const F = GPUShaderStage.FRAGMENT;
   const bgl = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: F, buffer: { type: 'uniform' } }]
-      .concat([1, 2, 3, 4, 5, 6, 7].map((b) => ({ binding: b, visibility: F, buffer: { type: 'read-only-storage' } }))),
+      .concat([1, 2, 3, 4, 5, 6, 7, 8].map((b) => ({ binding: b, visibility: F, buffer: { type: 'read-only-storage' } }))),
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
 
@@ -53,6 +55,7 @@ export async function createRenderer(canvas) {
   let pickBusy = false;
   let buffers = [];
   let bindGroup = null;
+  const actorBuf = device.createBuffer({ size: MAX_ACTORS * ACTOR_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
   function storage(data) {
     const size = Math.max(16, Math.ceil(data.byteLength / 16) * 16);
@@ -67,8 +70,13 @@ export async function createRenderer(canvas) {
     bindGroup = device.createBindGroup({
       layout: bgl,
       entries: [{ binding: 0, resource: { buffer: uniformBuf } }]
-        .concat(buffers.map((b, i) => ({ binding: i + 1, resource: { buffer: b } }))),
+        .concat(buffers.map((b, i) => ({ binding: i + 1, resource: { buffer: b } })))
+        .concat([{ binding: 8, resource: { buffer: actorBuf } }]),
     });
+  }
+  // per-frame dynamic actors (count goes in uniforms pick.z)
+  function setActors(f32, count) {
+    if (count > 0) device.queue.writeBuffer(actorBuf, 0, f32.buffer, f32.byteOffset, Math.min(count, MAX_ACTORS) * ACTOR_FLOATS * 4);
   }
 
   // pick: {meta, onResult(floats[4], meta)} — skipped while a readback is in flight
@@ -109,5 +117,5 @@ export async function createRenderer(canvas) {
     }
   }
 
-  return { device, setScene, render, onDone: () => device.queue.onSubmittedWorkDone() };
+  return { device, setScene, setActors, render, onDone: () => device.queue.onSubmittedWorkDone() };
 }

@@ -94,6 +94,31 @@ lift takes you back up to the hub, and its exit stairwell takes you one level de
   inspector / Save & quit), options (render scale, cutaway walls, path markers, minimap, rain), and the descent
   terminal. Progress and options are saved in localStorage.
 
+### Gameplay
+An action-RPG loop: fight down through the acts, pick up gear, sell it in the hub, go deeper.
+
+- **Combat:** click an enemy to walk up and swing your blade (hold to keep swinging, shift+click to swing in
+  place), right-click fires a **pulse** bolt, **1** is a shock **nova** that knocks back and stuns everything
+  around you, **2** **dashes** toward the cursor (brief invulnerability, cuts through whatever it passes), and
+  **Q** uses a **stim** (heals half your integrity over 1.5 s). Skills cost energy, which regenerates.
+- **Enemies:** each theme has its own roster built from five bodies: humanoids, hover drones, six-legged crawlers,
+  brutes and gunners. They sleep in packs until they see you, then chase along a flow field toward the player,
+  telegraph melee swings with a flash, and strafe while shooting. Elites (gold, named) hit harder and drop more.
+  The last level of every act has a **boss** in the exit room, and the stairwell stays sealed until it dies.
+- **Loot:** credits, stims and gear (weapon / armour / implant) in four rarities (common, tuned, prototype,
+  relic) with rolled affixes (damage, crit, attack speed, leech, integrity, armour, regen, energy, move speed,
+  tech damage). Vault rooms hold a cache you can crack with E. Hold Alt to label every drop.
+- **Hub:** walking back to the city restores you. Mags, the fixer at the market stalls, buys and sells gear and
+  stims. **I** (or Tab) opens the inventory: click to equip, shift-click or right-click to drop.
+- **Death:** you flatline, wake up in the hub and lose 10% of your credits. Level, XP, gear and credits are saved.
+
+Enemies, projectiles, effects and loot are **actors**: up to 96 records in a storage buffer that the shader draws
+as analytic SDFs (`actorShape` in `src/shader.js`). They aren't in the grid. Each ray first collects the few actors
+whose bounding spheres it crosses (at most 12), and only those are evaluated while it marches, so a crowded fight
+costs about the same as an empty room. The simulation is in `src/levels/combat.js`, items in `src/levels/items.js`,
+and the HUD, inventory and vendor in `src/levels/hud.js`.
+
+### Levels
 The levels form a campaign of generated top-down dungeon levels. Each act keeps one theme for 4–6 levels
 (5 on average), then the last level's exit descends into the next theme. Themes don't repeat until all six have
 been used: The Drowned Undercity, Lantern Bazaar, The Data Crypt, Chrome Foundry, Arcology Atrium, Chapel of the Signal.

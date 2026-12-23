@@ -32,6 +32,9 @@ struct Light { p: vec4f, c: vec4f };
 @group(0) @binding(3) var<storage, read> primIdx: array<u32>;
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var<storage, read> lightIdx: array<u32>;
+struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
+// a: feet xyz, type | b: yaw, phase, scale, hit flash | c: colour rgb, emit | d: aux0, aux1, bound radius, bound centre y
+@group(0) @binding(8) var<storage, read> actors: array<Actor>;
 @group(0) @binding(6) var<storage, read> cellMaxY: array<f32>; // fine cells, then macro cells
 @group(0) @binding(7) var<storage, read> mats: array<Mat>;
 
@@ -116,19 +119,141 @@ fn playerDist(p: vec3f) -> f32 {
   let q = playerLocal(p);
   let bound = length(q - vec3f(0.0, 0.95, 0.0)) - 1.15;
   if (bound > 0.3) { return bound; }
-  let ph = u.player2.y; let sp = u.player2.z;
+  return humanoid(q, u.player2.y, u.player2.z, 1.0, true);
+}
+// a walking figure, feet at the origin facing +z; bulk widens torso and limbs
+fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
   let sw = sin(ph) * 0.32 * sp;
-  var d = sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.21);          // torso
+  var d = sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.21 * bulk);   // torso
   d = min(d, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15);                          // head
-  d = min(d, sdSeg(q, vec3f(-0.1, 0.92, 0.0), vec3f(-0.11, 0.08, sw), 0.075));    // legs
-  d = min(d, sdSeg(q, vec3f(0.1, 0.92, 0.0), vec3f(0.11, 0.08, -sw), 0.075));
-  d = min(d, sdSeg(q, vec3f(-0.27, 1.36, 0.0), vec3f(-0.31, 0.86, -sw * 0.7), 0.06)); // arms
-  d = min(d, sdSeg(q, vec3f(0.27, 1.36, 0.0), vec3f(0.31, 0.86, sw * 0.7), 0.06));
-  // long coat skirt and a backpack unit
-  let coat = max(sdSeg(q, vec3f(0.0, 0.62, -0.02), vec3f(0.0, 1.05, -0.02), 0.25), -q.z - 0.3);
-  d = min(d, coat);
-  d = min(d, sdBox(q - vec3f(0.0, 1.22, -0.24), vec3f(0.16, 0.18, 0.07), 0.02));
+  let lx = 0.1 * bulk; let ax = 0.27 * bulk;
+  d = min(d, sdSeg(q, vec3f(-lx, 0.92, 0.0), vec3f(-lx - 0.01, 0.08, sw), 0.075 * bulk));    // legs
+  d = min(d, sdSeg(q, vec3f(lx, 0.92, 0.0), vec3f(lx + 0.01, 0.08, -sw), 0.075 * bulk));
+  d = min(d, sdSeg(q, vec3f(-ax, 1.36, 0.0), vec3f(-ax - 0.04, 0.86, -sw * 0.7), 0.06 * bulk)); // arms
+  d = min(d, sdSeg(q, vec3f(ax, 1.36, 0.0), vec3f(ax + 0.04, 0.86, sw * 0.7), 0.06 * bulk));
+  if (coat) {
+    // long coat skirt and a backpack unit
+    d = min(d, max(sdSeg(q, vec3f(0.0, 0.62, -0.02), vec3f(0.0, 1.05, -0.02), 0.25), -q.z - 0.3));
+    d = min(d, sdBox(q - vec3f(0.0, 1.22, -0.24), vec3f(0.16, 0.18, 0.07), 0.02));
+  }
+  if (bulk > 1.3) {
+    // brutes: armoured shoulders
+    d = min(d, sdBox(q - vec3f(-0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
+    d = min(d, sdBox(q - vec3f(0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
+  }
   return d;
+}
+
+// ---- dynamic actors: enemies, projectiles, effects, loot
+fn actorLocal(p: vec3f, A: Actor) -> vec3f {
+  let q = p - A.a.xyz;
+  let c = cos(A.b.x); let s = sin(A.b.x);
+  return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c) / A.b.z;
+}
+fn actorShape(q: vec3f, A: Actor) -> f32 {
+  let ty = i32(A.a.w + 0.5);
+  let ph = A.b.y;
+  if (ty == 0) { return humanoid(q, ph, A.d.y, A.d.x, false); }
+  if (ty == 3) { return humanoid(q, ph, A.d.y, 1.7, false); }
+  if (ty == 1) {
+    // drone: hovering core, ring, eye
+    let h = 1.5 + 0.12 * sin(ph * 2.0);
+    let c = q - vec3f(0.0, h, 0.0);
+    var d = length(c) - 0.3;
+    let ring = vec2f(length(c.xz) - 0.55, c.y);
+    d = min(d, length(ring) - 0.05);
+    d = min(d, sdSeg(c, vec3f(0.0, -0.3, 0.0), vec3f(0.0, -0.55, 0.0), 0.04));
+    return d;
+  }
+  if (ty == 2) {
+    // crawler: low body, six skittering legs
+    let b = q - vec3f(0.0, 0.42, 0.0);
+    var d = (length(b / vec3f(0.42, 0.26, 0.62)) - 1.0) * 0.26;
+    d = min(d, length(b - vec3f(0.0, 0.05, 0.6)) - 0.17);
+    for (var k = 0; k < 3; k++) {
+      let z = -0.35 + f32(k) * 0.35;
+      let lift = 0.12 * max(sin(ph * 2.0 + f32(k) * 2.1), 0.0);
+      d = min(d, sdSeg(q, vec3f(0.3, 0.45, z), vec3f(0.75, 0.05 + lift, z + 0.15), 0.045));
+      d = min(d, sdSeg(q, vec3f(-0.3, 0.45, z), vec3f(-0.75, 0.05 + 0.12 * max(sin(ph * 2.0 + f32(k) * 2.1 + 3.1), 0.0), z + 0.15), 0.045));
+    }
+    return d;
+  }
+  if (ty == 4) { return length(q - vec3f(0.0, 1.1, 0.0)) - 0.18; }
+  if (ty == 5) {
+    // ring on the floor (nova) or a slashing arc (aux1 < 1 = fraction of the circle, centred on +z)
+    let r = A.d.x;
+    let t = vec2f(length(q.xz) - r, q.y - 0.9 * step(A.d.y, 0.99) - 0.12);
+    var d = length(t) - 0.07;
+    if (A.d.y < 0.99) {
+      let ang = abs(atan2(q.x, q.z));
+      d = max(d, (ang - A.d.y * 3.14159) * r);
+    }
+    return d;
+  }
+  if (ty == 6) {
+    // loot on the floor
+    let c = q - vec3f(0.0, 0.32 + 0.06 * sin(ph), 0.0);
+    return sdBox(c, vec3f(0.22, 0.12, 0.16), 0.03);
+  }
+  // 7: credit chip
+  return sdBox(q - vec3f(0.0, 0.08, 0.0), vec3f(0.12, 0.03, 0.12), 0.02);
+}
+fn actorCount() -> u32 { return u32(u.pick.z + 0.5); }
+// actors whose bounding sphere the current ray crosses (set at the start of each march)
+const MAX_CAND = 12u;
+var<private> cand: array<u32, 12>;
+var<private> candN: u32 = 0u;
+fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32) {
+  candN = 0u;
+  let n = actorCount();
+  for (var i = 0u; i < n; i++) {
+    let A = actors[i];
+    let oc = ro - (A.a.xyz + vec3f(0.0, A.d.w, 0.0));
+    let b = dot(oc, rd);
+    let disc = b * b - (dot(oc, oc) - A.d.z * A.d.z);
+    if (disc <= 0.0) { continue; }
+    let sq = sqrt(disc);
+    if (-b + sq < 0.0 || -b - sq > tmax) { continue; }
+    cand[candN] = i;
+    candN++;
+    if (candN >= MAX_CAND) { break; }
+  }
+}
+// nearest dynamic thing: (distance, id) with id -3 = player, -100 - i = actor i
+fn dynDist(p: vec3f) -> vec2f {
+  var best = vec2f(playerDist(p), -3.0);
+  for (var k = 0u; k < candN; k++) {
+    let i = cand[k];
+    let A = actors[i];
+    let lb = length(p - (A.a.xyz + vec3f(0.0, A.d.w, 0.0))) - A.d.z;
+    if (lb > best.x) { continue; }
+    if (lb > 0.4) { best = vec2f(lb, -100.0 - f32(i)); continue; }
+    let d = actorShape(actorLocal(p, A), A) * A.b.z;
+    if (d < best.x) { best = vec2f(d, -100.0 - f32(i)); }
+  }
+  return best;
+}
+fn actorSurf(p: vec3f, i: u32) -> Surf {
+  let A = actors[i];
+  let q = actorLocal(p, A);
+  let ty = i32(A.a.w + 0.5);
+  let col = A.c.rgb; let em = A.c.w;
+  var s = Surf(mix(vec3f(0.05, 0.05, 0.06), col * 0.25, 0.35), vec3f(0.0), 0.0, 0.5, 0.4);
+  if (ty == 0 || ty == 3) {
+    if (q.y > 1.58 && q.y < 1.7 && q.z > 0.04) { s.emit = col * em; }
+    if (abs(q.x) < 0.04 && q.z > 0.1 && q.y > 0.9 && q.y < 1.4) { s.emit = col * em * 0.7; }
+    if (ty == 3 && q.y > 1.48 && abs(q.x) > 0.3) { s.emit = col * em * 0.6; }
+  } else if (ty == 1) {
+    let h = 1.5 + 0.12 * sin(A.b.y * 2.0);
+    let c = q - vec3f(0.0, h, 0.0);
+    if (length(c.xz) > 0.45 || (c.z > 0.2 && abs(c.y) < 0.12)) { s.emit = col * em; }
+  } else if (ty == 2) {
+    if (q.z > 0.6 || (abs(q.x) < 0.05 && q.y > 0.6)) { s.emit = col * em; }
+  } else {
+    s.emit = col * em; s.alb = col * 0.2;
+  }
+  s.emit += vec3f(1.0, 0.95, 0.9) * A.b.w * 3.0; // hit flash
+  return s;
 }
 fn playerSurf(p: vec3f, n: vec3f) -> Surf {
   let q = playerLocal(p);
@@ -220,7 +345,7 @@ fn cellOf(p: vec3f) -> i32 {
 }
 
 fn mapScene(p: vec3f) -> f32 {
-  let dp = playerDist(p);
+  let dp = dynDist(p).x;
   let ci = cellOf(p);
   if (ci < 0) { return dp; }
   return min(mapCell(p, u32(ci), false).d, dp);
@@ -231,6 +356,7 @@ struct Hit { t: f32, id: i32, glow: vec3f, steps: f32 };
 
 fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f32) -> Hit {
   var h = Hit(tmax, -2, vec3f(0.0), 0.0);
+  gatherActors(ro, rd, tmax);
   let cs = u.grid.z;
   let gmin = u.grid.xy;
   let gmax = gmin + u.gridDim.xy * cs;
@@ -249,10 +375,16 @@ fn march(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, wantGlow: bool, epsK: f
   for (; i < maxSteps; i++) {
     if (t >= tEnd) { break; }
     let p = ro + rd * t;
-    if (p.y > max(topY, select(-1e9, u.player.y + 2.2, u.player.w > 0.5)) && rd.y >= 0.0) { break; }
+    if (p.y > max(topY, select(-1e9, u.player.y + 4.0, u.player.w > 0.5 || candN > 0u)) && rd.y >= 0.0) { break; }
     // the player is outside the grid: test it every step and never step past it
-    let dp = playerDist(p);
-    if (dp < (0.0012 + t * 0.0005) * epsK) { h.t = t; h.id = -3; h.steps = f32(i); return h; }
+    let dyn = dynDist(p);
+    let dp = dyn.x;
+    if (dp < (0.0012 + t * 0.0005) * epsK) { h.t = t; h.id = i32(dyn.y); h.steps = f32(i); return h; }
+    if (wantGlow && dyn.y < -99.0) {
+      // glowing projectiles / effects light up the air around them
+      let A = actors[u32(-100.0 - dyn.y)];
+      if (A.a.w > 3.5 && A.a.w < 5.5) { h.glow += A.c.rgb * A.c.w * exp(-dp * 2.5) * min(dp, 1.0) * 0.6; }
+    }
     var stp: f32;
     let g = (p.xz - gmin) / cs;
     if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
@@ -890,6 +1022,7 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
   }
   *n = calcNormal(p, t);
   if (id == -3) { return playerSurf(p, *n); }
+  if (id <= -100) { return actorSurf(p, u32(-100 - id)); }
   return primSurf(p, *n, id);
 }
 

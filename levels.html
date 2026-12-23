@@ -46,24 +46,93 @@
   #minimap { position: absolute; right: 12px; top: 12px; width: 220px; height: 220px; background: rgba(4, 6, 10, 0.72); border: 1px solid #1d2a3a; image-rendering: pixelated; }
   #prompt { position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: 14px; background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
   #prompt kbd { color: var(--hot); font: inherit; border: 1px solid var(--hot); padding: 0 5px; margin-right: 8px; }
-  #hint { position: absolute; left: 14px; bottom: 12px; color: var(--dim); font-size: 11px; text-shadow: 0 0 8px #000; }
+  #hint { position: absolute; left: 14px; top: 58px; max-width: 340px; color: var(--dim); font-size: 11px; text-shadow: 0 0 8px #000; }
   #fps { position: absolute; right: 14px; bottom: 12px; color: var(--dim); font-size: 11px; }
   #card { position: fixed; left: 50%; top: 16%; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity 1.2s; text-shadow: 0 0 20px rgba(0,0,0,0.95); z-index: 6; }
   #card .act { color: var(--dim); letter-spacing: 0.5em; font-size: 12px; }
   #card .name { font-size: 32px; letter-spacing: 0.18em; margin: 4px 0; }
   #card .sub { color: var(--dim); }
   #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.45s; z-index: 20; }
+  /* gameplay HUD */
+  canvas#fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; z-index: 3; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(255,20,60,0.55)); }
+  #bars { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 14px; pointer-events: auto; }
+  .bar { position: relative; width: 210px; height: 16px; background: rgba(4,6,10,0.8); border: 1px solid #1d2a3a; }
+  .bar .fill { position: absolute; inset: 0 auto 0 0; transition: width 0.12s; }
+  .bar span { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 16px; text-shadow: 0 0 4px #000; }
+  #hpFill { background: linear-gradient(#ff4a6a, #b0103a); box-shadow: 0 0 10px rgba(255,42,109,0.5); }
+  #enFill { background: linear-gradient(#3af0ff, #0a7ab0); box-shadow: 0 0 10px rgba(5,217,232,0.4); }
+  #skills { display: flex; gap: 6px; }
+  .sk { position: relative; width: 46px; height: 46px; background: rgba(4,6,10,0.85); border: 1px solid #2a3a50; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .sk .k { position: absolute; left: 3px; top: 1px; font-size: 9px; color: var(--dim); }
+  .sk .n { font-size: 10px; color: var(--fg); margin-top: 8px; }
+  .sk .g { font-size: 17px; line-height: 1; }
+  .sk .cd { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); }
+  .sk.dim { opacity: 0.45; }
+  .sk.nope { animation: nope 0.35s; }
+  @keyframes nope { 0%, 100% { border-color: #2a3a50; } 30% { border-color: #ff2a6d; box-shadow: 0 0 12px #ff2a6d; } }
+  #xpbar { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 620px; height: 4px; background: rgba(4,6,10,0.8); }
+  #xpFill { height: 100%; background: #ffd02a; box-shadow: 0 0 8px #ffd02a; width: 0; }
+  #lvl, #credits { font-size: 12px; letter-spacing: 0.1em; padding-bottom: 2px; }
+  #lvl { color: var(--acc); } #credits { color: #ffd02a; }
+  #bossbar { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: 460px; text-align: center; }
+  #bossbar .name { letter-spacing: 0.3em; color: #ff2a6d; font-size: 13px; text-shadow: 0 0 10px rgba(255,42,109,0.8); }
+  #bossbar .track { height: 10px; margin-top: 4px; background: rgba(4,6,10,0.85); border: 1px solid #ff2a6d; }
+  #bossbar .fill { height: 100%; background: linear-gradient(#ff4a6a, #a0103a); }
+  #toasts { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; text-shadow: 0 0 8px #000, 0 0 2px #000; font-size: 13px; }
+  #toasts div { transition: opacity 0.8s; } #toasts div.out { opacity: 0; }
+  /* inventory / vendor */
+  .menu .box.wide { max-width: 980px; }
+  .inv { display: grid; grid-template-columns: 170px 1fr; gap: 6px 18px; }
+  .inv .equip { display: flex; flex-direction: column; gap: 6px; }
+  .inv .stats { grid-column: 1; color: var(--dim); font: inherit; font-size: 11px; margin: 4px 0 0; white-space: pre-wrap; }
+  .inv .grid { grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-columns: repeat(6, 64px); gap: 5px; align-content: start; }
+  .grid.stock { grid-template-columns: repeat(4, 64px); }
+  .cell { position: relative; width: 64px; height: 64px; background: #0a0f18; border: 1px solid #1d2a3a; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
+  .cell.eq { width: 168px; height: 52px; flex-direction: row; gap: 8px; justify-content: flex-start; padding-left: 8px; box-sizing: border-box; }
+  .cell:hover { background: #121c2c; }
+  .cell .lbl { font-size: 9px; text-align: center; line-height: 1.1; padding: 0 2px; }
+  .cell .empty { color: #3a4a60; font-size: 11px; }
+  .cell .price { position: absolute; bottom: 1px; right: 3px; font-size: 9px; color: #ffd02a; } .cell .price.poor { color: #ff2a6d; }
+  .ic { width: 20px; height: 20px; display: block; }
+  .ic.weapon { background: linear-gradient(135deg, transparent 42%, currentColor 42%, currentColor 58%, transparent 58%); color: #9fdcff; }
+  .ic.armor { background: radial-gradient(circle at 50% 35%, #9fdcff 0 40%, transparent 42%); border-bottom: 3px solid #9fdcff; box-sizing: border-box; }
+  .ic.implant { border: 2px solid #9fdcff; border-radius: 3px; box-sizing: border-box; background: radial-gradient(#ff2a6d 0 25%, transparent 30%); }
+  .vend { display: grid; grid-template-columns: auto 1fr; gap: 20px; }
+  .vend h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.2em; color: var(--dim); font-weight: normal; }
+  #tip { position: fixed; z-index: 40; pointer-events: none; background: rgba(6,8,14,0.96); border: 1px solid #2a3a50; padding: 8px 10px; max-width: 280px; font-size: 12px; }
+  #tip .tt-name { font-size: 13px; } #tip .tt-sub, #tip .tt-val { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
+  #tip .tt-val { margin: 4px 0 0; } #tip .tt-cmp { margin-top: 8px; border-top: 1px solid #1d2a3a; padding-top: 4px; color: var(--dim); font-size: 11px; }
+  #tip .tt-old { color: #6a7a90; font-size: 11px; }
+  #death-menu { background: radial-gradient(ellipse at center, rgba(60,0,10,0.5), rgba(0,0,0,0.9)); }
+  #death-menu h1 { font-size: 46px; }
   #fatal { display: none; position: fixed; inset: 0; margin: auto; width: 560px; height: max-content; padding: 20px; background: #1a0610; border: 1px solid var(--hot); color: #ffd0dc; white-space: pre-wrap; z-index: 30; }
 </style>
 </head>
 <body>
 <canvas id="gpu"></canvas>
+<canvas id="fx"></canvas>
+<div id="vignette"></div>
 
 <div id="hud" class="hidden">
   <div id="loc"><div class="a"></div><div class="n"></div></div>
   <canvas id="minimap" width="220" height="220"></canvas>
   <div id="prompt" class="hidden"></div>
-  <div id="hint">click / hold: move · WASD: move · E: interact · Z/C: rotate · wheel: zoom · M: map · Esc: menu</div>
+  <div id="hint">click: move / attack · shift+click: attack in place · RMB: pulse · 1 nova · 2 dash · Q stim · I inventory · Alt: loot · E: interact · Z/C: rotate · M: map</div>
+  <div id="bossbar" class="hidden"><div class="name"></div><div class="track"><div class="fill"></div></div></div>
+  <div id="toasts"></div>
+  <div id="bars">
+    <div><div id="lvl">LV 1</div><div class="bar"><div class="fill" id="hpFill"></div><span id="hpText"></span></div></div>
+    <div id="skills">
+      <div class="sk" id="sk-attack"><span class="k">LMB</span><span class="g">⟋</span><span class="n">blade</span><div class="cd"></div></div>
+      <div class="sk" id="sk-pulse"><span class="k">RMB</span><span class="g">◉</span><span class="n">pulse</span><div class="cd"></div></div>
+      <div class="sk" id="sk-nova"><span class="k">1</span><span class="g">✺</span><span class="n">nova</span><div class="cd"></div></div>
+      <div class="sk" id="sk-dash"><span class="k">2</span><span class="g">»</span><span class="n">dash</span><div class="cd"></div></div>
+      <div class="sk" id="sk-stim"><span class="k">Q</span><span class="g" style="color:#39ff8a">✚</span><span class="n">×3</span><div class="cd"></div></div>
+    </div>
+    <div><div id="credits">0 ¢</div><div class="bar"><div class="fill" id="enFill"></div><span id="enText"></span></div></div>
+  </div>
+  <div id="xpbar"><div id="xpFill"></div></div>
   <div id="fps"></div>
 </div>
 <div id="card"><div class="act"></div><div class="name"></div><div class="sub"></div></div>
@@ -137,6 +206,38 @@
   </div>
 </div>
 
+<div id="inventory-menu" class="menu hidden">
+  <div class="box wide">
+    <h2>INVENTORY</h2>
+    <div class="inv" id="invBody"></div>
+    <div class="note" id="invNote"></div>
+    <div class="items" style="margin-top:12px"><button data-act="close">Close (I)</button></div>
+  </div>
+</div>
+
+<div id="vendor-menu" class="menu hidden">
+  <div class="box wide">
+    <h2>MAGS · FIXER</h2>
+    <div class="sub">"Everything here fell off something. Don't ask what." — <span id="vendCredits"></span></div>
+    <div class="vend">
+      <div><h3>FOR SALE</h3><div id="vendStock"></div>
+        <div class="items" style="margin-top:10px"><button data-act="buy-stim">Buy a stim</button><button data-act="sell-commons">Sell all common gear</button></div></div>
+      <div><h3>YOUR GEAR · click to sell</h3><div class="inv" id="vendInv"></div></div>
+    </div>
+    <div class="items" style="margin-top:12px"><button data-act="close">Leave</button></div>
+  </div>
+</div>
+
+<div id="death-menu" class="menu hidden">
+  <div class="box">
+    <h1>FLATLINED</h1>
+    <div class="sub">Your signal dropped. A street medic drags you back up the shaft.</div>
+    <div class="sub" id="deathLoss"></div>
+    <div class="items"><button data-act="respawn">Wake up in the hub</button></div>
+  </div>
+</div>
+
+<div id="tip" class="hidden"></div>
 <div id="fade"></div>
 <div id="fatal"></div>
 <script type="module" src="src/levels/main.js"></script>

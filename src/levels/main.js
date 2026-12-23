@@ -2,6 +2,9 @@
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
+import { Sim, SKILLS } from './combat.js';
+import { newHero, RARITY, INV_SIZE } from './items.js';
+import { drawOverlay, updateHud, renderInventory, renderVendor, vendorStock } from './hud.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
@@ -22,6 +25,7 @@ const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 const opts = load(OPT_KEY, { resScale: 0.75, cutaway: true, showPath: false, minimap: true, rain: true });
 let save = load(SAVE_KEY, null);
 if (!save || !save.seed) save = null;
+const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
 
 // ------------------------------------------------------------------ runtime state
 const game = {
@@ -32,8 +36,9 @@ const game = {
   plan: null, level: null, layout: null,
   world: null,       // { kind, nav, grid, floorY, interact: [...] }
   explored: null,
+  hero: null, sim: null, opened: new Set(), stock: null, stockSeed: 0,
 };
-const player = { x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false };
+const player = { x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null };
 const cam = { target: [0, 0], dist: 42, view: 0, yaw: viewYaw(0), pitch: -0.95, fov: 38, orbit: 0 };
 const grammar = new Grammar();
 installLevelRules(grammar);
@@ -49,11 +54,18 @@ function enterHub(spawn) {
   const h = buildHub(game.seed, grammar);
   setWorld({
     kind: 'hub', prims: h.prims, lights: h.lights, nav: h.nav, floorY: 0,
-    interact: [{ x: h.elevator[0], z: h.elevator[1], r: 4.0, label: 'Use the descent terminal', act: openTerminal }],
+    interact: [
+      { x: h.elevator[0], z: h.elevator[1], r: 4.0, label: 'Use the descent terminal', act: openTerminal },
+      { x: h.stalls[0][0], z: h.stalls[0][1], r: 3.6, label: 'Trade with Mags, the fixer', act: openVendor },
+    ],
     hub: h,
   });
   game.mode = 'hub';
   game.level = null; game.layout = null;
+  makeSim(null);
+  // the city patches you up
+  game.hero.hp = game.sim.stats.maxHp; game.hero.en = game.sim.stats.maxEn;
+  if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest); }
   placePlayer(spawn || h.spawn, Math.PI);
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
@@ -65,7 +77,11 @@ function enterLevel(i) {
   game.layout = generateLayout(game.level.seed, layoutParams(game.level));
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
   game.mode = 'level';
+  game.opened = new Set();
+  game.world = null;
   rebuildLevel();
+  makeSim(game.level);
+  game.sim.populate();
   const L = game.layout, T = LV.T;
   const en = L.entrance.tile, ex = L.exit.tile;
   // spawn on the lift, facing into the room
@@ -86,20 +102,60 @@ function rebuildLevel() {
     floorY: LV.BASE, layout: L,
     interact: [
       { x: (L.entrance.tile[0] + 0.5) * T, z: (L.entrance.tile[1] + 0.5) * T, r: 3.2, label: 'Ride the lift back to the hub', act: () => transition(() => enterHub()) },
-      { x: (L.exit.tile[0] + 0.5) * T, z: (L.exit.tile[1] + 0.5) * T, r: 4.2, label: exitLabel, act: () => { if (game.levelIndex + 1 < CAMPAIGN_LEN) transition(() => enterLevel(game.levelIndex + 1)); } },
+      { x: (L.exit.tile[0] + 0.5) * T, z: (L.exit.tile[1] + 0.5) * T, r: 4.2,
+        get label() { return bossAlive() ? `Sealed — destroy ${game.sim.boss.name}` : exitLabel; },
+        act: () => { if (bossAlive()) { toast('The exit is sealed while the act boss lives.', '#ff2a6d'); return; } if (game.levelIndex + 1 < CAMPAIGN_LEN) transition(() => enterLevel(game.levelIndex + 1)); } },
+      ...caches(L),
     ],
   });
   game.world.checks = L.checks;
   game.world.stats = { prims: out.prims.length, lights: out.lights.length };
 }
+// vault rooms hold a cache (the Cache prop sits on the room's centre slot)
+function caches(L) {
+  const T = LV.T, out = [];
+  for (const r of L.live) {
+    if (r.role !== 'vault') continue;
+    const slot = r.slots.find((s) => s.kind === 'center');
+    if (!slot) continue;
+    const key = r.id;
+    const x = (slot.x + 0.5) * T, z = (slot.z + 0.5) * T;
+    out.push({ x, z, r: 3.0, get label() { return game.opened.has(key) ? null : 'Crack the cache'; },
+      act: () => { if (game.opened.has(key)) return; game.opened.add(key); game.sim.openCache(x, z); toast('Cache cracked', '#ffd02a'); } });
+  }
+  return out;
+}
+function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dying); }
+function makeSim(level) {
+  game.sim = new Sim({
+    nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
+    hero: game.hero, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent,
+  });
+}
+function onSimEvent(type, d) {
+  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — integrity and energy restored`, '#05d9e8'); persist(); }
+  else if (type === 'loot') { toast(`picked up ${d.item.name}`, RARITY[d.item.rarity].color); persist(); }
+  else if (type === 'full') toast('Inventory full (I to manage)', '#ff2a6d');
+  else if (type === 'boss') { card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
+  else if (type === 'death') { player.path = null; player.target = null; setTimeout(() => { $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`; showMenu('death-menu'); }, 900); }
+}
+function toast(text, col) {
+  const box = $('#toasts');
+  const d = document.createElement('div');
+  d.textContent = text; d.style.color = col || '#d7f6ff';
+  box.appendChild(d);
+  setTimeout(() => d.classList.add('out'), 2600);
+  setTimeout(() => d.remove(), 3400);
+  while (box.children.length > 5) box.firstChild.remove();
+}
 function placePlayer(p, yaw) {
   player.x = p[0]; player.z = p[1]; player.yaw = yaw || 0;
-  player.path = null; player.speed = 0; player.visible = true;
+  player.path = null; player.speed = 0; player.visible = true; player.target = null; player.loot = null;
   cam.target = [p[0], p[1]];
   cam.dist = 32;
 }
 function persist() {
-  save = { seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now() };
+  save = { seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(), hero: game.hero };
   store(SAVE_KEY, save);
 }
 
@@ -157,6 +213,57 @@ function openTerminal() {
   game.menuStack = [];
   showMenu('terminal');
 }
+function openInventory() {
+  if (!game.sim) return;
+  const on = invActions(() => openInventory());
+  renderInventory($('#invBody'), game.hero, 'inv', on);
+  $('#invNote').textContent = `${game.hero.inv.length} / ${INV_SIZE} · click: equip · shift-click / right-click: drop`;
+  showMenu('inventory-menu');
+}
+function invActions(redraw) {
+  const h = game.hero;
+  const done = () => { game.sim.refreshStats(); persist(); redraw(); };
+  return {
+    equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); done(); },
+    unequip: (slot) => { const it = h.eq[slot]; if (!it || h.inv.length >= INV_SIZE) return; h.eq[slot] = null; h.inv.push(it); done(); },
+    drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(player.x, player.z, 'item', 1, it); done(); },
+    sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
+  };
+}
+function openVendor() {
+  const h = game.hero;
+  const redraw = () => openVendor();
+  const on = invActions(redraw);
+  renderVendor($('#vendStock'), game.stock, h, {
+    buy: (i, price) => {
+      if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
+      if (h.inv.length >= INV_SIZE) { toast('Inventory full', '#ff2a6d'); return; }
+      h.credits -= price; h.inv.push(game.stock.splice(i, 1)[0]); persist(); redraw();
+    },
+  });
+  renderInventory($('#vendInv'), h, 'vendor', on);
+  $('#vendCredits').textContent = `${h.credits} ¢ · stims ×${h.stims}`;
+  game.menuStack = [];
+  showMenu('vendor-menu');
+}
+function buyStim() {
+  const h = game.hero, price = 20 + game.deepest * 3;
+  if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
+  h.credits -= price; h.stims++; persist(); openVendor();
+}
+function sellCommons() {
+  const h = game.hero;
+  let n = 0, v = 0;
+  h.inv = h.inv.filter((it) => { if (it.rarity === 0) { n++; v += it.value; return false; } return true; });
+  h.credits += v;
+  if (n) toast(`sold ${n} common items for ${v} ¢`, '#ffd02a');
+  persist(); openVendor();
+}
+function respawn() {
+  const h = game.hero;
+  h.credits -= Math.floor(h.credits * 0.1);
+  transition(() => enterHub());
+}
 function openDev() {
   const k = game.world && game.world.checks;
   $('#devChecks').textContent = game.mode === 'level' && k
@@ -213,7 +320,7 @@ function bindMenus() {
   const act = {
     continue: () => { if (!save) return; startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
-    'new-confirm': () => startGame((Math.random() * 1e9) >>> 0, 0, null),
+    'new-confirm': () => { save = null; startGame((Math.random() * 1e9) >>> 0, 0, null); },
     options: () => { syncOptions(); pushMenu('options-menu'); },
     editor: () => { location.href = './'; },
     back: () => popMenu(),
@@ -222,6 +329,9 @@ function bindMenus() {
     quit: () => { persist(); transition(() => { enterHubBackdrop(); openTitle(); }); },
     close: () => showMenu(null),
     dev: () => openDev(),
+    'buy-stim': () => buyStim(),
+    'sell-commons': () => sellCommons(),
+    respawn: () => respawn(),
     'dev-go': () => { const d = Math.max(1, Math.min(CAMPAIGN_LEN, +$('#devDepth').value | 0)); transition(() => enterLevel(d - 1)); },
   };
   for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => act[b.dataset.act] && act[b.dataset.act]());
@@ -234,6 +344,8 @@ function bindMenus() {
 }
 function startGame(seed, deepest, levelIndex) {
   game.seed = seed; game.deepest = deepest;
+  game.hero = (save && save.seed === seed && save.hero) || newHero();
+  game.stock = null;
   game.plan = planCampaign(seed, CAMPAIGN_LEN);
   game.menuStack = [];
   transition(() => { if (levelIndex === null || levelIndex === undefined) enterHub(); else enterLevel(levelIndex); });
@@ -243,6 +355,7 @@ function enterHubBackdrop() {
   const h = buildHub(game.seed, grammar);
   setWorld({ kind: 'hub', prims: h.prims, lights: h.lights, nav: h.nav, floorY: 0, interact: [], hub: h });
   game.level = null; game.layout = null;
+  game.sim = null;
   player.visible = false;
 }
 
@@ -253,27 +366,109 @@ window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
   if (k === 'escape') {
+    if (game.menu === 'death-menu') return;
     if (game.menu && game.menu !== 'title-menu') { if (game.menuStack.length) popMenu(); else showMenu(null); }
     else if (!game.menu) openPause();
     return;
   }
+  if (k === 'i' || k === 'tab') {
+    e.preventDefault();
+    if (game.menu === 'inventory-menu') showMenu(null);
+    else if (!game.menu && game.sim && game.hero.hp > 0) openInventory();
+    return;
+  }
   if (game.menu) return;
   keys.add(k);
+  if (k === 'alt') e.preventDefault();
   if (k === 'e' || k === 'enter') interact();
+  if (k === '1') useSkill('nova');
+  if (k === '2') useSkill('dash');
+  if (k === 'q') useSkill('stim');
   if (k === 'z' || k === '[') rotate(-1);
   if (k === 'c' || k === ']') rotate(1);
   if (k === 'm') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
+const hover = { x: -1, y: -1, enemy: null, loot: null };
+let labels = [];
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
-  if (game.menu || e.button !== 0) return;
-  mouse = { x: e.clientX, y: e.clientY, down: true, t: 0 };
+  if (game.menu) return;
+  hover.x = e.clientX; hover.y = e.clientY;
+  pickHover();
+  if (e.button === 2) { useSkill('pulse'); return; }
+  if (e.button !== 0) return;
+  mouse = { x: e.clientX, y: e.clientY, down: true, t: 0, mode: 'move' };
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
+  if (!game.sim || game.hero.hp <= 0) { moveToCursor(true); return; }
+  player.target = null; player.loot = null;
+  if (hover.loot) { mouse.mode = 'loot'; player.loot = hover.loot; walkTo(hover.loot.x, hover.loot.z); return; }
+  if (hover.enemy) { mouse.mode = 'attack'; player.target = hover.enemy; player.path = null; return; }
+  if (e.shiftKey) { mouse.mode = 'stand'; standAttack(); return; }
   moveToCursor(true);
 });
-canvas.addEventListener('pointermove', (e) => { if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; } });
-canvas.addEventListener('pointerup', () => { mouse = null; });
+canvas.addEventListener('pointermove', (e) => { hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; } });
+canvas.addEventListener('pointerup', (e) => { if (e.button === 0) mouse = null; });
+
+function useSkill(id) {
+  const sim = game.sim;
+  if (!sim || game.menu || busy || game.hero.hp <= 0) return;
+  const c = cursorFloor(hover.x, hover.y) || [player.x + Math.sin(player.yaw), player.z + Math.cos(player.yaw)];
+  let ok = false;
+  if (id === 'pulse') {
+    // aim at the hovered enemy if there is one
+    const t = hover.enemy && !hover.enemy.dying ? [hover.enemy.x, hover.enemy.z] : c;
+    ok = sim.pulse(player, t[0], t[1]);
+    if (ok) player.path = null;
+  } else if (id === 'nova') ok = sim.nova(player);
+  else if (id === 'dash') ok = sim.dash(player, c[0], c[1]);
+  else if (id === 'stim') ok = sim.stim();
+  if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (SKILLS[id].cost || 0)) flashSkill(id);
+}
+function flashSkill(id) { const el = $(`#sk-${id}`); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
+function standAttack() {
+  const c = cursorFloor(hover.x, hover.y);
+  if (!c) return;
+  player.path = null;
+  game.sim.attack(player, Math.atan2(c[0] - player.x, c[1] - player.z));
+}
+function walkTo(x, z) {
+  const path = game.world.nav.path(player.x, player.z, x, z, PLAYER_R);
+  if (path && path.length) player.path = path;
+}
+// project a world point to CSS pixels
+function project(x, y, z) {
+  const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
+  const ro = camPos();
+  const v = [x - ro[0], y - ro[1], z - ro[2]];
+  const d = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
+  if (d < 0.1) return null;
+  const tf = Math.tan((cam.fov * Math.PI) / 360), asp = canvas.width / canvas.height;
+  const sx = (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / (d * tf * asp);
+  const sy = (v[0] * up[0] + v[1] * up[1] + v[2] * up[2]) / (d * tf);
+  return [((sx + 1) / 2) * canvas.clientWidth, ((1 - sy) / 2) * canvas.clientHeight];
+}
+// what is under the cursor: a loot label, else the nearest enemy body
+function pickHover() {
+  hover.loot = null; hover.enemy = null;
+  const sim = game.sim;
+  if (!sim || hover.x < 0) return;
+  for (const b of labels) if (hover.x >= b.x && hover.x <= b.x + b.w && hover.y >= b.y && hover.y <= b.y + b.h) { hover.loot = b.loot; return; }
+  let best = 1e9;
+  const fy = game.world.floorY;
+  for (const e of sim.enemies) {
+    if (e.dying) continue;
+    const top = project(e.x, fy + e.A.by * e.scale * 1.6, e.z), bot = project(e.x, fy + 0.1, e.z);
+    if (!top || !bot) continue;
+    const h = Math.max(20, bot[1] - top[1]);
+    const w = Math.max(18, h * (e.A.type === 0 ? 0.45 : 0.8));
+    const cx = (top[0] + bot[0]) / 2, cy = (top[1] + bot[1]) / 2;
+    const dx = Math.abs(hover.x - cx) / (w / 2 + 6), dy = Math.abs(hover.y - cy) / (h / 2 + 6);
+    const d = Math.max(dx, dy);
+    if (d < 1 && d < best) { best = d; hover.enemy = e; }
+  }
+}
 canvas.addEventListener('wheel', (e) => { cam.dist = Math.max(18, Math.min(110, cam.dist * Math.exp(e.deltaY * 0.0012))); e.preventDefault(); }, { passive: false });
 
 function rotate(dir) {
@@ -318,6 +513,7 @@ function nearestInteract() {
   if (!game.world || !game.world.interact) return null;
   let best = null, bd = 1e9;
   for (const it of game.world.interact) {
+    if (!it.label) continue;
     const d = Math.hypot(player.x - it.x, player.z - it.z);
     if (d < it.r && d < bd) { bd = d; best = it; }
   }
@@ -332,6 +528,35 @@ function interact() {
 // ------------------------------------------------------------------ update
 function updatePlayer(dt, now) {
   const nav = game.world.nav;
+  const sim = game.sim;
+  const run = RUN * (1 + (sim ? sim.stats.move : 0) / 100);
+  if (sim && (game.hero.hp <= 0 || sim.dashing)) {
+    const ox = player.x, oz = player.z;
+    void ox; void oz;
+    player.speed *= 0.9;
+    if (sim.dashing) { player.phase += dt * 20; player.speed = 1; }
+    revealAround();
+    return;
+  }
+  // chase and hit the clicked enemy
+  if (sim && player.target) {
+    const e = player.target;
+    if (e.dying || e.hp <= 0) { player.target = null; player.path = null; }
+    else {
+      const d = Math.hypot(e.x - player.x, e.z - player.z);
+      if (d <= 2.2 + e.r) {
+        player.path = null;
+        const yaw = Math.atan2(e.x - player.x, e.z - player.z);
+        player.yaw = turn(player.yaw, yaw, dt);
+        if (sim.attack(player, yaw) && !(mouse && mouse.mode === 'attack')) player.target = null;
+      } else if (!player.path || now - (player.repath || 0) > 200) {
+        player.repath = now;
+        walkTo(e.x, e.z);
+      }
+    }
+  }
+  if (sim && player.loot && !player.path) { sim.pickup(player, player.loot); player.loot = null; }
+  if (mouse && mouse.mode === 'stand' && sim) standAttack();
   let mx = 0, mz = 0;
   const { fwd, right } = camBasis(cam.yaw, cam.pitch);
   const f = [fwd[0], fwd[2]], fl = Math.hypot(f[0], f[1]);
@@ -344,15 +569,15 @@ function updatePlayer(dt, now) {
   let moved = 0;
   const ox = player.x, oz = player.z;
   if (mx || mz) {
-    player.path = null;
+    player.path = null; player.target = null;
     const l = Math.hypot(mx, mz);
-    const s = RUN * dt / l;
+    const s = run * dt / l;
     [player.x, player.z] = nav.step(player.x, player.z, mx * s, mz * s, PLAYER_R);
     player.yaw = turn(player.yaw, Math.atan2(mx, mz), dt);
   } else {
-    if (mouse && now - (mouse.t || 0) > 120) { mouse.t = now; moveToCursor(false); }
+    if (mouse && mouse.mode === 'move' && now - (mouse.t || 0) > 120) { mouse.t = now; moveToCursor(false); }
     if (player.path && player.path.length) {
-      let budget = RUN * dt;
+      let budget = run * dt;
       while (budget > 0 && player.path.length) {
         const [tx, tz] = player.path[0];
         const dx = tx - player.x, dz = tz - player.z, d = Math.hypot(dx, dz);
@@ -370,9 +595,12 @@ function updatePlayer(dt, now) {
   }
   moved = Math.hypot(player.x - ox, player.z - oz);
   player.phase += moved * 2.6;
-  const target = dt > 0 ? Math.min(1, moved / dt / RUN) : 0;
+  const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
   player.speed += (target - player.speed) * (1 - Math.exp(-dt * 12));
-  // reveal the map around the player
+  revealAround();
+}
+// reveal the map around the player
+function revealAround() {
   if (game.mode === 'level') {
     const L = game.layout, T = LV.T;
     const cx = Math.floor(player.x / T), cz = Math.floor(player.z / T);
@@ -428,7 +656,15 @@ function drawMinimap() {
     if (opts.showPath) { g.fillStyle = th.accent; L.path.forEach(([x, z], i) => { if (i % 2 === 0 && game.explored[z * L.W + x]) g.fillRect((x + 0.5) * sc - 1, (z + 0.5) * sc - 1, 2, 2); }); }
     const mark = (m, col) => { if (game.explored[m.tile[1] * L.W + m.tile[0]]) { g.fillStyle = col; g.beginPath(); g.arc((m.tile[0] + 0.5) * sc, (m.tile[1] + 0.5) * sc, 4, 0, 7); g.fill(); } };
     mark(L.entrance, th.neon[0]);
-    mark(L.exit, '#ffffff');
+    mark(L.exit, bossAlive() ? '#ff2a6d' : '#ffffff');
+    if (game.sim) {
+      for (const e of game.sim.enemies) {
+        if (e.dying || e.state === 'idle') continue;
+        g.fillStyle = e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff6070';
+        g.fillRect((e.x / T) * sc - 1.5, (e.z / T) * sc - 1.5, e.boss ? 5 : 3, e.boss ? 5 : 3);
+      }
+      for (const l of game.sim.loot) if (l.kind === 'item') { g.fillStyle = RARITY[l.item.rarity].color; g.fillRect((l.x / T) * sc - 1, (l.z / T) * sc - 1, 2, 2); }
+    }
     dot(g, (player.x / T) * sc, (player.z / T) * sc);
   } else {
     const h = game.world.hub;
@@ -450,6 +686,9 @@ function dot(g, x, y) {
 function resize() {
   canvas.width = Math.max(64, Math.floor(canvas.clientWidth * opts.resScale));
   canvas.height = Math.max(64, Math.floor(canvas.clientHeight * opts.resScale));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  fxCanvas.width = Math.floor(fxCanvas.clientWidth * dpr);
+  fxCanvas.height = Math.floor(fxCanvas.clientHeight * dpr);
 }
 window.addEventListener('resize', resize);
 const U = new Float32Array(UNIFORM_VEC4S * 4);
@@ -462,9 +701,23 @@ function frame(now) {
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
-  if (playing) updatePlayer(dt, now);
+  const sim = game.sim;
+  if (playing) {
+    updatePlayer(dt, now);
+    if (sim) sim.update(dt, player);
+    if (now - (persist.t || 0) > 15000) { persist.t = now; persist(); }
+  }
   updateCamera(dt, now);
   drawMinimap();
+  let nActors = 0;
+  if (sim && (game.mode === 'hub' || game.mode === 'level')) {
+    nActors = sim.pack(player);
+    renderer.setActors(sim.buf, nActors);
+    pickHover();
+    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, keys.has('alt'));
+    updateHud(sim, game.hero);
+    canvas.style.cursor = hover.enemy ? 'pointer' : hover.loot ? 'pointer' : 'crosshair';
+  } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
   const it = playing ? nearestInteract() : null;
   const pr = $('#prompt');
@@ -495,7 +748,7 @@ function frame(now) {
     isLevel ? look.exposure : 1.3, 200, !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0, 0,
     dest ? dest[0] - 0.35 : 0, fy + 0.02, dest ? dest[1] - 0.35 : 0, dest ? 1 : 0,
     dest ? dest[0] + 0.35 : 0, fy + 0.08, dest ? dest[1] + 0.35 : 0, 0,
-    0, 0, 0, 0,
+    0, 0, nActors, 0,
     player.x, py, player.z, player.visible ? 1 : 0,
     player.yaw, player.phase, player.speed, 1,
   ]);
@@ -519,4 +772,4 @@ async function main() {
 }
 main();
 
-window.descent = { game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate };
+window.descent = { game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };
