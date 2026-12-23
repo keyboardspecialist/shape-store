@@ -194,7 +194,7 @@ fn propShape(q: vec3f, A: Actor) -> f32 {
     }
     case 5: { // urn: lathed profile
       let t = q.y / h.y;
-      let rr = r * (0.42 + 0.55 * exp(-pow((t + 0.15) * 1.7, 2.0)) + 0.18 * smoothstep(0.75, 1.0, t));
+      let rr = r * (0.42 + 0.55 * exp(-((t + 0.15) * 1.7) * ((t + 0.15) * 1.7)) + 0.18 * smoothstep(0.75, 1.0, t));
       return max((length(q.xz) - rr) * 0.7, abs(q.y) - h.y);
     }
     case 6: { // paper lantern + cap
@@ -1031,9 +1031,11 @@ fn groundSurf(p: vec3f) -> Surf {
 
 fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
   var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.5, 0.0);
-  let grit = noise2(xz * 2.3);
+  // fine grit, plus a broad, faint grime: soft value noise at mid scales reads as blotches
+  let grit = noise2(xz * 7.0) * 0.6 + noise2(xz * 19.0) * 0.4;
   let grime = fbm2(xz * 0.21);
-  s.alb = col * (0.75 + 0.35 * grit) * (1.0 - 0.35 * smoothstep(0.45, 0.8, grime));
+  let clean = select(1.0, 0.35, pat >= 3); // polished stone and hex tiles are kept clean
+  s.alb = col * (1.0 + 0.16 * clean * (grit - 0.5)) * (1.0 - 0.18 * clean * smoothstep(0.5, 0.85, grime));
   if (pat == 0) {
     // 1.5 m tiles with dark grout, a few cracked / missing
     let t = fract(xz / 1.5); let ti = floor(xz / 1.5);
@@ -1208,8 +1210,20 @@ const PI = 3.14159265;
 
 // ---- random numbers (PCG), seeded per pixel and frame
 var<private> rngState: u32 = 1u;
+fn pcgHash(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+// decorrelated per pixel and per frame (a linear seed gives blotchy, structured noise)
 fn rinit(px: vec2f, frame: f32) {
-  rngState = (u32(px.x) * 1973u + u32(px.y) * 9277u + u32(frame) * 26699u) | 1u;
+  rngState = pcgHash(u32(px.x) + pcgHash(u32(px.y) + pcgHash(u32(frame))));
+}
+// NaN / Inf never reach the history buffers (one bad sample would persist and spread)
+fn finite3(v: vec3f) -> vec3f {
+  let b = bitcast<vec3u>(v) & vec3u(0x7f800000u);
+  if (any(b == vec3u(0x7f800000u))) { return vec3f(0.0); }
+  return max(v, vec3f(0.0));
 }
 fn rand() -> f32 {
   rngState = rngState * 747796405u + 2891336453u;
@@ -1251,7 +1265,15 @@ fn pbrOf(s: Surf) -> PBR {
   let f0 = mix(vec3f(0.02 + 0.03 * s.spec + 0.16 * clamp(s.refl, 0.0, 1.0)), s.alb, s.metal);
   return PBR(s.alb * (1.0 - s.metal), f0, r, r * r);
 }
-fn fresnel(f0: vec3f, c: f32) -> vec3f { return f0 + (1.0 - f0) * pow(1.0 - c, 5.0); }
+fn fresnel(f0: vec3f, c: f32) -> vec3f { return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0); }
+// highlight of a light with a physical size (radius rl at distance dl): widen the lobe and
+// renormalise (Karis). Point-light highlights on semi-glossy floors read as hot round blobs.
+fn ggxSphere(n: vec3f, v: vec3f, l: vec3f, P: PBR, dl: f32, rl: f32) -> vec3f {
+  var Q = P;
+  Q.a = min(1.0, P.a + rl / (2.0 * max(dl, 0.1)));
+  let k = P.a / Q.a;
+  return ggxSpec(n, v, l, Q) * k * k;
+}
 fn ggxSpec(n: vec3f, v: vec3f, l: vec3f, P: PBR) -> vec3f {
   let h = normalize(v + l);
   let nl = max(dot(n, l), 0.0);
@@ -1314,7 +1336,7 @@ fn sceneLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool, wantPick: b
       let lc = L.c.rgb * L.c.w * att;
       let e = lc * max(dot(n, l), 0.0);
       r.e += e;
-      if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
+      if (wantSpec) { r.spec += ggxSphere(n, v, l, P, sqrt(d2), 0.6) * lc; }
       if (wantPick) {
         let w = lum(e);
         if (w > 0.0) {
@@ -1341,7 +1363,7 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool) -> DynLit {
     let win = 1.0 - d2 / r2;
     let lc = L.c.rgb * L.c.w * win * win * 18.0 / (d2 + 1.0);
     r.e += lc * max(dot(n, l), 0.0);
-    if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
+    if (wantSpec) { r.spec += ggxSphere(n, v, l, P, sqrt(d2), 0.35) * lc; }
   }
   if (u.player.w > 0.5 && u.player2.w > 0.5) {
     let lv = u.player.xyz + vec3f(0.0, 2.6, 0.0) - p;
@@ -1351,7 +1373,7 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool) -> DynLit {
       let win = 1.0 - d2 / 100.0;
       let lc = vec3f(0.55, 0.8, 1.0) * win * win * 9.0 / (d2 + 4.0);
       r.e += lc * max(dot(n, l), 0.0);
-      if (wantSpec) { r.spec += ggxSpec(n, v, l, P) * lc; }
+      if (wantSpec) { r.spec += ggxSphere(n, v, l, P, sqrt(d2), 1.5) * lc; }
     }
   }
   return r;
@@ -1370,7 +1392,10 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, wantSpe
   if (h.id == -2) { return select(sky(rd), fogColor(rd), u.city.x < 0.0); }
   let p2 = ro + rd * h.t;
   var n2 = vec3f(0.0, 1.0, 0.0);
-  let s2 = surfaceAt(p2, rd, h.id, h.t + tAcc, &n2);
+  var s2 = surfaceAt(p2, rd, h.id, h.t + tAcc, &n2);
+  // the diffuse bounce accumulates over many frames, so glowing things that move (the player,
+  // enemies, effects) would leave lagging smears of light; dynamic lights cover them instead
+  if (!wantSpec && h.id <= -3) { s2.emit = vec3f(0.0); }
   let c = shadeSecondary(p2, n2, rd, s2, wantSpec);
   return mix(c, fogColor(rd), 1.0 - exp(-h.t * u.res.z));
 }
@@ -1451,7 +1476,7 @@ struct GOut {
     let P = pbrOf(s);
     let v = -rd;
     let nv = max(dot(n, v), 1e-3);
-    let specOcc = clamp(pow(nv + ao, exp2(-16.0 * P.r - 1.0)) - 1.0 + ao, 0.0, 1.0);
+    let specOcc = clamp(pow(max(nv + ao, 0.0), exp2(-16.0 * P.r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 
     // direct, deterministic: emission, specular highlights, dynamic lights
     let L = sceneLights(p, n, v, P, true, q > 0.5);
@@ -1500,8 +1525,8 @@ struct GOut {
     let fogT = exp(-hit.t * fd);
     col = col * fogT + fogColor(rd) * (1.0 - fogT);
     T = fogT;
-    o.diff = vec4f(E, hit.t);
-    o.spec = vec4f(S, P.r);
+    o.diff = vec4f(finite3(E), hit.t);
+    o.spec = vec4f(finite3(S), P.r + select(0.0, 2.0, hit.id <= -3)); // +2: a moving thing, no history
     o.alb = vec4f(sqrt(P.diff), 1.0);
   }
   col += hit.glow * u.res.w * 0.2; // a hint of airborne glow; bloom does the rest
@@ -1605,7 +1630,7 @@ struct GOut {
       col += vec3f(0.5, 0.55, 0.7) * streak * (0.05 - fl * 0.02);
     }
   }
-  o.direct = vec4f(col, 1.0);
+  o.direct = vec4f(finite3(col), 1.0);
   o.alb.w = T;
   return o;
 }
@@ -1639,12 +1664,12 @@ fn gPos(fp: vec2i, fd: vec2i) -> vec4f {
   let rd = normalize(p - u.camPos.xyz);
   if (dot(n, rd) > 0.0) { n = -n; }
   rinit(vin.pos.xy * 3.0 + vec2f(17.0, 5.0), u.frame.x);
-  let bd = cosineDir(n);
   let range = select(45.0, 22.0, u.city.x < 0.0);
+  let bd = cosineDir(n);
   var Lb = traceRadiance(p + n * 0.05, bd, range, 32, t, false);
   let lb = lum(Lb);
   if (lb > 2.5) { Lb *= 2.5 / lb; } // firefly clamp
-  return vec4f(Lb * PI, t);
+  return vec4f(finite3(Lb) * PI, t);
 }
 
 // 1-pixel pick pass: distance + normal of whatever is visible under the cursor

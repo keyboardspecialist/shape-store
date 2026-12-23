@@ -27,6 +27,7 @@ export const TEMPORAL = U_STRUCT + VS + /* wgsl */ `
 @group(0) @binding(6) var giTex: texture_2d<f32>; // quarter-res bounce (irradiance, distance)
 struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
 
+fn ok3(v: vec3f) -> bool { let b = bitcast<vec3u>(v) & vec3u(0x7f800000u); return !any(b == vec3u(0x7f800000u)); }
 @fragment fn fs(@builtin(position) pos: vec4f) -> TOut {
   let px = vec2i(pos.xy);
   let dimi = vec2i(textureDimensions(curDiff));
@@ -34,7 +35,11 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   let cd = textureLoad(curDiff, px, 0);
   let cs = textureLoad(curSpec, px, 0);
   var o: TOut;
+  let dyn = cs.w > 1.5; // player / enemies / props / effects move: don't trust history there
+  let rgh = cs.w - select(0.0, 2.0, dyn);
   if (cd.w < 0.0) { o.diff = vec4f(0.0); o.spec = vec4f(0.0, 0.0, 0.0, -1.0); return o; }
+  // never let a NaN in: it would live in the history forever and bleed through the filters
+  if (!ok3(cd.rgb) || !ok3(cs.rgb)) { o.diff = vec4f(0.0, 0.0, 0.0, 1.0); o.spec = vec4f(0.0, 0.0, 0.0, cd.w); return o; }
   // add the bounce, upsampled from the nearby quarter-res samples on the same surface
   var cur = cd.rgb;
   if (u.frame.y > 1.5) {
@@ -45,7 +50,7 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
     for (var j = -1; j <= 1; j++) {
       for (var i = -1; i <= 1; i++) {
         let g = textureLoad(giTex, clamp(hb + vec2i(i, j), vec2i(0), gd - 1), 0);
-        if (g.w < 0.0) { continue; }
+        if (g.w < 0.0 || !ok3(g.rgb)) { continue; }
         let w = exp(-abs(g.w - cd.w) / tol) * select(0.5, 1.0, i == 0 && j == 0);
         acc += g.rgb * w; ws += w;
       }
@@ -75,8 +80,10 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
     hd = textureSampleLevel(histDiff, samp, puv, 0.0);
     hs = textureSampleLevel(histSpec, samp, puv, 0.0);
   }
-  let n = select(1.0, min(hd.w, 64.0) + 1.0, ok);
-  o.diff = vec4f(mix(hd.rgb, cur, 1.0 / n), n);
+  if (!ok3(hd.rgb) || !ok3(hs.rgb)) { ok = false; hd = vec4f(0.0); hs = vec4f(0.0); }
+  let n = select(1.0, min(floor(hd.w), select(64.0, 2.0, dyn)) + 1.0, ok);
+  // .w: history length, with the roughness in the fraction (the composite's spec filter needs it)
+  o.diff = vec4f(mix(hd.rgb, cur, 1.0 / n), n + clamp(rgh, 0.0, 0.99));
   // reflections move with the view: clip the history to the spread of the new samples
   var m1 = vec3f(0.0); var m2 = vec3f(0.0);
   for (var dy = -1; dy <= 1; dy++) {
@@ -89,9 +96,9 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   let sg = sqrt(max(m2 - m1 * m1, vec3f(0.0)));
   // tight clip for mirror-like reflections (they move with the view), loose for glossy ones:
   // their samples are sparse, so a 3x3 of one noisy frame says little about the true value
-  let kc = mix(1.5, 10.0, smoothstep(0.04, 0.2, cs.w));
+  let kc = mix(1.5, 10.0, smoothstep(0.04, 0.2, rgh));
   let hsc = clamp(hs.rgb, m1 - kc * sg - 0.02 * kc, m1 + kc * sg + 0.02 * kc);
-  let aS = select(1.0, max(1.0 / n, mix(0.3, 0.035, smoothstep(0.02, 0.18, cs.w))), ok);
+  let aS = select(1.0, max(1.0 / n, mix(0.3, 0.035, smoothstep(0.02, 0.18, rgh))), ok && !dyn);
   o.spec = vec4f(mix(hsc, cs.rgb, aS), cd.w);
   return o;
 }
@@ -112,8 +119,10 @@ export const COMPOSITE = VS + /* wgsl */ `
   let dep = cs.w;
   if (dep < 0.0) { return vec4f(d, 1.0); }
   // edge-aware blur: wide while few samples have accumulated, gentle afterwards
-  let stride = select(1, 2, c.w < 8.0);
-  let nb = clamp(10.0 / c.w, 0.3, 1.0);
+  let hn = floor(c.w);
+  let rough = fract(c.w);
+  let stride = select(1, 2, hn < 8.0);
+  let nb = clamp(10.0 / max(hn, 1.0), 0.3, 1.0);
   var e = c.rgb; var es = cs.rgb; var w = 1.0; var ws = 1.0;
   let tol = 0.015 * dep + 0.04;
   for (var dy = -2; dy <= 2; dy++) {
@@ -125,7 +134,7 @@ export const COMPOSITE = VS + /* wgsl */ `
       let k = exp(-f32(dx * dx + dy * dy) * 0.35) * exp(-abs(sq.w - dep) / tol);
       e += textureLoad(accDiff, q, 0).rgb * k * nb; w += k * nb;
       // glossy reflections get a footprint that grows with roughness
-      let ks = k * smoothstep(0.02, 0.25, cs.w) * select(0.35, 1.0, abs(dx) <= 1 && abs(dy) <= 1);
+      let ks = k * smoothstep(0.02, 0.25, rough) * select(0.35, 1.0, abs(dx) <= 1 && abs(dy) <= 1);
       es += sq.rgb * ks; ws += ks;
     }
   }
