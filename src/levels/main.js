@@ -2,9 +2,10 @@
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
-import { Sim, SKILLS } from './combat.js';
-import { newHero, RARITY, INV_SIZE } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderVendor, vendorStock, setTouchMode } from './hud.js';
+import { Sim } from './combat.js';
+import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode } from './hud.js';
+import { CLASSES, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
@@ -66,7 +67,7 @@ function enterHub(spawn) {
   makeSim(null);
   // the city patches you up
   game.hero.hp = game.sim.stats.maxHp; game.hero.en = game.sim.stats.maxEn;
-  if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest); }
+  if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, game.hero.cls); }
   placePlayer(spawn || h.spawn, Math.PI);
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
@@ -136,7 +137,7 @@ function makeSim(level) {
   });
 }
 function onSimEvent(type, d) {
-  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — integrity and energy restored`, '#05d9e8'); persist(); }
+  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
   else if (type === 'loot') { toast(`picked up ${d.item.name}`, RARITY[d.item.rarity].color); persist(); }
   else if (type === 'full') toast('Inventory full (I to manage)', '#ff2a6d');
   else if (type === 'boss') { card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
@@ -219,19 +220,54 @@ function openTerminal() {
   game.menuStack = [];
   showMenu('terminal');
 }
-function openInventory() {
+function openInventory(tab) {
   if (!game.sim) return;
-  const on = invActions(() => openInventory());
-  renderInventory($('#invBody'), game.hero, 'inv', on);
-  $('#invNote').textContent = `${game.hero.inv.length} / ${INV_SIZE} · click: equip · shift-click / right-click: drop`;
+  game.charTab = tab || game.charTab || 'gear';
+  const redraw = () => openInventory(game.charTab);
+  const h = game.hero;
+  const on = Object.assign(invActions(redraw), {
+    tab: (t) => openInventory(t),
+    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(); persist(); redraw(); setSkillBar(); } },
+    respec: () => {
+      const cost = respecCost(h);
+      if (!pointsSpent(h)) return;
+      if (h.credits < cost) { toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
+      h.credits -= cost; respec(h); game.sim.refreshStats(); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+    },
+  });
+  renderCharacter($('#charBody'), h, game.charTab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
+  $('#invNote').textContent = game.charTab === 'gear' ? `${h.inv.length} / ${INV_SIZE} · click: equip · shift-click / right-click: drop · click a worn slot to take it off`
+    : game.charTab === 'stats' ? 'click a stat to fold its breakdown · every number shows where it comes from'
+      : 'click a node to spend a point · hover for the next rank';
   showMenu('inventory-menu');
+}
+// toggle a character tab from a key / button
+function toggleChar(tab) {
+  if (game.menu === 'inventory-menu' && game.charTab === tab) showMenu(null);
+  else if ((!game.menu || game.menu === 'inventory-menu') && game.sim && game.hero.hp > 0) openInventory(tab);
+}
+// the skill bar shows this class's abilities
+const GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
+function setSkillBar() {
+  if (!game.hero) return;
+  const h = game.hero;
+  for (const slot of ['pulse', 'nova', 'dash']) {
+    const id = heroClass(h).skills[slot], a = abilityFor(h, slot);
+    const el = $(`#sk-${slot}`);
+    el.querySelector('.n').textContent = id;
+    el.querySelector('.g').textContent = GLYPH[id] || '◉';
+    el.title = a.name;
+  }
+  const W = h.eq.weapon;
+  $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : 'blade';
+  $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck') ? '⌖' : '⟋';
 }
 function invActions(redraw) {
   const h = game.hero;
-  const done = () => { game.sim.refreshStats(); persist(); redraw(); };
+  const done = () => { game.sim.refreshStats(); persist(); redraw(); setSkillBar(); };
   return {
     equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); done(); },
-    unequip: (slot) => { const it = h.eq[slot]; if (!it || h.inv.length >= INV_SIZE) return; h.eq[slot] = null; h.inv.push(it); done(); },
+    unequip: (slot) => { const it = h.eq[slot]; if (!it) return; if (h.inv.length >= INV_SIZE) { toast('Inventory full', '#ff2a6d'); return; } h.eq[slot] = null; h.inv.push(it); done(); },
     drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(player.x, player.z, 'item', 1, it); done(); },
     sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
   };
@@ -327,7 +363,8 @@ function bindMenus() {
   const act = {
     continue: () => { if (!save) return; startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
-    'new-confirm': () => { save = null; startGame((Math.random() * 1e9) >>> 0, 0, null); },
+    'new-confirm': () => { openClassSelect(); },
+    'class-go': () => { const cls = game.pickCls || 'ronin'; save = null; startGame((Math.random() * 1e9) >>> 0, 0, null, cls); },
     options: () => { syncOptions(); pushMenu('options-menu'); },
     controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
     'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
@@ -404,9 +441,20 @@ function refreshKeyHints() {
   for (const id of ['nova', 'dash', 'stim', 'pulse']) $(`#sk-${id} .k`).textContent = L(id);
   $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
-function startGame(seed, deepest, levelIndex) {
+function openClassSelect() {
+  game.pickCls = game.pickCls || 'ronin';
+  const draw = () => {
+    renderClassSelect($('#classList'), game.pickCls, (id) => { game.pickCls = id; draw(); });
+    $('#btnClassGo').textContent = `Begin the descent as a ${CLASSES[game.pickCls].name}`;
+  };
+  draw();
+  pushMenu('class-menu');
+}
+function startGame(seed, deepest, levelIndex, cls) {
   game.seed = seed; game.deepest = deepest;
-  game.hero = (save && save.seed === seed && save.hero) || newHero();
+  game.hero = (save && save.seed === seed && save.hero && migrateHero(save.hero)) || newHero(cls);
+  game.craters = null;
+  setSkillBar();
   game.stock = null;
   game.plan = planCampaign(seed, CAMPAIGN_LEN);
   game.menuStack = [];
@@ -448,17 +496,17 @@ window.addEventListener('keydown', (e) => {
   }
   const acts = actionsFor(binds, k);
   if (acts.length && (k === 'tab' || k === 'alt' || k === ' ' || k.startsWith('arrow'))) e.preventDefault();
-  if (acts.includes('inventory')) {
+  const panel = acts.find((a) => a === 'inventory' || a === 'sheet' || a === 'skills');
+  if (panel) {
     e.preventDefault();
-    if (game.menu === 'inventory-menu') showMenu(null);
-    else if (!game.menu && game.sim && game.hero.hp > 0) openInventory();
+    toggleChar(panel === 'inventory' ? 'gear' : panel === 'sheet' ? 'stats' : 'skills');
     return;
   }
   if (game.menu) return;
   keys.add(k);
   if (e.repeat) return;
   pickHover();
-  runActions(acts.filter((a) => a !== 'inventory'), { shift: e.shiftKey, button: -1, x: hover.x, y: hover.y });
+  runActions(acts.filter((a) => a !== 'inventory' && a !== 'sheet' && a !== 'skills'), { shift: e.shiftKey, button: -1, x: hover.x, y: hover.y });
 });
 window.addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
@@ -515,7 +563,9 @@ function runActions(acts, o) {
     else if (a === 'rotL') rotate(-1);
     else if (a === 'rotR') rotate(1);
     else if (a === 'map') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
-    else if (a === 'inventory') { if (game.menu === 'inventory-menu') showMenu(null); else if (!game.menu && game.sim && game.hero.hp > 0) openInventory(); }
+    else if (a === 'inventory') toggleChar('gear');
+    else if (a === 'sheet') toggleChar('stats');
+    else if (a === 'skills') toggleChar('skills');
   }
 }
 canvas.addEventListener('pointermove', (e) => {
@@ -585,7 +635,7 @@ function bindTouchUI() {
   atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attackHeld.on = true; try { atk.setPointerCapture(e.pointerId); } catch (err) { /* */ } });
   const stop = () => { attackHeld.on = false; };
   atk.addEventListener('pointerup', stop); atk.addEventListener('pointercancel', stop);
-  $('#tbInv').addEventListener('click', () => { if (game.menu === 'inventory-menu') showMenu(null); else if (!game.menu && game.sim && game.hero.hp > 0) openInventory(); });
+  $('#tbInv').addEventListener('click', () => toggleChar(game.charTab || 'gear'));
   $('#tbMenu').addEventListener('click', () => { if (!game.menu) openPause(); });
   $('#tbRotL').addEventListener('click', () => rotate(-1));
   $('#tbRotR').addEventListener('click', () => rotate(1));
@@ -609,12 +659,17 @@ function useSkill(id, auto) {
   if (id === 'pulse') {
     // aim at the hovered enemy if there is one
     const t = !auto && hover.enemy && !hover.enemy.dying ? [hover.enemy.x, hover.enemy.z] : c;
-    ok = sim.pulse(player, t[0], t[1]);
+    ok = sim.pulse(player, t[0], t[1], !auto && hover.enemy && !hover.enemy.dying ? hover.enemy : null);
     if (ok) player.path = null;
-  } else if (id === 'nova') ok = sim.nova(player);
+  } else if (id === 'nova') {
+    // grenades go where you point (touch: the nearest enemy)
+    let t = c;
+    if (auto) { const e = nearestEnemy(11); if (e) t = [e.x, e.z]; }
+    ok = sim.nova(player, t[0], t[1]);
+  }
   else if (id === 'dash') ok = sim.dash(player, c[0], c[1]);
   else if (id === 'stim') ok = sim.stim();
-  if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (SKILLS[id].cost || 0)) flashSkill(id);
+  if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (sim.ab[id].cost || 0)) flashSkill(id);
 }
 // the stick direction on the floor: up on screen = away from the camera
 function stickWorld() {
@@ -627,7 +682,7 @@ function standAttack() {
   const c = cursorFloor(hover.x, hover.y);
   if (!c) return;
   player.path = null;
-  game.sim.attack(player, Math.atan2(c[0] - player.x, c[1] - player.z));
+  game.sim.attack(player, Math.atan2(c[0] - player.x, c[1] - player.z), hover.enemy && !hover.enemy.dying ? hover.enemy : null);
 }
 function walkTo(x, z) {
   const path = game.world.nav.path(player.x, player.z, x, z, PLAYER_R);
@@ -736,7 +791,7 @@ function updatePlayer(dt, now) {
   }
   // touch attack button: lock onto the nearest enemy, or swing at the air
   if (sim && attackHeld.on && !player.target) {
-    const e = Math.hypot(stick.x, stick.y) < 0.2 ? nearestEnemy(9) : null;
+    const e = Math.hypot(stick.x, stick.y) < 0.2 ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
     if (e) player.target = e;
     else { player.path = null; sim.attack(player, Math.hypot(stick.x, stick.y) > 0.2 ? Math.atan2(...stickWorld()) : player.yaw); }
   }
@@ -746,11 +801,14 @@ function updatePlayer(dt, now) {
     if (e.dying || e.hp <= 0) { player.target = null; player.path = null; }
     else {
       const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d <= 2.2 + e.r) {
+      const S = sim.stats;
+      // guns and decks shoot from range (with a clear line), blades close in
+      const inReach = S.weapon.ranged ? d <= S.reach * 0.92 + e.r && game.world.nav.los(player.x, player.z, e.x, e.z, 0.05) : d <= S.reach + e.r;
+      if (inReach) {
         player.path = null;
         const yaw = Math.atan2(e.x - player.x, e.z - player.z);
         player.yaw = turn(player.yaw, yaw, dt);
-        if (sim.attack(player, yaw) && !(mouse && mouse.mode === 'attack') && !attackHeld.on) player.target = null;
+        if (sim.attack(player, yaw, e) && !(mouse && mouse.mode === 'attack') && !attackHeld.on) player.target = null;
       } else if (!player.path || now - (player.repath || 0) > 200) {
         player.repath = now;
         walkTo(e.x, e.z);
@@ -886,6 +944,15 @@ function dot(g, x, y) {
 }
 
 // ------------------------------------------------------------------ frame
+// what the player wears, for the shader: looks, rarities, swing, class
+const CLASS_LOOK = { ronin: 0, netrunner: 1, gunslinger: 2 };
+function gearUniforms(sim) {
+  const h = game.hero;
+  if (!h || !h.eq) return [0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1];
+  const e = h.eq, L = (s) => (e[s] ? e[s].look || 1 : 0), Rr = (s) => (e[s] ? e[s].rarity : -1);
+  return [L('head'), L('body'), L('arms'), L('legs'), L('weapon'), L('offhand'), sim ? sim.swing : 0, CLASS_LOOK[h.cls] || 0,
+    Rr('head'), Rr('body'), Rr('arms'), Rr('legs'), Rr('weapon'), Rr('offhand'), Rr('neural'), Rr('chassis')];
+}
 function resize() {
   // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -959,7 +1026,10 @@ function frame(now) {
     0, 0, nActors, 0,
     player.x, py, player.z, player.visible ? 1 : 0,
     player.yaw, player.phase, player.speed, 1,
+    ...gearUniforms(sim),
+    sim && isLevel ? sim.nCraters || 0 : 0, 0, 0, 0,
   ]);
+  if (sim && isLevel && sim.nCraters) renderer.setCraters(sim.craterBuf, sim.nCraters);
   renderer.render(U, null);
   requestAnimationFrame(frame);
 }
@@ -982,4 +1052,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, project, hover };

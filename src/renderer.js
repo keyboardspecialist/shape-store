@@ -14,12 +14,14 @@
 import { SHADER } from './shader.js';
 import { TEMPORAL, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 
-export const UNIFORM_VEC4S = 16; // what callers fill in; the renderer appends 5 more
+export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 5 more
 const U_VEC4S = UNIFORM_VEC4S + 5;
 export const MAX_ACTORS = 160; // dynamic actors (enemies, projectiles, fx, props, loot): 6 vec4 each
 export const ACTOR_FLOATS = 24;
 export const MAX_DLIGHTS = 48; // dynamic point lights: 2 vec4 each (pos, radius | rgb, intensity), 3 per actor slot
 export const DLIGHT_FLOATS = 8;
+export const MAX_CRATERS = 48; // terrain craters: 2 vec4 each, 3 per actor slot, after the lights
+const DLIGHT_SLOTS = Math.ceil(MAX_DLIGHTS / 3), CRATER_SLOTS = MAX_CRATERS / 3;
 const BLOOM_LEVELS = 6;
 
 export async function createRenderer(canvas) {
@@ -97,7 +99,7 @@ export async function createRenderer(canvas) {
   let bindGroup = null;
   // actors, then dynamic lights (one buffer: the default limit is 8 storage buffers per stage)
   const ACTOR_BYTES = MAX_ACTORS * ACTOR_FLOATS * 4;
-  const actorBuf = device.createBuffer({ size: ACTOR_BYTES + Math.ceil(MAX_DLIGHTS / 3) * ACTOR_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const actorBuf = device.createBuffer({ size: ACTOR_BYTES + (DLIGHT_SLOTS + CRATER_SLOTS) * ACTOR_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
   function storage(data) {
     const size = Math.max(16, Math.ceil(data.byteLength / 16) * 16);
@@ -129,6 +131,11 @@ export async function createRenderer(canvas) {
       device.queue.writeBuffer(actorBuf, ACTOR_BYTES, lights.buffer, lights.byteOffset, n * DLIGHT_FLOATS * 4);
       state.dlightCount = n;
     }
+  }
+
+  // terrain craters (persist until replaced; the caller passes the count in its uniforms)
+  function setCraters(f32, n) {
+    if (n > 0) device.queue.writeBuffer(actorBuf, ACTOR_BYTES + DLIGHT_SLOTS * ACTOR_FLOATS * 4, f32.buffer, f32.byteOffset, Math.min(n, MAX_CRATERS) * DLIGHT_FLOATS * 4);
   }
 
   // ---- render targets, rebuilt when the render size changes
@@ -184,8 +191,9 @@ export async function createRenderer(canvas) {
     ext.set(uniforms.subarray(0, UNIFORM_VEC4S * 4));
     ext[24] = W; ext[25] = H; // res: the render resolution
     if (state.actorCount !== null) ext[54] = state.actorCount;
-    ext.set(state.prev || uniforms.subarray(0, 16), 64); // previous camera
-    ext[80] = state.frame; ext[81] = state.quality; ext[82] = state.actorCount !== null ? state.dlightCount : 0; ext[83] = state.reset ? 1 : 0;
+    const P0 = UNIFORM_VEC4S * 4, F0 = P0 + 16;
+    ext.set(state.prev || uniforms.subarray(0, 16), P0); // previous camera
+    ext[F0] = state.frame; ext[F0 + 1] = state.quality; ext[F0 + 2] = state.actorCount !== null ? state.dlightCount : 0; ext[F0 + 3] = state.reset ? 1 : 0;
     state.prev = uniforms.slice(0, 16);
     state.actorCount = null; state.dlightCount = 0; state.reset = false;
     state.frame = (state.frame + 1) % 65536;
@@ -231,7 +239,7 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, setScene, setActors, render,
+    device, setScene, setActors, setCraters, render,
     // lighting quality: 0 = classic (no shadows / GI), 1 = shadows + glossy reflections, 2 = + one-bounce GI
     setQuality: (q) => { state.quality = Math.max(0, Math.min(2, q | 0)); state.reset = true; },
     // fraction of the canvas resolution that is raymarched (the rest is a sharp upscale)

@@ -303,6 +303,7 @@ export class Physics {
     if (R() < 0.7) this.fire(x + (R() - 0.5) * 2, z + (R() - 0.5) * 2, 4 + R() * 2, 1.1);
     // knock everything around, set off the neighbours
     this.blast(x, y, z, RAD, 60, 320, 'blast', b);
+    if (S.crater) S.crater(x, z, 1.5);
     const d = S.depth || 0;
     for (const e of S.enemies) {
       if (e.dying) continue;

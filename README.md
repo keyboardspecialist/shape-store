@@ -97,21 +97,35 @@ lift takes you back up to the hub, and its exit stairwell takes you one level de
 ### Gameplay
 An action-RPG loop: fight down through the acts, pick up gear, sell it in the hub, go deeper.
 
-- **Combat:** click an enemy to walk up and swing your blade (hold to keep swinging, shift+click to swing in
-  place), right-click fires a **pulse** bolt, **1** is a shock **nova** that knocks back and stuns everything
-  around you, **2** **dashes** toward the cursor (brief invulnerability, cuts through whatever it passes), and
-  **Q** uses a **stim** (heals half your integrity over 1.5 s). Skills cost energy, which regenerates.
+- **Classes:** a new descent starts with a choice of three archetypes (see *Classes and skill trees* below):
+  the **Ronin** (street samurai, melee), the **Netrunner** (combat hacker, skills) and the **Gunslinger**
+  (corporate solo, guns and grenades). The class sets the starting kit, a few base stats, the three skills on
+  the skill bar and the three skill trees. Old saves load as a Ronin with all their levels' points unspent.
+- **Combat:** click an enemy to walk up and attack it (hold to keep attacking, shift+click to attack in place).
+  The **weapon** decides the basic attack: blades and batons swing in an arc, guns shoot from range (the hero
+  stops at range with a clear line of sight), cyberdecks fire homing data bolts. Right-click, **1** and **2** are
+  the class's three skills (e.g. the Gunslinger's Scattershot, Frag Grenade and Combat Roll), and **Q** uses a
+  **stim** (heals half your integrity over 1.5 s). Skills cost energy, which regenerates.
 - **Enemies:** each theme has its own roster built from five bodies: humanoids, hover drones, six-legged crawlers,
   brutes and gunners. They sleep in packs until they see you, then chase along a flow field toward the player,
   telegraph melee swings with a flash, and strafe while shooting. Elites (gold, named) hit harder and drop more.
   The last level of every act has a **boss** in the exit room, and the stairwell stays sealed until it dies.
-- **Loot:** credits, stims and gear (weapon / armour / implant) in four rarities (common, tuned, prototype,
-  relic) with rolled affixes (damage, crit, attack speed, leech, integrity, armour, regen, energy, move speed,
-  tech damage). Vault rooms hold a cache you can crack with E. Hold Alt to label every drop.
+- **Loot:** credits, stims and gear for **eight slots**: head, body, arms, legs, weapon, off-hand, neural implant
+  and chassis implant. Gear comes in four rarities (common, tuned, prototype, relic). Every base has a look
+  (it shows on the paper doll and on the character in the world), base armour / damage, and often an implicit
+  stat (a Cyberdeck adds skill damage, Runner greaves add move speed). Rarer items roll more affixes from 16
+  (damage, crit chance and damage, attack speed, leech, integrity, armour, regen, energy, energy regen, move
+  speed, dodge, skill damage, cooldown reduction, thorns, loot find). Weapons drop as blades, batons, guns or
+  cyberdecks, leaning towards your class. Shields add block chance. Vault rooms hold a cache you can crack with
+  E. Hold Alt to label every drop.
+- **Character panel:** **I** (or Tab) opens it on **Gear**: a paper doll with the eight slots around it, the bag
+  (30 slots) and a stat summary. Click to equip, shift-click or right-click to drop, click a worn slot to take it
+  off. **P** opens the **Stat sheet** and **K** the **Skill trees** (both are also tabs).
 - **Hub:** walking back to the city restores you. Mags, the fixer at the market stalls, buys and sells gear and
-  stims. **I** (or Tab) opens the inventory: click to equip, shift-click or right-click to drop.
-- **Controls:** left-click moves / attacks / picks up, WASD / arrows move, right-click or F pulse, 1 nova,
-  2 / Space dash, Q stim, E interact, I inventory, Alt shows loot labels, Z / C rotate the view, M minimap.
+  stims.
+- **Controls:** left-click moves / attacks / picks up, WASD / arrows move, right-click or F skill 1, 1 skill 2,
+  2 / Space skill 3, Q stim, E interact, I gear, P stat sheet, K skill trees, Alt shows loot labels, Z / C rotate
+  the view, M minimap.
   Everything, mouse buttons included, is rebindable under Options → Controls (two bindings per action, any key or
   mouse button, e.g. left-click to attack in place and right-click to move). Bindings are saved in the browser
   (`src/levels/keys.js`).
@@ -123,6 +137,49 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
 - **Death:** you flatline, wake up in the hub and lose 10% of your credits. Level, XP, gear and credits are saved.
 - **Physics props:** crates, barrels, glass and the rest are rigid bodies (below). Walk into them to shove them,
   and hit them with anything to break them. Some drop loot, some explode, and tall ones stop enemy bolts.
+- **Deformable floors:** explosions, Seismic Slam and Frag Grenades blow craters into the level: scorched
+  bowls with glowing cracks while they're fresh (see *Craters* below).
+
+### Classes and skill trees
+`src/levels/classes.js` holds the classes, their skills and the trees. Each class has three trees of six nodes
+in three tiers. A tier opens once the tree has 0, 3 or 6 points in it. You get one point per level. A node grants,
+per rank, flat stats, percent increases, or modifiers to one of the class's skills. **Reset all** in the trees
+refunds every point for 25 ¢ per level.
+
+| class | skills (RMB / 1 / 2) | trees |
+|---|---|---|
+| **Ronin** · +25 integrity, +8 armour, +0.4 regen | Rending Wave (piercing crescent), Seismic Slam (stun ring, craters the floor), Blink Step (damaging dash) | **Blade** (melee damage, crit, wider arcs, leech, wave pierce, crit damage) · **Chrome** (armour %, integrity %, thorns, regen, last stand) · **Kinetics** (move, cooldowns, slam radius and damage, dash damage, kill resets) |
+| **Netrunner** · +45 energy, +4 energy/s, +15% skill damage | Short Circuit (homing bolt that chains), System Crash (big stun ring), Ghost Protocol (long untouchable dash) | **Quickhacks** (skill damage, crit, extra chains, cheaper bolts, no chain falloff) · **Daemons** (burn damage over time, stun length, crash radius and damage, contagion) · **ICE** (energy %, energy regen %, energy shield, armour, longer Ghost, crash on Ghost) |
+| **Gunslinger** · +4% crit, +6% move, +3% dodge | Scattershot (pellet fan), Frag Grenade (thrown, explodes, craters), Combat Roll (resets the gun) | **Marksman** (gun damage, crit, piercing rounds, range, attack speed, crit damage) · **Demolitions** (grenade radius, damage and count, extra pellets, burn) · **Tactics** (move, dodge, armour %, stims, crit after a roll, energy on kill) |
+
+**Stats** are a pipeline (`heroStats` in `src/levels/items.js`). Every source (base, class, level, each item's
+base / implicit / affixes, each skill node) adds a flat amount or a percent increase to a stat. A stat is
+`sum(flat) × (1 + sum(increases))`, capped where it has a cap (dodge 40%, block 50%, crit 75%, cooldown
+reduction 40%). Every contribution is recorded with its source, and the **Stat sheet** prints all of them under
+each stat with the formula. Weapon damage shows the weapon's range and every damage increase that applies to it.
+The sheet ends with an **Abilities** section: the live numbers of the basic attack and each skill (energy,
+cooldown after reduction, damage range as a % of weapon damage, radius, chains, stun...). Under each one it lists
+the general stats that scaled it and every tree node that modified it. Combat reads the same numbers
+(`abilityStats`), so the sheet is what the game uses.
+
+**Gear on the character:** the shader's player figure (`playerParts` / `playerSurf` in `src/shader.js`) builds
+itself from what's equipped. That means five helmets, five body pieces (long coat, plates, a stealth suit with
+circuit lines), gauntlets, wraps and gloves, greaves, servo legs and boots, ten weapon models (katana, machete,
+shock baton, thermal axe, chain-blade, pistol, SMG, rail rifle, forearm deck, data lash) and off-hands (shields,
+buckler, smart-link, a capacitor pack, a bandolier, a floating holo-orb). Trims glow in the item's rarity colour,
+blades swing in an arc, and guns come up to aim when firing. The paper doll in the panel is an SVG version of the
+same gear.
+
+### Craters
+Terrain deformation is SDF subtraction. A crater is a sphere `(centre, radius)` whose centre sits a little above
+the floor. Every static-scene distance is clamped with `max(d, radius − |p − centre|)`, which carves a bowl out of
+the floor slab, or a bite out of a wall if it's close enough. Carving only removes material, so the result is
+still a safe distance bound and the march, shadows, reflections and GI all see the hole with no other changes. The
+Sim keeps up to 48 craters (merging repeated hits on one spot) and packs them after the dynamic lights in the actor
+buffer. Each ray gathers the few craters it crosses, as it does for actors. Shading adds scorch and a rubble lip
+around each hole, darkens it toward the bottom, and draws molten cracks that cool over a few seconds. Explosive
+canisters, Seismic Slam and Frag Grenades make craters. The nav grid and physics still treat the floor as flat,
+so you walk across a crater as if it were level.
 
 ### Physics props
 The level grammar places dynamic objects with the `body(kind, opts)` terminal instead of static geometry. The
@@ -168,8 +225,9 @@ are 6 vec4 (up to 160 actors), with 48 dynamic lights packed three per slot afte
 Enemies, projectiles, effects, props and loot are **actors**: up to 160 records in a storage buffer that the shader
 draws as analytic SDFs (`actorShape` in `src/shader.js`). They aren't in the grid. Each ray first collects the few
 actors whose bounding spheres it crosses (at most 16), and only those are evaluated while it marches, so a crowded fight
-costs about the same as an empty room. The simulation is in `src/levels/combat.js`, items in `src/levels/items.js`,
-and the HUD, inventory and vendor in `src/levels/hud.js`.
+costs about the same as an empty room. The simulation is in `src/levels/combat.js`, items and stats in
+`src/levels/items.js`, classes and skill trees in `src/levels/classes.js`, and the HUD, character panel (paper doll,
+stat sheet, trees), class select and vendor in `src/levels/hud.js`.
 
 ### Levels
 The levels form a campaign of generated top-down dungeon levels. Each act keeps one theme for 4–6 levels

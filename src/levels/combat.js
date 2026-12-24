@@ -6,7 +6,8 @@
 
 import { mulberry, VOID } from './layout.js';
 import { LV } from './rules.js';
-import { makeItem, heroStats, xpToNext, RARITY, INV_SIZE } from './items.js';
+import { makeItem, heroStats, xpToNext, RARITY, INV_SIZE, armorReduction } from './items.js';
+import { ABILITIES, STIM, abilityStats, attackStats, abilityId } from './classes.js';
 import { MAX_ACTORS, ACTOR_FLOATS, MAX_DLIGHTS, DLIGHT_FLOATS } from '../renderer.js';
 import { Physics } from './physics.js';
 
@@ -36,13 +37,8 @@ const BOSS = {
 };
 const ELITE_WORDS = ['Overclocked', 'Chromed', 'Feral', 'Shielded', 'Burning', 'Hollow'];
 
-export const SKILLS = {
-  attack: { cost: 0 },
-  pulse: { cost: 8, cd: 0.32 },
-  nova: { cost: 28, cd: 4.0, radius: 6.5 },
-  dash: { cost: 14, cd: 2.6, dist: 7 },
-  stim: { cd: 1.0 },
-};
+export const MAX_CRATERS = 48;
+export const CRATER_FLOATS = 8; // (centre, radius) + (birth time, -, -, -)
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const angDiff = (a, b) => { const d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); };
@@ -61,6 +57,11 @@ export class Sim {
     this.invuln = 0;
     this.dashing = null;
     this.swing = 0; // 0..1 swing animation for the player model
+    this.grenades = [];
+    this.craters = [];
+    this.craterBuf = new Float32Array(MAX_CRATERS * CRATER_FLOATS);
+    this.nextCrit = false;
+    this.contagion = [];
     this.refreshStats();
     if (this.hero.hp === null || this.hero.hp === undefined) this.hero.hp = this.stats.maxHp;
     if (this.hero.en === undefined) this.hero.en = this.stats.maxEn;
@@ -71,8 +72,12 @@ export class Sim {
     this.phys = new Physics({ nav: this.nav, floorY: this.floorY, specs: ctx.bodies, sim: this });
   }
   get shake() { return this.phys.shake; }
+  set shake(v) { this.phys.shake = Math.min(1.5, Math.max(this.phys.shake, v)); }
   refreshStats() {
-    this.stats = heroStats(this.hero);
+    const S = this.stats = heroStats(this.hero);
+    this.ab = {};
+    for (const slot of ['pulse', 'nova', 'dash']) this.ab[slot] = abilityStats(abilityId(this.hero, slot), S);
+    this.atk = attackStats(S);
     this.hero.hp = Math.min(this.hero.hp ?? this.stats.maxHp, this.stats.maxHp);
     this.hero.en = Math.min(this.hero.en ?? this.stats.maxEn, this.stats.maxEn);
   }
@@ -195,93 +200,206 @@ export class Sim {
   }
 
   // ------------------------------------------------------------ player actions
-  rollDamage(k = 1) {
+  rollDamage(k = 1, forceCrit = false) {
     const s = this.stats;
-    let v = (s.dmg[0] + this.R() * (s.dmg[1] - s.dmg[0])) * k;
-    const crit = this.R() * 100 < s.crit;
-    if (crit) v *= 1.75;
+    let v = (s.dmgRange[0] + this.R() * (s.dmgRange[1] - s.dmgRange[0])) * k;
+    const crit = forceCrit || this.R() * 100 < s.crit;
+    if (crit) v *= 1 + s.critDmg / 100;
     return { v: Math.max(1, Math.round(v)), crit };
   }
-  canUse(id) {
-    const sk = SKILLS[id];
-    return this.cd[id] <= 0 && this.hero.en >= (sk.cost || 0) && this.hero.hp > 0;
+  // roll an ability's damage (its multiplier already folds in skill damage)
+  abDamage(ab, k = 1) { return this.rollDamage(ab.mult * k); }
+  canUse(slot) {
+    const ab = slot === 'stim' ? { cost: 0 } : this.ab[slot];
+    return this.cd[slot] <= 0 && this.hero.en >= (ab.cost || 0) && this.hero.hp > 0;
   }
-  // melee swing in a 130° arc; true if it swung
-  attack(player, yaw) {
+  spend(slot) { const ab = this.ab[slot]; this.cd[slot] = ab.cd; this.hero.en -= ab.cost; return ab; }
+  nearestEnemyTo(x, z, r, skip) {
+    let best = null, bd = r;
+    for (const e of this.enemies) {
+      if (e.dying || (skip && skip.has(e))) continue;
+      const d = Math.hypot(e.x - x, e.z - z) - e.r;
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+  // basic attack: melee arc, or a shot for guns / decks. true if it fired
+  attack(player, yaw, target) {
     if (this.cd.attack > 0 || this.hero.hp <= 0) return false;
-    this.cd.attack = this.stats.attackTime;
+    const S = this.stats, W = S.weapon;
+    this.cd.attack = S.attackTime;
     player.yaw = yaw;
     this.swing = 1;
-    this.fx.push({ kind: 'arc', x: player.x, z: player.z, yaw, r: 1.9, arc: 0.36, t: 0, life: 0.16, col: [0.6, 0.95, 1], emit: 5, y: 0 });
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    if (W.ranged) {
+      const crit = this.nextCrit; this.nextCrit = false;
+      const r = this.rollDamage(1, crit);
+      const deck = W.wt === 'deck';
+      const sp = deck ? 20 : 34;
+      this.shots.push({ x: player.x + fx * 0.6, z: player.z + fz * 0.6, y: 1.25, vx: fx * sp, vz: fz * sp, life: (S.reach + 1) / sp, dmg: r.v, crit: r.crit,
+        mine: true, col: deck ? [0.35, 1, 0.85] : [1, 0.85, 0.45], pierce: deck ? 0 : S.mods['gun.pierce'] || 0,
+        home: deck ? (target && !target.dying ? target : this.coneTarget(player, yaw, S.reach)) : null, small: !deck });
+      this.fx.push({ kind: 'spark', x: player.x + fx * 0.7, z: player.z + fz * 0.7, y: 1.25, r: 0.1, t: 0, life: 0.08, col: deck ? [0.35, 1, 0.85] : [1, 0.8, 0.4], emit: 5 });
+      return true;
+    }
+    const reach = S.reach + 0.3, cone = 1.15 * (1 + (S.mods['atk.arc'] || 0) / 100);
+    this.fx.push({ kind: 'arc', x: player.x, z: player.z, yaw, r: 1.9 * reach / 2.5, arc: 0.36 * cone / 1.15, t: 0, life: 0.16, col: [0.6, 0.95, 1], emit: 5, y: 0 });
     let hit = 0;
     for (const e of this.enemies) {
       if (e.dying) continue;
       const dx = e.x - player.x, dz = e.z - player.z, d = Math.hypot(dx, dz);
-      if (d > 2.5 + e.r) continue;
-      if (d > 0.8 && Math.abs(angDiff(Math.atan2(dx, dz), yaw)) > 1.15) continue;
+      if (d > reach + e.r) continue;
+      if (d > 0.8 && Math.abs(angDiff(Math.atan2(dx, dz), yaw)) > cone) continue;
       const r = this.rollDamage(1);
       this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), 3);
       hit++;
     }
     const r = this.rollDamage(1);
-    hit += this.phys.swing(player.x, player.z, yaw, 2.3, 1.15, r.v, 75);
+    hit += this.phys.swing(player.x, player.z, yaw, reach - 0.2, cone, r.v, 75);
     if (hit) this.events('hit', { n: hit });
     return true;
   }
-  pulse(player, tx, tz) {
-    if (!this.canUse('pulse')) return false;
-    this.cd.pulse = SKILLS.pulse.cd; this.hero.en -= SKILLS.pulse.cost;
-    const dx = tx - player.x, dz = tz - player.z, l = Math.hypot(dx, dz) || 1;
-    player.yaw = Math.atan2(dx, dz);
-    this.swing = 0.6;
-    const r = this.rollDamage(0.9 * (1 + this.stats.tech / 100));
-    this.shots.push({ x: player.x + (dx / l) * 0.6, z: player.z + (dz / l) * 0.6, y: 1.2, vx: (dx / l) * 24, vz: (dz / l) * 24, life: 1.0, dmg: r.v, crit: r.crit, mine: true, col: [0.3, 0.95, 1], pierce: 1 });
-    return true;
-  }
-  nova(player) {
-    if (!this.canUse('nova')) return false;
-    this.cd.nova = SKILLS.nova.cd; this.hero.en -= SKILLS.nova.cost;
-    this.fx.push({ kind: 'nova', x: player.x, z: player.z, yaw: 0, r: 0.5, t: 0, life: 0.45, col: [0.55, 0.7, 1], emit: 6 });
-    const R = SKILLS.nova.radius;
+  // the enemy closest to the aim line within range (deck bolts home in on it)
+  coneTarget(player, yaw, range) {
+    let best = null, bs = 1e9;
     for (const e of this.enemies) {
       if (e.dying) continue;
       const dx = e.x - player.x, dz = e.z - player.z, d = Math.hypot(dx, dz);
-      if (d > R + e.r) continue;
-      const r = this.rollDamage(1.5 * (1 + this.stats.tech / 100));
-      this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), 9);
-      e.stun = 0.8;
+      const a = Math.abs(angDiff(Math.atan2(dx, dz), yaw));
+      if (d > range + 1 || a > 0.6) continue;
+      const s = d * (1 + a * 3);
+      if (s < bs) { bs = s; best = e; }
     }
-    this.phys.blast(player.x, this.floorY + 0.8, player.z, R, this.rollDamage(1.5).v, 260, 'nova');
-    this.events('nova', {});
+    return best;
+  }
+  // skill slot 1 (pulse): Rending Wave / Short Circuit / Scattershot
+  pulse(player, tx, tz, target) {
+    if (!this.canUse('pulse')) return false;
+    const ab = this.spend('pulse');
+    const dx = tx - player.x, dz = tz - player.z, l = Math.hypot(dx, dz) || 1;
+    const yaw = Math.atan2(dx, dz);
+    player.yaw = yaw;
+    this.swing = 0.6;
+    const ox = player.x + (dx / l) * 0.6, oz = player.z + (dz / l) * 0.6;
+    if (ab.id === 'wave') {
+      const r = this.abDamage(ab);
+      this.shots.push({ x: ox, z: oz, y: 1.0, vx: (dx / l) * ab.speed, vz: (dz / l) * ab.speed, life: 0.75, dmg: r.v, crit: r.crit, mine: true, col: ab.col, pierce: ab.pierce, wide: 0.9, wave: yaw });
+    } else if (ab.id === 'circuit') {
+      const r = this.abDamage(ab);
+      const home = target && !target.dying ? target : this.coneTarget(player, yaw, 12);
+      this.shots.push({ x: ox, z: oz, y: 1.2, vx: (dx / l) * 26, vz: (dz / l) * 26, life: 0.9, dmg: r.v, crit: r.crit, mine: true, col: ab.col, pierce: 0, chain: ab.chain, home, falloff: this.stats.mods['circuit.dmg'] ? 1 : 0.85 });
+    } else {
+      const n = ab.pellets;
+      for (let i = 0; i < n; i++) {
+        const a = yaw + (n > 1 ? (i / (n - 1) - 0.5) * ab.spread : 0) + (this.R() - 0.5) * 0.06;
+        const r = this.abDamage(ab);
+        const sp = 30 + this.R() * 4;
+        this.shots.push({ x: ox, z: oz, y: 1.2, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp, life: 0.36, dmg: r.v, crit: r.crit, mine: true, col: ab.col, pierce: 0, small: true });
+      }
+      this.fx.push({ kind: 'spark', x: ox, z: oz, y: 1.2, r: 0.1, t: 0, life: 0.12, col: ab.col, emit: 8 });
+      this.shake = 0.25;
+    }
     return true;
+  }
+  // skill slot 2 (nova): Seismic Slam / System Crash / Frag Grenade
+  nova(player, tx, tz) {
+    if (!this.canUse('nova')) return false;
+    const ab = this.spend('nova');
+    if (ab.id === 'frag') {
+      for (let i = 0; i < ab.count; i++) {
+        let gx = tx, gz = tz;
+        const dx = gx - player.x, dz = gz - player.z, l = Math.hypot(dx, dz);
+        if (l > 11) { gx = player.x + (dx / l) * 11; gz = player.z + (dz / l) * 11; }
+        if (i) { const a = this.R() * 6.28, rr = 1.6 + this.R() * 1.4; gx += Math.cos(a) * rr; gz += Math.sin(a) * rr; }
+        if (!this.nav.fits(gx, gz, 0.1)) { const c = this.nav.nearest(gx, gz, 3); if (c) [gx, gz] = this.nav.center(c[0], c[1]); }
+        this.grenades.push({ x0: player.x, z0: player.z, x1: gx, z1: gz, t: -i * 0.12, fuse: ab.fuse + i * 0.08, ab });
+      }
+      player.yaw = Math.atan2(tx - player.x, tz - player.z);
+      this.swing = 0.8;
+      return true;
+    }
+    this.burst(player.x, player.z, ab, true);
+    return true;
+  }
+  // a radial hit: slam, crash, grenade, contagion pulses
+  burst(x, z, ab, fromPlayer, k = 1) {
+    const R = ab.radius;
+    const crash = ab.id === 'crash';
+    this.fx.push({ kind: 'nova', x, z, yaw: 0, r: 0.5, t: 0, life: 0.45, col: ab.col, emit: 6, max: R });
+    let n = 0;
+    for (const e of this.enemies) {
+      if (e.dying) continue;
+      const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz);
+      if (d > R + e.r) continue;
+      const f = ab.id === 'frag' ? 1 - 0.5 * Math.max(0, d - e.r) / R : 1;
+      const r = this.abDamage(ab, f * k);
+      this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), crash ? 2 : 10);
+      if (ab.stun) e.stun = Math.max(e.stun || 0, ab.stun);
+      n++;
+    }
+    this.phys.blast(x, this.floorY + 0.8, z, R, this.abDamage(ab, k).v, crash ? 80 : 300, ab.id === 'frag' ? 'blast' : 'nova');
+    if (ab.crater) {
+      this.crater(x, z, ab.crater * Math.min(1.4, 0.8 + R / 10));
+      this.phys.bits([x, this.floorY + 0.2, z], 8, 6, 0.08, 5, [0.3, 0.3, 0.32], 0);
+      this.phys.smoke(x, this.floorY + 0.4, z, 0.8, 2.6, 0.5, 3.5, [0.22, 0.2, 0.19], 0.8, 0);
+      this.phys.shake = Math.min(1.5, this.phys.shake + (ab.id === 'frag' ? 0.8 : 0.5));
+    }
+    if (ab.id === 'frag') {
+      this.phys.fx.push({ kind: 'fireball', x, y: this.floorY + 0.5, z, t: 0, life: 0.6, r: R * 0.45 });
+      this.phys.light(x, this.floorY + 1, z, 14, [1, 0.55, 0.2], 5, 0.6);
+      this.phys.sparks([x, this.floorY + 0.4, z], 8, 7, [1, 0.75, 0.3], 9);
+      // a grenade at your feet hurts
+      if (fromPlayer && this.player) {
+        const p = this.player, dist = Math.hypot(p.x - x, p.z - z);
+        if (dist < R * 0.6) this.hurtPlayer(Math.round(this.stats.maxHp * 0.12 * (1 - dist / (R * 0.6))), p);
+      }
+    }
+    this.events('nova', { n });
   }
   dash(player, tx, tz) {
     if (!this.canUse('dash')) return false;
     const dx = tx - player.x, dz = tz - player.z, l = Math.hypot(dx, dz);
     if (l < 0.5) return false;
-    this.cd.dash = SKILLS.dash.cd; this.hero.en -= SKILLS.dash.cost;
-    const D = Math.min(SKILLS.dash.dist, l);
-    this.dashing = { vx: (dx / l) * 26, vz: (dz / l) * 26, left: D, hit: new Set(), hitB: new Set() };
+    const ab = this.spend('dash');
+    const D = Math.min(ab.dist, l);
+    this.dashing = { vx: (dx / l) * ab.speed, vz: (dz / l) * ab.speed, speed: ab.speed, left: D, hit: new Set(), hitB: new Set(), ab };
+    if (ab.id === 'ghost' && this.stats.mods['ghost.crash']) this.burst(player.x, player.z, Object.assign({}, this.ab.nova.id === 'crash' ? this.ab.nova : ABILITIES.crash, { k: 0.5, crater: 0 }), true, 0.5);
+    if (ab.id === 'roll') { this.cd.attack = 0; if (this.stats.mods['roll.crit']) this.nextCrit = true; }
     player.yaw = Math.atan2(dx, dz);
     player.path = null;
-    this.invuln = 0.35;
+    this.invuln = ab.invuln;
     return true;
   }
   stim() {
     const h = this.hero;
     if (this.cd.stim > 0 || h.stims <= 0 || h.hp >= this.stats.maxHp || h.hp <= 0) return false;
-    h.stims--; this.cd.stim = SKILLS.stim.cd;
-    this.healOver = { left: 1.5, rate: (this.stats.maxHp * 0.5) / 1.5 };
+    h.stims--; this.cd.stim = STIM.cd;
+    const heal = STIM.heal * (1 + (this.stats.mods['stim.heal'] || 0) / 100);
+    this.healOver = { left: 1.5, rate: (this.stats.maxHp * heal) / 1.5 };
     this.events('stim', {});
     return true;
   }
-
-  damage(e, v, crit, nx, nz, push) {
+  // terrain deformation: carve a bowl into the floor (levels only; the nav stays flat)
+  crater(x, z, r) {
+    if (!this.level) return;
+    const y = this.floorY + r * 0.55;
+    // merge into a near-identical crater rather than stacking copies
+    for (const c of this.craters) if (Math.hypot(c.x - x, c.z - z) < c.r * 0.35 && r <= c.r * 1.1) { c.r = Math.min(3.2, Math.max(c.r, r) * 1.06); c.y = this.floorY + c.r * 0.55; c.t = this.time; return; }
+    this.craters.push({ x, y, z, r, t: this.time });
+    if (this.craters.length > MAX_CRATERS) this.craters.shift();
+  }
+  // a player hit on an enemy (dot: damage-over-time tick, no burn / flash / numbers spam)
+  damage(e, v, crit, nx, nz, push, dot) {
+    if (e.dying) return;
     e.hp -= v;
-    e.flash = 1;
-    if (!e.boss) { e.kx += nx * push; e.kz += nz * push; }
+    if (!dot) {
+      e.flash = 1;
+      if (!e.boss) { e.kx += nx * push; e.kz += nz * push; }
+      this.floaters.push({ x: e.x, y: (e.A.by + 0.9) * e.scale, z: e.z, text: String(v), col: crit ? '#ffd02a' : '#ffffff', big: crit, t: 0 });
+      const burn = this.stats.mods.burn;
+      if (burn) { e.burn = Math.min(4, 2 + (e.burn || 0) * 0); e.burnDps = Math.max(e.burnDps || 0, (v * burn / 100) / 2); }
+    }
     this.aggro(e);
-    this.floaters.push({ x: e.x, y: (e.A.by + 0.9) * e.scale, z: e.z, text: String(v), col: crit ? '#ffd02a' : '#ffffff', big: crit, t: 0 });
     if (this.stats.leech) this.heal(v * this.stats.leech / 100);
     if (e.hp <= 0) this.kill(e);
   }
@@ -294,13 +412,17 @@ export class Sim {
     e.dying = 0.001; e.state = 'dead';
     this.events('kill', { e });
     this.gainXp(e.xp);
+    const M = this.stats.mods;
+    if (M.adrenaline) this.hero.en = Math.min(this.stats.maxEn, this.hero.en + 4);
+    if (M['blink.reset'] && this.dashing && this.dashing.ab.id === 'blink') this.cd.dash = 0;
+    if (M.contagion && e.burn > 0) this.contagion.push([e.x, e.z]);
     const R = this.R, d = this.depth;
-    const luck = e.boss ? 3 : e.elite ? 1.2 : 0;
+    const luck = (e.boss ? 3 : e.elite ? 1.2 : 0) + this.stats.find / 100;
     if (R() < (e.boss ? 1 : e.elite ? 0.9 : 0.45)) this.drop(e.x, e.z, 'credits', Math.round((2 + R() * 5) * (1 + d * 0.3) * (e.boss ? 12 : e.elite ? 3 : 1)));
     if (R() < (e.boss ? 1 : e.elite ? 0.35 : 0.05)) this.drop(e.x, e.z, 'stim', 1);
     const items = e.boss ? 3 : e.elite ? 1 + (R() < 0.4 ? 1 : 0) : R() < 0.11 ? 1 : 0;
     for (let i = 0; i < items; i++) {
-      const it = makeItem((R() * 4294967296) >>> 0, d, { luck, rarity: e.boss && i === 0 ? 2 + (R() < 0.35 ? 1 : 0) : undefined });
+      const it = makeItem((R() * 4294967296) >>> 0, d, { luck, cls: this.hero.cls, rarity: e.boss && i === 0 ? 2 + (R() < 0.35 ? 1 : 0) : undefined });
       this.drop(e.x, e.z, 'item', 1, it);
     }
     if (e === this.boss) this.events('boss', { e });
@@ -309,14 +431,14 @@ export class Sim {
   openCache(x, z) {
     const R = this.R;
     this.drop(x, z, 'credits', Math.round((15 + R() * 20) * (1 + this.depth * 0.3)));
-    this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1.8 }));
-    if (R() < 0.6) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1 }));
+    this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1.8 + this.stats.find / 100, cls: this.hero.cls }));
+    if (R() < 0.6) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: 1 + this.stats.find / 100, cls: this.hero.cls }));
     if (R() < 0.5) this.drop(x, z, 'stim', 1);
   }
   // a broken prop spills a little loot
   spill(x, z, luck, item) {
     const R = this.R;
-    if (item) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck }));
+    if (item) this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: luck + this.stats.find / 100, cls: this.hero.cls }));
     else if (R() < 0.15) this.drop(x, z, 'stim', 1);
     else this.drop(x, z, 'credits', Math.round((2 + R() * 6) * (1 + this.depth * 0.3)));
   }
@@ -339,13 +461,21 @@ export class Sim {
       this.events('levelup', { lvl: h.lvl });
     }
   }
-  hurtPlayer(v, player) {
+  // an enemy hit lands on the player: dodge, block, armour, last stand, energy shield; src = melee attacker
+  hurtPlayer(v, player, src) {
     if (this.invuln > 0 || this.hero.hp <= 0) return;
-    const red = this.stats.armor / (this.stats.armor + 45 + this.depth * 9);
-    const dmg = Math.max(1, Math.round(v * (1 - red)));
-    this.hero.hp -= dmg;
+    const S = this.stats, M = S.mods, h = this.hero;
+    if (src && S.thorns && !src.dying) this.damage(src, Math.round(S.thorns), false, 0, 0, 0);
+    if (S.dodge && this.R() * 100 < S.dodge) { this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: 'dodge', col: '#9fe8ff', t: 0 }); return; }
+    let blocked = false;
+    if (S.block && this.R() * 100 < S.block) { v *= 0.5; blocked = true; }
+    let dmg = v * (1 - armorReduction(S.armor, this.depth));
+    if (M.laststand && h.hp < S.maxHp * 0.3) dmg *= 0.7;
+    if (M.shield) { const take = Math.min(h.en, dmg * M.shield / 100); h.en -= take; dmg -= take; }
+    dmg = Math.max(1, Math.round(dmg));
+    h.hp -= dmg;
     this.hurtFlash = 1;
-    this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: String(dmg), col: '#ff4060', t: 0 });
+    this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: blocked ? `${dmg} ▣` : String(dmg), col: '#ff4060', t: 0 });
     if (this.hero.hp <= 0) { this.hero.hp = 0; this.events('death', {}); }
   }
   // pick up whatever the player stands on; returns picked item names
@@ -367,43 +497,68 @@ export class Sim {
   // ------------------------------------------------------------ simulation step
   update(dt, player) {
     this.time += dt;
+    this.player = player;
     const h = this.hero, S = this.stats;
     for (const k in this.cd) this.cd[k] = Math.max(0, this.cd[k] - dt);
     this.invuln = Math.max(0, this.invuln - dt);
     this.swing = Math.max(0, this.swing - dt * 5);
     this.hurtFlash = Math.max(0, (this.hurtFlash || 0) - dt * 3);
     if (h.hp > 0) {
-      h.en = Math.min(S.maxEn, h.en + dt * 11);
+      h.en = Math.min(S.maxEn, h.en + dt * S.enRegen);
       this.heal(S.regen * dt);
       if (this.healOver) { this.heal(this.healOver.rate * dt); this.healOver.left -= dt; if (this.healOver.left <= 0) this.healOver = null; }
     }
     // dash: fast slide, damages what it passes through
     if (this.dashing) {
-      const D = this.dashing, s = Math.min(D.left, 26 * dt);
-      const [nx, nz] = this.nav.step(player.x, player.z, (D.vx / 26) * s, (D.vz / 26) * s, 0.35);
+      const D = this.dashing, V = D.speed, s = Math.min(D.left, V * dt), ab = D.ab;
+      const [nx, nz] = this.nav.step(player.x, player.z, (D.vx / V) * s, (D.vz / V) * s, 0.35);
       const moved = Math.hypot(nx - player.x, nz - player.z);
       player.x = nx; player.z = nz;
       D.left -= s;
-      if (Math.random() < 0.8) this.fx.push({ kind: 'trail', x: nx, z: nz, yaw: player.yaw, r: 0.45, t: 0, life: 0.25, col: [0.3, 0.9, 1], emit: 3 });
-      for (const e of this.enemies) {
-        if (e.dying || D.hit.has(e) || Math.hypot(e.x - nx, e.z - nz) > e.r + 0.9) continue;
-        D.hit.add(e);
-        const r = this.rollDamage(0.8);
-        this.damage(e, r.v, r.crit, D.vx / 26, D.vz / 26, 4);
+      if (this.R() < (ab.id === 'roll' ? 0.4 : 0.8)) this.fx.push({ kind: 'trail', x: nx, z: nz, yaw: player.yaw, r: 0.45, t: 0, life: ab.id === 'ghost' ? 0.4 : 0.25, col: ab.col, emit: ab.id === 'ghost' ? 1.5 : 3 });
+      if (ab.k > 0) {
+        for (const e of this.enemies) {
+          if (e.dying || D.hit.has(e) || Math.hypot(e.x - nx, e.z - nz) > e.r + 0.9) continue;
+          D.hit.add(e);
+          const r = this.abDamage(ab);
+          this.damage(e, r.v, r.crit, D.vx / V, D.vz / V, 4);
+        }
       }
-      for (const b of this.phys.bodies) {
-        if (b.dead || D.hitB.has(b) || Math.hypot(b.x - nx, b.z - nz) > b.bound + 0.6) continue;
-        D.hitB.add(b);
-        this.phys.hit(b, this.rollDamage(0.8).v, [(D.vx / 26) * 160, 50, (D.vz / 26) * 160], [b.x, b.y + b.h[1] * 0.5, b.z], 'melee');
+      if (ab.id !== 'ghost') {
+        for (const b of this.phys.bodies) {
+          if (b.dead || D.hitB.has(b) || Math.hypot(b.x - nx, b.z - nz) > b.bound + 0.6) continue;
+          D.hitB.add(b);
+          this.phys.hit(b, ab.k > 0 ? this.abDamage(ab).v : 2, [(D.vx / V) * 160, 50, (D.vz / V) * 160], [b.x, b.y + b.h[1] * 0.5, b.z], 'melee');
+        }
       }
       if (D.left <= 1e-3 || moved < s * 0.2) this.dashing = null;
     }
+    // grenades in flight: a parabola from the hand to the target, then the fuse
+    for (const g of this.grenades) {
+      g.t += dt;
+      if (g.t >= g.fuse) {
+        g.done = true;
+        this.burst(g.x1, g.z1, g.ab, true);
+      }
+    }
+    this.grenades = this.grenades.filter((g) => !g.done);
     this.updateFlow(player.x, player.z);
     const nav = this.nav;
     // enemies
     for (const e of this.enemies) {
       e.flash = Math.max(0, e.flash - dt * 7);
       if (e.dying) { e.dying += dt; continue; }
+      if (e.burn > 0) {
+        e.burn -= dt;
+        e.burnAcc = (e.burnAcc || 0) + e.burnDps * dt;
+        if (e.burnAcc >= 1 || (e.burn <= 0 && e.burnAcc > 0.2)) {
+          const v = Math.max(1, Math.round(e.burnAcc)); e.burnAcc = 0;
+          this.floaters.push({ x: e.x + (this.R() - 0.5) * 0.4, y: (e.A.by + 0.6) * e.scale, z: e.z, text: String(v), col: '#ff9a3a', t: 0.25 });
+          this.damage(e, v, false, 0, 0, 0, true);
+          if (e.dying) continue;
+        }
+        if (e.burn <= 0) e.burnDps = 0;
+      }
       const A = e.A;
       const dx = player.x - e.x, dz = player.z - e.z, dist = Math.hypot(dx, dz);
       e.stun = Math.max(0, (e.stun || 0) - dt);
@@ -436,7 +591,7 @@ export class Sim {
         if (e.t <= 0) {
           e.tell = 0;
           if (e.windKind === 'melee') {
-            if (dist < reach + 0.5 && Math.abs(angDiff(face, e.yaw)) < 1.2) this.hurtPlayer(e.dmg, player);
+            if (dist < reach + 0.5 && Math.abs(angDiff(face, e.yaw)) < 1.2) this.hurtPlayer(e.dmg, player, e);
             this.fx.push({ kind: 'arc', x: e.x, z: e.z, yaw: e.yaw, r: reach * 0.9, arc: 0.3, t: 0, life: 0.14, col: e.col, emit: 4, y: 0 });
             if (e.boss) { // ground slam ring
               this.fx.push({ kind: 'nova', x: e.x, z: e.z, yaw: 0, r: 0.5, t: 0, life: 0.5, col: e.col, emit: 5, max: 5 });
@@ -511,12 +666,30 @@ export class Sim {
     // projectiles
     for (const s of this.shots) {
       s.life -= dt;
+      // homing (deck bolts, chain arcs): steer toward the target
+      if (s.home) {
+        if (s.home.dying) s.home = null;
+        else {
+          const hx = s.home.x - s.x, hz = s.home.z - s.z, hl = Math.hypot(hx, hz) || 1, sp = Math.hypot(s.vx, s.vz);
+          const k = 1 - Math.exp(-dt * 14);
+          s.vx += ((hx / hl) * sp - s.vx) * k; s.vz += ((hz / hl) * sp - s.vz) * k;
+          const nl = Math.hypot(s.vx, s.vz) || 1; s.vx = (s.vx / nl) * sp; s.vz = (s.vz / nl) * sp;
+        }
+      }
       const steps = 3;
       for (let k = 0; k < steps && s.life > 0; k++) {
         s.x += (s.vx * dt) / steps; s.z += (s.vz * dt) / steps;
         const [cx, cz] = nav.toCell(s.x, s.z);
         if (!nav.ok(cx, cz)) { s.life = 0; this.fx.push({ kind: 'spark', x: s.x, z: s.z, y: s.y, r: 0.1, t: 0, life: 0.15, col: s.col, emit: 6 }); break; }
-        const b = this.phys.shotHit(s.x, this.floorY + s.y, s.z);
+        const b = s.wide ? null : this.phys.shotHit(s.x, this.floorY + s.y, s.z);
+        if (s.wide) {
+          // the wave cuts through props instead of stopping on them
+          for (const pb of this.phys.bodies) {
+            if (pb.dead || (s.hitB && s.hitB.has(pb)) || Math.hypot(pb.x - s.x, pb.z - s.z) > pb.bound + s.wide) continue;
+            (s.hitB = s.hitB || new Set()).add(pb);
+            this.phys.hit(pb, s.dmg, [s.vx * 4, 20, s.vz * 4], [pb.x, pb.y, pb.z], 'melee');
+          }
+        }
         if (b) {
           const l = Math.hypot(s.vx, s.vz);
           this.phys.hit(b, s.mine ? s.dmg : s.dmg * 0.6, [(s.vx / l) * 30, 6, (s.vz / l) * 30], [s.x, this.floorY + s.y, s.z], 'shot');
@@ -527,10 +700,20 @@ export class Sim {
         if (s.mine) {
           for (const e of this.enemies) {
             if (e.dying || (s.hitSet && s.hitSet.has(e))) continue;
-            if (Math.hypot(e.x - s.x, e.z - s.z) < e.r + 0.35) {
+            if (Math.hypot(e.x - s.x, e.z - s.z) < e.r + (s.wide || 0.35)) {
               const l = Math.hypot(s.vx, s.vz);
-              this.damage(e, s.dmg, s.crit, s.vx / l, s.vz / l, 2);
+              this.damage(e, s.dmg, s.crit, s.vx / l, s.vz / l, s.wide ? 4 : 2);
               (s.hitSet = s.hitSet || new Set()).add(e);
+              if (s.chain > 0) {
+                // arc to the next target nearby
+                const nx = this.nearestEnemyTo(e.x, e.z, ABILITIES.circuit.jump, s.hitSet);
+                if (nx) {
+                  const dx = nx.x - e.x, dz = nx.z - e.z, dl = Math.hypot(dx, dz) || 1;
+                  this.shots.push({ x: e.x, z: e.z, y: s.y, vx: (dx / dl) * 30, vz: (dz / dl) * 30, life: 0.5, dmg: Math.max(1, Math.round(s.dmg * s.falloff)), crit: s.crit, mine: true, col: s.col,
+                    pierce: 0, chain: s.chain - 1, home: nx, falloff: s.falloff, hitSet: s.hitSet });
+                }
+                s.chain = 0;
+              }
               if (--s.pierce < 0) { s.life = 0; }
               this.fx.push({ kind: 'spark', x: s.x, z: s.z, y: s.y, r: 0.1, t: 0, life: 0.15, col: s.col, emit: 6 });
               break;
@@ -543,6 +726,12 @@ export class Sim {
       }
     }
     this.shots = this.shots.filter((s) => s.life > 0);
+    // Contagion: burning kills spread a small crash
+    if (this.contagion.length) {
+      const list = this.contagion; this.contagion = [];
+      const ab = Object.assign({}, ABILITIES.crash, { id: 'crash', radius: 3.5, stun: 0.8, mult: this.ab.nova.mult * 0.5, crater: 0 });
+      for (const [x, z] of list.slice(0, 4)) this.burst(x, z, ab, true);
+    }
     for (const f of this.fx) f.t += dt;
     this.fx = this.fx.filter((f) => f.t < f.life);
     for (const f of this.floaters) f.t += dt;
@@ -576,7 +765,7 @@ export class Sim {
       if (f.kind === 'arc') {
         light(f.x + Math.sin(f.yaw) * f.r * 0.7, fy + 1.0, f.z + Math.cos(f.yaw) * f.r * 0.7, 7, f.col, 0.9 * (1 - k));
       } else if (f.kind === 'nova') {
-        const r = 0.5 + ((f.max || SKILLS.nova.radius) - 0.5) * Math.sqrt(k);
+        const r = 0.5 + ((f.max || 6.5) - 0.5) * Math.sqrt(k);
         light(f.x, fy + 1.2, f.z, r + 6, f.col, 1.6 * (1 - k));
       } else if (f.kind === 'spark') light(f.x, fy + f.y, f.z, 4.5, f.col, 0.7 * (1 - k));
       else if (f.kind === 'trail') light(f.x, fy + 1.0, f.z, 4, f.col, 0.25 * (1 - k));
@@ -587,6 +776,7 @@ export class Sim {
     // props: collect their lights now, their actors after ours (see below)
     const deferred = [];
     this.phys.pack((...a) => deferred.push(a), light, near, player);
+    for (const g of this.grenades) light(g.x1, fy + 0.4, g.z1, 4, [1, 0.5, 0.15], 0.12 + 0.2 * (g.t / g.fuse));
     lights.sort((a, b) => (Math.hypot(a[0] - player.x, a[2] - player.z) - a[3]) - (Math.hypot(b[0] - player.x, b[2] - player.z) - b[3]));
     this.nLights = Math.min(lights.length, MAX_DLIGHTS);
     for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
@@ -596,7 +786,7 @@ export class Sim {
         const r = f.r * (0.7 + 0.3 * k);
         put(f.x, fy, f.z, A_RING, f.yaw, 0, 1, 0, f.col, f.emit * (1 - k), r, f.arc, r + 0.3, 1.0);
       } else if (f.kind === 'nova') {
-        const r = 0.5 + ((f.max || SKILLS.nova.radius) - 0.5) * Math.sqrt(k);
+        const r = 0.5 + ((f.max || 6.5) - 0.5) * Math.sqrt(k);
         put(f.x, fy, f.z, A_RING, 0, 0, 1, 0, f.col, f.emit * (1 - k), r, 1, r + 0.3, 0.2);
       } else if (f.kind === 'trail') {
         const sc = 2.2 * (1 - k) + 0.05;
@@ -606,7 +796,18 @@ export class Sim {
         put(f.x, fy + f.y - 1.1 * sc, f.z, A_BOLT, 0, 0, sc, 0, f.col, f.emit * (1 - k), 0, 0, 0.2 * sc + 0.3, 1.1 * sc);
       }
     }
-    for (const s of this.shots) { const sc = s.mine ? 1 : 1.2; put(s.x, fy + s.y - 1.1 * sc, s.z, A_BOLT, 0, 0, sc, 0, s.col, 7, 0, 0, 0.25 * sc + 0.35, 1.1 * sc); }
+    for (const s of this.shots) {
+      if (s.wave !== undefined) { put(s.x, fy, s.z, A_RING, s.wave, 0, 1, 0, s.col, 6, 1.1, 0.5, 1.5, 1.0); continue; }
+      const sc = s.small ? 0.6 : s.mine ? 1 : 1.2;
+      put(s.x, fy + s.y - 1.1 * sc, s.z, A_BOLT, 0, 0, sc, 0, s.col, 7, 0, 0, 0.25 * sc + 0.35, 1.1 * sc);
+    }
+    // grenades: a small glowing ball on its arc, blinking faster as the fuse runs out
+    for (const g of this.grenades) {
+      const k = Math.max(0, Math.min(1, g.t / Math.max(0.01, g.fuse * 0.75)));
+      const x = g.x0 + (g.x1 - g.x0) * k, z = g.z0 + (g.z1 - g.z0) * k, y = 1.3 * (1 - k) + 3.2 * k * (1 - k) + 0.12;
+      const blink = Math.sin(g.t * (14 + g.t * 40)) > 0 ? 6 : 1.5;
+      put(x, fy + y - 1.1 * 0.35, z, A_BOLT, 0, 0, 0.35, 0, [1, 0.5, 0.15], blink, 0, 0, 0.5, 0.4);
+    }
     const es = this.enemies.filter((e) => near(e.x, e.z, 38)).sort((a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
     for (const e of es) {
       const A = e.A;
@@ -623,6 +824,10 @@ export class Sim {
     }
     for (const a of deferred) put(...a);
     this.count = n;
+    // craters: centre + radius, then age (fresh ones glow)
+    const C = this.craterBuf;
+    this.nCraters = this.craters.length;
+    this.craters.forEach((c, i) => { C.set([c.x, c.y, c.z, c.r, this.time - c.t, 0, 0, 0], i * CRATER_FLOATS); });
     return n;
   }
 }

@@ -17,6 +17,11 @@ struct U {
   pick: vec4f,     // pick ray ndc.xy
   player: vec4f,   // feet position xyz, visible
   player2: vec4f,  // facing yaw, walk phase, speed 0..1, light on
+  gear: vec4f,     // player gear looks: head, body, arms, legs (0 = nothing)
+  gear2: vec4f,    // weapon look, off-hand look, swing 0..1, class
+  gearR: vec4f,    // rarity of head, body, arms, legs (-1 = empty)
+  gearR2: vec4f,   // rarity of weapon, off-hand, neural, chassis
+  deform: vec4f,   // crater count, -, -, -
   // appended by the renderer
   prevPos: vec4f,  // previous frame camera (for reprojection)
   prevFwd: vec4f,
@@ -126,7 +131,9 @@ fn dirToLocal(n: vec3f, pr: Prim) -> vec3f {
   return vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
 }
 
-// ---- player: an analytic figure that moves every frame without touching the grid
+// ---- player: an analytic figure that moves every frame without touching the grid.
+// It wears what's equipped: u.gear = looks for head, body, arms, legs; u.gear2 = weapon
+// look, off-hand look, swing 0..1, class; u.gearR / gearR2 = rarity per slot (-1 = empty).
 fn playerLocal(p: vec3f) -> vec3f {
   let q = p - u.player.xyz;
   let c = cos(u.player2.x); let s = sin(u.player2.x);
@@ -135,10 +142,156 @@ fn playerLocal(p: vec3f) -> vec3f {
 fn playerDist(p: vec3f) -> f32 {
   if (u.player.w < 0.5) { return 1e9; }
   let q = playerLocal(p);
-  let bound = length(q - vec3f(0.0, 0.95, 0.0)) - 1.15;
+  let bound = length(q - vec3f(0.0, 0.95, 0.0)) - 1.6;
   if (bound > 0.3) { return bound; }
-  return humanoid(q, u.player2.y, u.player2.z, 1.0, true);
+  return playerParts(q).x;
 }
+fn rarCol(r: f32) -> vec3f {
+  let i = i32(r + 0.5);
+  if (i == 1) { return vec3f(0.29, 0.66, 1.0); }
+  if (i == 2) { return vec3f(1.0, 0.82, 0.16); }
+  if (i == 3) { return vec3f(1.0, 0.48, 0.1); }
+  return vec3f(0.72, 0.77, 0.82);
+}
+fn classCol() -> vec3f {
+  let c = i32(u.gear2.w + 0.5);
+  if (c == 1) { return vec3f(0.02, 0.85, 0.91); }
+  if (c == 2) { return vec3f(1.0, 0.82, 0.16); }
+  return vec3f(1.0, 0.16, 0.43);
+}
+struct PRig { sR: vec3f, hR: vec3f, sL: vec3f, hL: vec3f, w: vec3f, side: vec3f, hipL: vec3f, ftL: vec3f, hipR: vec3f, ftR: vec3f, bulk: f32 };
+fn playerRig() -> PRig {
+  let sp = u.player2.z;
+  let sw = sin(u.player2.y) * 0.32 * sp;
+  let gb = i32(u.gear.y + 0.5);
+  var r: PRig;
+  r.bulk = select(select(1.0, 0.95, gb == 5), 1.1, gb == 4);
+  let ax = 0.27 * r.bulk; let lx = 0.1 * r.bulk;
+  r.sR = vec3f(ax, 1.36, 0.0); r.sL = vec3f(-ax, 1.36, 0.0);
+  r.hL = vec3f(-ax - 0.04, 0.86, -sw * 0.7);
+  let wl = i32(u.gear2.x + 0.5);
+  let k = clamp(u.gear2.z, 0.0, 1.0); // 1 right after an attack, falls to 0
+  var hR = vec3f(ax + 0.04, 0.86, sw * 0.7);
+  var w = normalize(vec3f(0.05, -0.55, 0.85));
+  if (wl >= 6 && wl <= 8) {
+    // guns: raised to aim while firing, muzzle down at rest
+    let aim = smoothstep(0.0, 0.25, k);
+    w = normalize(mix(vec3f(0.0, -0.85, 0.5), vec3f(-0.04, 0.0, 1.0), aim));
+    hR = mix(hR, vec3f(ax * 0.6, 1.3, 0.5), aim);
+  } else if (wl == 9 || wl == 10) {
+    let aim = smoothstep(0.0, 0.25, k);
+    hR = mix(hR, vec3f(ax * 0.8, 1.25, 0.45), aim);
+  } else if (k > 0.0) {
+    // blades: a sweep across the front, right to left
+    let b = mix(-0.8, 1.6, k);
+    let dir = normalize(vec3f(sin(b), -0.15, cos(b)));
+    let wgt = smoothstep(0.0, 0.2, k);
+    hR = mix(hR, r.sR + dir * 0.5, wgt);
+    w = normalize(mix(w, dir, wgt));
+  }
+  r.hR = hR; r.w = w;
+  r.side = normalize(cross(w, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
+  r.hipL = vec3f(-lx, 0.92, 0.0); r.ftL = vec3f(-lx - 0.01, 0.08, sw);
+  r.hipR = vec3f(lx, 0.92, 0.0); r.ftR = vec3f(lx + 0.01, 0.08, -sw);
+  return r;
+}
+fn pmin(a: vec2f, d: f32, id: f32) -> vec2f { return select(a, vec2f(d, id), d < a.x); }
+// (distance, part): 0 undersuit, 1 head gear, 2 body gear, 3 arm gear, 4 leg gear, 5 weapon, 6 off-hand, 7 pack
+fn playerParts(q: vec3f) -> vec2f {
+  let R = playerRig();
+  let gh = i32(u.gear.x + 0.5); let gb = i32(u.gear.y + 0.5); let ga = i32(u.gear.z + 0.5); let gl = i32(u.gear.w + 0.5);
+  let gw = i32(u.gear2.x + 0.5); let go = i32(u.gear2.y + 0.5);
+  // the body
+  var r = vec2f(sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.2 * R.bulk), 0.0);
+  r = pmin(r, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15, 0.0);
+  let legGear = gl == 1 || gl == 3;
+  let lr = select(0.075, select(0.085, 0.1, gl == 3), legGear);
+  r = pmin(r, sdSeg(q, R.hipL, R.ftL, lr), select(0.0, 4.0, legGear));
+  r = pmin(r, sdSeg(q, R.hipR, R.ftR, lr), select(0.0, 4.0, legGear));
+  let ar = select(0.06, 0.072, ga == 4);
+  r = pmin(r, sdSeg(q, R.sL, R.hL, ar), select(0.0, 3.0, ga == 4));
+  r = pmin(r, sdSeg(q, R.sR, R.hR, ar), select(0.0, 3.0, ga == 4));
+  r = pmin(r, sdBox(q - vec3f(0.0, 1.22, -0.23), vec3f(0.15, 0.17, 0.06), 0.02), 7.0);
+  // head
+  if (gh == 1) { r = pmin(r, sdBox(q - vec3f(0.0, 1.665, 0.1), vec3f(0.135, 0.03, 0.075), 0.015), 1.0); }
+  else if (gh == 2) { r = pmin(r, max(length(q - vec3f(0.0, 1.68, 0.0)) - 0.185, 1.575 - q.y), 1.0); }
+  else if (gh == 3) {
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.575, 0.12), vec3f(0.075, 0.045, 0.05), 0.02), 1.0);
+    r = pmin(r, length(vec3f(abs(q.x), q.y, q.z) - vec3f(0.085, 1.56, 0.12)) - 0.04, 1.0);
+  }
+  else if (gh == 4) { r = pmin(r, length(vec2f(length(q.xz) - 0.168, q.y - 1.73)) - 0.022, 1.0); }
+  else if (gh == 5) {
+    r = pmin(r, max(length(q - vec3f(0.0, 1.69, -0.03)) - 0.2, q.z - 0.07), 1.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.672, 0.145), vec3f(0.11, 0.02, 0.015), 0.008), 1.0);
+  }
+  // body
+  if (gb == 1) {
+    r = pmin(r, sdSeg(q, vec3f(0.0, 0.96, 0.0), vec3f(0.0, 1.4, 0.0), 0.218 * R.bulk), 2.0);
+    r = pmin(r, sdSeg(q, vec3f(-0.12, 1.47, -0.02), vec3f(0.12, 1.47, -0.02), 0.05), 2.0);
+  } else if (gb == 2) {
+    r = pmin(r, sdSeg(q, vec3f(0.0, 0.98, 0.0), vec3f(0.0, 1.4, 0.0), 0.218), 2.0);
+    r = pmin(r, max(sdSeg(q, vec3f(0.0, 0.4, -0.02), vec3f(0.0, 1.05, -0.02), 0.26 - (1.05 - clamp(q.y, 0.4, 1.05)) * -0.06), -q.z - 0.34), 2.0);
+  } else if (gb == 3) {
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.2, 0.0), vec3f(0.19, 0.2, 0.19), 0.06), 2.0);
+  } else if (gb == 4) {
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.21, 0.0), vec3f(0.22, 0.22, 0.21), 0.07), 2.0);
+    r = pmin(r, sdBox(vec3f(abs(q.x), q.y, q.z) - vec3f(0.34, 1.45, 0.0), vec3f(0.11, 0.075, 0.13), 0.04), 2.0);
+  } else if (gb == 5) {
+    r = pmin(r, sdSeg(q, vec3f(0.0, 0.98, 0.0), vec3f(0.0, 1.39, 0.0), 0.205), 2.0);
+  }
+  // arms
+  if (ga == 1) { r = pmin(r, min(length(q - R.hR), length(q - R.hL)) - 0.066, 3.0); }
+  else if (ga == 2) { r = pmin(r, min(sdSeg(q, mix(R.sR, R.hR, 0.48), R.hR, 0.088), sdSeg(q, mix(R.sL, R.hL, 0.48), R.hL, 0.088)), 3.0); }
+  else if (ga == 3) { r = pmin(r, min(sdSeg(q, mix(R.sR, R.hR, 0.5), R.hR, 0.067), sdSeg(q, mix(R.sL, R.hL, 0.5), R.hL, 0.067)), 3.0); }
+  // legs
+  let kL = mix(R.hipL, R.ftL, 0.5) + vec3f(0.0, 0.0, 0.03);
+  let kR = mix(R.hipR, R.ftR, 0.5) + vec3f(0.0, 0.0, 0.03);
+  if (gl == 2) { r = pmin(r, min(sdSeg(q, kL, R.ftL + vec3f(0.0, 0.08, 0.03), 0.088), sdSeg(q, kR, R.ftR + vec3f(0.0, 0.08, 0.03), 0.088)), 4.0); }
+  else if (gl == 3) { r = pmin(r, min(length(q - kL), length(q - kR)) - 0.105, 4.0); }
+  if (gl == 4 || gl == 3) {
+    r = pmin(r, min(sdBox(q - R.ftL - vec3f(0.0, 0.0, 0.04), vec3f(0.07, 0.075, 0.12), 0.03), sdBox(q - R.ftR - vec3f(0.0, 0.0, 0.04), vec3f(0.07, 0.075, 0.12), 0.03)), 4.0);
+  }
+  // weapon (right hand)
+  let H = R.hR; let w = R.w; let sd = R.side;
+  if (gw == 1) { // mono-katana
+    r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.02, 0.016), 5.0);
+    r = pmin(r, min(sdSeg(q, H + w * 0.08 - sd * 0.05, H + w * 0.08 + sd * 0.05, 0.018), sdSeg(q, H - w * 0.17, H + w * 0.07, 0.022)), 5.0);
+  } else if (gw == 2) { // machete: broad
+    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.68, 0.034), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.13, H + w * 0.07, 0.024), 5.0);
+  } else if (gw == 3) { // shock baton
+    r = pmin(r, sdSeg(q, H - w * 0.1, H + w * 0.62, 0.032), 5.0);
+  } else if (gw == 4) { // thermal axe
+    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.72, 0.024), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.66 - sd * 0.02, H + w * 0.6 + sd * 0.17, 0.075), 5.0);
+  } else if (gw == 5) { // chain-blade
+    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.9, 0.04), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.07, 0.026), 5.0);
+  } else if (gw == 6) { // heavy pistol
+    r = pmin(r, sdSeg(q, H + w * 0.02, H + w * 0.27, 0.042), 5.0);
+  } else if (gw == 7) { // smart SMG
+    r = pmin(r, sdSeg(q, H - w * 0.05, H + w * 0.4, 0.05), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.12, H + w * 0.12 - vec3f(0.0, 0.14, 0.0), 0.026), 5.0);
+  } else if (gw == 8) { // rail rifle
+    r = pmin(r, sdSeg(q, H - w * 0.32, H + w * 0.78, 0.045), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.05 + vec3f(0.0, 0.07, 0.0), H + w * 0.3 + vec3f(0.0, 0.07, 0.0), 0.025), 5.0);
+  } else if (gw == 9) { // cyberdeck on the forearm
+    r = pmin(r, sdBox(q - mix(R.sR, R.hR, 0.72) - vec3f(0.035, 0.0, 0.0), vec3f(0.045, 0.1, 0.075), 0.012), 5.0);
+  } else if (gw == 10) { // data lash: a live cable
+    let tw = time() * 3.0;
+    r = pmin(r, sdSeg(q, H, H + vec3f(0.06 * sin(tw), -0.72, 0.3 + 0.08 * sin(tw * 1.3)), 0.013), 5.0);
+  }
+  // off-hand (left)
+  let L = R.hL;
+  if (go == 1) { r = pmin(r, sdBox(q - L - vec3f(-0.07, 0.18, 0.1), vec3f(0.024, 0.36, 0.2), 0.02), 6.0); }
+  else if (go == 2) { let c = q - L - vec3f(-0.07, 0.14, 0.04); r = pmin(r, sdCyl(c.yxz, 0.2, 0.018) - 0.006, 6.0); }
+  else if (go == 3) { r = pmin(r, sdBox(q - L - vec3f(0.0, 0.1, 0.0), vec3f(0.04, 0.026, 0.05), 0.01), 6.0); }
+  else if (go == 4) { r = pmin(r, sdBox(q - vec3f(0.0, 1.17, -0.29), vec3f(0.2, 0.24, 0.1), 0.03), 6.0); }
+  else if (go == 5) { r = pmin(r, sdSeg(q, vec3f(-0.21, 1.43, 0.16), vec3f(0.19, 0.98, 0.17), 0.034), 6.0); }
+  else if (go == 6) { r = pmin(r, length(q - vec3f(-0.45, 1.8 + 0.04 * sin(time() * 2.0), -0.06)) - 0.07, 6.0); }
+  return r;
+}
+
 // a walking figure, feet at the origin facing +z; bulk widens torso and limbs
 fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
   let sw = sin(ph) * 0.32 * sp;
@@ -335,7 +488,86 @@ fn actorCount() -> u32 { return u32(u.pick.z + 0.5); }
 const MAX_CAND = 16u;
 var<private> cand: array<u32, 16>;
 var<private> candN: u32 = 0u;
+// craters (terrain deformation): sphere subtractions from the static scene, stored after
+// the dynamic lights, three per actor slot as (centre, radius) + (age, -, -, -)
+const CRATER_BASE = 176u; // MAX_ACTORS + MAX_DLIGHTS / 3
+const MAX_CR_CAND = 8u;
+var<private> crCand: array<u32, 8>;
+var<private> crN: u32 = 0u;
+fn craterCount() -> u32 { return min(u32(u.deform.x + 0.5), 48u); }
+fn crater(k: u32) -> vec4f {
+  let A = actors[CRATER_BASE + k / 3u];
+  let r = k % 3u;
+  if (r == 0u) { return A.a; }
+  if (r == 1u) { return A.c; }
+  return A.e;
+}
+fn craterAge(k: u32) -> f32 {
+  let A = actors[CRATER_BASE + k / 3u];
+  let r = k % 3u;
+  if (r == 0u) { return A.b.x; }
+  if (r == 1u) { return A.d.x; }
+  return A.f.x;
+}
+fn gatherCraters(ro: vec3f, rd: vec3f, tmax: f32) {
+  crN = 0u;
+  let n = craterCount();
+  for (var k = 0u; k < n; k++) {
+    let c = crater(k);
+    let oc = ro - c.xyz;
+    let b = dot(oc, rd);
+    let rr = c.w + 0.05;
+    let disc = b * b - (dot(oc, oc) - rr * rr);
+    if (disc <= 0.0) { continue; }
+    let sq = sqrt(disc);
+    if (-b + sq < 0.0 || -b - sq > tmax) { continue; }
+    crCand[crN] = k;
+    crN++;
+    if (crN >= MAX_CR_CAND) { break; }
+  }
+}
+// carving only ever removes material, so the result stays a safe distance bound
+fn carve(p: vec3f, d: f32) -> f32 {
+  var r = d;
+  for (var k = 0u; k < crN; k++) {
+    let c = crater(crCand[k]);
+    r = max(r, c.w - length(p - c.xyz));
+  }
+  return r;
+}
+// scorch, rubble and (for fresh ones) glowing cracks around craters
+fn craterShade(p: vec3f, s: ptr<function, Surf>) {
+  let n = craterCount();
+  for (var k = 0u; k < n; k++) {
+    let c = crater(k);
+    let fy = c.y - c.w * 0.55;
+    let open = c.w * 0.835; // radius of the hole at floor level
+    let dd = length(p.xz - c.xz);
+    if (dd > open * 1.9 || p.y > fy + 0.6) { continue; }
+    let inBowl = p.y < fy - 0.01;
+    let burn = (1.0 - smoothstep(open * 0.7, open * 1.85, dd)) * (0.7 + 0.3 * noise2(p.xz * 6.0));
+    (*s).alb *= 1.0 - 0.78 * burn;
+    (*s).refl *= 1.0 - burn;
+    (*s).rough = mix((*s).rough, 0.92, burn);
+    (*s).spec *= 1.0 - 0.6 * burn;
+    let lip = 1.0 - smoothstep(0.0, c.w * 0.18, abs(dd - open * 1.04));
+    if (!inBowl && lip > 0.0) { (*s).alb = mix((*s).alb, vec3f(0.13, 0.12, 0.115) * (0.6 + 0.8 * noise2(p.xz * 9.0)), lip * 0.5); }
+    if (inBowl) {
+      // broken rubble: darker toward the bottom, with molten cracks while it's fresh
+      let g = noise2(p.xz * 4.0 + vec2f(f32(k) * 3.1, p.y));
+      let depth = clamp((fy - p.y) / (c.w * 0.45), 0.0, 1.0);
+      (*s).alb = mix(vec3f(0.07, 0.065, 0.06), vec3f(0.012, 0.011, 0.01), sqrt(depth)) * (0.7 + 0.6 * g);
+      (*s).rough = 0.95; (*s).refl = 0.0; (*s).metal = 0.0; (*s).spec = 0.3;
+      let age = craterAge(k);
+      let line = 1.0 - smoothstep(0.0, 0.035, abs(noise2(p.xz * 2.2 + vec2f(f32(k) * 7.3)) - 0.5));
+      let crack = line * smoothstep(0.35, 0.9, depth);
+      (*s).alb *= 1.0 - 0.6 * line;
+      (*s).emit += vec3f(1.6, 0.42, 0.08) * crack * exp(-age * 0.5) * 3.0;
+    }
+  }
+}
 fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32) {
+  gatherCraters(ro, rd, tmax);
   candN = 0u;
   let n = actorCount();
   for (var i = 0u; i < n; i++) {
@@ -485,12 +717,78 @@ fn propSurf(q: vec3f, A: Actor) -> Surf {
 }
 fn playerSurf(p: vec3f, n: vec3f) -> Surf {
   let q = playerLocal(p);
+  let part = i32(playerParts(q).y + 0.5);
+  let cc = classCol();
   var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35, 0.3);
-  // visor band across the face
-  if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04) { s.emit = vec3f(0.2, 1.6, 2.0); s.alb = vec3f(0.0); }
-  // neon piping down the coat front and on the pack
-  if (abs(q.x) > 0.06 && abs(q.x) < 0.09 && q.z > 0.1 && q.y > 0.6 && q.y < 1.4) { s.emit = vec3f(1.6, 0.15, 0.6); }
-  if (q.z < -0.28 && abs(q.y - 1.22) < 0.03) { s.emit = vec3f(0.2, 1.6, 2.0); }
+  let R = playerRig();
+  if (part == 0) {
+    // undersuit: class-coloured visor slit and neon piping
+    if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04 && i32(u.gear.x + 0.5) == 0) { s.emit = cc * 1.8; s.alb = vec3f(0.0); }
+    if (abs(q.x) > 0.06 && abs(q.x) < 0.09 && q.z > 0.1 && q.y > 0.95 && q.y < 1.4) { s.emit = cc * 1.4; }
+    return s;
+  }
+  if (part == 7) {
+    if (q.z < -0.27 && abs(q.y - 1.22) < 0.03) { s.emit = cc * 1.6; }
+    return s;
+  }
+  var rr = -1.0; var look = 0;
+  if (part == 1) { rr = u.gearR.x; look = i32(u.gear.x + 0.5); }
+  else if (part == 2) { rr = u.gearR.y; look = i32(u.gear.y + 0.5); }
+  else if (part == 3) { rr = u.gearR.z; look = i32(u.gear.z + 0.5); }
+  else if (part == 4) { rr = u.gearR.w; look = i32(u.gear.w + 0.5); }
+  else if (part == 5) { rr = u.gearR2.x; look = i32(u.gear2.x + 0.5); }
+  else { rr = u.gearR2.y; look = i32(u.gear2.y + 0.5); }
+  let rc = rarCol(rr);
+  let glow = 0.6 + rr * 0.45; // rarer gear burns brighter
+  // armour shells: dark tinted plastics / metals with rarity-coloured trim
+  s = Surf(mix(vec3f(0.07, 0.075, 0.09), rc * 0.22, 0.35), vec3f(0.0), 0.0, 0.65, 0.4, 0.25);
+  if (part == 1) {
+    if (look == 1 || look == 5) { if (q.z > 0.12 && abs(q.y - 1.668) < 0.026) { s.emit = rc * 2.2 * glow; s.alb = vec3f(0.0); s.rough = 0.1; } }
+    if (look == 2) { s.metal = 0.7; s.rough = 0.28; if (q.z > 0.12 && abs(q.y - 1.65) < 0.018) { s.emit = rc * 2.0 * glow; } }
+    if (look == 3) { if (length(vec3f(abs(q.x), q.y, q.z) - vec3f(0.085, 1.56, 0.16)) < 0.03) { s.emit = rc * 1.4 * glow; } }
+    if (look == 4) { s.emit = rc * 1.8 * glow; s.alb = rc * 0.3; }
+  } else if (part == 2) {
+    if (look == 1 || look == 2) { s.alb = mix(vec3f(0.06, 0.05, 0.06), rc * 0.15, 0.25); s.rough = 0.42; s.spec = 0.7; } // leathers
+    if (look == 3) { s.alb = vec3f(0.2, 0.21, 0.22); s.rough = 0.45; }
+    if (look == 4) { s.alb = vec3f(0.26, 0.27, 0.3); s.metal = 0.85; s.rough = 0.28; }
+    if (look == 5) { s.alb = vec3f(0.02, 0.02, 0.025); s.rough = 0.25; }
+    // trim: coat lapels, plate seams, suit circuitry
+    let lapel = abs(abs(q.x) - 0.075) < 0.012 && q.z > 0.08 && look <= 2;
+    let seam = abs(fract(q.y * 7.0) - 0.5) < 0.04 && (look == 3 || look == 4);
+    if (lapel || seam) { s.emit = rc * 1.5 * glow; }
+    // stealth suit: a faint diagonal circuit on the chest
+    if (look == 5 && abs(fract(q.y * 2.5 + abs(q.x) * 3.0) - 0.5) < 0.018 && q.z > 0.0 && q.y > 1.0) { s.emit = rc * 0.9 * glow; }
+  } else if (part == 3 || part == 4) {
+    s.metal = select(0.3, 0.75, look == 2 || (part == 4 && look == 3));
+    s.rough = 0.35;
+    let band = abs(fract(q.y * 9.0) - 0.5) < 0.05;
+    if ((part == 3 && look == 3 && band) || (part == 4 && look == 3 && abs(q.y - 0.5) < 0.03)) { s.emit = rc * 1.6 * glow; }
+    if (part == 3 && look == 2 && abs(q.y - 0.95) < 0.02) { s.emit = rc * 1.4 * glow; }
+    if (part == 4 && look == 2 && abs(fract(q.y * 6.0) - 0.5) < 0.05) { s.emit = rc * 1.2 * glow; }
+  } else if (part == 5) {
+    let along = dot(q - R.hR, R.w);
+    if (look <= 5) {
+      // blades: polished steel, hilt wrap, glowing edge on the good stuff
+      s = Surf(vec3f(0.62, 0.64, 0.68), vec3f(0.0), 0.15, 1.0, 0.16, 0.9);
+      if (along < 0.08) { s = Surf(vec3f(0.05, 0.04, 0.04), vec3f(0.0), 0.0, 0.5, 0.6, 0.0); }
+      else if (look == 1 || look == 5) { s.emit = rc * (0.35 + 0.5 * glow) * smoothstep(0.1, 1.0, along); }
+      if (look == 3 && along > 0.45) { s.emit = vec3f(0.4, 0.8, 1.6) * (1.0 + 2.0 * clamp(u.gear2.z, 0.0, 1.0)); }
+      if (look == 4 && along > 0.5) { s.emit = vec3f(1.6, 0.45, 0.1) * glow; s.alb = vec3f(0.3, 0.1, 0.05); }
+    } else if (look <= 8) {
+      s = Surf(vec3f(0.07, 0.07, 0.08), vec3f(0.0), 0.0, 0.8, 0.3, 0.8);
+      if (along > 0.05 && along < 0.6 && q.y > R.hR.y + 0.025 + along * R.w.y) { s.emit = rc * 1.2 * glow; }
+      if ((along > 0.25 && look == 6) || (along > 0.37 && look == 7) || (along > 0.74 && look == 8)) { s.emit = vec3f(1.6, 1.1, 0.5) * clamp(u.gear2.z * 2.0, 0.0, 2.0); }
+    } else {
+      s = Surf(vec3f(0.06, 0.06, 0.07), rc * 1.4 * glow, 0.0, 0.6, 0.3, 0.4);
+      if (look == 9) { s.emit = select(vec3f(0.0), vec3f(0.2, 1.4, 1.2) * glow, abs(q.x - R.hR.x - 0.08) < 0.02); }
+    }
+  } else {
+    s.rough = 0.35;
+    if (look == 1 || look == 2) { s.alb = vec3f(0.1, 0.11, 0.13); s.metal = 0.6; if (abs(q.y - R.hL.y - 0.3) < 0.03 || (look == 2 && length(q - R.hL - vec3f(-0.09, 0.14, 0.04)) < 0.06)) { s.emit = rc * 1.6 * glow; } }
+    if (look == 3 || look == 4) { if (abs(fract(q.y * 10.0) - 0.5) < 0.08) { s.emit = rc * 1.3 * glow; } }
+    if (look == 5) { s.alb = vec3f(0.18, 0.14, 0.08); s.metal = 0.7; }
+    if (look == 6) { s.emit = rc * 3.0 * glow; s.alb = vec3f(0.0); }
+  }
   return s;
 }
 
@@ -532,6 +830,11 @@ fn mapCell(p: vec3f, ci: u32, wantGlow: bool) -> MapRes {
 }
 
 fn mapBand(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
+  var r = mapBandRaw(p, br, wantGlow);
+  if (crN > 0u) { r.d = carve(p, r.d); }
+  return r;
+}
+fn mapBandRaw(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
   var r = MapRes(1e9, -2, 1e9, -1);
   let end = br.x + br.y;
   for (var k = br.x; k < end; k++) {
@@ -1419,7 +1722,9 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
   *n = calcNormal(p, t);
   if (id == -3) { return playerSurf(p, *n); }
   if (id <= -100) { return actorSurf(p, u32(-100 - id)); }
-  return primSurf(p, *n, id);
+  var s = primSurf(p, *n, id);
+  if (u.deform.x > 0.5) { craterShade(p, &s); }
+  return s;
 }
 
 fn aces(x: vec3f) -> vec3f {
@@ -1578,7 +1883,7 @@ struct GOut {
   if (u.player.w > 0.5 && hit.id != -3) {
     let oc = ro - (u.player.xyz + vec3f(0.0, 0.95, 0.0));
     let b = dot(oc, rd);
-    let cc = dot(oc, oc) - 1.1 * 1.1;
+    let cc = dot(oc, oc) - 1.6 * 1.6;
     let disc = b * b - cc;
     if (disc > 0.0) {
       var tp = max(-b - sqrt(disc), 0.0);

@@ -1,8 +1,8 @@
 // In-world overlay (health bars, damage numbers, loot labels), the bottom HUD
 // (integrity / energy / XP, skill bar) and the inventory + vendor panels.
 
-import { RARITY, itemLines, heroStats, xpToNext, makeItem, SLOTS, INV_SIZE } from './items.js';
-import { SKILLS } from './combat.js';
+import { RARITY, itemLines, heroStats, xpToNext, makeItem, SLOTS, SLOT_NAMES, INV_SIZE, STATS, WEAPON_TYPES, armorReduction, statText, newHero } from './items.js';
+import { CLASSES, CLASS_IDS, TREES, TIER_REQ, ABILITIES, STIM, heroClass, pointsFree, pointsSpent, canLearn, respecCost, abilityStats, attackStats, abilityId } from './classes.js';
 
 const $ = (s) => document.querySelector(s);
 let touch = false;
@@ -106,7 +106,6 @@ export function updateHud(sim, hero, extra) {
   $('#enFill').style.width = `${(100 * en) / S.maxEn}%`;
   $('#enText').textContent = `${Math.floor(en)} / ${Math.round(S.maxEn)}`;
   $('#xpFill').style.width = `${(100 * hero.xp) / xpToNext(hero.lvl)}%`;
-  $('#lvl').textContent = `LV ${hero.lvl}`;
   $('#credits').textContent = `${hero.credits} ¢`;
   $('#vignette').style.opacity = String(Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
   const setSkill = (id, key, cd, max, usable, label) => {
@@ -116,10 +115,10 @@ export function updateHud(sim, hero, extra) {
     if (label !== undefined) el.querySelector('.n').textContent = label;
   };
   setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true);
-  setSkill('pulse', 'RMB', sim.cd.pulse, SKILLS.pulse.cd, hero.en >= SKILLS.pulse.cost);
-  setSkill('nova', '1', sim.cd.nova, SKILLS.nova.cd, hero.en >= SKILLS.nova.cost);
-  setSkill('dash', '2', sim.cd.dash, SKILLS.dash.cd, hero.en >= SKILLS.dash.cost);
-  setSkill('stim', 'Q', sim.cd.stim, SKILLS.stim.cd, hero.stims > 0, `×${hero.stims}`);
+  for (const id of ['pulse', 'nova', 'dash']) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost);
+  setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`);
+  const free = pointsFree(hero);
+  $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
   // boss bar
   const b = sim.boss;
   const bb = $('#bossbar');
@@ -134,12 +133,13 @@ export function updateHud(sim, hero, extra) {
 // ---------------------------------------------------------------- inventory / vendor
 function tooltip(it, cmp) {
   const R = RARITY[it.rarity];
-  let h = `<div class="tt-name" style="color:${R.color}">${esc(it.name)}</div><div class="tt-sub">${R.name} ${it.slot} · item level ${it.ilvl + 1}</div>`;
-  h += itemLines(it).map((l) => `<div>${esc(l)}</div>`).join('');
+  const sub = it.wt ? `${SLOT_NAMES[it.slot]} · ${WEAPON_TYPES[it.wt]}` : SLOT_NAMES[it.slot];
+  let h = `<div class="tt-name" style="color:${R.color}">${esc(it.name)}</div><div class="tt-sub">${R.name} ${sub.toLowerCase()} · item level ${it.ilvl + 1}</div>`;
+  h += itemLines(it).map(([l, k]) => `<div class="tt-${k}">${esc(l)}</div>`).join('');
   h += `<div class="tt-val">worth ${it.value} ¢</div>`;
   if (cmp && cmp !== it) {
     h += `<div class="tt-cmp">equipped: <span style="color:${RARITY[cmp.rarity].color}">${esc(cmp.name)}</span></div>`;
-    h += itemLines(cmp).map((l) => `<div class="tt-old">${esc(l)}</div>`).join('');
+    h += itemLines(cmp).map(([l]) => `<div class="tt-old">${esc(l)}</div>`).join('');
   }
   return h;
 }
@@ -148,50 +148,139 @@ function cell(it, cls) {
   d.className = 'cell ' + (cls || '');
   if (it) {
     d.style.borderColor = RARITY[it.rarity].color;
-    d.innerHTML = `<span class="ic ${it.slot}"></span><span class="lbl" style="color:${RARITY[it.rarity].color}">${esc(it.kind)}</span>`;
+    d.innerHTML = `<span class="ic ${it.slot}${it.wt ? ' ' + it.wt : ''}" style="color:${RARITY[it.rarity].color}"></span><span class="lbl" style="color:${RARITY[it.rarity].color}">${esc(it.kind)}</span>`;
   }
   return d;
 }
-function bindTip(el, it, cmp) {
+function placeTip(e) {
   const tip = $('#tip');
-  el.addEventListener('mouseenter', () => {
-    if (touch) return; tip.innerHTML = tooltip(it, cmp); tip.classList.remove('hidden'); });
-  el.addEventListener('mousemove', (e) => {
-    const r = tip.getBoundingClientRect();
-    tip.style.left = `${Math.min(innerWidth - r.width - 8, e.clientX + 16)}px`;
-    tip.style.top = `${Math.min(innerHeight - r.height - 8, e.clientY + 12)}px`;
-  });
+  const r = tip.getBoundingClientRect();
+  tip.style.left = `${Math.min(innerWidth - r.width - 8, e.clientX + 16)}px`;
+  tip.style.top = `${Math.min(innerHeight - r.height - 8, e.clientY + 12)}px`;
+}
+function bindTipHtml(el, html) {
+  const tip = $('#tip');
+  el.addEventListener('mouseenter', (e) => { if (touch) return; tip.innerHTML = typeof html === 'function' ? html() : html; tip.classList.remove('hidden'); placeTip(e); });
+  el.addEventListener('mousemove', placeTip);
   el.addEventListener('mouseleave', () => tip.classList.add('hidden'));
 }
-function statsText(hero) {
-  const S = heroStats(hero);
-  return [
-    `level ${hero.lvl} · ${hero.xp} / ${xpToNext(hero.lvl)} xp`,
-    `integrity ${Math.round(S.maxHp)} · energy ${Math.round(S.maxEn)}`,
-    `damage ${Math.round(S.dmg[0])}–${Math.round(S.dmg[1])} · ${(1 / S.attackTime).toFixed(2)} swings/s`,
-    `crit ${S.crit}% · armour ${S.armor} · regen ${S.regen.toFixed(1)}/s`,
-    S.leech ? `leech ${S.leech}%` : '', S.move ? `move +${S.move}%` : '', S.tech ? `tech +${S.tech}%` : '',
-  ].filter(Boolean).join('\n');
+function bindTip(el, it, cmp) { bindTipHtml(el, () => tooltip(it, cmp)); }
+
+// ---------------------------------------------------------------- paper doll
+// An SVG figure wearing the equipped gear: every slot has a few looks (item.look)
+// drawn in the item's rarity colour. Mirrors what the shader puts on the player.
+const DARK = '#141c28', EDGE = '#2c3c54';
+const GEAR_SVG = {
+  head: {
+    1: (c) => `<rect x="83" y="37" width="34" height="8" rx="3" fill="${c}" filter="url(#dglow)"/>`,
+    2: (c) => `<path d="M81 50 A19 19 0 0 1 119 50 L119 55 L81 55 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="86" y="44" width="28" height="4" fill="${c}" filter="url(#dglow)"/>`,
+    3: (c) => `<path d="M86 47 L114 47 L110 61 L90 61 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><circle cx="86" cy="56" r="4" fill="${DARK}" stroke="${c}"/><circle cx="114" cy="56" r="4" fill="${DARK}" stroke="${c}"/>`,
+    4: (c) => `<circle cx="100" cy="44" r="21" fill="none" stroke="${c}" stroke-width="2" filter="url(#dglow)"/>${[-40, -20, 0, 20, 40].map((a) => { const r = (a * Math.PI) / 180; return `<line x1="${100 + Math.sin(r) * 21}" y1="${44 - Math.cos(r) * 21}" x2="${100 + Math.sin(r) * 28}" y2="${44 - Math.cos(r) * 28}" stroke="${c}" stroke-width="2"/>`; }).join('')}`,
+    5: (c) => `<path d="M78 54 Q77 21 100 21 Q123 21 122 54 L116 66 L84 66 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="86" y="39" width="12" height="6" rx="2" fill="#000" stroke="${c}"/><rect x="102" y="39" width="12" height="6" rx="2" fill="#000" stroke="${c}"/>`,
+  },
+  body: {
+    1: (c) => `<path d="M70 69 L130 69 L126 156 L74 156 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><line x1="100" y1="72" x2="100" y2="154" stroke="${c}" stroke-width="1.5"/>`,
+    2: (c) => `<path d="M69 69 L131 69 L138 236 L104 236 L100 170 L96 236 L62 236 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><line x1="94" y1="72" x2="94" y2="160" stroke="${c}" stroke-width="1.5" filter="url(#dglow)"/><line x1="106" y1="72" x2="106" y2="160" stroke="${c}" stroke-width="1.5" filter="url(#dglow)"/>`,
+    3: (c) => `<rect x="77" y="78" width="21" height="34" rx="3" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="102" y="78" width="21" height="34" rx="3" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="80" y="116" width="40" height="30" rx="3" fill="${DARK}" stroke="${c}" stroke-width="2"/>`,
+    4: (c) => `<path d="M68 70 L132 70 L126 152 L74 152 Z" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><ellipse cx="66" cy="80" rx="17" ry="12" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><ellipse cx="134" cy="80" rx="17" ry="12" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><path d="M84 90 L116 90 L110 120 L90 120 Z" fill="none" stroke="${c}" stroke-width="1.5"/>`,
+    5: (c) => `<path d="M72 69 L128 69 L123 152 L77 152 Z" fill="${DARK}" stroke="${EDGE}"/><path d="M80 80 L92 92 L92 130 M120 80 L108 92 L108 130 M100 100 L100 148" fill="none" stroke="${c}" stroke-width="1.2" filter="url(#dglow)"/>`,
+  },
+  arms: {
+    1: (c) => `<circle cx="55" cy="182" r="8" fill="${DARK}" stroke="${c}" stroke-width="2"/><circle cx="145" cy="182" r="8" fill="${DARK}" stroke="${c}" stroke-width="2"/>`,
+    2: (c) => `<line x1="60" y1="132" x2="55" y2="180" stroke="${c}" stroke-width="21" stroke-linecap="round"/><line x1="60" y1="132" x2="55" y2="180" stroke="${DARK}" stroke-width="17" stroke-linecap="round"/><line x1="140" y1="132" x2="145" y2="180" stroke="${c}" stroke-width="21" stroke-linecap="round"/><line x1="140" y1="132" x2="145" y2="180" stroke="${DARK}" stroke-width="17" stroke-linecap="round"/>`,
+    3: (c) => [140, 150, 160, 170].map((y) => `<line x1="${50}" y1="${y}" x2="${66}" y2="${y - 3}" stroke="${c}" stroke-width="2" filter="url(#dglow)"/><line x1="${134}" y1="${y - 3}" x2="${150}" y2="${y}" stroke="${c}" stroke-width="2" filter="url(#dglow)"/>`).join(''),
+    4: (c) => `<polyline points="72,77 60,130 56,176" fill="none" stroke="${c}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/><polyline points="128,77 140,130 144,176" fill="none" stroke="${c}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>`,
+  },
+  legs: {
+    1: (c) => `<polyline points="88,160 84,236 82,290" fill="none" stroke="${c}" stroke-width="19" stroke-linecap="round" opacity="0.5"/><polyline points="112,160 116,236 118,290" fill="none" stroke="${c}" stroke-width="19" stroke-linecap="round" opacity="0.5"/><rect x="72" y="196" width="10" height="14" fill="${DARK}" stroke="${c}"/><rect x="118" y="196" width="10" height="14" fill="${DARK}" stroke="${c}"/>`,
+    2: (c) => `<rect x="76" y="242" width="14" height="44" rx="4" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="110" y="242" width="14" height="44" rx="4" fill="${DARK}" stroke="${c}" stroke-width="2"/>`,
+    3: (c) => `<polyline points="88,160 84,236 82,290" fill="none" stroke="${DARK}" stroke-width="24" stroke-linecap="round"/><polyline points="112,160 116,236 118,290" fill="none" stroke="${DARK}" stroke-width="24" stroke-linecap="round"/><circle cx="84" cy="236" r="9" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><circle cx="116" cy="236" r="9" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><line x1="88" y1="168" x2="84" y2="226" stroke="${c}" stroke-width="2"/><line x1="112" y1="168" x2="116" y2="226" stroke="${c}" stroke-width="2"/>`,
+    4: (c) => `<path d="M70 280 L92 280 L94 304 L66 304 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><path d="M108 280 L130 280 L134 304 L106 304 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/>`,
+  },
+  // in the right hand (viewer's left, hand at 55,182)
+  weapon: {
+    1: (c) => `<line x1="55" y1="182" x2="24" y2="66" stroke="${c}" stroke-width="3.5" filter="url(#dglow)"/><line x1="55" y1="182" x2="61" y2="206" stroke="#3a2a20" stroke-width="5" stroke-linecap="round"/><line x1="47" y1="180" x2="63" y2="176" stroke="${EDGE}" stroke-width="3"/>`,
+    2: (c) => `<path d="M55 180 L30 96 L40 94 L60 176 Z" fill="${c}" opacity="0.85"/><line x1="56" y1="182" x2="60" y2="200" stroke="#3a2a20" stroke-width="5" stroke-linecap="round"/>`,
+    3: (c) => `<line x1="55" y1="190" x2="38" y2="118" stroke="${EDGE}" stroke-width="7" stroke-linecap="round"/><line x1="42" y1="134" x2="37" y2="114" stroke="${c}" stroke-width="7" stroke-linecap="round" filter="url(#dglow)"/>`,
+    4: (c) => `<line x1="56" y1="196" x2="36" y2="104" stroke="#3a2a20" stroke-width="5" stroke-linecap="round"/><path d="M38 104 L18 96 L14 124 L42 120 Z" fill="${c}" filter="url(#dglow)"/>`,
+    5: (c) => `<line x1="55" y1="182" x2="28" y2="78" stroke="${EDGE}" stroke-width="8"/><line x1="55" y1="182" x2="28" y2="78" stroke="${c}" stroke-width="8" stroke-dasharray="3 3"/><line x1="55" y1="182" x2="60" y2="202" stroke="#3a2a20" stroke-width="5" stroke-linecap="round"/>`,
+    6: (c) => `<path d="M44 172 L70 172 L70 180 L58 180 L56 194 L48 194 L50 180 L44 180 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/>`,
+    7: (c) => `<path d="M32 172 L72 172 L72 182 L62 182 L60 196 L52 196 L54 182 L32 182 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="40" y="182" width="7" height="16" fill="${DARK}" stroke="${c}"/>`,
+    8: (c) => `<path d="M14 170 L80 170 L80 182 L64 182 L62 196 L54 196 L56 182 L14 182 Z" fill="${DARK}" stroke="${c}" stroke-width="2"/><line x1="16" y1="176" x2="54" y2="176" stroke="${c}" stroke-width="2" filter="url(#dglow)"/>`,
+    9: (c) => `<rect x="34" y="178" width="34" height="22" rx="3" fill="${DARK}" stroke="${c}" stroke-width="2"/><rect x="39" y="182" width="24" height="10" fill="${c}" opacity="0.6" filter="url(#dglow)"/><path d="M68 186 Q90 200 84 230" fill="none" stroke="${c}" stroke-width="1.5"/>`,
+    10: (c) => `<path d="M55 182 Q20 160 40 120 Q60 84 30 60" fill="none" stroke="${c}" stroke-width="3" filter="url(#dglow)"/>`,
+  },
+  // in the left hand (viewer's right, hand at 145,182)
+  offhand: {
+    1: (c) => `<rect x="134" y="128" width="40" height="76" rx="5" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><rect x="142" y="140" width="24" height="6" fill="${c}" opacity="0.7"/>`,
+    2: (c) => `<circle cx="152" cy="176" r="20" fill="${DARK}" stroke="${c}" stroke-width="2.5"/><circle cx="152" cy="176" r="6" fill="${c}" opacity="0.7"/>`,
+    3: (c) => `<rect x="138" y="160" width="12" height="9" fill="${DARK}" stroke="${c}" stroke-width="1.5"/><path d="M144 160 Q150 100 116 44" fill="none" stroke="${c}" stroke-width="1" stroke-dasharray="2 3" filter="url(#dglow)"/>`,
+    4: (c) => `<rect x="124" y="142" width="16" height="22" rx="2" fill="${DARK}" stroke="${c}" stroke-width="2"/><line x1="128" y1="148" x2="136" y2="148" stroke="${c}"/><line x1="128" y1="154" x2="136" y2="154" stroke="${c}"/>`,
+    5: (c) => `<line x1="74" y1="72" x2="124" y2="152" stroke="${c}" stroke-width="6" stroke-dasharray="4 2"/>`,
+    6: (c) => `<circle cx="150" cy="168" r="7" fill="${c}" filter="url(#dglow)" opacity="0.85"/><circle cx="150" cy="168" r="13" fill="none" stroke="${c}" opacity="0.5"/>`,
+  },
+  neural: { any: (c) => `<circle cx="115" cy="38" r="3.5" fill="${c}" filter="url(#dglow)"/><path d="M115 38 L122 30" stroke="${c}" stroke-width="1.5"/>` },
+  chassis: { any: (c) => `<path d="M100 88 L107 98 L100 112 L93 98 Z" fill="${c}" opacity="0.8" filter="url(#dglow)"/><line x1="100" y1="112" x2="100" y2="150" stroke="${c}" stroke-width="1.5" stroke-dasharray="3 3"/>` },
+};
+export function paperDoll(hero, accent) {
+  const eq = hero.eq;
+  const g = (slot) => {
+    const it = eq[slot];
+    if (!it) return '';
+    const tab = GEAR_SVG[slot];
+    const f = tab[it.look] || tab.any || tab[1];
+    return f ? f(RARITY[it.rarity].color) : '';
+  };
+  const limb = (pts, w) => `<polyline points="${pts}" fill="none" stroke="${EDGE}" stroke-width="${w + 2}" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${pts}" fill="none" stroke="#18212e" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const legsHeavy = eq.legs && eq.legs.look === 3;
+  return `<svg class="dollsvg" viewBox="0 0 200 320" xmlns="http://www.w3.org/2000/svg">
+  <defs><filter id="dglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <radialGradient id="dfloor"><stop offset="0" stop-color="${accent}" stop-opacity="0.35"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs>
+  <ellipse cx="100" cy="304" rx="70" ry="10" fill="url(#dfloor)"/>
+  ${eq.offhand && eq.offhand.look === 4 ? g('offhand') : ''}
+  ${legsHeavy ? '' : limb('88,160 84,236 82,292', 15) + limb('112,160 116,236 118,292', 15)}
+  <ellipse cx="80" cy="298" rx="11" ry="6" fill="#18212e" stroke="${EDGE}"/><ellipse cx="120" cy="298" rx="11" ry="6" fill="#18212e" stroke="${EDGE}"/>
+  ${g('legs')}
+  <path d="M72 70 L128 70 L122 152 L78 152 Z" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
+  <rect x="80" y="148" width="40" height="18" rx="4" fill="#18212e" stroke="${EDGE}"/>
+  ${eq.body && eq.body.look === 2 ? '' : ''}${g('body')}
+  ${limb('72,77 60,130 56,176', 12) + limb('128,77 140,130 144,176', 12)}
+  <circle cx="55" cy="182" r="6" fill="#18212e" stroke="${EDGE}"/><circle cx="145" cy="182" r="6" fill="#18212e" stroke="${EDGE}"/>
+  ${g('arms')}
+  <rect x="94" y="58" width="12" height="14" fill="#18212e" stroke="${EDGE}"/>
+  <circle cx="100" cy="44" r="17" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
+  ${eq.head ? '' : `<rect x="88" y="40" width="24" height="4" rx="2" fill="${accent}" filter="url(#dglow)"/>`}
+  ${g('head')}${g('chassis')}${g('neural')}
+  ${g('weapon')}${eq.offhand && eq.offhand.look !== 4 ? g('offhand') : ''}
+</svg>`;
 }
 
-// mode: 'inv' (click equips, shift-click drops) or 'vendor' (click sells)
-export function renderInventory(root, hero, mode, on) {
-  root.innerHTML = '';
-  $('#tip').classList.add('hidden');
-  const eq = document.createElement('div'); eq.className = 'equip';
-  for (const slot of SLOTS) {
-    const it = hero.eq[slot];
-    const c = cell(it, 'eq');
-    c.dataset.slot = slot;
-    if (!it) c.innerHTML = `<span class="empty">${slot}</span>`;
-    else {
-      wire(c, it, null, () => on.unequip(slot), [{ label: 'Unequip', fn: () => on.unequip(slot) }]);
+// the doll with its eight slot boxes around it
+const DOLL_L = ['head', 'body', 'arms', 'legs'], DOLL_R = ['neural', 'chassis', 'weapon', 'offhand'];
+function dollPanel(hero, on, cmpFor) {
+  const C = heroClass(hero);
+  const box = document.createElement('div');
+  box.className = 'doll';
+  const col = (slots, cls) => {
+    const d = document.createElement('div'); d.className = 'dcol ' + cls;
+    for (const slot of slots) {
+      const it = hero.eq[slot];
+      const c = cell(it, 'eq');
+      c.dataset.slot = slot;
+      if (!it) c.innerHTML = `<span class="ic ${slot} ghost"></span><span class="empty">${SLOT_NAMES[slot]}</span>`;
+      else wire(c, it, cmpFor ? cmpFor(slot) : null, () => on.unequip(slot), [{ label: 'Unequip', fn: () => on.unequip(slot) }]);
+      d.appendChild(c);
     }
-    eq.appendChild(c);
-  }
-  root.appendChild(eq);
-  const st = document.createElement('pre'); st.className = 'stats'; st.textContent = statsText(hero);
-  root.appendChild(st);
+    return d;
+  };
+  box.appendChild(col(DOLL_L, 'l'));
+  const fig = document.createElement('div'); fig.className = 'dfig';
+  fig.innerHTML = paperDoll(hero, C.color);
+  box.appendChild(fig);
+  box.appendChild(col(DOLL_R, 'r'));
+  return box;
+}
+function invGrid(hero, mode, on) {
   const grid = document.createElement('div'); grid.className = 'grid';
   for (let i = 0; i < INV_SIZE; i++) {
     const it = hero.inv[i];
@@ -204,7 +293,210 @@ export function renderInventory(root, hero, mode, on) {
     }
     grid.appendChild(c);
   }
-  root.appendChild(grid);
+  return grid;
+}
+
+// ---------------------------------------------------------------- the character panel
+// tabs: gear (paper doll + inventory), stats (the sheet), skills (the trees)
+export function renderCharacter(root, hero, tab, on, ctx = {}) {
+  root.innerHTML = '';
+  $('#tip').classList.add('hidden');
+  const C = heroClass(hero);
+  const head = document.createElement('div'); head.className = 'chead';
+  const free = pointsFree(hero);
+  head.innerHTML = `<span class="cname" style="color:${C.color}">${C.name.toUpperCase()}</span><span class="dim">${C.title} · level ${hero.lvl} · ${hero.xp} / ${xpToNext(hero.lvl)} xp</span>`;
+  const tabs = document.createElement('div'); tabs.className = 'tabs';
+  for (const [id, label] of [['gear', 'Gear'], ['stats', 'Stat sheet'], ['skills', `Skills${free ? ` · ${free} pt${free > 1 ? 's' : ''}` : ''}`]]) {
+    const b = document.createElement('button');
+    b.textContent = label; b.className = (tab === id ? 'on' : '') + (id === 'skills' && free ? ' pts' : '');
+    b.onclick = () => on.tab(id);
+    tabs.appendChild(b);
+  }
+  head.appendChild(tabs);
+  root.appendChild(head);
+  const body = document.createElement('div'); body.className = 'cbody ' + tab;
+  root.appendChild(body);
+  if (tab === 'gear') {
+    body.appendChild(dollPanel(hero, on));
+    const right = document.createElement('div'); right.className = 'gright';
+    right.appendChild(invGrid(hero, 'inv', on));
+    const S = heroStats(hero);
+    const q = document.createElement('div'); q.className = 'quick';
+    q.innerHTML = quickStats(S, ctx.depth || 0);
+    right.appendChild(q);
+    body.appendChild(right);
+  } else if (tab === 'stats') body.appendChild(statSheet(hero, ctx.depth || 0));
+  else body.appendChild(skillTrees(hero, on));
+}
+const fmt = (k, v) => {
+  const f = STATS[k] ? STATS[k].fmt : 'dec';
+  if (f === 'int') return String(Math.round(v));
+  if (f === 'pct') return `${Math.round(v * 10) / 10}%`;
+  if (f === 'm') return `${(Math.round(v * 10) / 10).toFixed(1)} m`;
+  return (Math.round(v * 10) / 10).toFixed(1) + (STATS[k].unit || '');
+};
+function quickStats(S, depth) {
+  const rows = [
+    ['Damage', `${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}`], ['Attacks / s', (1 / S.attackTime).toFixed(2)],
+    ['Integrity', Math.round(S.maxHp)], ['Energy', Math.round(S.maxEn)], ['Armour', `${Math.round(S.armor)} (−${Math.round(armorReduction(S.armor, depth) * 100)}%)`],
+    ['Crit', `${Math.round(S.crit)}% × ${(1 + S.critDmg / 100).toFixed(2)}`], ['Skill dmg', `+${Math.round(S.tech)}%`], ['Move', `${S.move >= 0 ? '+' : ''}${Math.round(S.move)}%`],
+  ];
+  return rows.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('') + '<div class="hint">full breakdown: Stat sheet tab</div>';
+}
+
+// one row per stat with every source that touched it, and the formula
+const CORE = ['maxHp', 'armor', 'dodge', 'regen', 'crit', 'critDmg', 'haste', 'tech', 'maxEn', 'enRegen', 'cdr', 'move'];
+function srcLines(list, unitPct) {
+  return list.map((s) => `<div class="src"><span>${esc(s.from)}</span><span class="${s.mode === 'inc' ? 'inc' : s.v < 0 ? 'neg' : ''}">${s.v > 0 ? '+' : ''}${Math.round(s.v * 10) / 10}${s.mode === 'inc' || unitPct ? '%' : ''}</span></div>`).join('');
+}
+function statRow(label, value, inner, cls = '') {
+  return `<details class="srow ${cls}" open><summary><span>${label}</span><b>${value}</b></summary>${inner}</details>`;
+}
+function statSheet(hero, depth) {
+  const S = heroStats(hero);
+  const wrap = document.createElement('div'); wrap.className = 'sheet';
+  const secs = {};
+  const sec = (name) => secs[name] || (secs[name] = []);
+  // weapon damage and attack rate first
+  const W = S.weapon;
+  const typeKey = W.wt === 'gun' ? 'gunDmg' : W.wt === 'deck' ? 'tech' : 'meleeDmg';
+  const incList = [].concat(S.src.dmg, S.src[typeKey].map((x) => Object.assign({}, x, { from: `${x.from} (${STATS[typeKey].label.toLowerCase()})` })));
+  sec('Offence').push(statRow('Weapon damage', `${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}`,
+    `<div class="src"><span>${esc(W.name)} (${WEAPON_TYPES[W.wt]})</span><span>${W.base[0]}–${W.base[1]}</span></div>` + srcLines(incList, true) +
+    `<div class="formula">${W.base[0]}–${W.base[1]} × (1 + ${Math.round(S.dmgInc)}%)</div>`, 'big'));
+  sec('Offence').push(statRow('Attack rate', `${(1 / S.attackTime).toFixed(2)} / s`,
+    `<div class="src"><span>${esc(W.name)} speed</span><span>${W.speed.toFixed(2)}</span></div>` + srcLines(S.src.haste, true) +
+    `<div class="formula">2 × ${W.speed.toFixed(2)} × (1 + ${Math.round(S.haste)}%)</div>`));
+  sec('Offence').push(statRow('Attack reach', `${S.reach.toFixed(1)} m`, W.ranged
+    ? `<div class="src"><span>${esc(W.name)} range</span><span>${(S.reach - S.range).toFixed(1)} m</span></div>` + srcLines(S.src.range.map((x) => Object.assign({}, x)), false)
+    : `<div class="src"><span>melee</span><span>2.2 m</span></div>` + (S.modSrc['atk.arc'] || []).map((x) => `<div class="src"><span>${esc(x.from)}</span><span class="inc">+${x.v}%</span></div>`).join('')));
+  for (const [k, def] of Object.entries(STATS)) {
+    if (k === 'dmg' || k === 'meleeDmg' || k === 'gunDmg' || k === 'range' || k === 'haste') continue;
+    const list = S.src[k];
+    if (!list.length && !CORE.includes(k)) continue;
+    let inner = srcLines(list.filter((x) => x.mode !== 'inc'), def.fmt === 'pct');
+    const incs = list.filter((x) => x.mode === 'inc');
+    if (incs.length) inner += srcLines(incs) + `<div class="formula">${fmt(k, S.flat[k])} × (1 + ${Math.round(S.inc[k] * 10) / 10}%)</div>`;
+    if (def.cap !== undefined && S.flat[k] * (1 + S.inc[k] / 100) > def.cap) inner += `<div class="formula cap">capped at ${def.cap}%</div>`;
+    if (k === 'armor') inner += `<div class="formula">takes ${Math.round(armorReduction(S.armor, depth) * 100)}% less damage at depth ${depth + 1}</div>`;
+    if (k === 'critDmg') inner += `<div class="formula">critical hits deal ×${(1 + S.critDmg / 100).toFixed(2)}</div>`;
+    if (!list.length) inner = '<div class="src none">no sources</div>';
+    sec(def.sec).push(statRow(def.label, fmt(k, S[k]), inner));
+  }
+  // special effects from tree nodes that aren't tied to one ability
+  const extra = ['burn', 'shield', 'laststand', 'contagion', 'adrenaline', 'stim.heal'].filter((k) => S.modSrc[k]);
+  if (extra.length) {
+    sec('Effects').push(...extra.map((k) => {
+      const list = S.modSrc[k];
+      return statRow(list[0].node.name, list[0].node.desc(hero.skills[list[0].node.id]), list.map((x) => `<div class="src"><span>${esc(x.from)}</span><span></span></div>`).join(''));
+    }));
+  }
+  for (const name of ['Offence', 'Defence', 'Utility', 'Effects']) {
+    if (!secs[name]) continue;
+    const d = document.createElement('div'); d.className = 'ssec';
+    d.innerHTML = `<h3>${name.toUpperCase()}</h3>` + secs[name].join('');
+    wrap.appendChild(d);
+  }
+  // abilities: the numbers combat uses, and which nodes changed them
+  const ab = document.createElement('div'); ab.className = 'ssec abil';
+  ab.innerHTML = '<h3>ABILITIES</h3>' + [attackStats(S), ...['pulse', 'nova', 'dash'].map((s) => abilityStats(abilityId(hero, s), S)), stimInfo(S)].map((a, i) => abilityCard(a, ['attack', 'pulse', 'nova', 'dash', 'stim'][i])).join('');
+  wrap.appendChild(ab);
+  return wrap;
+}
+function stimInfo(S) {
+  const heal = STIM.heal * (1 + (S.mods['stim.heal'] || 0) / 100);
+  return { name: STIM.name, desc: STIM.desc, lines: [['Heals', `${Math.round(S.maxHp * heal)} over 1.5 s`], ['Cooldown', `${STIM.cd} s`]], mods: S.modSrc['stim.heal'] || [], feeds: [] };
+}
+const SLOT_KEY = { attack: 'click', pulse: 'pulse', nova: 'nova', dash: 'dash', stim: 'stim' };
+function abilityCard(a, slot) {
+  const mods = a.mods.length ? `<div class="amods">${a.mods.map((m) => `<div>◆ ${esc(m.from)} — ${esc(m.node.desc(m.r))}</div>`).join('')}</div>` : '';
+  const feeds = a.feeds.length ? `<div class="afeed">scaled by ${a.feeds.join(', ')}</div>` : '';
+  return `<div class="acard"><div class="atop"><b>${esc(a.name)}</b><span class="dim">${SLOT_KEY[slot]}</span></div><div class="adesc">${esc(a.desc)}</div>
+    <div class="alines">${a.lines.map(([k, v, n]) => `<div><span>${k}</span><b>${v}</b>${n ? `<i>${n}</i>` : ''}</div>`).join('')}</div>${feeds}${mods}</div>`;
+}
+
+// ---------------------------------------------------------------- skill trees
+function skillTrees(hero, on) {
+  const C = heroClass(hero);
+  const wrap = document.createElement('div'); wrap.className = 'trees';
+  const free = pointsFree(hero);
+  const bar = document.createElement('div'); bar.className = 'tbar';
+  bar.innerHTML = `<span><b class="${free ? 'pts' : ''}">${free}</b> skill point${free === 1 ? '' : 's'} free · one per level · tiers unlock at ${TIER_REQ[1]} and ${TIER_REQ[2]} points in a tree</span>`;
+  const rb = document.createElement('button');
+  const spent = pointsSpent(hero);
+  rb.textContent = `Reset all (${respecCost(hero)} ¢)`;
+  rb.disabled = !spent;
+  rb.onclick = () => on.respec();
+  bar.appendChild(rb);
+  wrap.appendChild(bar);
+  const cols = document.createElement('div'); cols.className = 'tcols';
+  for (const tid of C.trees) {
+    const T = TREES[tid];
+    const n = pointsSpent(hero, tid);
+    const col = document.createElement('div'); col.className = 'tree';
+    col.innerHTML = `<h3 style="color:${C.color}">${T.name.toUpperCase()} <span class="dim">${n}</span></h3><div class="tblurb">${T.blurb}</div>`;
+    for (let tier = 0; tier < 3; tier++) {
+      const row = document.createElement('div');
+      const open = n >= TIER_REQ[tier];
+      row.className = 'tier' + (open ? '' : ' locked');
+      if (!open) row.dataset.req = `${TIER_REQ[tier] - n} more in ${T.name}`;
+      for (const node of T.nodes.filter((x) => x.tier === tier)) {
+        const r = hero.skills[node.id] || 0;
+        const b = document.createElement('button');
+        const can = canLearn(hero, node.id);
+        b.className = 'node' + (r ? ' has' : '') + (r >= node.max ? ' max' : '') + (can ? ' can' : '');
+        b.innerHTML = `<div class="nn">${esc(node.name)}</div><div class="pips">${'●'.repeat(r)}${'○'.repeat(node.max - r)}</div><div class="nd">${esc(node.desc(Math.max(1, r)))}</div>`;
+        bindTipHtml(b, () => `<div class="tt-name">${esc(node.name)} <span class="dim">${r}/${node.max}</span></div>` +
+          (r ? `<div>now: ${esc(node.desc(r))}</div>` : '') + (r < node.max ? `<div class="tt-imp">${r ? 'next' : 'rank 1'}: ${esc(node.desc(r + 1))}</div>` : '<div class="dim">maxed</div>') +
+          (!open ? `<div class="tt-old">needs ${TIER_REQ[tier]} points in ${T.name}</div>` : !free && r < node.max ? '<div class="tt-old">no free points</div>' : ''));
+        b.onclick = () => { if (can) on.learn(node.id); };
+        row.appendChild(b);
+      }
+      col.appendChild(row);
+    }
+    cols.appendChild(col);
+  }
+  wrap.appendChild(cols);
+  return wrap;
+}
+
+// ---------------------------------------------------------------- class select (new game)
+export function renderClassSelect(root, sel, onPick) {
+  root.innerHTML = '';
+  for (const id of CLASS_IDS) {
+    const C = CLASSES[id];
+    const h = newHero(id);
+    const card = document.createElement('div');
+    card.className = 'ccard' + (sel === id ? ' sel' : '');
+    card.style.setProperty('--cc', C.color);
+    const base = Object.entries(C.base).map(([k, v]) => statText(k, v)).join(' · ');
+    const abil = ['pulse', 'nova', 'dash'].map((s) => ABILITIES[C.skills[s]]);
+    card.innerHTML = `<div class="cdoll">${paperDoll(h, C.color)}</div>
+      <div class="cinfo"><div class="cname" style="color:${C.color}">${C.name.toUpperCase()}</div><div class="dim">${C.title}</div>
+      <p>${C.blurb}</p><div class="cbase">${base}</div>
+      <div class="cab">${abil.map((a) => `<div><b>${a.name}</b> — ${a.desc}</div>`).join('')}</div>
+      <div class="ctrees">${C.trees.map((t) => `<span>${TREES[t].name}</span>`).join('')}</div>
+      <div class="dim">starts with: ${Object.values(h.eq).filter(Boolean).map((it) => it.kind).join(', ')}</div></div>`;
+    card.onclick = () => onPick(id);
+    root.appendChild(card);
+  }
+}
+
+// vendor: compact equipped strip (compare against it) + the bag
+export function renderInventory(root, hero, mode, on) {
+  root.innerHTML = '';
+  $('#tip').classList.add('hidden');
+  const eq = document.createElement('div'); eq.className = 'equip strip';
+  for (const slot of SLOTS) {
+    const it = hero.eq[slot];
+    const c = cell(it, 'mini');
+    if (!it) c.innerHTML = `<span class="ic ${slot} ghost"></span>`;
+    else wire(c, it, null, () => on.unequip(slot), [{ label: 'Unequip', fn: () => on.unequip(slot) }]);
+    c.title = SLOT_NAMES[slot];
+    eq.appendChild(c);
+  }
+  root.appendChild(eq);
+  root.appendChild(invGrid(hero, mode, on));
 }
 export function renderVendor(root, stock, hero, on) {
   root.innerHTML = '';
@@ -218,8 +510,8 @@ export function renderVendor(root, stock, hero, on) {
   });
   root.appendChild(grid);
 }
-export function vendorStock(seed, depth) {
+export function vendorStock(seed, depth, cls) {
   const out = [];
-  for (let i = 0; i < 8; i++) out.push(makeItem(seed * 31 + i * 7919, Math.max(0, depth - 1 + (i % 3)), { luck: 0.6 + (i % 4) * 0.3 }));
+  for (let i = 0; i < 12; i++) out.push(makeItem(seed * 31 + i * 7919, Math.max(0, depth - 1 + (i % 3)), { luck: 0.6 + (i % 4) * 0.3, cls }));
   return out;
 }
