@@ -72,7 +72,7 @@ ducts, pipes, loading bays and smokestacks. The grammar options behind these are
 
 This is why the pieces fit together. Trims appear only on exposed edges, shopfronts only at street level,
 support pillars only under low overhangs, and bridge doors are carved wherever a bridge lands. Windows,
-wall colours and per-cell (`eachCell`) randomness are keyed to world position and painted attributes,
+wall colors and per-cell (`eachCell`) randomness are keyed to world position and painted attributes,
 not to merge results or primitive order. So adjacent blocks match, and nothing reshuffles while you paint.
 Edits regenerate only the affected 8×8-cell chunks.
 
@@ -112,11 +112,11 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
   The last level of every act has a **boss** in the exit room, and the stairwell stays sealed until it dies.
 - **Loot:** credits, stims and gear for **eight slots**: head, body, arms, legs, weapon, off-hand, neural implant
   and chassis implant. Gear comes in four rarities (common, tuned, prototype, relic). Every base has a look
-  (it shows on the paper doll and on the character in the world), base armour / damage, and often an implicit
+  (it shows on the paper doll and on the character in the world), base armor / damage, and often an implicit
   stat (a Cyberdeck adds skill damage, Runner greaves add move speed). Rarer items roll more affixes from 16
-  (damage, crit chance and damage, attack speed, leech, integrity, armour, regen, energy, energy regen, move
+  (damage, crit chance and damage, attack speed, leech, integrity, armor, regen, energy, energy regen, move
   speed, dodge, skill damage, cooldown reduction, thorns, loot find). Weapons drop as blades, batons, guns or
-  cyberdecks, leaning towards your class. Shields add block chance. Vault rooms hold a cache you can crack with
+  cyberdecks, leaning toward your class. Shields add block chance. Vault rooms hold a cache you can crack with
   E. Hold Alt to label every drop.
 - **Character panel:** **I** (or Tab) opens it on **Gear**: a paper doll with the eight slots around it, the bag
   (30 slots) and a stat summary. Click to equip, shift-click or right-click to drop, click a worn slot to take it
@@ -148,9 +148,9 @@ refunds every point for 25 ¢ per level.
 
 | class | skills (RMB / 1 / 2) | trees |
 |---|---|---|
-| **Ronin** · +25 integrity, +8 armour, +0.4 regen | Rending Wave (piercing crescent), Seismic Slam (stun ring, craters the floor), Blink Step (damaging dash) | **Blade** (melee damage, crit, wider arcs, leech, wave pierce, crit damage) · **Chrome** (armour %, integrity %, thorns, regen, last stand) · **Kinetics** (move, cooldowns, slam radius and damage, dash damage, kill resets) |
-| **Netrunner** · +45 energy, +4 energy/s, +15% skill damage | Short Circuit (homing bolt that chains), System Crash (big stun ring), Ghost Protocol (long untouchable dash) | **Quickhacks** (skill damage, crit, extra chains, cheaper bolts, no chain falloff) · **Daemons** (burn damage over time, stun length, crash radius and damage, contagion) · **ICE** (energy %, energy regen %, energy shield, armour, longer Ghost, crash on Ghost) |
-| **Gunslinger** · +4% crit, +6% move, +3% dodge | Scattershot (pellet fan), Frag Grenade (thrown, explodes, craters), Combat Roll (resets the gun) | **Marksman** (gun damage, crit, piercing rounds, range, attack speed, crit damage) · **Demolitions** (grenade radius, damage and count, extra pellets, burn) · **Tactics** (move, dodge, armour %, stims, crit after a roll, energy on kill) |
+| **Ronin** · +25 integrity, +8 armor, +0.4 regen | Rending Wave (piercing crescent), Seismic Slam (stun ring, craters the floor), Blink Step (damaging dash) | **Blade** (melee damage, crit, wider arcs, leech, wave pierce, crit damage) · **Chrome** (armor %, integrity %, thorns, regen, last stand) · **Kinetics** (move, cooldowns, slam radius and damage, dash damage, kill resets) |
+| **Netrunner** · +45 energy, +4 energy/s, +15% skill damage | Short Circuit (homing bolt that chains), System Crash (big stun ring), Ghost Protocol (long untouchable dash) | **Quickhacks** (skill damage, crit, extra chains, cheaper bolts, no chain falloff) · **Daemons** (burn damage over time, stun length, crash radius and damage, contagion) · **ICE** (energy %, energy regen %, energy shield, armor, longer Ghost, crash on Ghost) |
+| **Gunslinger** · +4% crit, +6% move, +3% dodge | Scattershot (pellet fan), Frag Grenade (thrown, explodes, craters), Combat Roll (resets the gun) | **Marksman** (gun damage, crit, piercing rounds, range, attack speed, crit damage) · **Demolitions** (grenade radius, damage and count, extra pellets, burn) · **Tactics** (move, dodge, armor %, stims, crit after a roll, energy on kill) |
 
 **Stats** are a pipeline (`heroStats` in `src/levels/items.js`). Every source (base, class, level, each item's
 base / implicit / affixes, each skill node) adds a flat amount or a percent increase to a stat. A stat is
@@ -166,13 +166,13 @@ the general stats that scaled it and every tree node that modified it. Combat re
 itself from what's equipped. That means five helmets, five body pieces (long coat, plates, a stealth suit with
 circuit lines), gauntlets, wraps and gloves, greaves, servo legs and boots, ten weapon models (katana, machete,
 shock baton, thermal axe, chain-blade, pistol, SMG, rail rifle, forearm deck, data lash) and off-hands (shields,
-buckler, smart-link, a capacitor pack, a bandolier, a floating holo-orb). Trims glow in the item's rarity colour,
+buckler, smart-link, a capacitor pack, a bandolier, a floating holo-orb). Trims glow in the item's rarity color,
 blades swing in an arc, and guns come up to aim when firing. The paper doll in the panel is an SVG version of the
 same gear.
 
 ### Craters
-Terrain deformation is SDF subtraction. A crater is a sphere `(centre, radius)` whose centre sits a little above
-the floor. Every static-scene distance is clamped with `max(d, radius − |p − centre|)`, which carves a bowl out of
+Terrain deformation is SDF subtraction. A crater is a sphere `(center, radius)` whose center sits a little above
+the floor. Every static-scene distance is clamped with `max(d, radius − |p − center|)`, which carves a bowl out of
 the floor slab, or a bite out of a wall if it's close enough. Carving only removes material, so the result is
 still a safe distance bound and the march, shadows, reflections and GI all see the hole with no other changes. The
 Sim keeps up to 48 craters (merging repeated hits on one spot) and packs them after the dynamic lights in the actor
@@ -183,7 +183,7 @@ so you walk across a crater as if it were level.
 
 ### Physics props
 The level grammar places dynamic objects with the `body(kind, opts)` terminal instead of static geometry. The
-scope's box becomes the body (centre, half extents, yaw). The `Barrels`, `Crates` and `Drums` slot props are now
+scope's box becomes the body (center, half extents, yaw). The `Barrels`, `Crates` and `Drums` slot props are now
 all bodies, so their tiles stay walkable once you clear them. A themed `Clutter_<theme>` rule also puts breakables
 along room walls, never next to a door, a prop slot or the lifts:
 
@@ -283,12 +283,12 @@ generates campaigns headlessly and checks every guarantee.
   and the composite blurs it over a footprint that grows with roughness. Both are deterministic, so direct
   light and reflections are stable from the first frame: no grain, nothing to settle when the camera stops.
   **One-bounce diffuse GI** is traced at quarter resolution (normals rebuilt from the depth buffer), so neon
-  and lit windows spill coloured light onto nearby walls and floors.
+  and lit windows spill colored light onto nearby walls and floors.
 - The GI bounce is the only Monte Carlo part. The renderer splits the image into a small G-buffer (direct
   light, diffuse irradiance, specular, albedo), reprojects last frame's lighting through the depth buffer
   (rejecting disocclusions) and accumulates the diffuse light over up to 64 frames, then runs an edge-aware
   spatial filter. Moving things (player, enemies, props, effects) keep no history and don't emit into the
-  bounce. Albedo is multiplied back in afterwards, so textures stay sharp. Nothing non-finite is ever let
+  bounce. Albedo is multiplied back in afterward, so textures stay sharp. Nothing non-finite is ever let
   into the history.
 - HDR post: a 6-level bloom chain (13-tap downsample with a Karis-weighted first level, tent upsample), then a
   Catmull-Rom upscale from the render resolution to the full-resolution canvas, exposure, ACES and grain.

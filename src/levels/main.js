@@ -115,7 +115,7 @@ function rebuildLevel() {
   game.world.checks = L.checks;
   game.world.stats = { prims: out.prims.length, lights: out.lights.length };
 }
-// vault rooms hold a cache (the Cache prop sits on the room's centre slot)
+// vault rooms hold a cache (the Cache prop sits on the room's center slot)
 function caches(L) {
   const T = LV.T, out = [];
   for (const r of L.live) {
@@ -832,7 +832,7 @@ function updatePlayer(dt, now) {
   if (mx || mz) {
     player.path = null; player.target = null;
     const l = Math.hypot(mx, mz);
-    const s = run * dt * Math.min(1, l) / l; // the stick is analogue
+    const s = run * dt * Math.min(1, l) / l; // the stick is analog
     [player.x, player.z] = nav.step(player.x, player.z, mx * s, mz * s, PLAYER_R);
     player.yaw = turn(player.yaw, Math.atan2(mx, mz), dt);
   } else {

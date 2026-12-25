@@ -24,7 +24,7 @@ export class NavGrid {
     }
     return true;
   }
-  // nearest walkable cell centre to a point (for clicks on props / walls)
+  // nearest walkable cell center to a point (for clicks on props / walls)
   nearest(px, pz, maxR) {
     const [cx, cz] = this.toCell(px, pz);
     if (this.ok(cx, cz)) return [cx, cz];

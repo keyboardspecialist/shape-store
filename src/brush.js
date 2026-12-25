@@ -52,7 +52,7 @@ function baseOf(hit, sideToo) {
   // pointing at a wall: start at the floor under the cursor (grow a wing out of it)
   return sideToo && hit.n[1] === 0 ? Math.max(0, hit.cell[1]) : 0;
 }
-// column a hit refers to: the hit cell's column for tops, the outward neighbour for walls, ground cell for ground
+// column a hit refers to: the hit cell's column for tops, the outward neighbor for walls, ground cell for ground
 function columnOf(hit) {
   if (hit.ground) return [hit.cell[0], hit.cell[2]];
   if (hit.n[1] !== 0) return [hit.cell[0], hit.cell[2]];

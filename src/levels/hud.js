@@ -168,7 +168,7 @@ function bindTip(el, it, cmp) { bindTipHtml(el, () => tooltip(it, cmp)); }
 
 // ---------------------------------------------------------------- paper doll
 // An SVG figure wearing the equipped gear: every slot has a few looks (item.look)
-// drawn in the item's rarity colour. Mirrors what the shader puts on the player.
+// drawn in the item's rarity color. Mirrors what the shader puts on the player.
 const DARK = '#141c28', EDGE = '#2c3c54';
 const GEAR_SVG = {
   head: {
@@ -338,7 +338,7 @@ const fmt = (k, v) => {
 function quickStats(S, depth) {
   const rows = [
     ['Damage', `${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}`], ['Attacks / s', (1 / S.attackTime).toFixed(2)],
-    ['Integrity', Math.round(S.maxHp)], ['Energy', Math.round(S.maxEn)], ['Armour', `${Math.round(S.armor)} (−${Math.round(armorReduction(S.armor, depth) * 100)}%)`],
+    ['Integrity', Math.round(S.maxHp)], ['Energy', Math.round(S.maxEn)], ['Armor', `${Math.round(S.armor)} (−${Math.round(armorReduction(S.armor, depth) * 100)}%)`],
     ['Crit', `${Math.round(S.crit)}% × ${(1 + S.critDmg / 100).toFixed(2)}`], ['Skill dmg', `+${Math.round(S.tech)}%`], ['Move', `${S.move >= 0 ? '+' : ''}${Math.round(S.move)}%`],
   ];
   return rows.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('') + '<div class="hint">full breakdown: Stat sheet tab</div>';
@@ -361,13 +361,13 @@ function statSheet(hero, depth) {
   const W = S.weapon;
   const typeKey = W.wt === 'gun' ? 'gunDmg' : W.wt === 'deck' ? 'tech' : 'meleeDmg';
   const incList = [].concat(S.src.dmg, S.src[typeKey].map((x) => Object.assign({}, x, { from: `${x.from} (${STATS[typeKey].label.toLowerCase()})` })));
-  sec('Offence').push(statRow('Weapon damage', `${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}`,
+  sec('Offense').push(statRow('Weapon damage', `${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}`,
     `<div class="src"><span>${esc(W.name)} (${WEAPON_TYPES[W.wt]})</span><span>${W.base[0]}–${W.base[1]}</span></div>` + srcLines(incList, true) +
     `<div class="formula">${W.base[0]}–${W.base[1]} × (1 + ${Math.round(S.dmgInc)}%)</div>`, 'big'));
-  sec('Offence').push(statRow('Attack rate', `${(1 / S.attackTime).toFixed(2)} / s`,
+  sec('Offense').push(statRow('Attack rate', `${(1 / S.attackTime).toFixed(2)} / s`,
     `<div class="src"><span>${esc(W.name)} speed</span><span>${W.speed.toFixed(2)}</span></div>` + srcLines(S.src.haste, true) +
     `<div class="formula">2 × ${W.speed.toFixed(2)} × (1 + ${Math.round(S.haste)}%)</div>`));
-  sec('Offence').push(statRow('Attack reach', `${S.reach.toFixed(1)} m`, W.ranged
+  sec('Offense').push(statRow('Attack reach', `${S.reach.toFixed(1)} m`, W.ranged
     ? `<div class="src"><span>${esc(W.name)} range</span><span>${(S.reach - S.range).toFixed(1)} m</span></div>` + srcLines(S.src.range.map((x) => Object.assign({}, x)), false)
     : `<div class="src"><span>melee</span><span>2.2 m</span></div>` + (S.modSrc['atk.arc'] || []).map((x) => `<div class="src"><span>${esc(x.from)}</span><span class="inc">+${x.v}%</span></div>`).join('')));
   for (const [k, def] of Object.entries(STATS)) {
@@ -391,7 +391,7 @@ function statSheet(hero, depth) {
       return statRow(list[0].node.name, list[0].node.desc(hero.skills[list[0].node.id]), list.map((x) => `<div class="src"><span>${esc(x.from)}</span><span></span></div>`).join(''));
     }));
   }
-  for (const name of ['Offence', 'Defence', 'Utility', 'Effects']) {
+  for (const name of ['Offense', 'Defense', 'Utility', 'Effects']) {
     if (!secs[name]) continue;
     const d = document.createElement('div'); d.className = 'ssec';
     d.innerHTML = `<h3>${name.toUpperCase()}</h3>` + secs[name].join('');

@@ -4,7 +4,7 @@
 // An item is plain JSON (it lives in the save):
 //   { id, slot, kind, look, rarity, ilvl, name, value,
 //     wt?, dmg?: [lo, hi], speed?, range?   (weapons)
-//     armor?, block?,                         (armour pieces, shields)
+//     armor?, block?,                         (armor pieces, shields)
 //     imp: {stat: v},                         (implicit: comes with the base)
 //     stats: {affix: v} }                     (rolled affixes)
 
@@ -75,7 +75,7 @@ export const KINDS = {
     { kind: 'Reflex chip', look: 1, imp: { haste: 4 } },
     { kind: 'Cortex booster', look: 2, imp: { tech: 8 } },
     { kind: 'Optic array', look: 3, imp: { crit: 3 } },
-    { kind: 'Threat analyser', look: 4, imp: { dodge: 3 } },
+    { kind: 'Threat analyzer', look: 4, imp: { dodge: 3 } },
     { kind: 'Pain editor', look: 5, imp: { maxHp: 12 } },
   ],
   chassis: [
@@ -90,7 +90,7 @@ const KIND_BY_NAME = {};
 for (const [slot, list] of Object.entries(KINDS)) for (const b of list) KIND_BY_NAME[b.kind] = Object.assign(b, { slot });
 
 // affix: label, roll(ilvl, R) -> value, prefix word, slots that may roll it
-const ARMOUR = ['head', 'body', 'arms', 'legs'];
+const ARMOR = ['head', 'body', 'arms', 'legs'];
 export const AFFIXES = {
   dmg:     { roll: (l, R) => Math.round(6 + R() * (8 + l * 1.2)), word: 'Brutal', slots: ['weapon', 'arms', 'neural'] },
   crit:    { roll: (l, R) => Math.round(3 + R() * (4 + l * 0.25)), word: 'Keen', slots: ['weapon', 'head', 'neural', 'offhand'] },
@@ -98,7 +98,7 @@ export const AFFIXES = {
   haste:   { roll: (l, R) => Math.round(5 + R() * (6 + l * 0.3)), word: 'Overclocked', slots: ['weapon', 'arms', 'neural', 'offhand'] },
   leech:   { roll: (l, R) => Math.round(2 + R() * 3), word: 'Vampiric', slots: ['weapon', 'arms'] },
   maxHp:   { roll: (l, R) => Math.round(10 + R() * (10 + l * 4)), word: 'Reinforced', slots: ['body', 'legs', 'head', 'chassis', 'offhand'] },
-  armor:   { roll: (l, R) => Math.round(3 + R() * (3 + l * 1.5)), word: 'Hardened', slots: [...ARMOUR, 'offhand', 'chassis'] },
+  armor:   { roll: (l, R) => Math.round(3 + R() * (3 + l * 1.5)), word: 'Hardened', slots: [...ARMOR, 'offhand', 'chassis'] },
   regen:   { roll: (l, R) => +(0.5 + R() * (0.8 + l * 0.12)).toFixed(1), word: 'Self-healing', slots: ['body', 'chassis', 'head'] },
   maxEn:   { roll: (l, R) => Math.round(8 + R() * (8 + l)), word: 'Capacitive', slots: ['neural', 'chassis', 'offhand', 'head'] },
   enRegen: { roll: (l, R) => +(1 + R() * (1.5 + l * 0.1)).toFixed(1), word: 'Charged', slots: ['neural', 'chassis'] },
@@ -113,21 +113,21 @@ export const AFFIXES = {
 // every stat the sheet knows: label, section, display format, optional cap
 //   fmt: 'int' | 'dec' | 'pct' | 'm'
 export const STATS = {
-  maxHp:   { label: 'Integrity', sec: 'Defence', fmt: 'int' },
-  armor:   { label: 'Armour', sec: 'Defence', fmt: 'int' },
-  dodge:   { label: 'Dodge chance', sec: 'Defence', fmt: 'pct', cap: 40, text: (v) => `+${v}% dodge chance` },
-  block:   { label: 'Block chance', sec: 'Defence', fmt: 'pct', cap: 50, text: (v) => `${v}% chance to block half a hit` },
-  regen:   { label: 'Integrity regen', sec: 'Defence', fmt: 'dec', unit: '/s', text: (v) => `+${v} integrity / s` },
-  thorns:  { label: 'Thorns', sec: 'Defence', fmt: 'int', text: (v) => `melee attackers take ${v} damage` },
-  dmg:     { label: 'Damage', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% damage` },
-  meleeDmg:{ label: 'Melee damage', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% melee damage` },
-  gunDmg:  { label: 'Gun damage', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% gun damage` },
-  crit:    { label: 'Critical chance', sec: 'Offence', fmt: 'pct', cap: 75, text: (v) => `+${v}% critical chance` },
-  critDmg: { label: 'Critical damage', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% critical damage` },
-  haste:   { label: 'Attack speed', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% attack speed` },
-  tech:    { label: 'Skill damage', sec: 'Offence', fmt: 'pct', text: (v) => `+${v}% skill damage` },
-  leech:   { label: 'Leech', sec: 'Offence', fmt: 'pct', text: (v) => `${v}% of damage heals you` },
-  range:   { label: 'Attack range', sec: 'Offence', fmt: 'm', text: (v) => `+${v} m range` },
+  maxHp:   { label: 'Integrity', sec: 'Defense', fmt: 'int' },
+  armor:   { label: 'Armor', sec: 'Defense', fmt: 'int' },
+  dodge:   { label: 'Dodge chance', sec: 'Defense', fmt: 'pct', cap: 40, text: (v) => `+${v}% dodge chance` },
+  block:   { label: 'Block chance', sec: 'Defense', fmt: 'pct', cap: 50, text: (v) => `${v}% chance to block half a hit` },
+  regen:   { label: 'Integrity regen', sec: 'Defense', fmt: 'dec', unit: '/s', text: (v) => `+${v} integrity / s` },
+  thorns:  { label: 'Thorns', sec: 'Defense', fmt: 'int', text: (v) => `melee attackers take ${v} damage` },
+  dmg:     { label: 'Damage', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% damage` },
+  meleeDmg:{ label: 'Melee damage', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% melee damage` },
+  gunDmg:  { label: 'Gun damage', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% gun damage` },
+  crit:    { label: 'Critical chance', sec: 'Offense', fmt: 'pct', cap: 75, text: (v) => `+${v}% critical chance` },
+  critDmg: { label: 'Critical damage', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% critical damage` },
+  haste:   { label: 'Attack speed', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% attack speed` },
+  tech:    { label: 'Skill damage', sec: 'Offense', fmt: 'pct', text: (v) => `+${v}% skill damage` },
+  leech:   { label: 'Leech', sec: 'Offense', fmt: 'pct', text: (v) => `${v}% of damage heals you` },
+  range:   { label: 'Attack range', sec: 'Offense', fmt: 'm', text: (v) => `+${v} m range` },
   maxEn:   { label: 'Energy', sec: 'Utility', fmt: 'int' },
   enRegen: { label: 'Energy regen', sec: 'Utility', fmt: 'dec', unit: '/s', text: (v) => `+${v} energy / s` },
   cdr:     { label: 'Cooldown reduction', sec: 'Utility', fmt: 'pct', cap: 40, text: (v) => `+${v}% cooldown reduction` },
@@ -135,7 +135,7 @@ export const STATS = {
   find:    { label: 'Loot find', sec: 'Utility', fmt: 'pct', text: (v) => `+${v}% rarer loot` },
 };
 STATS.maxHp.text = (v) => `+${v} max integrity`;
-STATS.armor.text = (v) => `+${v} armour`;
+STATS.armor.text = (v) => `+${v} armor`;
 STATS.maxEn.text = (v) => `+${v} max energy`;
 export const statText = (k, v) => (STATS[k] && STATS[k].text ? STATS[k].text(v) : `${k} ${v}`);
 
@@ -158,7 +158,7 @@ function pickSlot(R) {
   for (const s of SLOTS) { x -= SLOT_W[s]; if (x <= 0) return s; }
   return 'weapon';
 }
-// weapons a class likes (drops lean towards them 60% of the time)
+// weapons a class likes (drops lean toward them 60% of the time)
 const CLASS_WT = { ronin: ['blade', 'blunt'], netrunner: ['deck'], gunslinger: ['gun'] };
 
 // opts: { slot, rarity, luck, kind (force a base by name), cls (bias weapon drops) }
@@ -204,7 +204,7 @@ export function makeItem(seed, ilvl, opts = {}) {
 export function itemLines(it) {
   const out = [];
   if (it.dmg) out.push([`${it.dmg[0]}–${it.dmg[1]} damage · ${it.speed.toFixed(2)} speed${it.range ? ` · ${it.range} m range` : ' · melee'}`, 'base']);
-  if (it.armor) out.push([`${it.armor} armour`, 'base']);
+  if (it.armor) out.push([`${it.armor} armor`, 'base']);
   if (it.block) out.push([`${it.block}% block chance`, 'base']);
   for (const [k, v] of Object.entries(it.imp || {})) out.push([statText(k, v), 'imp']);
   for (const [k, v] of Object.entries(it.stats)) out.push([statText(k, v), 'affix']);
@@ -214,7 +214,7 @@ export function itemLines(it) {
 // ------------------------------------------------------------------ stats
 // The pipeline: every source adds flat amounts (`flat`) or percent increases
 // (`inc`) to a stat; a stat's value is sum(flat) * (1 + sum(inc) / 100).
-// Each contribution is recorded with its source so the sheet can show the maths.
+// Each contribution is recorded with its source so the sheet can show the math.
 const UNARMED = { kind: 'Fists', wt: 'blunt', dmg: [3, 6], speed: 1.1 };
 export function heroStats(hero) {
   const C = heroClass(hero);
@@ -276,7 +276,7 @@ export function heroStats(hero) {
   S.reach = S.weapon.ranged ? (w.range || 9) + S.range : 2.2 * (1 + (mods['atk.arc'] || 0) / 100);
   return S;
 }
-// damage reduction from armour at a given depth (same formula as Sim.hurtPlayer)
+// damage reduction from armor at a given depth (same formula as Sim.hurtPlayer)
 export const armorReduction = (armor, depth) => armor / (armor + 45 + depth * 9);
 
 // ------------------------------------------------------------------ hero
@@ -294,6 +294,7 @@ export function migrateHero(h) {
   const fixItem = (it) => {
     if (!it) return it;
     if (it.slot === 'armor') it.slot = 'body';
+    if (it.kind === 'Threat analyser') { it.kind = 'Threat analyzer'; it.name = it.name.replace('analyser', 'analyzer'); }
     if (it.slot === 'implant') it.slot = it.kind === 'Synth heart' ? 'chassis' : 'neural';
     const b = KIND_BY_NAME[it.kind];
     if (b) { it.look = b.look; if (b.wt) { it.wt = b.wt; if (b.range && !it.range) it.range = b.range; } }

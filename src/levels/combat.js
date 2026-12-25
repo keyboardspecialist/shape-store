@@ -38,7 +38,7 @@ const BOSS = {
 const ELITE_WORDS = ['Overclocked', 'Chromed', 'Feral', 'Shielded', 'Burning', 'Hollow'];
 
 export const MAX_CRATERS = 48;
-export const CRATER_FLOATS = 8; // (centre, radius) + (birth time, -, -, -)
+export const CRATER_FLOATS = 8; // (center, radius) + (birth time, -, -, -)
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const angDiff = (a, b) => { const d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); };
@@ -461,7 +461,7 @@ export class Sim {
       this.events('levelup', { lvl: h.lvl });
     }
   }
-  // an enemy hit lands on the player: dodge, block, armour, last stand, energy shield; src = melee attacker
+  // an enemy hit lands on the player: dodge, block, armor, last stand, energy shield; src = melee attacker
   hurtPlayer(v, player, src) {
     if (this.invuln > 0 || this.hero.hp <= 0) return;
     const S = this.stats, M = S.mods, h = this.hero;
@@ -824,7 +824,7 @@ export class Sim {
     }
     for (const a of deferred) put(...a);
     this.count = n;
-    // craters: centre + radius, then age (fresh ones glow)
+    // craters: center + radius, then age (fresh ones glow)
     const C = this.craterBuf;
     this.nCraters = this.craters.length;
     this.craters.forEach((c, i) => { C.set([c.x, c.y, c.z, c.r, this.time - c.t, 0, 0, 0], i * CRATER_FLOATS); });

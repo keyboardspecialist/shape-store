@@ -185,7 +185,7 @@ const paintDims = () => scene.grammar.paint || { cell: 4, floor: 3.3 };
 // What the brush is pointing at. The voxel DDA only knows painted cells, so it
 // is reconciled with the GPU pick (true SDF depth of whatever is visible):
 // if something else (a generated building, a sign...) is in front, the brush
-// builds against that surface instead of tunnelling through to the ground.
+// builds against that surface instead of tunneling through to the ground.
 function brushHit(ray) {
   const P = paintDims();
   const st = state.stroke;

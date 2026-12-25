@@ -120,7 +120,7 @@ export const COMPOSITE = VS + /* wgsl */ `
   let cs = textureLoad(accSpec, px, 0);
   let dep = cs.w;
   if (dep < 0.0) { return vec4f(d, 1.0); }
-  // edge-aware blur: wide while few samples have accumulated, gentle afterwards
+  // edge-aware blur: wide while few samples have accumulated, gentle afterward
   let hn = floor(c.w);
   let rough = fract(c.w);
   let stride = select(1, 2, hn < 8.0);

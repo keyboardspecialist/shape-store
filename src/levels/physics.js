@@ -223,7 +223,7 @@ export class Physics {
       b.x -= dx * pen * share; b.z -= dz * pen * share;
       const push = Math.max(0, -(pvx * dx + pvz * dz));
       // bring the body up to the pusher's speed (not beyond); shove a little above the
-      // centre so tall light things tip over
+      // center so tall light things tip over
       const want = Math.min(6, push * 1.1 + pen * share / Math.max(dt, 1e-3) * 0.3);
       const vn = -(b.vx * dx + b.vz * dz);
       if (share > 0 && vn < want) { const dv = (want - vn) * b.m * 0.7; b.impulse([-dx * dv, 0, -dz * dv], [dx * b.h[0], b.h[1] > 1.4 * Math.max(b.h[0], b.h[2]) ? Math.min(b.h[1] * 0.5, 0.45) : 0, dz * b.h[2]]); }
@@ -243,7 +243,7 @@ export class Physics {
     const c = [b.x, b.y, b.z];
     const top = b.y + b.ext()[1];
     const col = b.col;
-    // neighbours resting on it fall
+    // neighbors resting on it fall
     for (const o of this.bodies) if (!o.dead && Math.abs(o.x - b.x) < b.bound + o.bound && Math.abs(o.z - b.z) < b.bound + o.bound) o.wake();
     if (brk === 'splinter') {
       this.bits(c, 12, 4.5, 0.09, 0, col, b.burning ? 1.2 : 0);
@@ -301,7 +301,7 @@ export class Physics {
     this.debris(b, 3, 1, 'chunk', 7);
     for (let i = 0; i < 3; i++) this.smoke(x + (R() - 0.5) * 1.5, y + 0.5 + i * 0.6, z + (R() - 0.5) * 1.5, 1.0, 3.2, 0.7 + i * 0.25, 6 + R() * 3, [0.16, 0.15, 0.15], 1.0, 0.25);
     if (R() < 0.7) this.fire(x + (R() - 0.5) * 2, z + (R() - 0.5) * 2, 4 + R() * 2, 1.1);
-    // knock everything around, set off the neighbours
+    // knock everything around, set off the neighbors
     this.blast(x, y, z, RAD, 60, 320, 'blast', b);
     if (S.crater) S.crater(x, z, 1.5);
     const d = S.depth || 0;
@@ -395,7 +395,7 @@ export class Physics {
         if (b.tick <= 0) {
           b.tick = 0.5;
           this.hit(b, 3, null, null, 'burn');
-          // spread to flammable neighbours
+          // spread to flammable neighbors
           for (const o of this.bodies) {
             if (o === b || o.dead || !o.K.flammable || o.burning > 0) continue;
             if (Math.hypot(o.x - b.x, o.z - b.z) < b.bound + o.bound + 0.3 && R() < 0.2) o.burning = 5 + R() * 3;

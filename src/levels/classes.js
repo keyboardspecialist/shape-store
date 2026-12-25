@@ -80,12 +80,12 @@ export const TREES = {
     { id: 'rend', name: 'Rending Wave', tier: 2, max: 3, mods: { 'wave.pierce': 1, 'wave.dmg': 15 }, desc: (r) => `Rending Wave pierces ${P(r)} more and deals ${P(15 * r)}% damage` },
     { id: 'blossom', name: 'Death Blossom', tier: 2, max: 1, stats: { critDmg: 40 }, desc: (r) => `${P(40 * r)}% critical damage` },
   ] },
-  chrome: { name: 'Chrome', cls: 'ronin', blurb: 'Subdermal armour and synthetic muscle.', nodes: [
-    { id: 'plating', name: 'Subdermal Plating', tier: 0, max: 5, inc: { armor: 8 }, desc: (r) => `${P(8 * r)}% armour` },
+  chrome: { name: 'Chrome', cls: 'ronin', blurb: 'Subdermal armor and synthetic muscle.', nodes: [
+    { id: 'plating', name: 'Subdermal Plating', tier: 0, max: 5, inc: { armor: 8 }, desc: (r) => `${P(8 * r)}% armor` },
     { id: 'synthmuscle', name: 'Synth Muscle', tier: 0, max: 5, inc: { maxHp: 5 }, desc: (r) => `${P(5 * r)}% max integrity` },
     { id: 'reactive', name: 'Reactive Skin', tier: 1, max: 3, stats: { thorns: 5 }, desc: (r) => `melee attackers take ${5 * r} damage` },
     { id: 'nanites', name: 'Nanite Repair', tier: 1, max: 3, stats: { regen: 0.6 }, desc: (r) => `${P((0.6 * r).toFixed(1))} integrity / s` },
-    { id: 'bulwark', name: 'Bulwark', tier: 2, max: 3, stats: { armor: 12 }, inc: { maxHp: 4 }, desc: (r) => `${P(12 * r)} armour, ${P(4 * r)}% max integrity` },
+    { id: 'bulwark', name: 'Bulwark', tier: 2, max: 3, stats: { armor: 12 }, inc: { maxHp: 4 }, desc: (r) => `${P(12 * r)} armor, ${P(4 * r)}% max integrity` },
     { id: 'unbroken', name: 'Unbroken', tier: 2, max: 1, mods: { 'laststand': 1 }, desc: () => 'below 30% integrity you take 30% less damage' },
   ] },
   kinetics: { name: 'Kinetics', cls: 'ronin', blurb: 'Momentum: Blink Step and Seismic Slam.', nodes: [
@@ -117,7 +117,7 @@ export const TREES = {
     { id: 'capacitor', name: 'Capacitor', tier: 0, max: 5, inc: { maxEn: 8 }, desc: (r) => `${P(8 * r)}% max energy` },
     { id: 'flux', name: 'Flux', tier: 0, max: 5, inc: { enRegen: 8 }, desc: (r) => `${P(8 * r)}% energy regeneration` },
     { id: 'barrier', name: 'Barrier', tier: 1, max: 3, mods: { shield: 12 }, desc: (r) => `${12 * r}% of damage taken is drained from energy instead` },
-    { id: 'firewall', name: 'Firewall', tier: 1, max: 3, inc: { armor: 12 }, stats: { maxHp: 10 }, desc: (r) => `${P(12 * r)}% armour, ${P(10 * r)} integrity` },
+    { id: 'firewall', name: 'Firewall', tier: 1, max: 3, inc: { armor: 12 }, stats: { maxHp: 10 }, desc: (r) => `${P(12 * r)}% armor, ${P(10 * r)} integrity` },
     { id: 'phantom', name: 'Phantom', tier: 2, max: 3, mods: { 'ghost.invuln': 0.25, 'ghost.cd': -0.35 }, desc: (r) => `Ghost Protocol lasts ${P((0.25 * r).toFixed(2))} s longer, recharges ${(0.35 * r).toFixed(2)} s faster` },
     { id: 'blackice', name: 'Black ICE', tier: 2, max: 1, mods: { 'ghost.crash': 1 }, desc: () => 'Ghost Protocol leaves a System Crash where you started' },
   ] },
@@ -141,7 +141,7 @@ export const TREES = {
   tactics: { name: 'Tactics', cls: 'gunslinger', blurb: 'Mobility, evasion and field medicine.', nodes: [
     { id: 'fleet', name: 'Fleet Foot', tier: 0, max: 5, stats: { move: 3 }, desc: (r) => `${P(3 * r)}% move speed` },
     { id: 'evasion', name: 'Evasion', tier: 0, max: 5, stats: { dodge: 3 }, desc: (r) => `${P(3 * r)}% dodge chance` },
-    { id: 'lining', name: 'Kevlar Lining', tier: 1, max: 3, inc: { armor: 10 }, desc: (r) => `${P(10 * r)}% armour` },
+    { id: 'lining', name: 'Kevlar Lining', tier: 1, max: 3, inc: { armor: 10 }, desc: (r) => `${P(10 * r)}% armor` },
     { id: 'medic', name: 'Field Medic', tier: 1, max: 3, mods: { 'stim.heal': 15 }, stats: { regen: 0.3 }, desc: (r) => `stims heal ${P(15 * r)}% more, ${P((0.3 * r).toFixed(1))} integrity / s` },
     { id: 'rollreload', name: 'Tactical Reload', tier: 2, max: 3, mods: { 'roll.crit': 1, 'roll.cd': -0.25 }, desc: (r) => `the first shot after a Combat Roll crits; roll recharges ${(0.25 * r).toFixed(2)} s faster` },
     { id: 'adrenaline', name: 'Adrenaline', tier: 2, max: 1, mods: { adrenaline: 1 }, desc: () => 'kills restore 4 energy' },

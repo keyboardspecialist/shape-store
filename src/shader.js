@@ -44,8 +44,8 @@ struct Light { p: vec4f, c: vec4f };
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var<storage, read> lightIdx: array<u32>;
 struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
-// a: feet xyz, type | b: yaw, phase, scale, hit flash | c: colour rgb, emit | d: aux0, aux1, bound radius, bound centre y
-// e, f: per-type extras. props (type 8): a = centre, e = orientation quaternion, f = half extents, material;
+// a: feet xyz, type | b: yaw, phase, scale, hit flash | c: color rgb, emit | d: aux0, aux1, bound radius, bound center y
+// e, f: per-type extras. props (type 8): a = center, e = orientation quaternion, f = half extents, material;
 // d.x = shape, d.y = damage 0..1. Bursts (12 sparks, 13 debris): b.x seed, b.y age, d.x count, d.y speed,
 // e.x height above floor, e.y particle size, e.z material. Smoke (10): d.z radius, c.w density, e.x self-glow.
 @group(0) @binding(8) var<storage, read> actors: array<Actor>;
@@ -308,7 +308,7 @@ fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
     d = min(d, sdBox(q - vec3f(0.0, 1.22, -0.24), vec3f(0.16, 0.18, 0.07), 0.02));
   }
   if (bulk > 1.3) {
-    // brutes: armoured shoulders
+    // brutes: armored shoulders
     d = min(d, sdBox(q - vec3f(-0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
     d = min(d, sdBox(q - vec3f(0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
   }
@@ -323,7 +323,7 @@ fn actorLocal(p: vec3f, A: Actor) -> vec3f {
   let c = cos(A.b.x); let s = sin(A.b.x);
   return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c) / A.b.z;
 }
-// ---- physics props (local frame centred on the body, half extents f.xyz)
+// ---- physics props (local frame centered on the body, half extents f.xyz)
 fn propShape(q: vec3f, A: Actor) -> f32 {
   let h = A.f.xyz;
   let r = min(h.x, h.z);
@@ -465,7 +465,7 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
   }
   if (ty == 4) { return length(q - vec3f(0.0, 1.1, 0.0)) - 0.18; }
   if (ty == 5) {
-    // ring on the floor (nova) or a slashing arc (aux1 < 1 = fraction of the circle, centred on +z)
+    // ring on the floor (nova) or a slashing arc (aux1 < 1 = fraction of the circle, centered on +z)
     let r = A.d.x;
     let t = vec2f(length(q.xz) - r, q.y - 0.9 * step(A.d.y, 0.99) - 0.12);
     var d = length(t) - 0.07;
@@ -489,7 +489,7 @@ const MAX_CAND = 16u;
 var<private> cand: array<u32, 16>;
 var<private> candN: u32 = 0u;
 // craters (terrain deformation): sphere subtractions from the static scene, stored after
-// the dynamic lights, three per actor slot as (centre, radius) + (age, -, -, -)
+// the dynamic lights, three per actor slot as (center, radius) + (age, -, -, -)
 const CRATER_BASE = 176u; // MAX_ACTORS + MAX_DLIGHTS / 3
 const MAX_CR_CAND = 8u;
 var<private> crCand: array<u32, 8>;
@@ -722,7 +722,7 @@ fn playerSurf(p: vec3f, n: vec3f) -> Surf {
   var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35, 0.3);
   let R = playerRig();
   if (part == 0) {
-    // undersuit: class-coloured visor slit and neon piping
+    // undersuit: class-colored visor slit and neon piping
     if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04 && i32(u.gear.x + 0.5) == 0) { s.emit = cc * 1.8; s.alb = vec3f(0.0); }
     if (abs(q.x) > 0.06 && abs(q.x) < 0.09 && q.z > 0.1 && q.y > 0.95 && q.y < 1.4) { s.emit = cc * 1.4; }
     return s;
@@ -740,7 +740,7 @@ fn playerSurf(p: vec3f, n: vec3f) -> Surf {
   else { rr = u.gearR2.y; look = i32(u.gear2.y + 0.5); }
   let rc = rarCol(rr);
   let glow = 0.6 + rr * 0.45; // rarer gear burns brighter
-  // armour shells: dark tinted plastics / metals with rarity-coloured trim
+  // armor shells: dark tinted plastics / metals with rarity-colored trim
   s = Surf(mix(vec3f(0.07, 0.075, 0.09), rc * 0.22, 0.35), vec3f(0.0), 0.0, 0.65, 0.4, 0.25);
   if (part == 1) {
     if (look == 1 || look == 5) { if (q.z > 0.12 && abs(q.y - 1.668) < 0.026) { s.emit = rc * 2.2 * glow; s.alb = vec3f(0.0); s.rough = 0.1; } }
@@ -1066,13 +1066,13 @@ fn glyphDist(g: vec2f, seed: f32) -> f32 {
   return d;
 }
 
-// lit tube from a distance: white-hot core, coloured body, halo on the backing
+// lit tube from a distance: white-hot core, colored body, halo on the backing
 fn tube(d: f32, r: f32, aa: f32, col: vec3f, on: f32) -> vec3f {
   let body = smoothstep(r + aa, r - aa, d);
   let core = smoothstep(r * 0.55 + aa, 0.0, d);
   let halo = exp(-max(d - r, 0.0) / (r * 2.2));
   let lit = col * (body * 1.15 + halo * 0.35) + mix(col, vec3f(1.0), 0.75) * core * 0.9;
-  // switched-off tube: faint coloured glass, so the letters still read
+  // switched-off tube: faint colored glass, so the letters still read
   return mix(col * body * 0.035, lit, on);
 }
 
@@ -1088,15 +1088,15 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, see
   if (face != thin) { s.alb = vec3f(0.04); s.spec = 0.6; return s; }
   var uvv: vec2f; var ext: vec2f;
   if (thin == 0) { uvv = q.zy; ext = h.zy; } else if (thin == 1) { uvv = q.xz; ext = h.xz; } else { uvv = q.xy; ext = h.xy; }
-  // size of a pixel on the sign, in metres (anti-aliasing without derivatives)
+  // size of a pixel on the sign, in meters (anti-aliasing without derivatives)
   let px = max(length(p - u.camPos.xyz) * u.camFwd.w * 2.0 / u.res.y, 0.004);
   let tm = time();
   let h1 = hash11(seed + 3.1);
   let h2 = hash11(seed * 1.7 + 9.2);
-  // second hue: a neighbour on the colour wheel, or warm white
+  // second hue: a neighbor on the color wheel, or warm white
   let col2 = select(normalize(col.zxy + vec3f(0.05)) * length(col), vec3f(1.0, 0.86, 0.7) * length(col) * 0.75, h2 > 0.55);
 
-  // behaviour, per sign: 0 steady hum, 1 typing sequence, 2 broken letter, 3 two-tone marquee, 4 stutter
+  // behavior, per sign: 0 steady hum, 1 typing sequence, 2 broken letter, 3 two-tone marquee, 4 stutter
   let mode = i32(floor(h1 * 5.0));
   var master = 0.97 + 0.03 * sin(tm * 377.0 + seed);
   if (mode == 4 && hash11(floor(tm * 9.0) + seed) > 0.8) { master *= 0.15; }
@@ -1122,7 +1122,7 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, see
   let idx = select(ci, n - 1.0 - ci, vertical);
   let lc = vec2f(v - ci, across / cw + 0.5);           // 0..1 inside the cell
   let g = (lc - vec2f(0.5)) * vec2f(2.0 / 0.62) + vec2f(1.0); // lattice 0..2 with margins
-  let dl = glyphDist(g, idx * 7.13 + seed) * cw * 0.62 * 0.5; // back to metres
+  let dl = glyphDist(g, idx * 7.13 + seed) * cw * 0.62 * 0.5; // back to meters
   let tr = clamp(cw * 0.06, 0.02, 0.1);
 
   var on = master * (0.85 + 0.25 * hash11(idx + seed * 3.0)); // tubes age unevenly
@@ -1141,7 +1141,7 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, see
     let bad = floor(hash11(seed + 5.5) * n);
     if (idx == bad) { on *= select(0.0, 0.9, hash11(floor(tm * 18.0) + seed) > 0.55) * step(0.25, fract(tm * 0.13 + h2)); }
   } else if (mode == 3) {
-    // alternate letters in two colours, swapping
+    // alternate letters in two colors, swapping
     let sw = step(0.5, fract(tm * 0.5 + h2));
     lcol = select(col, col2, abs(fract(idx * 0.5) - sw * 0.5) < 0.25);
   }
@@ -1238,7 +1238,7 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
   }
   // window identity = integer index on its face, offset by the face's world-space
   // origin (constant per face, a multiple of the module for painted boxes), so
-  // merged neighbours agree and nothing jitters per pixel
+  // merged neighbors agree and nothing jitters per pixel
   var wk: vec3f;
   if (dot(tw, tw) < 0.5) {
     wk = vec3f(cell.x, round((p.y - uv.y) / spacing.y) + cell.y, 7.0); // cylinders: no stable tangent
@@ -1574,7 +1574,7 @@ fn pbrOf(s: Surf) -> PBR {
 }
 fn fresnel(f0: vec3f, c: f32) -> vec3f { return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0); }
 // highlight of a light with a physical size (radius rl at distance dl): widen the lobe and
-// renormalise (Karis). Point-light highlights on semi-glossy floors read as hot round blobs.
+// renormalize (Karis). Point-light highlights on semi-glossy floors read as hot round blobs.
 fn ggxSphere(n: vec3f, v: vec3f, l: vec3f, P: PBR, dl: f32, rl: f32) -> vec3f {
   var Q = P;
   Q.a = min(1.0, P.a + rl / (2.0 * max(dl, 0.1)));
@@ -1764,7 +1764,7 @@ struct GOut {
       if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y); }
       dbg = heat(cnt / 64.0) * select(1.0, 0.4, hit.id == -2);
     }
-    // undo the tonemap roughly so the debug colours read as-is
+    // undo the tonemap roughly so the debug colors read as-is
     o.direct = vec4f(dbg * 0.6 / max(u.misc.x, 0.1), 1.0);
     return o;
   }
@@ -1967,7 +1967,7 @@ fn gPos(fp: vec2i, fd: vec2i) -> vec4f {
   let t = c.w;
   if (t < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let p = c.xyz;
-  // normal from the depth buffer: on each axis use the neighbour on the same surface
+  // normal from the depth buffer: on each axis use the neighbor on the same surface
   let xl = gPos(fp - vec2i(1, 0), fd); let xr = gPos(fp + vec2i(1, 0), fd);
   let yu = gPos(fp - vec2i(0, 1), fd); let yd = gPos(fp + vec2i(0, 1), fd);
   let dx = select(p - xl.xyz, xr.xyz - p, abs(xr.w - t) < abs(xl.w - t) && xr.w > 0.0);

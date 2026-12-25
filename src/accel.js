@@ -12,7 +12,7 @@ import { PRIM, EMISSIVE } from './grammar.js';
 export const PRIM_FLOATS = 12; // geometry: a, b, c
 export const MAT_FLOATS = 8; // material: d, e
 export const MACRO = 8; // must match shader
-export const BAND = 8; // vertical band height in metres; must match shader
+export const BAND = 8; // vertical band height in meters; must match shader
 const GLOW_PAD = 1.5; // glowing prims also go into nearby bands so their halo isn't cut at band edges
 export const LIGHT_FLOATS = 8;
 export const MAX_LIGHTS_PER_CELL = 12;

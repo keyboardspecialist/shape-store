@@ -125,7 +125,7 @@ export function generateLayout(seed, P) {
         room.tiles.push([x + i, z + j]);
       }
     }
-    // a room tile closest to the bbox centre
+    // a room tile closest to the bbox center
     let best = null, bd = 1e9;
     for (const [tx, tz] of room.tiles) {
       const d = Math.abs(tx + 0.5 - (x + w / 2)) + Math.abs(tz + 0.5 - (z + h / 2));
@@ -164,7 +164,7 @@ export function generateLayout(seed, P) {
     }
     return 1e9;
   };
-  // loops: only between near neighbours that are far apart in the graph
+  // loops: only between near neighbors that are far apart in the graph
   const near = rooms.map((r, i) => pairs.filter((p) => p[1] === i || p[2] === i).slice(0, 3));
   const maxExtra = Math.ceil(n * P.loops * 0.5);
   let extra = 0;
@@ -460,10 +460,10 @@ export function generateLayout(seed, P) {
       if (!connected()) { blocked[ti] = 0; return; }
       r.slots.push(slot);
     };
-    // centre pieces first (they matter more), then the walls
+    // center pieces first (they matter more), then the walls
     const pattern = r.role === 'vault' || r.role === 'exit' || r.role === 'entrance' ? 'center' : P.center;
     const longX = r.w >= r.h;
-    const centre = free.filter(([x, z]) => voidDist(x, z) >= 2).filter(([x, z]) => {
+    const center = free.filter(([x, z]) => voidDist(x, z) >= 2).filter(([x, z]) => {
       const lx = x - r.x, lz = z - r.z;
       if (pattern === 'rows') {
         const across = longX ? lz : lx, along = longX ? lx : lz;
@@ -473,7 +473,7 @@ export function generateLayout(seed, P) {
       if (pattern === 'center') return x === r.c[0] && z === r.c[1];
       return false;
     });
-    for (const [x, z] of centre) {
+    for (const [x, z] of center) {
       if (pattern !== 'center' && R() > P.centerDensity) continue;
       tryAdd(x, z, { x, z, kind: 'center', dir: longX ? 2 : 0, along: longX ? 0 : 2 });
     }

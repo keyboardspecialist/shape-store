@@ -12,7 +12,7 @@
 //   Door    face scope across an opening; +z points into the corridor
 //   Room    room bounding box, attr.room (tiles, role, slots), attr.slots
 //   slot    one tile [T, WALL, T]; local +z points at the wall behind it
-//           (centre slots: +z / x run along the row). Props must stay inside.
+//           (center slots: +z / x run along the row). Props must stay inside.
 // Prop rules only draw inside their slot, which layout.js has already checked
 // can't block a path.
 
@@ -145,14 +145,14 @@ export function installLevelRules(G) {
       if ((x - r.x) % 3 !== 1 || (z - r.z) % 3 !== 1) continue;
       s.light(r.role === 'vault' ? L.accent : L.light, 13, 0.55, [(x - r.x + 0.5) * T, 6.0, (z - r.z + 0.5) * T]);
     }
-    let firstCentre = true;
+    let firstCenter = true;
     for (const slot of s.attr.slots) {
       if (slot.attr.slot === 'center') {
         let sym;
         if (r.role === 'vault') sym = P.vault;
-        else if (firstCentre && (r.role === 'hall' || r.role === 'hub')) sym = P.hall;
+        else if (firstCenter && (r.role === 'hall' || r.role === 'hub')) sym = P.hall;
         else sym = slot.choose(P.center);
-        firstCentre = false;
+        firstCenter = false;
         slot.to(sym);
       } else if (slot.chance(0.85)) {
         slot.to(slot.choose(P.wall));
@@ -469,7 +469,7 @@ export function installLevelRules(G) {
     s.light(L.accent, 8, 1.6, [T / 2, 1.5, T / 2]);
   });
 
-  // ------------------------------------------------------------- entrance / exit (3x3 tiles, centred on the marker)
+  // ------------------------------------------------------------- entrance / exit (3x3 tiles, centered on the marker)
   G.rule('Entrance', (s) => {
     const L = s.attr.theme;
     const c = s.w / 2;
@@ -514,7 +514,7 @@ export function installLevelRules(G) {
     s.light(col, 12, 1.2, [c, 2.5, z0 - 1]);
   });
 
-  // the hub's descent elevator: scope is centred on the plaza, 14 x 30 x 14
+  // the hub's descent elevator: scope is centered on the plaza, 14 x 30 x 14
   G.rule('HubElevator', (s) => {
     const c = s.w / 2;
     const col = '#05d9e8', hot = '#ff2a6d';
