@@ -60,6 +60,8 @@
   #minimap { position: absolute; right: 12px; top: 12px; width: 220px; height: 220px; background: rgba(4, 6, 10, 0.72); border: 1px solid #1d2a3a; image-rendering: pixelated; pointer-events: none; }
   #minimap.overlay { position: fixed; left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%); width: min(74vh, 74vw); height: min(74vh, 74vw); background: transparent; border: none; image-rendering: auto; pointer-events: none; }
   .pad-focus { outline: 2px solid var(--acc) !important; outline-offset: 2px; box-shadow: 0 0 14px rgba(5, 217, 232, 0.55) !important; }
+  body.pad-active, body.pad-active * { cursor: none !important; }
+  body.pad-active #bars, body.pad-active #prompt { pointer-events: none; }
   #prompt { position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: calc(14px * var(--ts)); background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
   #prompt kbd { color: var(--hot); font: inherit; border: 1px solid var(--hot); padding: 0 5px; margin-right: 8px; }
   #hint { position: absolute; left: 14px; top: calc(52px + 12px * var(--ts)); max-width: calc(360px * max(1, var(--ts) * 0.95)); color: var(--dim); font-size: calc(11px * var(--ts)); text-shadow: 0 0 8px #000; }

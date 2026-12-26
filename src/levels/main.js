@@ -42,6 +42,9 @@ const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' 
 let curNormal = 'crosshair', curEnemy = 'pointer', curLoot = 'pointer';
 let padState = { connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
 let padFocusEl = null;
+const PAD_AIM_MAX = 6.8;
+const padAim = { dirX: 0, dirZ: 1, dist: 4.2, x: 0, z: 0, sx: -1, sy: -1, enemy: null, aiming: false };
+const lastRealMouse = { x: -1, y: -1 };
 const ZOOM_STEPS = [26, 42, 66];
 let zoomIdx = 1;
 let save = load(SAVE_KEY, null);
@@ -663,9 +666,20 @@ canvas.addEventListener('pointermove', (e) => {
       return;
     }
   }
+  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) {
+    if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
+    if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 10) return;
+    gamepad.setInactive();
+  }
+  lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
   hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
-  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) gamepad.setInactive();
 });
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) {
+    lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
+    gamepad.setInactive();
+  }
+}, true);
 const endPointer = (e) => {
   if (e.pointerType === 'touch') {
     touches.delete(e.pointerId);
@@ -805,11 +819,14 @@ const gamepad = createGamepad({
   },
   onDisconnect: () => {
     clearPadFocus();
+    document.body.classList.remove('pad-active');
     toast('Controller disconnected', '#7a8aa0');
     refreshKeyHints();
   },
   onActiveChange: (on) => {
-    if (!on) clearPadFocus();
+    document.body.classList.toggle('pad-active', on);
+    if (on) { lastRealMouse.x = -1; lastRealMouse.y = -1; }
+    else clearPadFocus();
     refreshKeyHints();
   },
   onMenuNav: handlePadMenuNav,
@@ -822,15 +839,15 @@ const gamepad = createGamepad({
     if (act === 'zoomCycle') { zoomIdx = (zoomIdx + 1) % ZOOM_STEPS.length; cam.dist = ZOOM_STEPS[zoomIdx]; return; }
     if (act === 'stim') { useSkill('stim', true); return; }
     if (act === 'pulse' || act === 'nova' || act === 'dash') {
-      const hasRs = Math.hypot(padState.rs[0], padState.rs[1]) > 0.2;
-      useSkill(act, !hasRs);
+      useSkill(act, false);
       return;
     }
     if (act === 'south') {
       if (nearestInteract()) interact();
       else if (game.sim && game.hero.hp > 0) {
-        const yaw = padAimYaw();
-        game.sim.attack(player, yaw, null);
+        const tgt = padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null;
+        const yaw = tgt ? Math.atan2(tgt.x - player.x, tgt.z - player.z) : padAimYaw();
+        game.sim.attack(player, yaw, tgt);
       }
     }
   },
@@ -842,17 +859,80 @@ function padStickWorld(sx, sy) {
   return [(fwd[0] / fl) * -sy + right[0] * sx, (fwd[2] / fl) * -sy + right[2] * sx];
 }
 function padAimYaw() {
-  if (Math.hypot(padState.rs[0], padState.rs[1]) > 0.2) {
+  if (padAim.enemy && !padAim.enemy.dying) {
+    return Math.atan2(padAim.enemy.x - player.x, padAim.enemy.z - player.z);
+  }
+  return Math.atan2(padAim.dirX, padAim.dirZ);
+}
+// Broad magnetic cone target lock for twin-stick controller aiming
+function pickPadTarget(dirX, dirZ, activeStick) {
+  if (!game.sim || !game.world) return null;
+  const maxRange = activeStick ? 14.5 : 10.5;
+  const minCos = activeStick ? 0.72 : 0.45; // generous ±44° cone on RS, wider auto-assist when cruising
+  let best = null, bestScore = 1e9;
+  for (const e of game.sim.enemies) {
+    if (e.dying || e.hp <= 0) continue;
+    const dx = e.x - player.x, dz = e.z - player.z;
+    const d = Math.hypot(dx, dz);
+    if (d > maxRange || d < 0.05) continue;
+    const cs = (dx * dirX + dz * dirZ) / d;
+    if (cs < minCos && d > 3.2) continue;
+    if (!game.world.nav.los(player.x, player.z, e.x, e.z, 0.08)) continue;
+    const angPen = Math.acos(Math.max(-1, Math.min(1, cs)));
+    const score = d * 0.55 + angPen * 7.5 - (e === padAim.enemy ? 1.2 : 0); // slight hysteresis prevents flicker
+    if (score < bestScore) { bestScore = score; best = e; }
+  }
+  return best;
+}
+function updatePadAim(dt) {
+  const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
+  const lsLen = Math.hypot(padState.ls[0], padState.ls[1]);
+  padAim.aiming = rsLen > 0.14;
+  let wantDX = padAim.dirX, wantDZ = padAim.dirZ;
+  let wantDist = 4.2;
+  if (rsLen > 0.14) {
     const w = padStickWorld(padState.rs[0], padState.rs[1]);
-    return Math.atan2(w[0], w[1]);
-  }
-  const e = nearestEnemy(14);
-  if (e) return Math.atan2(e.x - player.x, e.z - player.z);
-  if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) {
+    const wl = Math.hypot(w[0], w[1]) || 1;
+    wantDX = w[0] / wl; wantDZ = w[1] / wl;
+    // Nonlinear curve keeps reticle slow & controllable near center, capped inside comfort ring
+    const curved = Math.pow(Math.min(1, rsLen), 1.55);
+    wantDist = 2.0 + curved * (PAD_AIM_MAX - 2.0);
+  } else if (lsLen > 0.2) {
     const w = padStickWorld(padState.ls[0], padState.ls[1]);
-    return Math.atan2(w[0], w[1]);
+    const wl = Math.hypot(w[0], w[1]) || 1;
+    wantDX = w[0] / wl; wantDZ = w[1] / wl;
+    wantDist = 4.2;
+  } else {
+    wantDX = Math.sin(player.yaw); wantDZ = Math.cos(player.yaw);
+    wantDist = 4.2;
   }
-  return player.yaw;
+  const kDir = 1 - Math.exp(-dt * (rsLen > 0.14 ? 14 : 7));
+  const nx = padAim.dirX + (wantDX - padAim.dirX) * kDir;
+  const nz = padAim.dirZ + (wantDZ - padAim.dirZ) * kDir;
+  const nl = Math.hypot(nx, nz) || 1;
+  padAim.dirX = nx / nl;
+  padAim.dirZ = nz / nl;
+  padAim.dist += (wantDist - padAim.dist) * (1 - Math.exp(-dt * 11));
+
+  padAim.enemy = pickPadTarget(padAim.dirX, padAim.dirZ, rsLen > 0.14);
+  if (padAim.enemy) {
+    padAim.x = padAim.enemy.x;
+    padAim.z = padAim.enemy.z;
+  } else {
+    padAim.x = player.x + padAim.dirX * padAim.dist;
+    padAim.z = player.z + padAim.dirZ * padAim.dist;
+  }
+
+  // Project onto screen and clamp softly within inner viewport margin so it never hits edges/menus
+  const sp = project(padAim.x, game.world.floorY + (padAim.enemy ? 0.9 : 0.05), padAim.z);
+  if (sp) {
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    const padX = W * 0.12, padY = H * 0.12;
+    padAim.sx = Math.max(padX, Math.min(W - padX, sp[0]));
+    padAim.sy = Math.max(padY, Math.min(H - padY, sp[1]));
+  } else {
+    padAim.sx = -1; padAim.sy = -1;
+  }
 }
 
 window.addEventListener('keydown', () => { if (gamepad.isActive()) gamepad.setInactive(); }, true);
@@ -860,34 +940,36 @@ window.addEventListener('keydown', () => { if (gamepad.isActive()) gamepad.setIn
 function useSkill(id, auto) {
   const sim = game.sim;
   if (!sim || game.menu || busy || game.hero.hp <= 0) return;
-  let c = !auto && cursorFloor(hover.x, hover.y);
+  const usePad = padState.active && !auto;
+  let c = usePad ? [padAim.x, padAim.z] : (!auto && cursorFloor(hover.x, hover.y));
   if (!c) {
-    // touch or controller: aim along right stick, else left stick, else nearest enemy, else facing
-    const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
-    const lsLen = Math.hypot(padState.ls[0], padState.ls[1]);
+    // touch fallback: aim along stick, else nearest enemy, else facing
     const sl = Math.hypot(stick.x, stick.y);
     let yaw = player.yaw;
-    if (rsLen > 0.2) { const w = padStickWorld(padState.rs[0], padState.rs[1]); yaw = Math.atan2(w[0], w[1]); }
-    else if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
-    else if (lsLen > 0.2) { const w = padStickWorld(padState.ls[0], padState.ls[1]); yaw = Math.atan2(w[0], w[1]); }
+    if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
     else if (id !== 'dash') { const e = nearestEnemy(14); if (e) yaw = Math.atan2(e.x - player.x, e.z - player.z); }
-    const dist = rsLen > 0.2 ? 4 + rsLen * 8 : 8;
-    c = [player.x + Math.sin(yaw) * dist, player.z + Math.cos(yaw) * dist];
+    c = [player.x + Math.sin(yaw) * 8, player.z + Math.cos(yaw) * 8];
   }
+  const lockedEnemy = usePad
+    ? (padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null)
+    : (!auto && hover.enemy && !hover.enemy.dying ? hover.enemy : null);
   let ok = false;
   if (id === 'pulse') {
-    // aim at the hovered enemy if there is one
-    const t = !auto && hover.enemy && !hover.enemy.dying ? [hover.enemy.x, hover.enemy.z] : c;
-    ok = sim.pulse(player, t[0], t[1], !auto && hover.enemy && !hover.enemy.dying ? hover.enemy : null);
+    const t = lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
+    ok = sim.pulse(player, t[0], t[1], lockedEnemy);
     if (ok) player.path = null;
   } else if (id === 'nova') {
-    // grenades go where you point (touch: the nearest enemy)
-    let t = c;
+    let t = lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
     if (auto) { const e = nearestEnemy(11); if (e) t = [e.x, e.z]; }
     ok = sim.nova(player, t[0], t[1]);
-  }
-  else if (id === 'dash') ok = sim.dash(player, c[0], c[1]);
-  else if (id === 'stim') ok = sim.stim();
+  } else if (id === 'dash') {
+    // Dash goes along movement stick if held, else aim direction
+    if (usePad && Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) {
+      const w = padStickWorld(padState.ls[0], padState.ls[1]);
+      c = [player.x + w[0] * 8, player.z + w[1] * 8];
+    }
+    ok = sim.dash(player, c[0], c[1]);
+  } else if (id === 'stim') ok = sim.stim();
   if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (sim.ab[id].cost || 0)) flashSkill(id);
 }
 // the stick direction on the floor: up on screen = away from the camera
@@ -1008,21 +1090,17 @@ function updatePlayer(dt, now) {
     revealAround();
     return;
   }
-  // touch or controller attack button: lock onto nearest enemy or swing/shoot along aim stick
-  const wantAutoAtk = attackHeld.on || padState.attackHeld;
-  if (sim && wantAutoAtk && !player.target) {
-    const hasRs = Math.hypot(padState.rs[0], padState.rs[1]) > 0.2;
-    const hasMove = Math.hypot(stick.x, stick.y) > 0.2 || Math.hypot(padState.ls[0], padState.ls[1]) > 0.2;
-    const e = (!hasRs && !hasMove) ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
+  // touch or controller attack button: lock onto broad-locked enemy or aim inside comfort circle
+  if (sim && padState.attackHeld && !player.target) {
+    const tgt = padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null;
+    player.path = null;
+    const yaw = tgt ? Math.atan2(tgt.x - player.x, tgt.z - player.z) : Math.atan2(padAim.dirX, padAim.dirZ);
+    sim.attack(player, yaw, tgt);
+  } else if (sim && attackHeld.on && !player.target) {
+    const hasMove = Math.hypot(stick.x, stick.y) > 0.2;
+    const e = !hasMove ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
     if (e) player.target = e;
-    else {
-      player.path = null;
-      let yaw = player.yaw;
-      if (hasRs) { const w = padStickWorld(padState.rs[0], padState.rs[1]); yaw = Math.atan2(w[0], w[1]); }
-      else if (Math.hypot(stick.x, stick.y) > 0.2) yaw = Math.atan2(...stickWorld());
-      else if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) { const w = padStickWorld(padState.ls[0], padState.ls[1]); yaw = Math.atan2(w[0], w[1]); }
-      sim.attack(player, yaw);
-    }
+    else { player.path = null; sim.attack(player, hasMove ? Math.atan2(...stickWorld()) : player.yaw); }
   }
   // chase and hit the clicked enemy
   if (sim && player.target) {
@@ -1300,14 +1378,7 @@ function frame(now) {
   padState = gamepad.poll(dt, !!game.menu, opts.padStyle);
   const sim = game.sim;
   if (playing) {
-    // Right stick twin-stick aim projects a virtual cursor onto the dungeon floor
-    const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
-    if (padState.active && rsLen > 0.2) {
-      const w = padStickWorld(padState.rs[0], padState.rs[1]);
-      const dist = 3.5 + rsLen * 8.5;
-      const sp = project(player.x + w[0] * dist, game.world.floorY + 0.05, player.z + w[1] * dist);
-      if (sp) { hover.x = sp[0]; hover.y = sp[1]; }
-    }
+    if (padState.active) updatePadAim(dt);
     const prevShake = sim ? sim.shake : 0;
     const prevHurt = sim ? sim.hurtFlash : 0;
     updatePlayer(dt, now);
@@ -1326,19 +1397,25 @@ function frame(now) {
     nActors = sim.pack(player);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
-    const floorPt = !game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null;
-    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, held('labels') || padState.labelsHeld, {
+    const usePad = padState.active && !game.menu;
+    const floorPt = usePad ? [padAim.x, padAim.z] : (!game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
+    const uiHover = usePad ? { x: padAim.sx, y: padAim.sy } : hover;
+    const uiEnemy = usePad ? padAim.enemy : (hover.enemy || player.target);
+    labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, held('labels') || padState.labelsHeld, {
       textScale: opts.textScale || 1,
       cursorViz: opts.cursorViz || 'lock',
       cursorColor: opts.cursorColor || '#05d9e8',
       cursorSize: opts.cursorSize || 32,
-      hover,
+      hover: uiHover,
       floorPt,
       playerPt: [player.x, player.z],
       clicking: !!(mouse && mouse.down) || padState.attackHeld,
+      padActive: usePad,
+      padRadius: PAD_AIM_MAX,
+      padAiming: padAim.aiming,
     });
     updateHud(sim, game.hero);
-    canvas.style.cursor = hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal;
+    canvas.style.cursor = padState.active ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
   } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
   const it = playing ? nearestInteract() : null;
@@ -1407,4 +1484,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, project, hover };

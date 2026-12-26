@@ -110,24 +110,49 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   const labels = [];
   const fy = sim.floorY;
 
-  // cursor visualization (3D floor ring, aim line, target lock-on brackets, screen halo)
+  // cursor visualization (3D floor ring, aim line, target lock-on brackets, screen halo, controller comfort circle)
   const viz = ui && ui.cursorViz;
   const hv = ui && ui.hover;
-  if (!touch && viz && viz !== 'off' && hv && hv.x >= 0 && hv.y >= 0) {
+  const isPad = !!(ui && ui.padActive);
+  if (!touch && (isPad || (viz && viz !== 'off')) && hv && hv.x >= 0 && hv.y >= 0) {
     const col = (ui && ui.cursorColor) || '#05d9e8';
     const activeCol = hoverEnemy ? '#ff2a6d' : hoverLoot ? '#ffd02a' : col;
     const now = performance.now() / 1000;
 
+    // 0. Subtle circular aim boundary around player in controller mode
+    if (isPad && ui.playerPt && ui.padRadius) {
+      const [px, pz] = ui.playerPt;
+      const pr = ui.padRadius;
+      const segs = 36;
+      let started = false;
+      g.save();
+      g.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const pt = project(px + Math.cos(a) * pr, fy + 0.04, pz + Math.sin(a) * pr);
+        if (!pt) continue;
+        if (!started) { g.moveTo(pt[0], pt[1]); started = true; } else g.lineTo(pt[0], pt[1]);
+      }
+      if (started) {
+        g.strokeStyle = col;
+        g.globalAlpha = ui.padAiming ? 0.24 : 0.11;
+        g.lineWidth = 1.25;
+        g.setLineDash([7, 7]);
+        g.stroke();
+      }
+      g.restore();
+    }
+
     // 1. Projected 3D floor targeting ring & optional tactical aim line
-    if ((viz === 'lock' || viz === 'full') && ui.floorPt) {
+    if ((isPad || viz === 'lock' || viz === 'full') && ui.floorPt) {
       const [fx, fz] = ui.floorPt;
-      if (viz === 'full' && ui.playerPt) {
+      if ((viz === 'full' || (isPad && viz !== 'off')) && ui.playerPt) {
         const p0 = project(ui.playerPt[0], fy + 0.14, ui.playerPt[1]);
         const p1 = project(fx, fy + 0.05, fz);
         if (p0 && p1) {
           g.save();
           g.strokeStyle = activeCol;
-          g.globalAlpha = 0.28;
+          g.globalAlpha = hoverEnemy ? 0.42 : 0.25;
           g.lineWidth = 1.5;
           g.setLineDash([6, 6]);
           g.beginPath();
@@ -137,7 +162,7 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
           g.restore();
         }
       }
-      const r = (ui.clicking ? 0.62 : 0.48) + 0.04 * Math.sin(now * 6);
+      const r = (hoverEnemy ? 0.72 : (ui.clicking ? 0.62 : 0.48)) + 0.04 * Math.sin(now * 6);
       const segs = 24;
       let started = false;
       g.save();
@@ -153,15 +178,15 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
         g.lineWidth = 4;
         g.stroke();
         g.strokeStyle = activeCol;
-        g.globalAlpha = 0.82;
+        g.globalAlpha = 0.85;
         g.lineWidth = 1.8;
         g.stroke();
       }
       g.restore();
     }
 
-    // 2. Lock-on brackets around hovered enemy
-    if ((viz === 'lock' || viz === 'full') && hoverEnemy && !hoverEnemy.dying) {
+    // 2. Lock-on brackets around hovered / broad-locked enemy
+    if ((isPad || viz === 'lock' || viz === 'full') && hoverEnemy && !hoverEnemy.dying) {
       const top = project(hoverEnemy.x, fy + hoverEnemy.A.by * hoverEnemy.scale * 1.7, hoverEnemy.z);
       const bot = project(hoverEnemy.x, fy + 0.05, hoverEnemy.z);
       if (top && bot) {
@@ -172,9 +197,9 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
         const hw = (w * 0.5) * pulse, hh = (h * 0.5) * pulse, br = Math.min(10, hw * 0.45);
         g.save();
         g.strokeStyle = '#ff2a6d';
-        g.lineWidth = 2.2;
+        g.lineWidth = 2.4;
         g.shadowColor = '#ff2a6d';
-        g.shadowBlur = 8;
+        g.shadowBlur = 10;
         g.beginPath();
         g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
         g.moveTo(cx + hw - br, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy - hh + br);
@@ -185,7 +210,30 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
       }
     }
 
-    // 3. Screen-space visibility glow halo around the pointer
+    // 3. Crisp virtual reticle drawn directly on canvas in controller mode (replaces hidden OS cursor)
+    if (isPad) {
+      const sz = ((ui && ui.cursorSize) || 32) * 0.42;
+      g.save();
+      g.strokeStyle = 'rgba(0,0,0,0.8)';
+      g.lineWidth = 4.2;
+      g.beginPath();
+      g.arc(hv.x, hv.y, sz * 0.65, 0, Math.PI * 2);
+      g.moveTo(hv.x - sz, hv.y); g.lineTo(hv.x - sz * 0.38, hv.y);
+      g.moveTo(hv.x + sz * 0.38, hv.y); g.lineTo(hv.x + sz, hv.y);
+      g.moveTo(hv.x, hv.y - sz); g.lineTo(hv.x, hv.y - sz * 0.38);
+      g.moveTo(hv.x, hv.y + sz * 0.38); g.lineTo(hv.x, hv.y + sz);
+      g.stroke();
+      g.strokeStyle = activeCol;
+      g.lineWidth = 2.0;
+      g.stroke();
+      g.fillStyle = '#ffffff';
+      g.beginPath();
+      g.arc(hv.x, hv.y, 2.2, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+
+    // 4. Screen-space visibility glow halo around the pointer
     if (viz === 'ring' || viz === 'full') {
       const hr = ((ui && ui.cursorSize) || 32) * 0.72 + (ui.clicking ? 4 : 0);
       g.save();
