@@ -4,7 +4,7 @@ import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim } from './combat.js';
 import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode } from './hud.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss } from './hud.js';
 import { CLASSES, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
@@ -13,6 +13,7 @@ import { buildLevel, viewYaw } from './build.js';
 import { levelNav } from './nav.js';
 import { buildHub, loadCityGrammar, HUB } from './hub.js';
 import { ACTIONS, loadBinds, saveBinds, defaultBinds, assign, actionsFor, keyName, bindLabel } from './keys.js';
+import { createGamepad, padLabels } from './gamepad.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -24,7 +25,25 @@ const PLAYER_R = 0.35, RUN = 6.5;
 // ------------------------------------------------------------------ persistent state
 const load = (k, d) => { try { return Object.assign({}, d, JSON.parse(localStorage.getItem(k) || 'null') || {}); } catch (e) { return Object.assign({}, d); } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
-const opts = load(OPT_KEY, { resScale: 0.75, cutaway: true, showPath: false, minimap: true, rain: true, lighting: matchMedia('(pointer: coarse)').matches ? 1 : 2 });
+const opts = load(OPT_KEY, {
+  resScale: 0.75, cutaway: true, showPath: false, minimap: true, mapMode: null, mapAlpha: 0.42, rain: true,
+  lighting: matchMedia('(pointer: coarse)').matches ? 1 : 2,
+  textScale: 1,
+  cursorStyle: 'reticle',
+  cursorSize: 32,
+  cursorColor: '#05d9e8',
+  cursorViz: 'lock',
+  padStyle: 'auto',
+  rumble: true,
+});
+if (!opts.mapMode) opts.mapMode = opts.minimap === false ? 'off' : 'corner';
+const MAP_MODES = ['corner', 'overlay', 'off'];
+const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' };
+let curNormal = 'crosshair', curEnemy = 'pointer', curLoot = 'pointer';
+let padState = { connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
+let padFocusEl = null;
+const ZOOM_STEPS = [26, 42, 66];
+let zoomIdx = 1;
 let save = load(SAVE_KEY, null);
 if (!save || !save.seed) save = null;
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
@@ -351,14 +370,49 @@ function transition(fn) {
     setTimeout(() => { f.style.opacity = 0; busy = false; }, 80);
   }, 460);
 }
+function applyDisplayOpts() {
+  document.documentElement.style.setProperty('--ts', String(opts.textScale || 1));
+  const st = opts.cursorStyle || 'reticle';
+  const sz = opts.cursorSize || 32;
+  const col = opts.cursorColor || '#05d9e8';
+  const enemyCol = col.toLowerCase() === '#ff2a6d' ? '#ffffff' : '#ff2a6d';
+  const lootCol = col.toLowerCase() === '#ffe600' ? '#39ff14' : '#ffe600';
+  curNormal = cursorCss(st, col, sz, 'crosshair');
+  curEnemy = cursorCss(st, enemyCol, Math.min(56, sz + 4), 'pointer');
+  curLoot = cursorCss(st, lootCol, sz, 'pointer');
+  document.body.style.cursor = st === 'system' ? '' : curNormal;
+  const prev = $('#curPreview');
+  if (prev) {
+    prev.innerHTML = st === 'system' ? '<span style="color:var(--dim);font-size:11px">OS</span>' : buildCursorSvg(st, col, Math.min(40, sz)).svg;
+  }
+}
+function cycleMapMode(silent) {
+  const i = MAP_MODES.indexOf(opts.mapMode);
+  opts.mapMode = MAP_MODES[(i + 1) % MAP_MODES.length];
+  opts.minimap = opts.mapMode !== 'off';
+  store(OPT_KEY, opts);
+  syncOptions();
+  if (!silent) toast(`minimap: ${MAP_MODE_NAME[opts.mapMode]}`, '#05d9e8');
+}
 function syncOptions() {
   $('#optRes').value = String(opts.resScale);
   $('#optLight').value = String(opts.lighting);
+  $('#optText').value = String(opts.textScale || 1);
   $('#optCut').checked = opts.cutaway;
   $('#optPath').checked = opts.showPath;
-  $('#optMap').checked = opts.minimap;
+  $('#optMap').value = opts.mapMode || 'corner';
+  $('#optMapAlpha').value = String(opts.mapAlpha || 0.42);
   $('#optRain').checked = opts.rain;
-  $('#minimap').classList.toggle('hidden', !opts.minimap);
+  $('#optCurStyle').value = opts.cursorStyle || 'reticle';
+  $('#optCurSize').value = String(opts.cursorSize || 32);
+  $('#optCurViz').value = opts.cursorViz || 'lock';
+  $('#optPadStyle').value = opts.padStyle || 'auto';
+  $('#optRumble').checked = opts.rumble !== false;
+  for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === opts.cursorColor);
+  const mm = $('#minimap');
+  mm.classList.toggle('hidden', opts.mapMode === 'off');
+  mm.classList.toggle('overlay', opts.mapMode === 'overlay');
+  applyDisplayOpts();
 }
 function bindMenus() {
   const act = {
@@ -384,10 +438,30 @@ function bindMenus() {
   for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => act[b.dataset.act] && act[b.dataset.act]());
   $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optLight').onchange = (e) => { opts.lighting = +e.target.value; store(OPT_KEY, opts); resize(); };
+  $('#optText').onchange = (e) => { opts.textScale = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
   $('#optCut').onchange = (e) => { opts.cutaway = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optPath').onchange = (e) => { opts.showPath = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
-  $('#optMap').onchange = (e) => { opts.minimap = e.target.checked; store(OPT_KEY, opts); syncOptions(); };
+  $('#optMap').onchange = (e) => { opts.mapMode = e.target.value; opts.minimap = opts.mapMode !== 'off'; store(OPT_KEY, opts); syncOptions(); };
+  $('#optMapAlpha').onchange = (e) => { opts.mapAlpha = +e.target.value; store(OPT_KEY, opts); };
   $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); };
+  $('#optCurStyle').onchange = (e) => { opts.cursorStyle = e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
+  $('#optCurSize').onchange = (e) => { opts.cursorSize = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
+  $('#optCurViz').onchange = (e) => { opts.cursorViz = e.target.value; store(OPT_KEY, opts); };
+  $('#optPadStyle').onchange = (e) => { opts.padStyle = e.target.value; store(OPT_KEY, opts); refreshKeyHints(); };
+  $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
+  const swBox = $('#optCurColors');
+  swBox.innerHTML = '';
+  for (const c of CURSOR_COLORS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.dataset.col = c.id;
+    b.title = c.name;
+    b.style.background = c.id;
+    b.style.color = c.id;
+    b.onclick = () => { opts.cursorColor = c.id; store(OPT_KEY, opts); syncOptions(); };
+    swBox.appendChild(b);
+  }
   $('#prompt').addEventListener('click', () => interact());
   refreshKeyHints();
 }
@@ -433,8 +507,18 @@ function renderKeys() {
     box.appendChild(row);
   }
 }
-// HUD hints follow the bindings
+// HUD hints follow the bindings (or active controller glyphs)
 function refreshKeyHints() {
+  if (gamepad && gamepad.isActive()) {
+    const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
+    $('#hint').textContent = `LS: move · RS: aim · ${p.attack}: attack · ${p.pulse}/${p.nova}/${p.dash}: skills · ${p.stim}: stim · ${p.interact}: interact · ${p.rotL}/${p.rotR}: rotate · ${p.map}: map · ${p.inv}: gear · ${p.pause}: menu`;
+    $('#sk-attack .k').textContent = p.attack;
+    $('#sk-pulse .k').textContent = p.pulse;
+    $('#sk-nova .k').textContent = p.nova;
+    $('#sk-dash .k').textContent = p.dash;
+    $('#sk-stim .k').textContent = p.stim;
+    return;
+  }
   const L = (id) => bindLabel(binds, id);
   const move = ['up', 'left', 'down', 'right'].map(L).join('');
   const atk = binds.attack[0] ? ` · ${L('attack')}: attack in place` : ` · shift+${L('click')}: attack in place`;
@@ -563,7 +647,7 @@ function runActions(acts, o) {
     else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'stim') useSkill(a);
     else if (a === 'rotL') rotate(-1);
     else if (a === 'rotR') rotate(1);
-    else if (a === 'map') { opts.minimap = !opts.minimap; store(OPT_KEY, opts); syncOptions(); }
+    else if (a === 'map') { cycleMapMode(); }
     else if (a === 'inventory') toggleChar('gear');
     else if (a === 'sheet') toggleChar('stats');
     else if (a === 'skills') toggleChar('skills');
@@ -580,6 +664,7 @@ canvas.addEventListener('pointermove', (e) => {
     }
   }
   hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
+  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) gamepad.setInactive();
 });
 const endPointer = (e) => {
   if (e.pointerType === 'touch') {
@@ -592,6 +677,7 @@ const endPointer = (e) => {
 };
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointerleave', () => { hover.x = -1; hover.y = -1; });
 
 // ---- touch mode: on-screen stick and buttons
 let touchMode = false;
@@ -644,17 +730,149 @@ function bindTouchUI() {
 }
 function setTouchUI(on) { setTouchMode(on); }
 
+// ---- gamepad (Xbox & Nintendo Switch Pro)
+function clearPadFocus() {
+  if (padFocusEl) { padFocusEl.classList.remove('pad-focus'); padFocusEl = null; }
+}
+function menuFocusables() {
+  if (!game.menu) return [];
+  const root = $(`#${game.menu}`);
+  if (!root || root.classList.contains('hidden')) return [];
+  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .cell, .node'))
+    .filter((el) => el.offsetParent !== null);
+}
+function setPadFocus(el) {
+  clearPadFocus();
+  if (!el) return;
+  padFocusEl = el;
+  el.classList.add('pad-focus');
+  el.scrollIntoView({ block: 'nearest' });
+}
+function handlePadMenuNav(dir) {
+  if (dir === 'cancel') {
+    clearPadFocus();
+    if (game.menu === 'pause-menu' || game.menu === 'inventory-menu' || game.menu === 'vendor-menu' || game.menu === 'terminal') showMenu(null);
+    else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
+    return;
+  }
+  if (dir === 'toggleInv' && game.menu === 'inventory-menu') { clearPadFocus(); showMenu(null); return; }
+  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'inventory-menu') {
+    const order = ['gear', 'stats', 'skills'];
+    const i = order.indexOf(game.charTab || 'gear');
+    const next = order[(i + (dir === 'tabNext' ? 1 : 2)) % order.length];
+    clearPadFocus();
+    openInventory(next);
+    return;
+  }
+  const items = menuFocusables();
+  if (!items.length) return;
+  let idx = padFocusEl ? items.indexOf(padFocusEl) : -1;
+  if (idx < 0) { setPadFocus(items[0]); return; }
+  const cur = items[idx];
+  if (dir === 'left' || dir === 'right') {
+    const step = dir === 'right' ? 1 : -1;
+    if (cur.tagName === 'SELECT') {
+      cur.selectedIndex = (cur.selectedIndex + step + cur.options.length) % cur.options.length;
+      cur.dispatchEvent(new Event('change'));
+      return;
+    }
+    setPadFocus(items[(idx + step + items.length) % items.length]);
+    return;
+  }
+  if (dir === 'up' || dir === 'down') {
+    const step = dir === 'down' ? 1 : -1;
+    setPadFocus(items[(idx + step + items.length) % items.length]);
+    return;
+  }
+  if (dir === 'confirm') {
+    if (cur.tagName === 'INPUT' && cur.type === 'checkbox') {
+      cur.checked = !cur.checked;
+      cur.dispatchEvent(new Event('change'));
+    } else if (cur.tagName === 'SELECT') {
+      cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;
+      cur.dispatchEvent(new Event('change'));
+    } else {
+      cur.click();
+    }
+  }
+}
+
+const gamepad = createGamepad({
+  rumbleEnabled: () => opts.rumble !== false,
+  onConnect: (info) => {
+    toast(`${info.labels.name} controller connected`, '#05d9e8');
+    refreshKeyHints();
+  },
+  onDisconnect: () => {
+    clearPadFocus();
+    toast('Controller disconnected', '#7a8aa0');
+    refreshKeyHints();
+  },
+  onActiveChange: (on) => {
+    if (!on) clearPadFocus();
+    refreshKeyHints();
+  },
+  onMenuNav: handlePadMenuNav,
+  onAction: (act) => {
+    if (act === 'pause') { if (!game.menu) openPause(); return; }
+    if (act === 'inventory') { toggleChar(game.charTab || 'gear'); return; }
+    if (act === 'map') { cycleMapMode(); return; }
+    if (act === 'rotL') { rotate(-1); return; }
+    if (act === 'rotR') { rotate(1); return; }
+    if (act === 'zoomCycle') { zoomIdx = (zoomIdx + 1) % ZOOM_STEPS.length; cam.dist = ZOOM_STEPS[zoomIdx]; return; }
+    if (act === 'stim') { useSkill('stim', true); return; }
+    if (act === 'pulse' || act === 'nova' || act === 'dash') {
+      const hasRs = Math.hypot(padState.rs[0], padState.rs[1]) > 0.2;
+      useSkill(act, !hasRs);
+      return;
+    }
+    if (act === 'south') {
+      if (nearestInteract()) interact();
+      else if (game.sim && game.hero.hp > 0) {
+        const yaw = padAimYaw();
+        game.sim.attack(player, yaw, null);
+      }
+    }
+  },
+});
+
+function padStickWorld(sx, sy) {
+  const { fwd, right } = camBasis(cam.yaw, cam.pitch);
+  const fl = Math.hypot(fwd[0], fwd[2]) || 1;
+  return [(fwd[0] / fl) * -sy + right[0] * sx, (fwd[2] / fl) * -sy + right[2] * sx];
+}
+function padAimYaw() {
+  if (Math.hypot(padState.rs[0], padState.rs[1]) > 0.2) {
+    const w = padStickWorld(padState.rs[0], padState.rs[1]);
+    return Math.atan2(w[0], w[1]);
+  }
+  const e = nearestEnemy(14);
+  if (e) return Math.atan2(e.x - player.x, e.z - player.z);
+  if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) {
+    const w = padStickWorld(padState.ls[0], padState.ls[1]);
+    return Math.atan2(w[0], w[1]);
+  }
+  return player.yaw;
+}
+
+window.addEventListener('keydown', () => { if (gamepad.isActive()) gamepad.setInactive(); }, true);
+
 function useSkill(id, auto) {
   const sim = game.sim;
   if (!sim || game.menu || busy || game.hero.hp <= 0) return;
   let c = !auto && cursorFloor(hover.x, hover.y);
   if (!c) {
-    // touch: aim along the stick, else at the nearest enemy, else straight ahead
+    // touch or controller: aim along right stick, else left stick, else nearest enemy, else facing
+    const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
+    const lsLen = Math.hypot(padState.ls[0], padState.ls[1]);
     const sl = Math.hypot(stick.x, stick.y);
     let yaw = player.yaw;
-    if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
+    if (rsLen > 0.2) { const w = padStickWorld(padState.rs[0], padState.rs[1]); yaw = Math.atan2(w[0], w[1]); }
+    else if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
+    else if (lsLen > 0.2) { const w = padStickWorld(padState.ls[0], padState.ls[1]); yaw = Math.atan2(w[0], w[1]); }
     else if (id !== 'dash') { const e = nearestEnemy(14); if (e) yaw = Math.atan2(e.x - player.x, e.z - player.z); }
-    c = [player.x + Math.sin(yaw) * 8, player.z + Math.cos(yaw) * 8];
+    const dist = rsLen > 0.2 ? 4 + rsLen * 8 : 8;
+    c = [player.x + Math.sin(yaw) * dist, player.z + Math.cos(yaw) * dist];
   }
   let ok = false;
   if (id === 'pulse') {
@@ -790,11 +1008,21 @@ function updatePlayer(dt, now) {
     revealAround();
     return;
   }
-  // touch attack button: lock onto the nearest enemy, or swing at the air
-  if (sim && attackHeld.on && !player.target) {
-    const e = Math.hypot(stick.x, stick.y) < 0.2 ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
+  // touch or controller attack button: lock onto nearest enemy or swing/shoot along aim stick
+  const wantAutoAtk = attackHeld.on || padState.attackHeld;
+  if (sim && wantAutoAtk && !player.target) {
+    const hasRs = Math.hypot(padState.rs[0], padState.rs[1]) > 0.2;
+    const hasMove = Math.hypot(stick.x, stick.y) > 0.2 || Math.hypot(padState.ls[0], padState.ls[1]) > 0.2;
+    const e = (!hasRs && !hasMove) ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
     if (e) player.target = e;
-    else { player.path = null; sim.attack(player, Math.hypot(stick.x, stick.y) > 0.2 ? Math.atan2(...stickWorld()) : player.yaw); }
+    else {
+      player.path = null;
+      let yaw = player.yaw;
+      if (hasRs) { const w = padStickWorld(padState.rs[0], padState.rs[1]); yaw = Math.atan2(w[0], w[1]); }
+      else if (Math.hypot(stick.x, stick.y) > 0.2) yaw = Math.atan2(...stickWorld());
+      else if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) { const w = padStickWorld(padState.ls[0], padState.ls[1]); yaw = Math.atan2(w[0], w[1]); }
+      sim.attack(player, yaw);
+    }
   }
   // chase and hit the clicked enemy
   if (sim && player.target) {
@@ -828,6 +1056,7 @@ function updatePlayer(dt, now) {
   if (held('right')) { mx += rt[0]; mz += rt[1]; }
   if (held('left')) { mx -= rt[0]; mz -= rt[1]; }
   if (Math.hypot(stick.x, stick.y) > 0.15) { const w = stickWorld(); mx += w[0]; mz += w[1]; }
+  if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.05) { const w = padStickWorld(padState.ls[0], padState.ls[1]); mx += w[0]; mz += w[1]; }
   let moved = 0;
   const ox = player.x, oz = player.z;
   if (mx || mz) {
@@ -898,50 +1127,126 @@ function updateCamera(dt, now) {
 
 // ------------------------------------------------------------------ minimap
 function drawMinimap() {
-  if (!opts.minimap || game.menu || (game.mode !== 'hub' && game.mode !== 'level')) return;
+  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level')) return;
   const c = $('#minimap'), g = c.getContext('2d');
+  const overlay = opts.mapMode === 'overlay';
+  const wantSize = overlay ? 560 : 220;
+  if (c.width !== wantSize || c.height !== wantSize) { c.width = wantSize; c.height = wantSize; }
   g.clearRect(0, 0, c.width, c.height);
   const S = c.width;
+  const baseAlpha = overlay ? (opts.mapAlpha || 0.42) : 1;
+  const iconAlpha = overlay ? Math.min(1, baseAlpha + 0.36) : 1;
+
   if (game.mode === 'level') {
     const L = game.layout, T = LV.T;
     const sc = S / Math.max(L.W, L.H);
+    const ox = (S - L.W * sc) * 0.5, oz = (S - L.H * sc) * 0.5;
     const th = THEME_BY_ID[game.level.theme].look;
-    for (let z = 0; z < L.H; z++) {
-      for (let x = 0; x < L.W; x++) {
-        const i = z * L.W + x;
-        if (L.tile[i] === VOID || !game.explored[i]) continue;
-        const r = L.rid[i];
-        g.fillStyle = L.blocked[i] ? '#3a4458' : r >= 0 && L.rooms[r].role === 'vault' ? '#6a5a2a' : r >= 0 ? '#2a3444' : '#1c2430';
-        g.fillRect(x * sc, z * sc, Math.ceil(sc), Math.ceil(sc));
+
+    if (overlay) {
+      // Translucent architectural wireframe overlay (Diablo / PoE automap style)
+      g.save();
+      g.globalAlpha = baseAlpha * 0.45;
+      for (let z = 0; z < L.H; z++) {
+        for (let x = 0; x < L.W; x++) {
+          const i = z * L.W + x;
+          if (L.tile[i] === VOID || !game.explored[i] || L.blocked[i]) continue;
+          const r = L.rid[i];
+          g.fillStyle = r >= 0 && L.rooms[r].role === 'vault' ? '#b89438' : '#1c4460';
+          g.fillRect(ox + x * sc, oz + z * sc, Math.ceil(sc), Math.ceil(sc));
+        }
+      }
+      // Crisp glowing wall outlines along walkable-to-wall edges
+      g.globalAlpha = Math.min(1, baseAlpha * 1.45);
+      g.strokeStyle = th.neon[0] || '#48c8e8';
+      g.lineWidth = Math.max(1.5, sc * 0.16);
+      g.beginPath();
+      const open = (x, z) => x >= 0 && z >= 0 && x < L.W && z < L.H && L.tile[z * L.W + x] !== VOID && !L.blocked[z * L.W + x];
+      for (let z = 0; z < L.H; z++) {
+        for (let x = 0; x < L.W; x++) {
+          const i = z * L.W + x;
+          if (!game.explored[i] || !open(x, z)) continue;
+          const px = ox + x * sc, pz = oz + z * sc;
+          if (!open(x, z - 1)) { g.moveTo(px, pz); g.lineTo(px + sc, pz); }
+          if (!open(x, z + 1)) { g.moveTo(px, pz + sc); g.lineTo(px + sc, pz + sc); }
+          if (!open(x - 1, z)) { g.moveTo(px, pz); g.lineTo(px, pz + sc); }
+          if (!open(x + 1, z)) { g.moveTo(px + sc, pz); g.lineTo(px + sc, pz + sc); }
+        }
+      }
+      g.stroke();
+      g.restore();
+    } else {
+      for (let z = 0; z < L.H; z++) {
+        for (let x = 0; x < L.W; x++) {
+          const i = z * L.W + x;
+          if (L.tile[i] === VOID || !game.explored[i]) continue;
+          const r = L.rid[i];
+          g.fillStyle = L.blocked[i] ? '#3a4458' : r >= 0 && L.rooms[r].role === 'vault' ? '#6a5a2a' : r >= 0 ? '#2a3444' : '#1c2430';
+          g.fillRect(ox + x * sc, oz + z * sc, Math.ceil(sc), Math.ceil(sc));
+        }
       }
     }
-    if (opts.showPath) { g.fillStyle = th.accent; L.path.forEach(([x, z], i) => { if (i % 2 === 0 && game.explored[z * L.W + x]) g.fillRect((x + 0.5) * sc - 1, (z + 0.5) * sc - 1, 2, 2); }); }
-    const mark = (m, col) => { if (game.explored[m.tile[1] * L.W + m.tile[0]]) { g.fillStyle = col; g.beginPath(); g.arc((m.tile[0] + 0.5) * sc, (m.tile[1] + 0.5) * sc, 4, 0, 7); g.fill(); } };
+
+    g.save();
+    g.globalAlpha = iconAlpha;
+    if (opts.showPath) {
+      g.fillStyle = th.accent;
+      const ps = overlay ? 3 : 2;
+      L.path.forEach(([x, z], i) => { if (i % 2 === 0 && game.explored[z * L.W + x]) g.fillRect(ox + (x + 0.5) * sc - ps / 2, oz + (z + 0.5) * sc - ps / 2, ps, ps); });
+    }
+    const mark = (m, col) => {
+      if (game.explored[m.tile[1] * L.W + m.tile[0]]) {
+        g.fillStyle = col; g.beginPath(); g.arc(ox + (m.tile[0] + 0.5) * sc, oz + (m.tile[1] + 0.5) * sc, overlay ? 6 : 4, 0, 7); g.fill();
+      }
+    };
     mark(L.entrance, th.neon[0]);
     mark(L.exit, bossAlive() ? '#ff2a6d' : '#ffffff');
     if (game.sim) {
       for (const e of game.sim.enemies) {
         if (e.dying || e.state === 'idle') continue;
         g.fillStyle = e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff6070';
-        g.fillRect((e.x / T) * sc - 1.5, (e.z / T) * sc - 1.5, e.boss ? 5 : 3, e.boss ? 5 : 3);
+        const sz = (e.boss ? 5 : 3) * (overlay ? 1.5 : 1);
+        g.fillRect(ox + (e.x / T) * sc - sz / 2, oz + (e.z / T) * sc - sz / 2, sz, sz);
       }
-      for (const l of game.sim.loot) if (l.kind === 'item') { g.fillStyle = RARITY[l.item.rarity].color; g.fillRect((l.x / T) * sc - 1, (l.z / T) * sc - 1, 2, 2); }
+      for (const l of game.sim.loot) if (l.kind === 'item') {
+        g.fillStyle = RARITY[l.item.rarity].color;
+        const sz = overlay ? 4 : 2;
+        g.fillRect(ox + (l.x / T) * sc - sz / 2, oz + (l.z / T) * sc - sz / 2, sz, sz);
+      }
     }
-    dot(g, (player.x / T) * sc, (player.z / T) * sc);
+    dot(g, ox + (player.x / T) * sc, oz + (player.z / T) * sc, overlay ? 1.55 : 1);
+    g.restore();
   } else {
     const h = game.world.hub;
     const sc = S / (2 * HUB.extent);
     const tx = (x) => (x + HUB.extent) * sc;
-    g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
-    g.fillStyle = '#2a3444';
-    for (const l of h.lots) g.fillRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
-    g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(tx(0), tx(0), 6.4 * sc, 0, 7); g.fill();
-    dot(g, tx(player.x), tx(player.z));
+    g.save();
+    if (overlay) {
+      g.globalAlpha = baseAlpha * 0.55;
+      g.strokeStyle = '#38a8c8';
+      g.fillStyle = 'rgba(20, 48, 70, 0.25)';
+      g.lineWidth = 1.5;
+      for (const l of h.lots) {
+        g.fillRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
+        g.strokeRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
+      }
+      g.globalAlpha = iconAlpha;
+      g.strokeStyle = '#05d9e8'; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(tx(0), tx(0), 6.4 * sc, 0, 7); g.stroke();
+    } else {
+      g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
+      g.fillStyle = '#2a3444';
+      for (const l of h.lots) g.fillRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
+      g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(tx(0), tx(0), 6.4 * sc, 0, 7); g.fill();
+    }
+    dot(g, tx(player.x), tx(player.z), overlay ? 1.55 : 1);
+    g.restore();
   }
 }
-function dot(g, x, y) {
-  g.fillStyle = '#ff2a6d'; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
-  g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(player.yaw) * 9, y + Math.cos(player.yaw) * 9); g.stroke();
+function dot(g, x, y, sc = 1) {
+  g.fillStyle = '#ff2a6d'; g.beginPath(); g.arc(x, y, 3.5 * sc, 0, 7); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = Math.max(1.2, sc * 1.3);
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(player.yaw) * 9 * sc, y + Math.cos(player.yaw) * 9 * sc); g.stroke();
 }
 
 // ------------------------------------------------------------------ frame
@@ -992,10 +1297,26 @@ function frame(now) {
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
+  padState = gamepad.poll(dt, !!game.menu, opts.padStyle);
   const sim = game.sim;
   if (playing) {
+    // Right stick twin-stick aim projects a virtual cursor onto the dungeon floor
+    const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
+    if (padState.active && rsLen > 0.2) {
+      const w = padStickWorld(padState.rs[0], padState.rs[1]);
+      const dist = 3.5 + rsLen * 8.5;
+      const sp = project(player.x + w[0] * dist, game.world.floorY + 0.05, player.z + w[1] * dist);
+      if (sp) { hover.x = sp[0]; hover.y = sp[1]; }
+    }
+    const prevShake = sim ? sim.shake : 0;
+    const prevHurt = sim ? sim.hurtFlash : 0;
     updatePlayer(dt, now);
-    if (sim) sim.update(dt, player);
+    if (sim) {
+      sim.update(dt, player);
+      if (padState.active && (sim.shake > prevShake + 0.15 || sim.hurtFlash > prevHurt + 0.2)) {
+        gamepad.rumble(Math.min(1, Math.max(sim.shake * 0.6, sim.hurtFlash * 0.8)), 0.45, 130);
+      }
+    }
     if (now - (persist.t || 0) > 15000) { persist.t = now; persist(); }
   }
   updateCamera(dt, now);
@@ -1005,14 +1326,28 @@ function frame(now) {
     nActors = sim.pack(player);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
-    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, held('labels'));
+    const floorPt = !game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null;
+    labels = drawOverlay(fxg, game.menu ? null : sim, project, hover.loot, hover.enemy || player.target, held('labels') || padState.labelsHeld, {
+      textScale: opts.textScale || 1,
+      cursorViz: opts.cursorViz || 'lock',
+      cursorColor: opts.cursorColor || '#05d9e8',
+      cursorSize: opts.cursorSize || 32,
+      hover,
+      floorPt,
+      playerPt: [player.x, player.z],
+      clicking: !!(mouse && mouse.down) || padState.attackHeld,
+    });
     updateHud(sim, game.hero);
-    canvas.style.cursor = hover.enemy ? 'pointer' : hover.loot ? 'pointer' : 'crosshair';
+    canvas.style.cursor = hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal;
   } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
   const it = playing ? nearestInteract() : null;
   const pr = $('#prompt');
-  if (it) { pr.innerHTML = `<kbd>${bindLabel(binds, 'interact')}</kbd>${it.label}`; pr.classList.remove('hidden'); } else pr.classList.add('hidden');
+  if (it) {
+    const keyLbl = padState.active ? padLabels(opts.padStyle === 'auto' ? padState.style : opts.padStyle).interact : bindLabel(binds, 'interact');
+    pr.innerHTML = `<kbd>${keyLbl}</kbd>${it.label}`;
+    pr.classList.remove('hidden');
+  } else pr.classList.add('hidden');
 
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
   const pos = camPos();
@@ -1072,4 +1407,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, project, hover };

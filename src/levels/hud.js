@@ -28,52 +28,228 @@ function wire(c, it, cmp, click, actions) {
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+// ---------------------------------------------------------------- high-visibility custom cursor
+export const CURSOR_COLORS = [
+  { id: '#05d9e8', name: 'Neon cyan' },
+  { id: '#39ff14', name: 'Toxic green' },
+  { id: '#ffe600', name: 'Tactical yellow' },
+  { id: '#ff2a6d', name: 'Cyber magenta' },
+  { id: '#ff7b00', name: 'Blazing orange' },
+  { id: '#ffffff', name: 'Bright white' },
+];
+
+export function buildCursorSvg(style, color, size) {
+  const s = Math.max(20, Math.min(64, size | 0 || 32));
+  const c = s / 2;
+  const col = color || '#05d9e8';
+  const dark = '#03050a';
+  let body = '';
+  let hx = Math.round(c), hy = Math.round(c);
+
+  if (style === 'chevron') {
+    hx = Math.round(s * 0.14);
+    hy = Math.round(s * 0.12);
+    const p1 = `${(s * 0.14).toFixed(1)},${(s * 0.12).toFixed(1)}`;
+    const p2 = `${(s * 0.84).toFixed(1)},${(s * 0.44).toFixed(1)}`;
+    const p3 = `${(s * 0.54).toFixed(1)},${(s * 0.56).toFixed(1)}`;
+    const p4 = `${(s * 0.42).toFixed(1)},${(s * 0.86).toFixed(1)}`;
+    body = `<polygon points="${p1} ${p2} ${p3} ${p4}" fill="${col}" stroke="${dark}" stroke-width="${(s * 0.11).toFixed(1)}" stroke-linejoin="round"/>`
+      + `<polygon points="${p1} ${p2} ${p3} ${p4}" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="${Math.max(1, s * 0.035).toFixed(1)}" stroke-linejoin="round"/>`;
+  } else if (style === 'ring') {
+    const r = s * 0.34;
+    const sw = Math.max(2, s * 0.085);
+    const t0 = s * 0.05, t1 = s * 0.18;
+    body = `<circle cx="${c}" cy="${c}" r="${r.toFixed(1)}" fill="none" stroke="${dark}" stroke-width="${(sw + 3).toFixed(1)}"/>`
+      + `<circle cx="${c}" cy="${c}" r="${r.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw.toFixed(1)}"/>`
+      + `<g stroke="${dark}" stroke-width="${(sw + 2.5).toFixed(1)}" stroke-linecap="round">`
+      + `<line x1="${c}" y1="${t0}" x2="${c}" y2="${t1}"/><line x1="${c}" y1="${s - t0}" x2="${c}" y2="${s - t1}"/>`
+      + `<line x1="${t0}" y1="${c}" x2="${t1}" y2="${c}"/><line x1="${s - t0}" y1="${c}" x2="${s - t1}" y2="${c}"/></g>`
+      + `<g stroke="${col}" stroke-width="${sw.toFixed(1)}" stroke-linecap="round">`
+      + `<line x1="${c}" y1="${t0}" x2="${c}" y2="${t1}"/><line x1="${c}" y1="${s - t0}" x2="${c}" y2="${s - t1}"/>`
+      + `<line x1="${t0}" y1="${c}" x2="${t1}" y2="${c}"/><line x1="${s - t0}" y1="${c}" x2="${s - t1}" y2="${c}"/></g>`
+      + `<circle cx="${c}" cy="${c}" r="${Math.max(2, s * 0.075).toFixed(1)}" fill="#ffffff" stroke="${dark}" stroke-width="1.5"/>`;
+  } else if (style === 'cross') {
+    const pad = s * 0.08, gap = s * 0.14;
+    const sw = Math.max(2.4, s * 0.1);
+    const segs = `<line x1="${c}" y1="${pad}" x2="${c}" y2="${c - gap}"/><line x1="${c}" y1="${c + gap}" x2="${c}" y2="${s - pad}"/>`
+      + `<line x1="${pad}" y1="${c}" x2="${c - gap}" y2="${c}"/><line x1="${c + gap}" y1="${c}" x2="${s - pad}" y2="${c}"/>`;
+    body = `<g stroke="${dark}" stroke-width="${(sw + 3.2).toFixed(1)}" stroke-linecap="round">${segs}</g>`
+      + `<g stroke="${col}" stroke-width="${sw.toFixed(1)}" stroke-linecap="round">${segs}</g>`
+      + `<circle cx="${c}" cy="${c}" r="${Math.max(2, s * 0.07).toFixed(1)}" fill="#ffffff" stroke="${dark}" stroke-width="1.5"/>`;
+  } else {
+    // tactical reticle (default): bold angled corner ticks + inner ring + center dot
+    const r = s * 0.28, pad = s * 0.06, gap = s * 0.17;
+    const sw = Math.max(2.2, s * 0.085);
+    const segs = `<line x1="${c}" y1="${pad}" x2="${c}" y2="${c - gap}"/><line x1="${c}" y1="${c + gap}" x2="${c}" y2="${s - pad}"/>`
+      + `<line x1="${pad}" y1="${c}" x2="${c - gap}" y2="${c}"/><line x1="${c + gap}" y1="${c}" x2="${s - pad}" y2="${c}"/>`;
+    body = `<circle cx="${c}" cy="${c}" r="${r.toFixed(1)}" fill="none" stroke="${dark}" stroke-width="${(sw + 2.8).toFixed(1)}"/>`
+      + `<g stroke="${dark}" stroke-width="${(sw + 3.0).toFixed(1)}" stroke-linecap="round">${segs}</g>`
+      + `<circle cx="${c}" cy="${c}" r="${r.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${(sw * 0.85).toFixed(1)}" stroke-dasharray="${(r * 0.95).toFixed(1)} ${(r * 0.62).toFixed(1)}"/>`
+      + `<g stroke="${col}" stroke-width="${sw.toFixed(1)}" stroke-linecap="round">${segs}</g>`
+      + `<circle cx="${c}" cy="${c}" r="${Math.max(2.1, s * 0.075).toFixed(1)}" fill="#ffffff" stroke="${dark}" stroke-width="1.5"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">${body}</svg>`;
+  return { svg, hx, hy };
+}
+
+export function cursorCss(style, color, size, fallback = 'crosshair') {
+  if (style === 'system') return fallback;
+  const { svg, hx, hy } = buildCursorSvg(style, color, size);
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hx} ${hy}, ${fallback}`;
+}
+
 // ---------------------------------------------------------------- world overlay
 // project(x, y, z) -> [sx, sy] in CSS pixels or null
-export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels) {
+export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, ui) {
   const W = g.canvas.width, H = g.canvas.height, dpr = W / g.canvas.clientWidth || 1;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, W, H);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!sim) return [];
+  const ts = (ui && ui.textScale) || 1;
   const labels = [];
   const fy = sim.floorY;
+
+  // cursor visualization (3D floor ring, aim line, target lock-on brackets, screen halo)
+  const viz = ui && ui.cursorViz;
+  const hv = ui && ui.hover;
+  if (!touch && viz && viz !== 'off' && hv && hv.x >= 0 && hv.y >= 0) {
+    const col = (ui && ui.cursorColor) || '#05d9e8';
+    const activeCol = hoverEnemy ? '#ff2a6d' : hoverLoot ? '#ffd02a' : col;
+    const now = performance.now() / 1000;
+
+    // 1. Projected 3D floor targeting ring & optional tactical aim line
+    if ((viz === 'lock' || viz === 'full') && ui.floorPt) {
+      const [fx, fz] = ui.floorPt;
+      if (viz === 'full' && ui.playerPt) {
+        const p0 = project(ui.playerPt[0], fy + 0.14, ui.playerPt[1]);
+        const p1 = project(fx, fy + 0.05, fz);
+        if (p0 && p1) {
+          g.save();
+          g.strokeStyle = activeCol;
+          g.globalAlpha = 0.28;
+          g.lineWidth = 1.5;
+          g.setLineDash([6, 6]);
+          g.beginPath();
+          g.moveTo(p0[0], p0[1]);
+          g.lineTo(p1[0], p1[1]);
+          g.stroke();
+          g.restore();
+        }
+      }
+      const r = (ui.clicking ? 0.62 : 0.48) + 0.04 * Math.sin(now * 6);
+      const segs = 24;
+      let started = false;
+      g.save();
+      g.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const pt = project(fx + Math.cos(a) * r, fy + 0.05, fz + Math.sin(a) * r);
+        if (!pt) continue;
+        if (!started) { g.moveTo(pt[0], pt[1]); started = true; } else g.lineTo(pt[0], pt[1]);
+      }
+      if (started) {
+        g.strokeStyle = 'rgba(0,0,0,0.65)';
+        g.lineWidth = 4;
+        g.stroke();
+        g.strokeStyle = activeCol;
+        g.globalAlpha = 0.82;
+        g.lineWidth = 1.8;
+        g.stroke();
+      }
+      g.restore();
+    }
+
+    // 2. Lock-on brackets around hovered enemy
+    if ((viz === 'lock' || viz === 'full') && hoverEnemy && !hoverEnemy.dying) {
+      const top = project(hoverEnemy.x, fy + hoverEnemy.A.by * hoverEnemy.scale * 1.7, hoverEnemy.z);
+      const bot = project(hoverEnemy.x, fy + 0.05, hoverEnemy.z);
+      if (top && bot) {
+        const h = Math.max(24, bot[1] - top[1]) + 10;
+        const w = Math.max(22, h * (hoverEnemy.A.type === 0 ? 0.55 : 0.85)) + 10;
+        const cx = (top[0] + bot[0]) * 0.5, cy = (top[1] + bot[1]) * 0.5;
+        const pulse = 1 + 0.06 * Math.sin(now * 14);
+        const hw = (w * 0.5) * pulse, hh = (h * 0.5) * pulse, br = Math.min(10, hw * 0.45);
+        g.save();
+        g.strokeStyle = '#ff2a6d';
+        g.lineWidth = 2.2;
+        g.shadowColor = '#ff2a6d';
+        g.shadowBlur = 8;
+        g.beginPath();
+        g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
+        g.moveTo(cx + hw - br, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy - hh + br);
+        g.moveTo(cx - hw, cy + hh - br); g.lineTo(cx - hw, cy + hh); g.lineTo(cx - hw + br, cy + hh);
+        g.moveTo(cx + hw - br, cy + hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx + hw, cy + hh - br);
+        g.stroke();
+        g.restore();
+      }
+    }
+
+    // 3. Screen-space visibility glow halo around the pointer
+    if (viz === 'ring' || viz === 'full') {
+      const hr = ((ui && ui.cursorSize) || 32) * 0.72 + (ui.clicking ? 4 : 0);
+      g.save();
+      const grad = g.createRadialGradient(hv.x, hv.y, hr * 0.15, hv.x, hv.y, hr * 1.45);
+      grad.addColorStop(0, activeCol + '44');
+      grad.addColorStop(0.65, activeCol + '18');
+      grad.addColorStop(1, activeCol + '00');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(hv.x, hv.y, hr * 1.45, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = activeCol;
+      g.globalAlpha = 0.65;
+      g.lineWidth = 1.5;
+      g.beginPath();
+      const a0 = now * 1.8;
+      g.arc(hv.x, hv.y, hr, a0, a0 + Math.PI * 0.65);
+      g.moveTo(hv.x + Math.cos(a0 + Math.PI) * hr, hv.y + Math.sin(a0 + Math.PI) * hr);
+      g.arc(hv.x, hv.y, hr, a0 + Math.PI, a0 + Math.PI * 1.65);
+      g.stroke();
+      g.restore();
+    }
+  }
+
   // enemy bars: damaged or targeted ones, plus elites and bosses
+  const namePx = Math.round(11 * ts);
   for (const e of sim.enemies) {
     if (e.dying || e.boss) continue;
     if (!(e.hp < e.maxHp || e.elite || e === hoverEnemy)) continue;
     const p = project(e.x, fy + (e.A.by + 1.0) * e.scale + 0.3, e.z);
     if (!p) continue;
-    const w = e.elite ? 60 : 40;
+    const w = Math.round((e.elite ? 60 : 40) * Math.max(1, ts * 0.92));
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);
     g.fillStyle = e.elite ? '#ffd02a' : '#ff3048'; g.fillRect(p[0] - w / 2, p[1], (w * Math.max(0, e.hp)) / e.maxHp, 4);
     if (e.elite || e === hoverEnemy) {
-      g.font = '11px ui-monospace, Menlo, monospace'; g.textAlign = 'center';
+      g.font = `${namePx}px ui-monospace, Menlo, monospace`; g.textAlign = 'center';
       g.fillStyle = e.elite ? '#ffd02a' : '#ffb0b8';
       g.fillText(e.name, p[0], p[1] - 5);
     }
   }
   // floating numbers
   g.textAlign = 'center';
+  const bigPx = Math.round(18 * ts), smPx = Math.round(13 * ts);
   for (const f of sim.floaters) {
     const p = project(f.x, fy + f.y + f.t * 1.6, f.z);
     if (!p) continue;
     g.globalAlpha = Math.min(1, (0.9 - f.t) * 3);
-    g.font = `${f.big ? 'bold 18px' : 'bold 13px'} ui-monospace, Menlo, monospace`;
+    g.font = `bold ${f.big ? bigPx : smPx}px ui-monospace, Menlo, monospace`;
     g.fillStyle = '#000'; g.fillText(f.text, p[0] + 1, p[1] + 1);
     g.fillStyle = f.col; g.fillText(f.text, p[0], p[1]);
   }
   g.globalAlpha = 1;
   // loot labels (items always, credits / stims only when Alt is held)
-  g.font = '11px ui-monospace, Menlo, monospace';
+  const lblPx = Math.round(11 * ts);
+  const lblH = Math.round(16 * ts);
+  g.font = `${lblPx}px ui-monospace, Menlo, monospace`;
   for (const l of sim.loot) {
     if (l.kind !== 'item' && !showLabels) continue;
     const p = project(l.x, fy + 0.8, l.z);
     if (!p) continue;
     const text = l.kind === 'item' ? l.item.name : l.kind === 'stim' ? 'Stim' : `${l.amount} ¢`;
     const col = l.kind === 'item' ? RARITY[l.item.rarity].color : l.kind === 'stim' ? '#39ff8a' : '#ffd02a';
-    const w = g.measureText(text).width + 10;
-    labels.push({ x: p[0] - w / 2, y: p[1] - 16, w, h: 16, loot: l, text, col });
+    const w = g.measureText(text).width + Math.round(10 * ts);
+    labels.push({ x: p[0] - w / 2, y: p[1] - lblH, w, h: lblH, loot: l, text, col });
   }
   // stack overlapping labels upward, nearest to the bottom first
   labels.sort((a, b) => b.y - a.y);
@@ -92,7 +268,7 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels) 
     g.fillStyle = hot ? 'rgba(30,40,60,0.95)' : 'rgba(6,8,14,0.82)';
     g.fillRect(b.x, b.y, b.w, b.h);
     g.strokeStyle = b.col; g.globalAlpha = hot ? 1 : 0.5; g.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); g.globalAlpha = 1;
-    g.fillStyle = b.col; g.fillText(b.text, b.x + b.w / 2, b.y + 12);
+    g.fillStyle = b.col; g.fillText(b.text, b.x + b.w / 2, b.y + Math.round(lblH * 0.74));
   }
   return labels;
 }

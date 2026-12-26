@@ -114,12 +114,15 @@ lift takes you back up to the hub, and its exit stairwell takes you one level de
 
 - **Player:** an animated SDF figure evaluated in the shader every frame (it isn't in the grid, so moving costs
   nothing), with a personal light and an x-ray outline when walls or buildings hide it.
-- **Movement:** click or hold to move (A* over a 1 m walkability grid, smoothed by line of sight), or use WASD
-  with wall sliding. Z/C rotate the view, the wheel zooms, E interacts, M toggles the minimap (it fills in as you
-  explore), and Esc opens the menu.
+- **Movement:** click or hold to move (A* over a 1 m walkability grid, smoothed by line of sight), use WASD
+  with wall sliding, or plug in an **Xbox / Nintendo Pro controller** (twin-stick move/aim, triggers & face
+  buttons for combat, D-pad for stim/camera/map, plus full menu navigation and rumble). Z/C rotate the view,
+  the wheel zooms, E interacts, M cycles the minimap (**corner → enlarged translucent center overlay → off**),
+  and Esc opens the menu.
 - **Menus:** title (Continue / New descent / Options), pause (Resume / Return to the hub / Options / Level
-  inspector / Save & quit), options (render scale, cutaway walls, path markers, minimap, rain), and the descent
-  terminal. Progress and options are saved in localStorage.
+  inspector / Save & quit), options (render scale, lighting, text size, cutaway walls, path markers, minimap
+  mode & overlay opacity, rain, cursor style/size/color/visualization, and controller layout/rumble), and the
+  descent terminal. Progress and options are saved in localStorage.
 
 ### Gameplay
 An action-RPG loop: fight down through the acts, pick up gear, sell it in the hub, go deeper.

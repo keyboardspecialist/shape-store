@@ -24,7 +24,7 @@ export const ACTIONS = [
   { id: 'labels', label: 'Show loot labels (hold)', def: ['alt', ''] },
   { id: 'rotL', label: 'Rotate view left', def: ['z', '['] },
   { id: 'rotR', label: 'Rotate view right', def: ['c', ']'] },
-  { id: 'map', label: 'Toggle minimap', def: ['m', ''] },
+  { id: 'map', label: 'Cycle minimap (corner / overlay / off)', def: ['m', ''] },
 ];
 
 export function defaultBinds() {
