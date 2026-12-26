@@ -298,6 +298,27 @@ export function createAudio() {
         tone(dest, 'triangle', 1200, 1500, 0.04, 0.08, 0.09);
         break;
 
+      case 'lan': // Squad LAN packet telemetry chord
+        tone(dest, 'sine', 520, 780, 0.15, 0.16);
+        tone(dest, 'triangle', 780, 1170, 0.2, 0.14, 0.05);
+        tone(dest, 'sine', 1040, 1560, 0.25, 0.11, 0.1);
+        break;
+
+      case 'heal': // NetSec nanite patch / virus scan pulse
+        tone(dest, 'sine', 440, 880, 0.18, 0.16);
+        tone(dest, 'triangle', 660, 990, 0.2, 0.12, 0.06);
+        break;
+
+      case 'ice': // Cryo Lockdown / Stasis
+        noise(dest, 'highpass', 2800, 1200, 1.4, 0.16, 0.16);
+        tone(dest, 'sine', 1400, 520, 0.22, 0.18);
+        break;
+
+      case 'rail': // Rail Slug / Target Painter / Orbital Ping
+        tone(dest, 'sawtooth', 1200, 180, 0.2, 0.22);
+        noise(dest, 'bandpass', 1800, 600, 2.0, 0.16, 0.2);
+        break;
+
       case 'hit': {
         const crit = !!o.crit;
         tone(dest, 'triangle', (crit ? 320 : 180) * j, 62, 0.07, crit ? 0.24 : 0.17);

@@ -18,7 +18,7 @@ export function padLabels(style) {
     return {
       name: 'Nintendo Pro',
       confirm: 'A', cancel: 'B', secondary: 'Y',
-      attack: 'ZR', pulse: 'R', nova: 'ZL', dash: 'L',
+      attack: 'ZR', pulse: 'R', nova: 'ZL', dash: 'L', lan: 'R3',
       stim: '▲', map: '▼', rotL: '◄', rotR: '►',
       interact: 'B', inv: '−', pause: '+', labels: 'L3',
       tabL: 'L', tabR: 'R', playerPrev: 'ZL', playerNext: 'ZR',
@@ -27,7 +27,7 @@ export function padLabels(style) {
   return {
     name: 'Xbox',
     confirm: 'A', cancel: 'B', secondary: 'X',
-    attack: 'RT', pulse: 'RB', nova: 'LT', dash: 'LB',
+    attack: 'RT', pulse: 'RB', nova: 'LT', dash: 'LB', lan: 'R3',
     stim: '▲', map: '▼', rotL: '◄', rotR: '►',
     interact: 'A', inv: 'View', pause: 'Menu', labels: 'L3',
     tabL: 'LB', tabR: 'RB', playerPrev: 'LT', playerNext: 'RT',
@@ -41,10 +41,13 @@ function radialStick(ax, ay) {
   return [(ax / l) * s, (ay / l) * s];
 }
 
-function btnVal(gp, i) {
+function btnRaw(gp, i) {
   const b = gp.buttons && gp.buttons[i];
-  if (!b) return 0;
-  return typeof b === 'number' ? b : (b.pressed ? Math.max(1, b.value || 1) : (b.value || 0));
+  if (!b) return { raw: 0, pressed: false, hasPressed: false };
+  if (typeof b === 'number') return { raw: b, pressed: b > 0.5, hasPressed: false };
+  const raw = typeof b.value === 'number' ? b.value : (b.pressed ? 1 : 0);
+  const hasPressed = typeof b.pressed === 'boolean';
+  return { raw, pressed: hasPressed ? b.pressed : raw > 0.5, hasPressed };
 }
 
 function emptyPadState(slot) {
@@ -73,6 +76,8 @@ export function createGamepad(hooks) {
     style: 'xbox',
     prev: new Uint8Array(20),
     swallow: new Uint8Array(20),
+    trigBase: [0, 0],
+    trigMidOffset: [false, false],
     menuExitLock: 0,
     navRepeatT: 0,
     lastNavDir: '',
@@ -132,6 +137,8 @@ export function createGamepad(hooks) {
           s.padId = '';
           s.prev.fill(0);
           s.swallow.fill(0);
+          s.trigBase[0] = 0; s.trigBase[1] = 0;
+          s.trigMidOffset[0] = false; s.trigMidOffset[1] = false;
           s.menuExitLock = 0;
           s.state = emptyPadState(si);
           if (hooks.onDisconnect) hooks.onDisconnect(si);
@@ -140,6 +147,7 @@ export function createGamepad(hooks) {
       }
 
       const nextStyle = detectStyle(gp.id, stylePref);
+      const justConnected = !s.connected;
       if (!s.connected || gp.id !== s.padId || nextStyle !== s.style) {
         const wasConn = s.connected;
         s.connected = true;
@@ -152,30 +160,71 @@ export function createGamepad(hooks) {
 
       const ls = radialStick(gp.axes[0], gp.axes[1]);
       const rs = radialStick(gp.axes[2], gp.axes[3]);
-      const cur = new Uint8Array(20);
+      const cur = new Uint8Array(24);
+      const nBtn = Math.min(20, (gp.buttons && gp.buttons.length) || 0);
+      if (justConnected) {
+        // Calibrate analog triggers (buttons 6 & 7) on connect: on Linux / SteamOS Firefox,
+        // uncalibrated evdev triggers often rest at value=0.5 (or 1.0 if inverted) until first pulled.
+        for (let ti = 0; ti < 2; ti++) {
+          const bi = 6 + ti;
+          const { raw } = btnRaw(gp, bi);
+          if (raw > 0.15 && raw < 0.92) {
+            s.trigBase[ti] = raw;
+            s.trigMidOffset[ti] = true;
+          } else {
+            s.trigBase[ti] = 0;
+            s.trigMidOffset[ti] = false;
+            if (raw >= 0.92) {
+              s.swallow[bi] = 1;
+              s.prev[bi] = 1;
+            }
+          }
+        }
+      }
+      for (let i = 0; i < nBtn; i++) {
+        const { raw, pressed, hasPressed } = btnRaw(gp, i);
+        if (i === 6 || i === 7) {
+          const ti = i - 6;
+          if (raw < 0.15 && !pressed) {
+            s.trigMidOffset[ti] = false;
+            s.trigBase[ti] = 0;
+          }
+          if (s.trigMidOffset[ti]) {
+            if (!pressed && raw < s.trigBase[ti]) s.trigBase[ti] = raw;
+            cur[i] = raw > Math.max(0.75, s.trigBase[ti] + 0.25) ? 1 : 0;
+          } else {
+            // Normal [0..1] trigger: accept digital/analog pressed above 0.15 (or digital value=0),
+            // and require > 0.55 when pressed=false so a sudden 0.5 midpoint never auto-fires.
+            cur[i] = (pressed ? (raw > 0.15 || raw === 0) : raw > 0.55) ? 1 : 0;
+          }
+        } else {
+          cur[i] = (hasPressed ? pressed : raw > 0.5) ? 1 : 0;
+        }
+      }
+
+      if (exitedMenu) {
+        s.menuExitLock = 0.22;
+        for (let i = 0; i < nBtn; i++) {
+          if (cur[i] || s.prev[i]) s.swallow[i] = 1;
+        }
+      }
+      if (s.menuExitLock > 0) s.menuExitLock = Math.max(0, s.menuExitLock - dt);
+      for (let i = 0; i < nBtn; i++) {
+        if (s.swallow[i] && cur[i] === 0) s.swallow[i] = 0;
+      }
+
       let anyInput = Math.hypot(ls[0], ls[1]) > 0.05 || Math.hypot(rs[0], rs[1]) > 0.05;
-      for (let i = 0; i < 16; i++) {
-        const th = (i === 6 || i === 7) ? 0.35 : 0.5;
-        cur[i] = btnVal(gp, i) > th ? 1 : 0;
-        if (cur[i]) anyInput = true;
+      for (let i = 0; i < nBtn; i++) {
+        if (cur[i] && !s.swallow[i]) anyInput = true;
       }
       if (anyInput && !s.active) {
         s.active = true;
       }
 
-      if (exitedMenu) {
-        s.menuExitLock = 0.22;
-        for (let i = 0; i < 16; i++) {
-          if (cur[i] || s.prev[i]) s.swallow[i] = 1;
-        }
-      }
-      if (s.menuExitLock > 0) s.menuExitLock = Math.max(0, s.menuExitLock - dt);
-      for (let i = 0; i < 16; i++) {
-        if (s.swallow[i] && cur[i] === 0) s.swallow[i] = 0;
-      }
-
       const just = (i) => cur[i] === 1 && s.prev[i] === 0 && !s.swallow[i];
       const liveCur = (i) => (cur[i] === 1 && !s.swallow[i] ? 1 : 0);
+      // Select / View / Minus = btn 8 (plus btn 17 Capture/Touchpad on Switch Pro / DualSense as fallback)
+      const justSelect = () => just(8) || just(17);
 
       if (menuNow) {
         const allowMenu = !hooks.canControlMenu || hooks.canControlMenu(si);
@@ -214,8 +263,8 @@ export function createGamepad(hooks) {
             s.menuExitLock = 0.22;
             hooks.onMenuNav && hooks.onMenuNav('cancel', si);
           } else if (just(2)) hooks.onMenuNav && hooks.onMenuNav('secondary', si);
-          else if (just(8)) {
-            s.swallow[8] = 1;
+          else if (justSelect()) {
+            s.swallow[8] = 1; s.swallow[17] = 1;
             s.menuExitLock = 0.22;
             hooks.onMenuNav && hooks.onMenuNav('toggleInv', si);
           }
@@ -226,10 +275,9 @@ export function createGamepad(hooks) {
           if (Math.abs(rs[1]) > 0.15 && hooks.onMenuScroll) hooks.onMenuScroll(rs[1] * dt, si);
         }
       } else if (s.active) {
-        const isBound = hooks.isPadBound ? hooks.isPadBound(si) : (si === 0);
+        let isBound = hooks.isPadBound ? hooks.isPadBound(si) : (si === 0);
         const locked = s.menuExitLock > 0;
         if (!isBound) {
-          // If an unbound pad presses Start or A/B, let host either auto-claim P1 (if P1 has no pad) or open hot-join!
           if (!locked && (just(9) || just(0) || just(1))) {
             s.swallow[9] = 1; s.swallow[0] = 1; s.swallow[1] = 1;
             if (hooks.onUnboundPress) {
@@ -238,23 +286,41 @@ export function createGamepad(hooks) {
             }
           } else if (anyInput && hooks.onUnboundMove) {
             hooks.onUnboundMove(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
+            // Re-check immediately so pressing Select on a freshly-claimed pad opens inventory on the first press!
+            isBound = hooks.isPadBound ? hooks.isPadBound(si) : false;
           }
-        } else if (!locked) {
-          if (just(9)) hooks.onAction && hooks.onAction('pause', si);
-          if (just(8)) hooks.onAction && hooks.onAction('inventory', si);
-          if (just(13)) hooks.onAction && hooks.onAction('map', si);
-          if (just(12)) hooks.onAction && hooks.onAction('stim', si);
-          if (just(14)) hooks.onAction && hooks.onAction('rotL', si);
-          if (just(15)) hooks.onAction && hooks.onAction('rotR', si);
-          if (just(5) || just(2)) hooks.onAction && hooks.onAction('pulse', si);
-          if (just(6) || just(3)) hooks.onAction && hooks.onAction('nova', si);
-          if (just(4) || just(1)) hooks.onAction && hooks.onAction('dash', si);
-          if (just(0)) hooks.onAction && hooks.onAction('south', si);
-          if (just(11)) hooks.onAction && hooks.onAction('zoomCycle', si);
+        }
+        if (isBound && !locked && !menuNow) {
+          if (just(9)) {
+            s.swallow[9] = 1; s.menuExitLock = 0.22;
+            hooks.onAction && hooks.onAction('pause', si);
+            menuNow = true;
+          } else if (justSelect()) {
+            s.swallow[8] = 1; s.swallow[17] = 1; s.menuExitLock = 0.22;
+            hooks.onAction && hooks.onAction('inventory', si);
+            menuNow = true;
+          } else {
+            if (just(13)) hooks.onAction && hooks.onAction('map', si);
+            if (just(12)) hooks.onAction && hooks.onAction('stim', si);
+            if (just(14)) hooks.onAction && hooks.onAction('rotL', si);
+            if (just(15)) hooks.onAction && hooks.onAction('rotR', si);
+            if (just(5) || just(2)) hooks.onAction && hooks.onAction('pulse', si);
+            if (just(6) || just(3)) hooks.onAction && hooks.onAction('nova', si);
+            if (just(4) || just(1)) hooks.onAction && hooks.onAction('dash', si);
+            if (just(0)) {
+              hooks.onAction && hooks.onAction('south', si);
+              if (hooks.isInMenu && hooks.isInMenu()) {
+                s.swallow[0] = 1;
+                s.menuExitLock = 0.22;
+                menuNow = true;
+              }
+            }
+            if (just(11)) hooks.onAction && hooks.onAction('lan', si);
+          }
         }
       }
 
-      for (let i = 0; i < 16; i++) s.prev[i] = cur[i];
+      for (let i = 0; i < 20; i++) s.prev[i] = cur[i];
       s.state = {
         slot: si,
         connected: s.connected,
@@ -297,7 +363,7 @@ export function createGamepad(hooks) {
     const s = slots[padSlot];
     if (!s) return;
     s.menuExitLock = 0.24;
-    for (let i = 0; i < 16; i++) s.swallow[i] = 1;
+    for (let i = 0; i < 20; i++) s.swallow[i] = 1;
   }
 
   return {

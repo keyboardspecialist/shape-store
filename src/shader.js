@@ -209,8 +209,8 @@ fn dirToLocal(n: vec3f, pr: Prim) -> vec3f {
   return vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
 }
 
-// ---- players (P1..P4 full 8-slot SDF character rigs)
-struct PRig { sR: vec3f, hR: vec3f, sL: vec3f, hL: vec3f, w: vec3f, side: vec3f, hipL: vec3f, ftL: vec3f, hipR: vec3f, ftR: vec3f, bulk: f32 };
+// ---- players (P1..P4 articulated non-pill 4-class SDF character rigs)
+struct PRig { sR: vec3f, eR: vec3f, hR: vec3f, sL: vec3f, eL: vec3f, hL: vec3f, w: vec3f, side: vec3f, hipL: vec3f, knL: vec3f, ftL: vec3f, hipR: vec3f, knR: vec3f, ftR: vec3f, bulk: f32, cls: i32 };
 var<private> pRayMask: u32 = 0u;
 
 fn playerLocal(p: vec3f, D: PlayerData) -> vec3f {
@@ -219,118 +219,173 @@ fn playerLocal(p: vec3f, D: PlayerData) -> vec3f {
   return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c); // +z = facing
 }
 fn playerDistOne(p: vec3f, D: PlayerData) -> f32 {
-  let bound = length(p - (D.p.xyz + vec3f(0.0, 0.95, 0.0))) - 1.6;
+  let bound = length(p - (D.p.xyz + vec3f(0.0, 1.0, 0.0))) - 1.75;
   if (bound > 0.3) { return bound; }
   return playerParts(playerLocal(p, D), D).x;
 }
 fn buildPlayerRig(D: PlayerData) -> PRig {
   let sp = D.p2.z;
-  let sw = sin(D.p2.y) * 0.32 * sp;
+  let sw = sin(D.p2.y) * 0.34 * sp;
   let gb = i32(D.g.y + 0.5);
+  let cls = i32(D.g2.w + 0.5);
   var r: PRig;
-  r.bulk = select(select(1.0, 0.95, gb == 5), 1.1, gb == 4);
-  let ax = 0.27 * r.bulk; let lx = 0.1 * r.bulk;
-  r.sR = vec3f(ax, 1.36, 0.0); r.sL = vec3f(-ax, 1.36, 0.0);
-  r.hL = vec3f(-ax - 0.04, 0.86, -sw * 0.7);
+  r.cls = cls;
+  let clsBulk = select(select(select(1.0, 0.86, cls == 1), 1.08, cls == 2), 1.14, cls == 3);
+  r.bulk = clsBulk * select(select(1.0, 0.94, gb == 5), 1.08, gb == 4);
+  let ax = 0.27 * r.bulk; let lx = 0.115 * r.bulk;
+  r.sR = vec3f(ax, 1.40, 0.0); r.sL = vec3f(-ax, 1.40, 0.0);
+  r.hL = vec3f(-ax - 0.05, 0.88, -sw * 0.65 + 0.08);
+  r.eL = mix(r.sL, r.hL, 0.5) + vec3f(-0.04, 0.0, -0.07);
   let wl = i32(D.g2.x + 0.5);
   let k = clamp(D.g2.z, 0.0, 1.0);
-  var hR = vec3f(ax + 0.04, 0.86, sw * 0.7);
+  var hR = vec3f(ax + 0.05, 0.88, sw * 0.65 + 0.08);
   var w = normalize(vec3f(0.05, -0.55, 0.85));
   if (wl >= 6 && wl <= 8) {
     let aim = smoothstep(0.0, 0.25, k);
-    w = normalize(mix(vec3f(0.0, -0.85, 0.5), vec3f(-0.04, 0.0, 1.0), aim));
-    hR = mix(hR, vec3f(ax * 0.6, 1.3, 0.5), aim);
+    w = normalize(mix(vec3f(0.0, -0.82, 0.52), vec3f(-0.04, 0.0, 1.0), aim));
+    hR = mix(hR, vec3f(ax * 0.62, 1.32, 0.52), aim);
   } else if (wl == 9 || wl == 10) {
     let aim = smoothstep(0.0, 0.25, k);
-    hR = mix(hR, vec3f(ax * 0.8, 1.25, 0.45), aim);
+    hR = mix(hR, vec3f(ax * 0.78, 1.28, 0.46), aim);
   } else if (k > 0.0) {
     let b = mix(-0.8, 1.6, k);
     let dir = normalize(vec3f(sin(b), -0.15, cos(b)));
     let wgt = smoothstep(0.0, 0.2, k);
-    hR = mix(hR, r.sR + dir * 0.5, wgt);
+    hR = mix(hR, r.sR + dir * 0.52, wgt);
     w = normalize(mix(w, dir, wgt));
   }
-  r.hR = hR; r.w = w;
+  r.hR = hR;
+  r.eR = mix(r.sR, r.hR, 0.5) + vec3f(0.04, -0.02, -0.07);
+  r.w = w;
   r.side = normalize(cross(w, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
-  r.hipL = vec3f(-lx, 0.92, 0.0); r.ftL = vec3f(-lx - 0.01, 0.08, sw);
-  r.hipR = vec3f(lx, 0.92, 0.0); r.ftR = vec3f(lx + 0.01, 0.08, -sw);
+  r.hipL = vec3f(-lx, 0.92, 0.0); r.ftL = vec3f(-lx - 0.015, 0.08, sw);
+  r.knL = mix(r.hipL, r.ftL, 0.5) + vec3f(0.0, 0.02, 0.07 + max(0.0, sw) * 0.25);
+  r.hipR = vec3f(lx, 0.92, 0.0); r.ftR = vec3f(lx + 0.015, 0.08, -sw);
+  r.knR = mix(r.hipR, r.ftR, 0.5) + vec3f(0.0, 0.02, 0.07 + max(0.0, -sw) * 0.25);
   return r;
 }
 fn pmin(a: vec2f, d: f32, id: f32) -> vec2f { return select(a, vec2f(d, id), d < a.x); }
 fn playerParts(q: vec3f, D: PlayerData) -> vec2f {
   let R = buildPlayerRig(D);
+  let cls = R.cls;
   let gh = i32(D.g.x + 0.5); let gb = i32(D.g.y + 0.5); let ga = i32(D.g.z + 0.5); let gl = i32(D.g.w + 0.5);
   let gw = i32(D.g2.x + 0.5); let go = i32(D.g2.y + 0.5);
-  var r = vec2f(sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.2 * R.bulk), 0.0);
-  r = pmin(r, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15, 0.0);
+  let b = R.bulk;
+
+  // Sculpted angular anatomy (NO pill sausages!): V-tapered chest, narrow waist, belt, pelvis, neck, sculpted head
+  let chest = sdBox(q - vec3f(0.0, 1.31, 0.01), vec3f(0.20 * b, 0.16, 0.125 * b), 0.035);
+  let waist = sdBox(q - vec3f(0.0, 1.06, 0.0), vec3f(0.135 * b, 0.11, 0.10 * b), 0.03);
+  let pelvis = sdBox(q - vec3f(0.0, 0.93, 0.0), vec3f(0.16 * b, 0.07, 0.11 * b), 0.03);
+  let neck = sdCyl(q - vec3f(0.0, 1.51, 0.01), 0.058, 0.06);
+  let cranium = sdBox(q - vec3f(0.0, 1.67, 0.01), vec3f(0.105, 0.12, 0.115), 0.045);
+  let jaw = sdBox(q - vec3f(0.0, 1.59, 0.045), vec3f(0.075, 0.055, 0.075), 0.028);
+  var r = vec2f(min(min(chest, min(waist, pelvis)), min(neck, min(cranium, jaw))), 0.0);
+
+  // Articulated 2-segment legs + sculpted boots
   let legGear = gl == 1 || gl == 3;
-  let lr = select(0.075, select(0.085, 0.1, gl == 3), legGear);
-  r = pmin(r, sdSeg(q, R.hipL, R.ftL, lr), select(0.0, 4.0, legGear));
-  r = pmin(r, sdSeg(q, R.hipR, R.ftR, lr), select(0.0, 4.0, legGear));
-  let ar = select(0.06, 0.072, ga == 4);
-  r = pmin(r, sdSeg(q, R.sL, R.hL, ar), select(0.0, 3.0, ga == 4));
-  r = pmin(r, sdSeg(q, R.sR, R.hR, ar), select(0.0, 3.0, ga == 4));
-  r = pmin(r, sdBox(q - vec3f(0.0, 1.22, -0.23), vec3f(0.15, 0.17, 0.06), 0.02), 7.0);
-  if (gh == 1) { r = pmin(r, sdBox(q - vec3f(0.0, 1.665, 0.1), vec3f(0.135, 0.03, 0.075), 0.015), 1.0); }
-  else if (gh == 2) { r = pmin(r, max(length(q - vec3f(0.0, 1.68, 0.0)) - 0.185, 1.575 - q.y), 1.0); }
-  else if (gh == 3) {
-    r = pmin(r, sdBox(q - vec3f(0.0, 1.575, 0.12), vec3f(0.075, 0.045, 0.05), 0.02), 1.0);
-    r = pmin(r, length(vec3f(abs(q.x), q.y, q.z) - vec3f(0.085, 1.56, 0.12)) - 0.04, 1.0);
+  let thR = select(0.068, select(0.078, 0.092, gl == 3), legGear);
+  let shR = select(0.055, select(0.066, 0.082, gl == 3), legGear);
+  let legId = select(0.0, 4.0, legGear);
+  r = pmin(r, min(sdSeg(q, R.hipL, R.knL, thR), sdSeg(q, R.knL, R.ftL, shR)), legId);
+  r = pmin(r, min(sdSeg(q, R.hipR, R.knR, thR), sdSeg(q, R.knR, R.ftR, shR)), legId);
+  r = pmin(r, min(sdBox(q - R.ftL - vec3f(0.0, -0.02, 0.045), vec3f(0.062, 0.055, 0.11), 0.02),
+                  sdBox(q - R.ftR - vec3f(0.0, -0.02, 0.045), vec3f(0.062, 0.055, 0.11), 0.02)), legId);
+
+  // Articulated 2-segment arms + shoulder caps
+  let ar = select(0.054, 0.066, ga == 4);
+  let armId = select(0.0, 3.0, ga == 4);
+  r = pmin(r, min(sdSeg(q, R.sL, R.eL, ar), sdSeg(q, R.eL, R.hL, ar * 0.88)), armId);
+  r = pmin(r, min(sdSeg(q, R.sR, R.eR, ar), sdSeg(q, R.eR, R.hR, ar * 0.88)), armId);
+
+  // ---- Distinct Per-Class Base Silhouettes (id 7.0 = class signature kit!) ----
+  let axq = vec3f(abs(q.x), q.y, q.z);
+  if (cls == 0) {
+    // RONIN: twin angled samurai pauldrons, armored hip tassets, swept cyber-horns, diagonal back scabbard
+    r = pmin(r, sdBox(axq - vec3f(0.29 * b, 1.45, 0.0), vec3f(0.105, 0.042, 0.12), 0.018), 7.0);
+    r = pmin(r, sdBox(axq - vec3f(0.19 * b, 0.76, -0.01), vec3f(0.055, 0.19, 0.12), 0.015), 7.0);
+    r = pmin(r, sdSeg(axq, vec3f(0.07, 1.75, 0.06), vec3f(0.16, 1.88, -0.05), 0.018), 7.0);
+    r = pmin(r, sdSeg(q, vec3f(-0.18, 1.56, -0.17), vec3f(0.19, 0.86, -0.17), 0.024), 7.0);
+  } else if (cls == 1) {
+    // NETRUNNER: tall flared high-collar, floating neural halo + twin orbiting data-nodes, split tech-mantle
+    r = pmin(r, max(sdCyl(q - vec3f(0.0, 1.57, -0.02), 0.185, 0.11) , -(sdCyl(q - vec3f(0.0, 1.57, 0.02), 0.145, 0.14))), 7.0);
+    let haloT = time() * 2.2;
+    r = pmin(r, length(vec2f(length(q.xy - vec2f(0.0, 1.72)) - 0.25, q.z + 0.13)) - 0.018, 7.0);
+    r = pmin(r, length(q - vec3f(0.28 * cos(haloT), 1.72 + 0.22 * sin(haloT), -0.13)) - 0.036, 7.0);
+    r = pmin(r, sdBox(axq - vec3f(0.12, 0.72, -0.16), vec3f(0.085, 0.34, 0.025), 0.012), 7.0);
+  } else if (cls == 2) {
+    // GUNSLINGER: outlaw wide-brim cyber hat, flared duster coat hem, asymmetric shoulder plate, twin hip holsters
+    r = pmin(r, sdCyl(q - vec3f(0.0, 1.77, 0.02), 0.24, 0.014), 7.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.83, 0.01), vec3f(0.115, 0.055, 0.13), 0.02), 7.0);
+    r = pmin(r, sdBox(q - vec3f(0.28 * b, 1.44, 0.0), vec3f(0.10, 0.065, 0.12), 0.025), 7.0);
+    r = pmin(r, sdBox(axq - vec3f(0.20 * b, 0.84, 0.02), vec3f(0.045, 0.10, 0.065), 0.016), 7.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 0.68, -0.15), vec3f(0.22 * b, 0.30, 0.035), 0.015), 7.0);
+  } else {
+    // NETSEC (Class 3): heavy twin-antenna scanner backpack, shoulder holo-med projector pod, tactical square rig
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.24, -0.22), vec3f(0.19, 0.22, 0.095), 0.025), 7.0);
+    r = pmin(r, sdSeg(axq, vec3f(0.13, 1.44, -0.23), vec3f(0.15, 1.94, -0.25), 0.018), 7.0);
+    r = pmin(r, length(axq - vec3f(0.15, 1.96, -0.25)) - 0.035, 7.0);
+    r = pmin(r, sdBox(q - vec3f(-0.31 * b, 1.56, 0.02), vec3f(0.07, 0.065, 0.085), 0.02), 7.0);
   }
-  else if (gh == 4) { r = pmin(r, length(vec2f(length(q.xz) - 0.168, q.y - 1.73)) - 0.022, 1.0); }
+
+  // ---- Equipped Gear Slots ----
+  if (gh == 1) { r = pmin(r, sdBox(q - vec3f(0.0, 1.675, 0.11), vec3f(0.135, 0.032, 0.07), 0.014), 1.0); }
+  else if (gh == 2) { r = pmin(r, sdBox(q - vec3f(0.0, 1.71, 0.0), vec3f(0.14, 0.125, 0.145), 0.04), 1.0); }
+  else if (gh == 3) {
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.585, 0.12), vec3f(0.075, 0.045, 0.05), 0.02), 1.0);
+    r = pmin(r, length(axq - vec3f(0.085, 1.57, 0.12)) - 0.04, 1.0);
+  }
+  else if (gh == 4) { r = pmin(r, length(vec2f(length(q.xz) - 0.165, q.y - 1.74)) - 0.022, 1.0); }
   else if (gh == 5) {
-    r = pmin(r, max(length(q - vec3f(0.0, 1.69, -0.03)) - 0.2, q.z - 0.07), 1.0);
-    r = pmin(r, sdBox(q - vec3f(0.0, 1.672, 0.145), vec3f(0.11, 0.02, 0.015), 0.008), 1.0);
+    r = pmin(r, max(sdBox(q - vec3f(0.0, 1.69, -0.02), vec3f(0.155, 0.15, 0.16), 0.055), q.z - 0.08), 1.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.675, 0.145), vec3f(0.11, 0.022, 0.015), 0.008), 1.0);
   }
   if (gb == 1) {
-    r = pmin(r, sdSeg(q, vec3f(0.0, 0.96, 0.0), vec3f(0.0, 1.4, 0.0), 0.218 * R.bulk), 2.0);
-    r = pmin(r, sdSeg(q, vec3f(-0.12, 1.47, -0.02), vec3f(0.12, 1.47, -0.02), 0.05), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.24, 0.01), vec3f(0.21 * b, 0.20, 0.14 * b), 0.04), 2.0);
   } else if (gb == 2) {
-    r = pmin(r, sdSeg(q, vec3f(0.0, 0.98, 0.0), vec3f(0.0, 1.4, 0.0), 0.218), 2.0);
-    r = pmin(r, max(sdSeg(q, vec3f(0.0, 0.4, -0.02), vec3f(0.0, 1.05, -0.02), 0.26 - (1.05 - clamp(q.y, 0.4, 1.05)) * -0.06), -q.z - 0.34), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.26, 0.01), vec3f(0.215 * b, 0.19, 0.14 * b), 0.04), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 0.72, -0.14), vec3f(0.21 * b, 0.31, 0.03), 0.015), 2.0);
   } else if (gb == 3) {
-    r = pmin(r, sdBox(q - vec3f(0.0, 1.2, 0.0), vec3f(0.19, 0.2, 0.19), 0.06), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.27, 0.015), vec3f(0.215 * b, 0.19, 0.155 * b), 0.035), 2.0);
   } else if (gb == 4) {
-    r = pmin(r, sdBox(q - vec3f(0.0, 1.21, 0.0), vec3f(0.22, 0.22, 0.21), 0.07), 2.0);
-    r = pmin(r, sdBox(vec3f(abs(q.x), q.y, q.z) - vec3f(0.34, 1.45, 0.0), vec3f(0.11, 0.075, 0.13), 0.04), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.28, 0.01), vec3f(0.235 * b, 0.21, 0.17 * b), 0.045), 2.0);
+    r = pmin(r, sdBox(axq - vec3f(0.32 * b, 1.46, 0.0), vec3f(0.11, 0.075, 0.13), 0.03), 2.0);
   } else if (gb == 5) {
-    r = pmin(r, sdSeg(q, vec3f(0.0, 0.98, 0.0), vec3f(0.0, 1.39, 0.0), 0.205), 2.0);
+    r = pmin(r, sdBox(q - vec3f(0.0, 1.26, 0.01), vec3f(0.195 * b, 0.18, 0.125 * b), 0.04), 2.0);
   }
   if (ga == 1) { r = pmin(r, min(length(q - R.hR), length(q - R.hL)) - 0.066, 3.0); }
-  else if (ga == 2) { r = pmin(r, min(sdSeg(q, mix(R.sR, R.hR, 0.48), R.hR, 0.088), sdSeg(q, mix(R.sL, R.hL, 0.48), R.hL, 0.088)), 3.0); }
-  else if (ga == 3) { r = pmin(r, min(sdSeg(q, mix(R.sR, R.hR, 0.5), R.hR, 0.067), sdSeg(q, mix(R.sL, R.hL, 0.5), R.hL, 0.067)), 3.0); }
-  let kL = mix(R.hipL, R.ftL, 0.5) + vec3f(0.0, 0.0, 0.03);
-  let kR = mix(R.hipR, R.ftR, 0.5) + vec3f(0.0, 0.0, 0.03);
-  if (gl == 2) { r = pmin(r, min(sdSeg(q, kL, R.ftL + vec3f(0.0, 0.08, 0.03), 0.088), sdSeg(q, kR, R.ftR + vec3f(0.0, 0.08, 0.03), 0.088)), 4.0); }
-  else if (gl == 3) { r = pmin(r, min(length(q - kL), length(q - kR)) - 0.105, 4.0); }
+  else if (ga == 2) { r = pmin(r, min(sdSeg(q, R.eR, R.hR, 0.082), sdSeg(q, R.eL, R.hL, 0.082)), 3.0); }
+  else if (ga == 3) { r = pmin(r, min(sdSeg(q, R.eR, R.hR, 0.064), sdSeg(q, R.eL, R.hL, 0.064)), 3.0); }
+  if (gl == 2) { r = pmin(r, min(sdSeg(q, R.knL, R.ftL + vec3f(0.0, 0.08, 0.02), 0.082), sdSeg(q, R.knR, R.ftR + vec3f(0.0, 0.08, 0.02), 0.082)), 4.0); }
+  else if (gl == 3) { r = pmin(r, min(length(q - R.knL), length(q - R.knR)) - 0.098, 4.0); }
   if (gl == 4 || gl == 3) {
-    r = pmin(r, min(sdBox(q - R.ftL - vec3f(0.0, 0.0, 0.04), vec3f(0.07, 0.075, 0.12), 0.03), sdBox(q - R.ftR - vec3f(0.0, 0.0, 0.04), vec3f(0.07, 0.075, 0.12), 0.03)), 4.0);
+    r = pmin(r, min(sdBox(q - R.ftL - vec3f(0.0, 0.0, 0.045), vec3f(0.07, 0.075, 0.125), 0.028),
+                    sdBox(q - R.ftR - vec3f(0.0, 0.0, 0.045), vec3f(0.07, 0.075, 0.125), 0.028)), 4.0);
   }
   let H = R.hR; let w = R.w; let sd = R.side;
   if (gw == 1) {
-    r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.02, 0.016), 5.0);
-    r = pmin(r, min(sdSeg(q, H + w * 0.08 - sd * 0.05, H + w * 0.08 + sd * 0.05, 0.018), sdSeg(q, H - w * 0.17, H + w * 0.07, 0.022)), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.05, 0.017), 5.0);
+    r = pmin(r, min(sdSeg(q, H + w * 0.08 - sd * 0.055, H + w * 0.08 + sd * 0.055, 0.018), sdSeg(q, H - w * 0.17, H + w * 0.07, 0.022)), 5.0);
   } else if (gw == 2) {
-    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.68, 0.034), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.7, 0.034), 5.0);
     r = pmin(r, sdSeg(q, H - w * 0.13, H + w * 0.07, 0.024), 5.0);
   } else if (gw == 3) {
-    r = pmin(r, sdSeg(q, H - w * 0.1, H + w * 0.62, 0.032), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.1, H + w * 0.64, 0.032), 5.0);
   } else if (gw == 4) {
-    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.72, 0.024), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.74, 0.024), 5.0);
     r = pmin(r, sdSeg(q, H + w * 0.66 - sd * 0.02, H + w * 0.6 + sd * 0.17, 0.075), 5.0);
   } else if (gw == 5) {
-    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.9, 0.04), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.92, 0.04), 5.0);
     r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.07, 0.026), 5.0);
   } else if (gw == 6) {
-    r = pmin(r, sdSeg(q, H + w * 0.02, H + w * 0.27, 0.042), 5.0);
+    r = pmin(r, sdSeg(q, H + w * 0.02, H + w * 0.28, 0.042), 5.0);
   } else if (gw == 7) {
-    r = pmin(r, sdSeg(q, H - w * 0.05, H + w * 0.4, 0.05), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.05, H + w * 0.42, 0.05), 5.0);
     r = pmin(r, sdSeg(q, H + w * 0.12, H + w * 0.12 - vec3f(0.0, 0.14, 0.0), 0.026), 5.0);
   } else if (gw == 8) {
-    r = pmin(r, sdSeg(q, H - w * 0.32, H + w * 0.78, 0.045), 5.0);
+    r = pmin(r, sdSeg(q, H - w * 0.32, H + w * 0.80, 0.045), 5.0);
     r = pmin(r, sdSeg(q, H + w * 0.05 + vec3f(0.0, 0.07, 0.0), H + w * 0.3 + vec3f(0.0, 0.07, 0.0), 0.025), 5.0);
   } else if (gw == 9) {
-    r = pmin(r, sdBox(q - mix(R.sR, R.hR, 0.72) - vec3f(0.035, 0.0, 0.0), vec3f(0.045, 0.1, 0.075), 0.012), 5.0);
+    r = pmin(r, sdBox(q - mix(R.eR, R.hR, 0.65) - vec3f(0.04, 0.0, 0.0), vec3f(0.045, 0.10, 0.075), 0.012), 5.0);
   } else if (gw == 10) {
     let tw = time() * 3.0;
     r = pmin(r, sdSeg(q, H, H + vec3f(0.06 * sin(tw), -0.72, 0.3 + 0.08 * sin(tw * 1.3)), 0.013), 5.0);
@@ -341,26 +396,37 @@ fn playerParts(q: vec3f, D: PlayerData) -> vec2f {
   else if (go == 3) { r = pmin(r, sdBox(q - L - vec3f(0.0, 0.1, 0.0), vec3f(0.04, 0.026, 0.05), 0.01), 6.0); }
   else if (go == 4) { r = pmin(r, sdBox(q - vec3f(0.0, 1.17, -0.29), vec3f(0.2, 0.24, 0.1), 0.03), 6.0); }
   else if (go == 5) { r = pmin(r, sdSeg(q, vec3f(-0.21, 1.43, 0.16), vec3f(0.19, 0.98, 0.17), 0.034), 6.0); }
-  else if (go == 6) { r = pmin(r, length(q - vec3f(-0.45, 1.8 + 0.04 * sin(time() * 2.0), -0.06)) - 0.07, 6.0); }
+  else if (go == 6) { r = pmin(r, length(q - vec3f(-0.45, 1.82 + 0.04 * sin(time() * 2.0), -0.06)) - 0.075, 6.0); }
   return r;
 }
 
-fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
+fn humanoid(q: vec3f, ph: f32, spRaw: f32, bulk: f32, coat: bool) -> f32 {
+  let flag = floor(spRaw * 0.5) * 2.0; // 2.0 = riot shield, 4.0 = squad leader crown
+  let sp = spRaw - flag;
   let sw = sin(ph) * 0.32 * sp;
-  var d = sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.21 * bulk);
-  d = min(d, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15);
-  let lx = 0.1 * bulk; let ax = 0.27 * bulk;
-  d = min(d, sdSeg(q, vec3f(-lx, 0.92, 0.0), vec3f(-lx - 0.01, 0.08, sw), 0.075 * bulk));
-  d = min(d, sdSeg(q, vec3f(lx, 0.92, 0.0), vec3f(lx + 0.01, 0.08, -sw), 0.075 * bulk));
-  d = min(d, sdSeg(q, vec3f(-ax, 1.36, 0.0), vec3f(-ax - 0.04, 0.86, -sw * 0.7), 0.06 * bulk));
-  d = min(d, sdSeg(q, vec3f(ax, 1.36, 0.0), vec3f(ax + 0.04, 0.86, sw * 0.7), 0.06 * bulk));
+  let axq = vec3f(abs(q.x), q.y, q.z);
+  // Sculpted angular enemy torso & head (not pills!)
+  var d = sdBox(q - vec3f(0.0, 1.30, 0.0), vec3f(0.20 * bulk, 0.17, 0.13 * bulk), 0.035);
+  d = min(d, sdBox(q - vec3f(0.0, 1.03, 0.0), vec3f(0.135 * bulk, 0.13, 0.105 * bulk), 0.03));
+  d = min(d, sdBox(q - vec3f(0.0, 1.66, 0.02), vec3f(0.11, 0.125, 0.12), 0.045));
+  let lx = 0.11 * bulk; let ax = 0.27 * bulk;
+  d = min(d, sdSeg(q, vec3f(-lx, 0.92, 0.0), vec3f(-lx - 0.01, 0.08, sw), 0.068 * bulk));
+  d = min(d, sdSeg(q, vec3f(lx, 0.92, 0.0), vec3f(lx + 0.01, 0.08, -sw), 0.068 * bulk));
+  d = min(d, sdSeg(q, vec3f(-ax, 1.38, 0.0), vec3f(-ax - 0.04, 0.86, -sw * 0.7), 0.056 * bulk));
+  d = min(d, sdSeg(q, vec3f(ax, 1.38, 0.0), vec3f(ax + 0.04, 0.86, sw * 0.7), 0.056 * bulk));
   if (coat) {
-    d = min(d, max(sdSeg(q, vec3f(0.0, 0.62, -0.02), vec3f(0.0, 1.05, -0.02), 0.25), -q.z - 0.3));
-    d = min(d, sdBox(q - vec3f(0.0, 1.22, -0.24), vec3f(0.16, 0.18, 0.07), 0.02));
+    d = min(d, sdBox(q - vec3f(0.0, 0.72, -0.14), vec3f(0.22, 0.30, 0.035), 0.015));
   }
   if (bulk > 1.3) {
-    d = min(d, sdBox(q - vec3f(-0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
-    d = min(d, sdBox(q - vec3f(0.42, 1.42, 0.0), vec3f(0.16, 0.12, 0.18), 0.04));
+    d = min(d, sdBox(axq - vec3f(0.40, 1.44, 0.0), vec3f(0.15, 0.10, 0.16), 0.035));
+  }
+  // Riot Trooper ballistic shield in front!
+  if (flag > 1.5 && flag < 3.5) {
+    d = min(d, sdBox(q - vec3f(-0.12, 1.02, 0.36), vec3f(0.34, 0.50, 0.04), 0.02));
+  }
+  // Squad Leader floating crown / halo!
+  if (flag > 3.5) {
+    d = min(d, length(vec2f(length(q.xz) - 0.24, q.y - 2.02 - 0.04 * sin(time() * 4.0))) - 0.025);
   }
   return d;
 }
@@ -537,14 +603,99 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
     }
     return d;
   }
-  if (ty == 4) { return length(q - vec3f(0.0, 1.1, 0.0)) - 0.18; }
+  if (ty == 4) {
+    // 8 distinct projectile shapes (encoded in A.d.x):
+    // 0=orb, 1=tracer slug, 2=lightning arc, 3=rail lance, 4=virus cube+ring, 5=rocket canister, 6=shuriken, 7=scan bar
+    let sh = i32(A.d.x + 0.5);
+    let c = q - vec3f(0.0, 1.1, 0.0);
+    if (sh == 1) { return sdSeg(c, vec3f(0.0, 0.0, -0.45), vec3f(0.0, 0.0, 0.45), 0.055); }
+    if (sh == 2) {
+      let j = sin(time() * 45.0 + ph) * 0.14;
+      let d1 = sdSeg(c, vec3f(-j, 0.05, -0.38), vec3f(j, -0.04, 0.0), 0.055);
+      let d2 = sdSeg(c, vec3f(j, -0.04, 0.0), vec3f(-j * 0.8, 0.06, 0.38), 0.055);
+      return min(d1, d2);
+    }
+    if (sh == 3) { return sdSeg(c, vec3f(0.0, 0.0, -0.85), vec3f(0.0, 0.0, 0.85), 0.065); }
+    if (sh == 4) {
+      let ca = cos(ph); let sa = sin(ph);
+      let rc = vec3f(c.x * ca - c.z * sa, c.y, c.x * sa + c.z * ca);
+      let oct = (abs(rc.x) + abs(rc.y) + abs(rc.z) - 0.24) * 0.577;
+      let rng = length(vec2f(length(rc.xz) - 0.26, rc.y)) - 0.032;
+      return min(oct, rng);
+    }
+    if (sh == 5) {
+      let body = sdSeg(c, vec3f(0.0, 0.0, -0.26), vec3f(0.0, 0.0, 0.26), 0.095);
+      let fin = sdBox(c - vec3f(0.0, 0.0, -0.20), vec3f(0.18, 0.025, 0.09), 0.01);
+      return min(body, fin);
+    }
+    if (sh == 6) {
+      let ca = cos(ph * 2.5); let sa = sin(ph * 2.5);
+      let rc = vec3f(c.x * ca - c.z * sa, c.y, c.x * sa + c.z * ca);
+      let b1 = sdBox(rc, vec3f(0.28, 0.022, 0.065), 0.008);
+      let b2 = sdBox(rc, vec3f(0.065, 0.022, 0.28), 0.008);
+      return min(b1, b2);
+    }
+    if (sh == 7) {
+      let bar = sdBox(c, vec3f(0.95, 0.045, 0.09), 0.02);
+      let tip = sdBox(vec3f(abs(c.x) - 0.88, c.y, c.z), vec3f(0.08, 0.14, 0.12), 0.02);
+      return min(bar, tip);
+    }
+    return length(c) - 0.17 * (1.0 + 0.1 * sin(time() * 24.0 + ph));
+  }
   if (ty == 5) {
+    // 6 distinct AoE / Ring modes (encoded in A.b.y):
+    // 0=arc/shockwave, 1=System Crash EMP dome, 2=Cryo ICE hex+spikes, 3=Ground zone field, 4=LAN packet ring, 5=Orbital beam
     let r = A.d.x;
-    let t = vec2f(length(q.xz) - r, q.y - 0.9 * step(A.d.y, 0.99) - 0.12);
+    let mode = i32(A.b.y + 0.5);
+    let lr = length(q.xz);
+    let ang = atan2(q.x, q.z);
+    if (mode == 1) {
+      // SYSTEM CRASH: triple glitching concentric rings + 6 vertical holographic hex-data pillars!
+      let gl = sin(ang * 8.0 + time() * 22.0) * 0.09;
+      let r1 = length(vec2f(lr - r + gl, q.y - 0.25)) - 0.075;
+      let r2 = length(vec2f(lr - r * 0.68 - gl * 0.6, q.y - 0.95)) - 0.055;
+      let r3 = length(vec2f(lr - r * 0.36, q.y - 1.55)) - 0.045;
+      let sa = fract((ang + 3.14159) / 1.0472) * 1.0472 - 0.5236;
+      let pq = vec3f(sin(sa) * lr, q.y - 0.95, cos(sa) * lr - r * 0.85);
+      let pil = sdBox(pq, vec3f(0.07, 0.88, 0.07), 0.015);
+      return min(min(r1, min(r2, r3)), pil);
+    }
+    if (mode == 2) {
+      // CRYO / ICE LOCKDOWN: faceted hex ring + jagged rising crystalline spikes!
+      let hr = r * (0.93 + 0.07 * cos(ang * 6.0));
+      let ring = length(vec2f(lr - hr, q.y - 0.22)) - 0.075;
+      let sa = fract((ang + 3.14159) / 1.0472) * 1.0472 - 0.5236;
+      let pq = vec3f(sin(sa) * lr, q.y - 0.65, cos(sa) * lr - hr);
+      let spike = sdPrism(pq, vec3f(0.14, 0.58, 0.14));
+      return min(ring, spike);
+    }
+    if (mode == 3) {
+      // LINGERING GROUND ZONE (Quarantine, Static Cloud, Napalm, Med-Beacon): outer + inner security rings + floating motes
+      let r1 = length(vec2f(lr - r, q.y - 0.16)) - 0.065;
+      let r2 = length(vec2f(lr - r * 0.55, q.y - 0.10)) - 0.035;
+      let sa = fract((ang + 3.14159 + time() * 0.9) / 1.0472) * 1.0472 - 0.5236;
+      let my = 0.45 + 0.35 * sin(time() * 4.0 + floor((ang + 3.14159) / 1.0472));
+      let mote = length(vec3f(sin(sa) * lr, q.y - my, cos(sa) * lr - r * 0.78)) - 0.085;
+      return min(min(r1, r2), mote);
+    }
+    if (mode == 4) {
+      // LAN PACKET RING: elevated twin telemetry rings + 6 racing bright packet nodes!
+      let r1 = length(vec2f(lr - r, q.y - 0.20)) - 0.048;
+      let r2 = length(vec2f(lr - r * 0.86, q.y - 0.48)) - 0.032;
+      let sa = fract((ang + 3.14159 - time() * 3.5) / 1.0472) * 1.0472 - 0.5236;
+      let pkt = sdBox(vec3f(sin(sa) * lr, q.y - 0.34, cos(sa) * lr - r * 0.93), vec3f(0.08, 0.055, 0.11), 0.015);
+      return min(min(r1, r2), pkt);
+    }
+    if (mode == 5) {
+      // ORBITAL PING: ground shock ring + bright core ring
+      let r1 = length(vec2f(lr - r, q.y - 0.18)) - 0.08;
+      let r2 = length(vec2f(lr - r * 0.35, q.y - 0.35)) - 0.06;
+      return min(r1, r2);
+    }
+    let t = vec2f(lr - r, q.y - 0.9 * step(A.d.y, 0.99) - 0.12);
     var d = length(t) - 0.07;
     if (A.d.y < 0.99) {
-      let ang = abs(atan2(q.x, q.z));
-      d = max(d, (ang - A.d.y * 3.14159) * r);
+      d = max(d, (abs(ang) - A.d.y * 3.14159) * r);
     }
     return d;
   }
@@ -780,6 +931,7 @@ fn classColFor(clsF: f32) -> vec3f {
   let c = i32(clsF + 0.5);
   if (c == 1) { return vec3f(0.02, 0.85, 0.91); }
   if (c == 2) { return vec3f(1.0, 0.82, 0.16); }
+  if (c == 3) { return vec3f(0.22, 1.0, 0.54); }
   return vec3f(1.0, 0.16, 0.43);
 }
 
@@ -1033,6 +1185,9 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
     if (q.y > 1.58 && q.y < 1.7 && q.z > 0.04) { s.emit = col * em; }
     if (abs(q.x) < 0.04 && q.z > 0.1 && q.y > 0.9 && q.y < 1.4) { s.emit = col * em * 0.7; }
     if (ty == 3 && q.y > 1.48 && abs(q.x) > 0.3) { s.emit = col * em * 0.6; }
+    // Glowing Riot Shield face & Leader Halo Crown!
+    if (q.z > 0.30 && q.y > 0.5 && q.y < 1.55) { s.emit = col * em * 0.85; s.alb = vec3f(0.06, 0.09, 0.14); s.metal = 0.7; }
+    if (q.y > 1.92) { s.emit = vec3f(1.0, 0.8, 0.18) * em * 1.4; s.alb = vec3f(0.0); }
   } else if (ty == 1) {
     let h = 1.5 + 0.12 * sin(A.b.y * 2.0);
     let c = q - vec3f(0.0, h, 0.0);
@@ -1059,7 +1214,11 @@ fn playerSurf(p: vec3f, n: vec3f, pi: i32) -> Surf {
     return s;
   }
   if (part == 7) {
-    if (q.z < -0.27 && abs(q.y - 1.22) < 0.03) { s.emit = select(playerAccentCol(pi) * 1.8, cc * 1.6, pi == 0); }
+    let accent = select(playerAccentCol(pi), cc, pi == 0);
+    s.alb = mix(vec3f(0.06, 0.07, 0.09), cc * 0.2, 0.3);
+    s.metal = 0.55; s.rough = 0.35;
+    // Glow accents on class signature kits (Netrunner halo, Ronin horns/pauldrons, Gunslinger hat band, NetSec antenna tips/scanner pod)
+    if (q.y > 1.72 || q.z < -0.24 || abs(q.x) > 0.25) { s.emit = accent * 1.7; }
     return s;
   }
   var rr = -1.0; var look = 0;

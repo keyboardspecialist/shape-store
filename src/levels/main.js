@@ -4,8 +4,8 @@ import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
 import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker } from './hud.js';
-import { CLASSES, CLASS_IDS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
+import { CLASSES, CLASS_IDS, SKILL_SLOTS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor, abilityId, equipAbility } from './classes.js';
 import { loadRoster, upsertRosterHeroes, deleteRosterHero, ensureHeroMeta, randomHandle } from './roster.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
@@ -105,7 +105,7 @@ const game = {
   world: null,       // { kind, nav, grid, floorY, interact: [...] }
   explored: null,
   hero: null, heroes: [], sim: null, opened: new Set(), stock: null, stockSeed: 0,
-  coopCount: 1, coopClasses: ['ronin', 'netrunner', 'gunslinger', 'ronin'], coopEditSlot: 0,
+  coopCount: 1, coopClasses: ['ronin', 'netrunner', 'gunslinger', 'netsec'], coopEditSlot: 0,
   coopInputs: ['auto', 'auto', 'auto', 'auto'], // 'auto' | 'kbm' | 'none' | 'pad:0'..'pad:7'
   pendingJoin: null, // { padSlot, info, cls, returnMenu }
   levelPartySize: 1, levelScaleTag: 'standard',
@@ -240,8 +240,27 @@ function panAt(x, z) {
 function onSimEvent(type, d) {
   const pan = d && typeof d.x === 'number' ? panAt(d.x, d.z) : 0;
   if (type === 'attack') { audio.play(d.kind || 'blade', { pan }); return; }
-  if (type === 'skill') { audio.play(d.id, { pan }); return; }
-  if (type === 'nova') { audio.play(d.id || 'slam', { pan }); return; }
+  if (type === 'skill') {
+    const sid = d.lan ? 'lan'
+      : (d.id === 'lockdown' || d.id === 'stasis' || d.id === 'staticcloud') ? 'ice'
+      : (d.id === 'railslug' || d.id === 'painter' || d.id === 'orbital') ? 'rail'
+      : (d.id === 'nanitepatch' || d.id === 'meddrone' || d.id === 'quarantine' || d.id === 'virusscan' || d.id === 'packettrace') ? 'heal'
+      : (d.id === 'whirlwind' || d.id === 'execute' || d.id === 'shuriken' || d.id === 'deflect') ? 'wave'
+      : (d.id === 'malware' || d.id === 'blackwall') ? 'circuit'
+      : (d.id === 'missiles' || d.id === 'bullettime' || d.id === 'turret') ? 'scatter'
+      : (d.id === 'tempest' || d.id === 'emppurge') ? 'crash'
+      : d.id;
+    audio.play(sid, { pan });
+    return;
+  }
+  if (type === 'nova') {
+    const nid = (d.id === 'emppurge' || d.id === 'crash') ? 'crash'
+      : (d.id === 'orbital') ? 'rail'
+      : (d.id === 'napalm' || d.id === 'frag' || d.id === 'barrel') ? 'frag'
+      : 'slam';
+    audio.play(nid, { pan });
+    return;
+  }
   if (type === 'dmg') { audio.play('hit', { crit: d.crit, pan }); return; }
   if (type === 'kill') { audio.play('kill', { elite: d.e && d.e.elite, boss: d.e && d.e.boss, pan }); return; }
   if (type === 'hurt') { audio.play('hurt', { pan }); return; }
@@ -405,13 +424,15 @@ function persist() {
 }
 
 // ------------------------------------------------------------------ menus / HUD
-// Per-player independent character windows (supports 1-4 side-by-side windows in co-op!)
+// Per-player independent character & vendor windows (supports 1-4 side-by-side windows in co-op!)
 const openChars = new Map(); // playerIdx -> { tab, focusEl, focusKey }
+const openVends = new Map(); // playerIdx -> { focusEl, focusKey }
 
 function showMenu(id) {
   const same = id && game.menu === id;
   game.capture = null; // a controls slot waiting for a key
   if (id !== 'inventory-menu') openChars.clear();
+  if (id !== 'vendor-menu') openVends.clear();
   for (const m of $$('.menu')) m.classList.add('hidden');
   $('#itemPop').classList.add('hidden');
   attackHeld.on = false;
@@ -420,7 +441,7 @@ function showMenu(id) {
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
   if (!same) {
     clearPadFocus();
-    if (id && id !== 'inventory-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
+    if (id && id !== 'inventory-menu' && id !== 'vendor-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
   }
   syncPadMenuLegend();
 }
@@ -831,11 +852,12 @@ function renderCharWindow(idx, preserveFocus = true) {
   const on = Object.assign(invActions(() => redraw(true), idx), {
     tab: (t) => { st.tab = t; game.charTab = t; redraw(false); },
     learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
+    equipSkill: (abId) => { if (equipAbility(h, abId)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
     respec: () => {
       const cost = respecCost(h);
       if (!pointsSpent(h)) return;
       if (h.credits < cost) { audio.play('ui_err'); toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
-      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(true); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(true); if (idx === 0) setSkillBar(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
     },
   });
   renderCharacter(body, h, st.tab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
@@ -896,21 +918,21 @@ function toggleChar(tab, pIdx) {
     openInventory(tab || 'gear', wantIdx);
   }
 }
-// the skill bar shows this class's abilities
-const GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
+// the skill bar shows this class's equipped active abilities (4 slots including LAN!)
 function setSkillBar() {
   if (!game.hero) return;
   const h = game.hero;
-  for (const slot of ['pulse', 'nova', 'dash']) {
-    const id = heroClass(h).skills[slot], a = abilityFor(h, slot);
+  for (const slot of SKILL_SLOTS) {
+    const id = abilityId(h, slot), a = abilityFor(h, slot);
     const el = $(`#sk-${slot}`);
-    el.querySelector('.n').textContent = id;
-    el.querySelector('.g').textContent = GLYPH[id] || '◉';
-    el.title = a.name;
+    if (!el || !a) continue;
+    el.querySelector('.n').textContent = a.name.split(' ')[0].slice(0, 7).toLowerCase();
+    el.querySelector('.g').textContent = SKILL_GLYPH[id] || '◉';
+    el.title = `${a.name} — ${a.desc}`;
   }
   const W = h.eq.weapon;
-  $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : 'blade';
-  $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck') ? '⌖' : '⟋';
+  $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : W.wt === 'scan' ? 'beam' : 'blade';
+  $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck' || W.wt === 'scan') ? '⌖' : '⟋';
 }
 function invActions(redraw, idx = 0) {
   const h = game.heroes[idx] || game.hero;
@@ -923,38 +945,195 @@ function invActions(redraw, idx = 0) {
     sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; audio.play('ui_buy'); toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
   };
 }
-function openVendor(pIdx) {
-  if (typeof pIdx === 'number') game.vendIdx = Math.max(0, Math.min(game.heroes.length - 1, pIdx));
-  if (game.vendIdx >= game.heroes.length) game.vendIdx = 0;
-  const idx = game.vendIdx;
-  const h = game.heroes[idx] || game.hero;
-  const redraw = () => openVendor(idx);
-  renderPartySwitcher($('#vendPartyBar'), game.heroes, idx, (ni) => openVendor(ni));
-  const on = invActions(redraw, idx);
-  renderVendor($('#vendStock'), game.stock, h, {
+function vendWinEl(idx) { return $(`#vendWin-${idx}`); }
+function vendWinFocusables(idx) {
+  const root = vendWinEl(idx);
+  if (!root) return [];
+  return Array.from(root.querySelectorAll('button:not(:disabled), .cell'))
+    .filter((el) => {
+      if (el.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4;
+    });
+}
+function setVendWinFocus(idx, el) {
+  const st = openVends.get(idx);
+  if (!st) return;
+  if (st.focusEl) st.focusEl.classList.remove('pad-focus');
+  st.focusEl = el || null;
+  st.focusKey = (el && el.dataset && el.dataset.focusKey) || null;
+  const win = vendWinEl(idx);
+  const inlineTip = openVends.size > 1 && win ? win.querySelector('.cw-tip') : null;
+  if (openVends.size > 1) hideTip();
+  if (!el) {
+    if (inlineTip) { inlineTip.classList.add('hidden'); inlineTip.innerHTML = ''; }
+    else hideTip();
+    return;
+  }
+  el.classList.add('pad-focus');
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  showTipForEl(el, inlineTip);
+}
+function focusVendWinDefault(idx, keepKey, keepPt) {
+  const st = openVends.get(idx);
+  if (!st) return;
+  const items = vendWinFocusables(idx);
+  if (!items.length) { setVendWinFocus(idx, null); return; }
+  if (keepKey) {
+    const exact = items.find((el) => el.dataset && el.dataset.focusKey === keepKey);
+    if (exact) { setVendWinFocus(idx, exact); return; }
+  }
+  if (keepPt) {
+    let best = items[0], bd = 1e9;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(r.left + r.width * 0.5 - keepPt[0], r.top + r.height * 0.5 - keepPt[1]);
+      if (d < bd) { bd = d; best = el; }
+    }
+    setVendWinFocus(idx, best);
+    return;
+  }
+  const pref = items.find((el) => el.classList.contains('cell') && el._tipHtml)
+    || items.find((el) => el.classList.contains('cell'))
+    || items[0];
+  setVendWinFocus(idx, pref);
+}
+function renderVendWindow(idx, preserveFocus = true) {
+  const st = openVends.get(idx);
+  if (!st) return;
+  const h = game.heroes[idx];
+  if (!h) { closeVendWindow(idx); return; }
+  const keepKey = preserveFocus ? st.focusKey : null;
+  let keepPt = null;
+  if (preserveFocus && st.focusEl && st.focusEl.isConnected) {
+    const r = st.focusEl.getBoundingClientRect();
+    keepPt = [r.left + r.width * 0.5, r.top + r.height * 0.5];
+  }
+
+  const host = $('#vendWindows');
+  host.dataset.count = String(openVends.size);
+  let win = vendWinEl(idx);
+  if (!win) {
+    win = document.createElement('div');
+    win.className = 'vend-win';
+    win.id = `vendWin-${idx}`;
+    win.style.setProperty('--pc', PLAYER_COLORS[idx] || '#05d9e8');
+    host.appendChild(win);
+  }
+  win.innerHTML = '';
+
+  const bar = document.createElement('div');
+  bar.className = 'cw-bar';
+  const stimPrice = 20 + game.deepest * 3;
+  bar.innerHTML = `<span class="cw-tag">MAGS · P${idx + 1} ${h.name || 'RUNNER'}</span><span class="cw-hint" style="color:#ffd02a">${h.credits} ¢ · stims ×${h.stims}</span>`;
+  const clsBtn = document.createElement('button');
+  clsBtn.type = 'button';
+  clsBtn.className = 'cw-close';
+  clsBtn.dataset.focusKey = 'vw:close';
+  clsBtn.textContent = 'Leave';
+  clsBtn.onclick = () => closeVendWindow(idx);
+  bar.appendChild(clsBtn);
+  win.appendChild(bar);
+
+  const vend = document.createElement('div');
+  vend.className = 'vend';
+  const leftCol = document.createElement('div');
+  leftCol.innerHTML = '<h3>FOR SALE</h3>';
+  const stockBox = document.createElement('div');
+  leftCol.appendChild(stockBox);
+  const actRow = document.createElement('div');
+  actRow.className = 'items';
+  actRow.style.marginTop = '10px';
+  const bStim = document.createElement('button');
+  bStim.type = 'button';
+  bStim.dataset.focusKey = 'vw:stim';
+  bStim.textContent = `Buy a stim (${stimPrice} ¢)`;
+  bStim.onclick = () => buyStim(idx);
+  const bSell = document.createElement('button');
+  bSell.type = 'button';
+  bSell.dataset.focusKey = 'vw:sellcommon';
+  bSell.textContent = 'Sell all common gear';
+  bSell.onclick = () => sellCommons(idx);
+  actRow.appendChild(bStim);
+  actRow.appendChild(bSell);
+  leftCol.appendChild(actRow);
+
+  const rightCol = document.createElement('div');
+  rightCol.innerHTML = '<h3>YOUR GEAR · click to sell</h3>';
+  const invBox = document.createElement('div');
+  invBox.className = 'inv vend-inv';
+  rightCol.appendChild(invBox);
+
+  vend.appendChild(leftCol);
+  vend.appendChild(rightCol);
+  win.appendChild(vend);
+
+  const tipBox = document.createElement('div');
+  tipBox.className = 'cw-tip hidden';
+  win.appendChild(tipBox);
+
+  const refreshAllVends = () => { for (const pi of openVends.keys()) renderVendWindow(pi, true); };
+  const on = invActions(() => renderVendWindow(idx, true), idx);
+  renderVendor(stockBox, game.stock, h, {
     buy: (i, price) => {
       if (h.credits < price) { audio.play('ui_err'); toast('Not enough credits', '#ff2a6d'); return; }
       if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast('Inventory full', '#ff2a6d'); return; }
-      h.credits -= price; h.inv.push(game.stock.splice(i, 1)[0]); audio.play('ui_buy'); persist(); redraw();
+      h.credits -= price; h.inv.push(game.stock.splice(i, 1)[0]); audio.play('ui_buy'); persist(); refreshAllVends();
     },
   });
-  renderInventory($('#vendInv'), h, 'vendor', on);
-  $('#vendCredits').textContent = `${players.length > 1 ? `P${idx + 1} · ` : ''}${h.credits} ¢ · stims ×${h.stims}`;
-  game.menuStack = [];
-  showMenu('vendor-menu');
+  renderInventory(invBox, h, 'vendor', on);
+
+  const ps = padStateForPlayer(idx);
+  if (gamepad && (gamepad.isActive() || (ps && ps.connected))) {
+    focusVendWinDefault(idx, keepKey, keepPt);
+  }
 }
-function buyStim() {
-  const h = game.heroes[game.vendIdx] || game.hero, price = 20 + game.deepest * 3;
+function syncAllVendWindowTips() {
+  const host = $('#vendWindows');
+  if (host) host.dataset.count = String(Math.max(1, openVends.size));
+  for (const [pi, st] of openVends.entries()) {
+    if (st.focusEl && st.focusEl.isConnected) setVendWinFocus(pi, st.focusEl);
+  }
+}
+function openVendor(pIdx) {
+  const idx = Math.max(0, Math.min(game.heroes.length - 1, typeof pIdx === 'number' ? pIdx : (game.vendIdx || 0)));
+  game.vendIdx = idx;
+  if (!openVends.has(idx)) openVends.set(idx, { focusEl: null, focusKey: null });
+  const wasOpen = game.menu === 'vendor-menu';
+  if (!wasOpen) {
+    $('#vendWindows').innerHTML = '';
+    game.menuStack = [];
+    showMenu('vendor-menu');
+  }
+  renderVendWindow(idx, false);
+  syncAllVendWindowTips();
+  syncPadMenuLegend();
+}
+function closeVendWindow(idx) {
+  openVends.delete(idx);
+  const el = vendWinEl(idx);
+  if (el) el.remove();
+  if (openVends.size === 0) {
+    showMenu(null);
+  } else {
+    syncAllVendWindowTips();
+    syncPadMenuLegend();
+  }
+}
+function buyStim(idx = game.vendIdx) {
+  const h = game.heroes[idx] || game.hero, price = 20 + game.deepest * 3;
   if (h.credits < price) { audio.play('ui_err'); toast('Not enough credits', '#ff2a6d'); return; }
-  h.credits -= price; h.stims++; audio.play('ui_buy'); persist(); openVendor(game.vendIdx);
+  h.credits -= price; h.stims++; audio.play('ui_buy'); persist();
+  if (openVends.has(idx)) renderVendWindow(idx, true);
 }
-function sellCommons() {
-  const h = game.heroes[game.vendIdx] || game.hero;
+function sellCommons(idx = game.vendIdx) {
+  const h = game.heroes[idx] || game.hero;
   let n = 0, v = 0;
   h.inv = h.inv.filter((it) => { if (it.rarity === 0) { n++; v += it.value; return false; } return true; });
   h.credits += v;
   if (n) { audio.play('ui_buy'); toast(`sold ${n} common items for ${v} ¢`, '#ffd02a'); }
-  persist(); openVendor(game.vendIdx);
+  persist();
+  if (openVends.has(idx)) renderVendWindow(idx, true);
 }
 function respawn() {
   for (const h of game.heroes) h.credits -= Math.floor(h.credits * 0.1);
@@ -1195,19 +1374,23 @@ function renderKeys() {
 function refreshKeyHints() {
   if (gamepad && gamepad.isActive()) {
     const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
-    $('#hint').textContent = `LS: move · RS: aim · ${p.attack}: attack · ${p.pulse}/${p.nova}/${p.dash}: skills · ${p.stim}: stim · ${p.interact}: interact · ${p.rotL}/${p.rotR}: rotate · ${p.map}: map · ${p.inv}: gear · ${p.pause}: menu`;
+    $('#hint').textContent = `LS: move · RS: aim · ${p.attack}: attack · ${p.pulse}/${p.nova}/${p.dash}: skills · ${p.lan}: LAN aura · ${p.stim}: stim · ${p.interact}: interact · ${p.map}: map · ${p.inv}: gear · ${p.pause}: menu`;
     $('#sk-attack .k').textContent = p.attack;
     $('#sk-pulse .k').textContent = p.pulse;
     $('#sk-nova .k').textContent = p.nova;
     $('#sk-dash .k').textContent = p.dash;
+    if ($('#sk-lan .k')) $('#sk-lan .k').textContent = p.lan;
     $('#sk-stim .k').textContent = p.stim;
     return;
   }
   const L = (id) => bindLabel(binds, id);
   const move = ['up', 'left', 'down', 'right'].map(L).join('');
   const atk = binds.attack[0] ? ` · ${L('attack')}: attack in place` : ` · shift+${L('click')}: attack in place`;
-  $('#hint').textContent = `${L('click')}: move / attack${atk} · ${move}: move · ${bindLabel(binds, 'pulse', true)}: pulse · ${L('nova')} nova · ${L('dash')} dash · ${L('stim')} stim · ${L('inventory')} inventory · ${L('labels')}: loot · ${L('interact')}: interact · ${L('rotL')}/${L('rotR')}: rotate · ${L('map')}: map · Esc: menu`;
-  for (const id of ['nova', 'dash', 'stim', 'pulse']) $(`#sk-${id} .k`).textContent = L(id);
+  $('#hint').textContent = `${L('click')}: move / attack${atk} · ${move}: move · ${bindLabel(binds, 'pulse', true)}: slot 1 · ${L('nova')} slot 2 · ${L('dash')} slot 3 · ${L('lan')} LAN · ${L('stim')} stim · ${L('inventory')} gear · ${L('skills')} skills · ${L('interact')}: interact · ${L('map')}: map`;
+  for (const id of ['nova', 'dash', 'lan', 'stim', 'pulse']) {
+    const el = $(`#sk-${id} .k`);
+    if (el) el.textContent = L(id);
+  }
   $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
 function openClassSelect() {
@@ -1364,7 +1547,7 @@ function runActions(acts, o) {
     if (a === 'click') clickAction(o);
     else if (a === 'attack') { if (game.sim && game.hero.hp > 0) { player.target = null; standAttack(); } }
     else if (a === 'interact') interact();
-    else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'stim') useSkill(a);
+    else if (a === 'pulse' || a === 'nova' || a === 'dash' || a === 'lan' || a === 'stim') useSkill(a);
     else if (a === 'rotL') rotate(-1);
     else if (a === 'rotR') rotate(1);
     else if (a === 'map') { cycleMapMode(); }
@@ -1461,8 +1644,9 @@ function bindTouchUI() {
   const end = (e) => { if (e.pointerId !== stick.id) return; stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; };
   base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
   // skill buttons are the HUD's skill slots
-  for (const id of ['pulse', 'nova', 'dash', 'stim']) {
-    $(`#sk-${id}`).addEventListener('pointerdown', (e) => { e.preventDefault(); useSkill(id, true); });
+  for (const id of ['pulse', 'nova', 'dash', 'lan', 'stim']) {
+    const el = $(`#sk-${id}`);
+    if (el) el.addEventListener('pointerdown', (e) => { e.preventDefault(); useSkill(id, true); });
   }
   const atk = $('#sk-attack');
   atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attackHeld.on = true; try { atk.setPointerCapture(e.pointerId); } catch (err) { /* */ } });
@@ -1486,12 +1670,10 @@ function syncPadMenuLegend() {
   if (!el) return;
   if (!game.menu || !gamepad || !gamepad.isActive()) { el.classList.add('hidden'); return; }
   const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
-  const pSw = players.length > 1 && game.menu === 'vendor-menu'
-    ? ` · <b>${p.playerPrev}/${p.playerNext}</b> player` : '';
   const extra = game.menu === 'inventory-menu'
     ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${players.length > 1 ? ` · <b>${p.inv}</b> open/close own sheet` : ''}`
     : game.menu === 'vendor-menu'
-      ? ` · <b>${p.secondary}</b> equip${pSw}`
+      ? ` · <b>${p.secondary}</b> equip${players.length > 1 ? ` · <b>${p.confirm}/${p.inv}</b> join shop · <b>${p.cancel}</b> leave` : ''}`
       : '';
   el.innerHTML = `<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
   el.classList.remove('hidden');
@@ -1636,6 +1818,17 @@ function handlePadMenuScroll(deltaY, padSlot = 0) {
     }
     return;
   }
+  if (game.menu === 'vendor-menu') {
+    const pi = playerIdxForPad(padSlot);
+    const useIdx = pi >= 0 && openVends.has(pi) ? pi : openVends.keys().next().value;
+    if (useIdx !== undefined) {
+      const win = vendWinEl(useIdx);
+      if (win) win.scrollTop += deltaY * 420;
+      const st = openVends.get(useIdx);
+      if (st && st.focusEl && st.focusEl.isConnected) setVendWinFocus(useIdx, st.focusEl);
+    }
+    return;
+  }
   const box = $(`#${game.menu} .box`);
   if (box) box.scrollTop += deltaY * 420;
   if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
@@ -1689,29 +1882,76 @@ function handleCharWinNav(pi, dir) {
     cur.click();
   }
 }
+function handleVendWinNav(pi, dir) {
+  if (!openVends.has(pi)) {
+    // Another player pressing Confirm (A) or Select while Mags is open joins shopping side-by-side!
+    if (dir === 'confirm' || dir === 'toggleInv') openVendor(pi);
+    return;
+  }
+  const st = openVends.get(pi);
+  if (dir === 'cancel') {
+    closeVendWindow(pi);
+    return;
+  }
+  if (dir === 'toggleInv') {
+    closeVendWindow(pi);
+    if (openVends.size === 0) openInventory('gear', pi);
+    return;
+  }
+  const items = vendWinFocusables(pi);
+  if (!items.length) return;
+  if (!st.focusEl || !st.focusEl.isConnected || items.indexOf(st.focusEl) < 0) {
+    focusVendWinDefault(pi, st.focusKey, null);
+    return;
+  }
+  const cur = st.focusEl;
+  if (dir === 'left' || dir === 'right' || dir === 'up' || dir === 'down') {
+    const next = findSpatialNext(cur, items, dir);
+    if (next) setVendWinFocus(pi, next);
+    return;
+  }
+  if (dir === 'secondary') {
+    if (cur._padSecondary) cur._padSecondary();
+    return;
+  }
+  if (dir === 'confirm') {
+    cur.click();
+  }
+}
+function resolvePadPlayerForWindow(padSlot) {
+  let pi = playerIdxForPad(padSlot);
+  if (pi >= 0) return pi;
+  const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
+  if (waiting) {
+    assignPadToPlayer(waiting.idx, padSlot);
+    return waiting.idx;
+  }
+  return -1;
+}
 function handlePadMenuNav(dir, padSlot = 0) {
-  // Multi-window per-player character panel: route each controller strictly to its OWN player's window!
+  // Multi-window per-player character & vendor panels: route each controller strictly to its OWN player's window!
   if (game.menu === 'inventory-menu') {
-    let pi = playerIdxForPad(padSlot);
-    if (pi < 0) pi = openChars.keys().next().value ?? 0;
-    handleCharWinNav(pi, dir);
+    const pi = resolvePadPlayerForWindow(padSlot);
+    if (pi >= 0) handleCharWinNav(pi, dir);
+    return;
+  }
+  if (game.menu === 'vendor-menu') {
+    const pi = resolvePadPlayerForWindow(padSlot);
+    if (pi >= 0) handleVendWinNav(pi, dir);
+    return;
+  }
+  // Pressing Select/View/- from Pause menu opens that player's personal inventory directly!
+  if (dir === 'toggleInv' && game.menu === 'pause-menu' && game.sim) {
+    const pi = playerIdxForPad(padSlot);
+    openInventory('gear', pi >= 0 ? pi : 0);
     return;
   }
   if (dir === 'cancel') {
     clearPadFocus();
     if (game.menu === 'join-menu') { cancelHotJoin(); return; }
-    if (game.menu === 'pause-menu' || game.menu === 'vendor-menu' || game.menu === 'terminal') showMenu(null);
+    if (game.menu === 'pause-menu' || game.menu === 'terminal') showMenu(null);
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
     return;
-  }
-  if ((dir === 'playerPrev' || dir === 'playerNext') && players.length > 1) {
-    const step = dir === 'playerNext' ? 1 : -1;
-    if (game.menu === 'vendor-menu') {
-      clearPadFocus();
-      openVendor((game.vendIdx + step + players.length) % players.length);
-      setTimeout(() => focusDefaultMenuEl(), 0);
-      return;
-    }
   }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'join-menu' && game.pendingJoin) {
     const avail = availableRoster();
@@ -1857,6 +2097,7 @@ function inputLabelForPlayer(pi) {
 
 const gamepad = createGamepad({
   rumbleEnabled: () => opts.rumble !== false,
+  isInMenu: () => !!game.menu,
   isPadBound: (padSlot) => playerIdxForPad(padSlot) >= 0,
   canControlMenu: (padSlot) => {
     if (game.menu === 'join-menu' && game.pendingJoin && game.pendingJoin.padSlot >= 0) {
@@ -1866,33 +2107,26 @@ const gamepad = createGamepad({
   },
   onUnboundMove: (padSlot, info) => {
     if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return;
-    // 1. If there is an already-added co-op player (P2-P4) waiting for a controller, claim this pad for them!
-    const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
-    if (waiting) {
-      assignPadToPlayer(waiting.idx, padSlot);
-      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
-      return;
-    }
-    // 2. If P1 has no controller yet and isn't locked to KB+M only, moving a stick claims this pad for P1!
+    // 1. If P1 has no controller yet and isn't locked to KB+M only, moving/pressing claims this pad for P1 first!
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') {
       assignPadToPlayer(0, padSlot);
       document.body.classList.add('pad-active');
       if (!game.menu) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
+      return;
     }
-  },
-  onUnboundPress: (padSlot, info, btnKind) => {
-    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return false;
-    // 1. If a co-op teammate slot (P2-P4) exists with no controller bound yet, bind this pad directly to them!
+    // 2. Otherwise, if an already-added co-op player (P2-P4) is waiting for a controller, claim this pad for them!
     const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
     if (waiting) {
       assignPadToPlayer(waiting.idx, padSlot);
       toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
-      return false;
     }
-    // 2. If P1 has no controller yet, isn't locked to KB+M, AND hasn't been using KB+M just now,
-    //    pressing a face button in solo claims P1; pressing Start while P1 is on KB+M hot-joins P2!
+  },
+  onUnboundPress: (padSlot, info, btnKind) => {
+    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return false;
+    // 1. If P1 has no controller yet, isn't locked to KB+M, AND hasn't been using KB+M just now,
+    //    claim P1 first (pressing Start while P1 is actively on KB+M still hot-joins P2!).
     const kbmActive = (performance.now() - lastKbmTime) < 6000;
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && !(btnKind === 'start' && kbmActive)) {
       assignPadToPlayer(0, padSlot);
@@ -1900,6 +2134,13 @@ const gamepad = createGamepad({
       if (!game.menu) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
+      return false;
+    }
+    // 2. If a co-op teammate slot (P2-P4) exists with no controller bound yet, bind this pad directly to them!
+    const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
+    if (waiting) {
+      assignPadToPlayer(waiting.idx, padSlot);
+      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
       return false;
     }
     // 3. Otherwise, open Hot-Join Character Select bound directly to THIS exact padSlot!
@@ -1958,7 +2199,7 @@ const gamepad = createGamepad({
     if (act === 'rotR') { rotate(1); return; }
     if (act === 'zoomCycle') { zoomIdx = (zoomIdx + 1) % ZOOM_STEPS.length; cam.baseDist = ZOOM_STEPS[zoomIdx]; cam.dist = cam.baseDist; return; }
     if (act === 'stim') { useSkillFor(pl, 'stim', true, ps); return; }
-    if (act === 'pulse' || act === 'nova' || act === 'dash') {
+    if (act === 'pulse' || act === 'nova' || act === 'dash' || act === 'lan') {
       useSkillFor(pl, act, false, ps);
       return;
     }
@@ -2093,13 +2334,17 @@ function useSkillFor(pl, id, auto, ps) {
   } else if (id === 'nova') {
     let t = lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
     if (auto) { const e = nearestEnemy(11); if (e) t = [e.x, e.z]; }
-    ok = sim.nova(pl, t[0], t[1]);
+    ok = sim.nova(pl, t[0], t[1], lockedEnemy);
   } else if (id === 'dash') {
-    if (usePad && ps && Math.hypot(ps.ls[0], ps.ls[1]) > 0.2) {
+    const ab = st.ab.dash;
+    if (ab && ab.isDash && usePad && ps && Math.hypot(ps.ls[0], ps.ls[1]) > 0.2) {
       const w = padStickWorld(ps.ls[0], ps.ls[1]);
       c = [pl.x + w[0] * 8, pl.z + w[1] * 8];
     }
-    ok = sim.dash(pl, c[0], c[1]);
+    const t = (!ab || !ab.isDash) && lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
+    ok = sim.dash(pl, t[0], t[1], lockedEnemy);
+  } else if (id === 'lan') {
+    ok = sim.lan(pl, pl.x, pl.z, null);
   } else if (id === 'stim') ok = sim.stim(pl);
   if (isP1 && !ok && id !== 'stim' && st.cd[id] <= 0 && st.hero.en < (st.ab[id].cost || 0)) flashSkill(id);
 }
@@ -2210,7 +2455,7 @@ function interact(who) {
   if (game.menu || busy) return;
   const it = nearestInteract(who);
   if (it) {
-    if (who && it.act === openVendor) game.vendIdx = who.idx;
+    if (it.act === openVendor) { openVendor(who ? who.idx : 0); return; }
     it.act();
   }
 }
@@ -2252,7 +2497,8 @@ function updateCoopPlayer(pl, dt, ps) {
     if (st.dashing) { pl.phase += dt * 20; pl.speed = 1; }
     return;
   }
-  const run = RUN * (1 + (st ? st.stats.move : 0) / 100);
+  const lm = (sim && st) ? sim.liveMods(st) : { move: 0, slow: 0 };
+  const run = RUN * (1 + ((st ? st.stats.move : 0) + (lm.move || 0)) / 100) * (1 - (lm.slow || 0));
   if (ps && ps.active) {
     updatePadAimFor(pl, ps, dt);
     if (sim && ps.attackHeld) {
@@ -2284,7 +2530,8 @@ function updatePlayer(dt, now, p0Pad) {
   const nav = game.world.nav;
   const sim = game.sim;
   const st = sim ? sim.stateOf(player) : null;
-  const run = RUN * (1 + (st ? st.stats.move : 0) / 100);
+  const lm = (sim && st) ? sim.liveMods(st) : { move: 0, slow: 0 };
+  const run = RUN * (1 + ((st ? st.stats.move : 0) + (lm.move || 0)) / 100) * (1 - (lm.slow || 0));
   if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
     player.speed *= 0.9;
     if (st.dashing) { player.phase += dt * 20; player.speed = 1; }
@@ -2575,7 +2822,7 @@ function dot(g, x, y, sc = 1, yaw = player.yaw, col = '#ff2a6d') {
 
 // ------------------------------------------------------------------ frame
 // what each player wears, for the shader: position/pose + 8-slot gear looks/rarities/swing/class (24 floats = 6 vec4f)
-const CLASS_LOOK = { ronin: 0, netrunner: 1, gunslinger: 2 };
+const CLASS_LOOK = { ronin: 0, netrunner: 1, gunslinger: 2, netsec: 3 };
 const coopPlayerBuf = new Float32Array(3 * 24);
 function writeGearData(arr, o, h, swing) {
   if (!h || !h.eq) {
@@ -2642,7 +2889,7 @@ function frame(now) {
   padState = padStateForPlayer(0) || padStates[0] || padState;
   syncPadLockHint();
   const sim = game.sim;
-  if (playing) {
+  if (playing && !game.menu) {
     const prevShake = sim ? sim.shake : 0;
     const prevHurts = sim ? players.map((p) => sim.stateOf(p).hurtFlash || 0) : [];
     updateParty(dt, now);

@@ -2,7 +2,7 @@
 // (integrity / energy / XP, skill bar) and the inventory + vendor panels.
 
 import { RARITY, itemLines, heroStats, xpToNext, makeItem, SLOTS, SLOT_NAMES, INV_SIZE, STATS, WEAPON_TYPES, armorReduction, statText, newHero } from './items.js';
-import { CLASSES, CLASS_IDS, TREES, TIER_REQ, ABILITIES, STIM, heroClass, pointsFree, pointsSpent, canLearn, respecCost, abilityStats, attackStats, abilityId } from './classes.js';
+import { CLASSES, CLASS_IDS, TREES, TIER_REQ, ABILITIES, STIM, SKILL_SLOTS, heroClass, pointsFree, pointsSpent, canLearn, respecCost, abilityStats, attackStats, abilityId, isAbilityUnlocked } from './classes.js';
 import { PLAYER_COLORS, partyScale } from './combat.js';
 
 const $ = (s) => document.querySelector(s);
@@ -450,20 +450,40 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
     }
   }
 
-  // enemy bars: damaged or targeted ones, plus elites and bosses
+  // enemy bars: damaged, targeted, squad leaders, and elites + debuff tags
   const namePx = Math.round(11 * ts);
+  const tagPx = Math.round(9.5 * ts);
   for (const e of sim.enemies) {
     if (e.dying || e.boss) continue;
-    if (!(e.hp < e.maxHp || e.elite || e === hoverEnemy)) continue;
-    const p = project(e.x, fy + (e.A.by + 1.0) * e.scale + 0.3, e.z);
+    if (!(e.hp < e.maxHp || e.elite || e.leader || e === hoverEnemy)) continue;
+    const p = project(e.x, fy + (e.A.by + 1.0) * e.scale + 0.35, e.z);
     if (!p) continue;
-    const w = Math.round((e.elite ? 60 : 40) * Math.max(1, ts * 0.92));
-    g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);
-    g.fillStyle = e.elite ? '#ffd02a' : '#ff3048'; g.fillRect(p[0] - w / 2, p[1], (w * Math.max(0, e.hp)) / e.maxHp, 4);
-    if (e.elite || e === hoverEnemy) {
+    const w = Math.round((e.elite ? 64 : e.leader ? 56 : 40) * Math.max(1, ts * 0.92));
+    g.fillStyle = 'rgba(0,0,0,0.68)'; g.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);
+    g.fillStyle = e.elite ? '#ffd02a' : e.leader ? '#ff9d2a' : '#ff3048';
+    g.fillRect(p[0] - w / 2, p[1], (w * Math.max(0, e.hp)) / e.maxHp, 4);
+    if (e.elite || e.leader || e === hoverEnemy) {
       g.font = `${namePx}px ui-monospace, Menlo, monospace`; g.textAlign = 'center';
-      g.fillStyle = e.elite ? '#ffd02a' : '#ffb0b8';
-      g.fillText(e.name, p[0], p[1] - 5);
+      g.fillStyle = e.elite ? '#ffd02a' : e.leader ? '#ffb84a' : '#ffb0b8';
+      const prefix = e.leader && !e.elite ? '★ ' : '';
+      g.fillText(prefix + e.name, p[0], p[1] - 5);
+    }
+    const tags = [];
+    if (e.root > 0) tags.push(['FRZ', '#70f4ff']);
+    if (e.stun > 0) tags.push(['STUN', '#ffd02a']);
+    if (e.vuln > 0) tags.push(['VULN', '#ff50e8']);
+    if (e.shred > 0) tags.push(['SHRED', '#ff9040']);
+    if (e.corrupt > 0) tags.push(['CORR', '#45ffaa']);
+    if (e.bleed > 0) tags.push(['BLD', '#ff3060']);
+    if (e.burn > 0) tags.push(['BURN', '#ff9a3a']);
+    if (e.weaken > 0) tags.push(['WEAK', '#80a8ff']);
+    if (e.leaderBuffed) tags.push(['★BUFF', '#ffd02a']);
+    if (tags.length) {
+      g.font = `bold ${tagPx}px ui-monospace, Menlo, monospace`;
+      g.textAlign = 'center';
+      const txt = tags.slice(0, 3).map((t) => t[0]).join(' ');
+      g.fillStyle = '#000'; g.fillText(txt, p[0] + 1, p[1] + 15);
+      g.fillStyle = tags[0][1]; g.fillText(txt, p[0], p[1] + 14);
     }
   }
   // floating numbers
@@ -514,7 +534,16 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
 }
 
 // ---------------------------------------------------------------- HUD bars
-const SKILL_GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
+export const SKILL_GLYPH = {
+  // Ronin
+  wave: '☾', whirlwind: '↻', shuriken: '✦', slam: '✺', execute: '⚔', tempest: '◎', blink: '»', deflect: '◈', adrenlink: '⚡', aegismesh: '⛨',
+  // Netrunner
+  circuit: 'ϟ', malware: '❖', crash: '◎', orbital: '╿', blackwall: '◉', lockdown: '❄', staticcloud: '░', overclocklan: '📡', syncproto: '☍', rootaccess: '⌘',
+  // Gunslinger
+  scatter: '⁂', railslug: '━', missiles: '➤', frag: '✹', napalm: '♨', painter: '⌖', bullettime: '◷', turret: '⊞', fireteam: '⊕', suppressnet: '◈',
+  // NetSec
+  virusscan: '⟐', packettrace: '⌁', quarantine: '⬡', emppurge: '✺', nanitepatch: '✚', stasis: '⛨', meddrone: '⊕', firewalllan: '⛨', zerotrust: '◈', hotfix: '✚',
+};
 let partyHudKey = '';
 const fmtCd = (cd) => (cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1));
 function applyCooldownUI(el, cd, max, showNum) {
@@ -552,7 +581,7 @@ export function updateHud(sim, hero, extra) {
     badgeEl.innerHTML = `${party.length}P CO-OP · ENEMIES <b>${sc.hpMult.toFixed(2)}× HP</b> · <b>${sc.countMult.toFixed(2)}× COUNT</b> · LOOT <b>${sc.lootMult.toFixed(2)}×</b>`;
     badgeEl.classList.remove('hidden');
 
-    const key = party.map((p) => `${p.idx}:${p.hero.id || ''}:${p.hero.name || ''}:${p.hero.cls}`).join('|');
+    const key = party.map((p) => `${p.idx}:${p.hero.id || ''}:${p.hero.name || ''}:${p.hero.cls}:${SKILL_SLOTS.map((s) => abilityId(p.hero, s)).join(',')}`).join('|');
     if (key !== partyHudKey) {
       partyHudKey = key;
       partyEl.innerHTML = '';
@@ -562,9 +591,10 @@ export function updateHud(sim, hero, extra) {
         card.className = 'pcard';
         card.id = `pcard-${p.idx}`;
         card.style.setProperty('--pc', p.color || PLAYER_COLORS[p.idx]);
-        const gP = SKILL_GLYPH[C.skills.pulse] || '◉';
-        const gN = SKILL_GLYPH[C.skills.nova] || '✺';
-        const gD = SKILL_GLYPH[C.skills.dash] || '»';
+        const gP = SKILL_GLYPH[abilityId(p.hero, 'pulse')] || '◉';
+        const gN = SKILL_GLYPH[abilityId(p.hero, 'nova')] || '✺';
+        const gD = SKILL_GLYPH[abilityId(p.hero, 'dash')] || '◈';
+        const gL = SKILL_GLYPH[abilityId(p.hero, 'lan')] || '📡';
         const titleTxt = p.hero.name ? `${esc(p.hero.name)} · ${C.name}` : C.name;
         card.innerHTML = `<div class="ptop"><span class="pbadge">P${p.idx + 1}</span><span class="pcls">${titleTxt}</span><span class="plvl">LV 1</span><span class="pcred">0 ¢</span></div>
           <div class="pbar hp"><div class="fill"></div><span></span></div>
@@ -573,6 +603,7 @@ export function updateHud(sim, hero, extra) {
             <div class="psk" data-s="pulse"><span class="pg">${gP}</span><div class="cd zero"></div><span class="cdt"></span></div>
             <div class="psk" data-s="nova"><span class="pg">${gN}</span><div class="cd zero"></div><span class="cdt"></span></div>
             <div class="psk" data-s="dash"><span class="pg">${gD}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="lan"><span class="pg">${gL}</span><div class="cd zero"></div><span class="cdt"></span></div>
             <div class="psk" data-s="stim" style="color:#39ff8a"><span class="pg">✚<b>3</b></span><div class="cd zero"></div><span class="cdt"></span></div>
           </div>
           <div class="pxp"><div class="fill"></div></div>`;
@@ -596,13 +627,15 @@ export function updateHud(sim, hero, extra) {
       card.querySelector('.pcred').textContent = `${h.credits} ¢`;
       const hpPct = st.downed ? st.reviveProg * 100 : (100 * Math.max(0, h.hp)) / S.maxHp;
       card.querySelector('.pbar.hp .fill').style.width = `${hpPct}%`;
+      const shTxt = st.shield > 1 ? ` +${Math.round(st.shield)}SH` : '';
       card.querySelector('.pbar.hp span').textContent = st.downed
         ? (st.reviveProg > 0.01 ? `REVIVING ${Math.round(st.reviveProg * 100)}%` : 'DOWNED · REVIVE')
-        : `${Math.ceil(Math.max(0, h.hp))} / ${Math.round(S.maxHp)}`;
+        : `${Math.ceil(Math.max(0, h.hp))}/${Math.round(S.maxHp)}${shTxt}`;
       card.querySelector('.pbar.en .fill').style.width = `${(100 * Math.max(0, h.en)) / S.maxEn}%`;
       card.querySelector('.pxp .fill').style.width = `${(100 * h.xp) / xpToNext(h.lvl)}%`;
-      for (const s of ['pulse', 'nova', 'dash']) {
+      for (const s of SKILL_SLOTS) {
         const el = card.querySelector(`.psk[data-s="${s}"]`);
+        if (!el || !st.ab[s]) continue;
         const mx = st.ab[s].cd || 1;
         applyCooldownUI(el, st.cd[s], mx, true);
         el.classList.toggle('dim', st.downed || h.en < st.ab[s].cost);
@@ -623,9 +656,12 @@ export function updateHud(sim, hero, extra) {
     badgeEl.classList.add('hidden');
 
     const S = sim.stats;
-    const hp = Math.max(0, hero.hp), en = Math.max(0, hero.en);
+    const st0 = sim.pStates[0];
+    const hp = Math.max(0, hero.hp), en = Math.max(0, hero.en), sh = Math.max(0, (st0 && st0.shield) || 0);
     $('#hpFill').style.width = `${(100 * hp) / S.maxHp}%`;
-    $('#hpText').textContent = `${Math.ceil(hp)} / ${Math.round(S.maxHp)}`;
+    const shEl = $('#shFill');
+    if (shEl) shEl.style.width = `${Math.min(100, (100 * sh) / Math.max(1, S.maxHp))}%`;
+    $('#hpText').textContent = sh > 1 ? `${Math.ceil(hp)} / ${Math.round(S.maxHp)} (+${Math.round(sh)} SH)` : `${Math.ceil(hp)} / ${Math.round(S.maxHp)}`;
     $('#enFill').style.width = `${(100 * en) / S.maxEn}%`;
     $('#enText').textContent = `${Math.floor(en)} / ${Math.round(S.maxEn)}`;
     $('#xpFill').style.width = `${(100 * hero.xp) / xpToNext(hero.lvl)}%`;
@@ -633,15 +669,29 @@ export function updateHud(sim, hero, extra) {
     $('#vignette').style.opacity = String(Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
     const setSkill = (id, key, cd, max, usable, label, showNum) => {
       const el = $(`#sk-${id}`);
+      if (!el) return;
       applyCooldownUI(el, cd, max, showNum);
       el.classList.toggle('dim', !usable);
       if (label !== undefined) el.querySelector('.n').textContent = label;
     };
     setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true, undefined, false);
-    for (const id of ['pulse', 'nova', 'dash']) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost, undefined, true);
+    for (const id of SKILL_SLOTS) if (sim.ab[id]) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost, undefined, true);
     setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true);
     const free = pointsFree(hero);
     $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
+  }
+  // Active LAN Packet Auras banner (shared across the entire squad!)
+  const lb = $('#lanBanner');
+  if (lb) {
+    if (sim.lanAuras && sim.lanAuras.length) {
+      lb.classList.remove('hidden');
+      lb.innerHTML = sim.lanAuras.map((a) => {
+        const col = '#' + (a.col || [0.02, 0.85, 0.91]).map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('');
+        return `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${a.left.toFixed(1)}s</b></div>`;
+      }).join('');
+    } else {
+      lb.classList.add('hidden');
+    }
   }
   // boss bar
   const b = sim.boss;
@@ -777,6 +827,7 @@ const GEAR_SVG = {
 };
 export function paperDoll(hero, accent) {
   const eq = hero.eq;
+  const cls = hero.cls || 'ronin';
   const g = (slot) => {
     const it = eq[slot];
     if (!it) return '';
@@ -786,23 +837,47 @@ export function paperDoll(hero, accent) {
   };
   const limb = (pts, w) => `<polyline points="${pts}" fill="none" stroke="${EDGE}" stroke-width="${w + 2}" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${pts}" fill="none" stroke="#18212e" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
   const legsHeavy = eq.legs && eq.legs.look === 3;
+  // Distinct per-class base silhouette details (matching shader.js!)
+  let clsBack = '', clsFront = '';
+  if (cls === 'ronin') {
+    clsBack = `<line x1="74" y1="68" x2="128" y2="178" stroke="${accent}" stroke-width="5" opacity="0.7"/>`;
+    clsFront = `<path d="M58 66 L78 72 L76 86 L54 80 Z M142 66 L122 72 L124 86 L146 80 Z" fill="${DARK}" stroke="${accent}" stroke-width="1.8"/>`
+      + `<path d="M74 152 L84 152 L80 202 L68 196 Z M126 152 L116 152 L120 202 L132 196 Z" fill="${DARK}" stroke="${accent}" stroke-width="1.5"/>`
+      + `<path d="M88 30 L74 14 M112 30 L126 14" stroke="${accent}" stroke-width="2.5" filter="url(#dglow)"/>`;
+  } else if (cls === 'netrunner') {
+    clsBack = `<circle cx="100" cy="46" r="32" fill="none" stroke="${accent}" stroke-width="2" stroke-dasharray="6 4" filter="url(#dglow)"/>`
+      + `<circle cx="132" cy="36" r="4" fill="${accent}" filter="url(#dglow)"/>`
+      + `<path d="M72 68 L62 216 L78 216 L84 152 M128 68 L138 216 L122 216 L116 152" fill="${DARK}" stroke="${accent}" stroke-width="1.5" opacity="0.85"/>`;
+    clsFront = `<path d="M82 64 Q100 48 118 64 L114 74 L86 74 Z" fill="${DARK}" stroke="${accent}" stroke-width="1.6"/>`;
+  } else if (cls === 'gunslinger') {
+    clsBack = `<path d="M68 148 L132 148 L142 232 L58 232 Z" fill="${DARK}" stroke="${accent}" stroke-width="1.6" opacity="0.8"/>`;
+    clsFront = `<ellipse cx="100" cy="30" rx="34" ry="5" fill="${DARK}" stroke="${accent}" stroke-width="2"/><path d="M84 30 L88 15 L112 15 L116 30 Z" fill="${DARK}" stroke="${accent}" stroke-width="1.8"/>`
+      + `<rect x="66" y="156" width="12" height="24" rx="2" fill="${DARK}" stroke="${accent}" stroke-width="1.5"/><rect x="122" y="156" width="12" height="24" rx="2" fill="${DARK}" stroke="${accent}" stroke-width="1.5"/>`;
+  } else if (cls === 'netsec') {
+    clsBack = `<rect x="74" y="68" width="52" height="68" rx="4" fill="${DARK}" stroke="${accent}" stroke-width="1.8"/>`
+      + `<line x1="82" y1="68" x2="78" y2="14" stroke="${accent}" stroke-width="2.5"/><circle cx="78" cy="12" r="4" fill="${accent}" filter="url(#dglow)"/>`
+      + `<line x1="118" y1="68" x2="122" y2="14" stroke="${accent}" stroke-width="2.5"/><circle cx="122" cy="12" r="4" fill="${accent}" filter="url(#dglow)"/>`;
+    clsFront = `<rect x="126" y="54" width="18" height="16" rx="3" fill="${DARK}" stroke="${accent}" stroke-width="1.8"/><circle cx="135" cy="62" r="3" fill="${accent}" filter="url(#dglow)"/>`;
+  }
   return `<svg class="dollsvg" viewBox="0 0 200 320" xmlns="http://www.w3.org/2000/svg">
   <defs><filter id="dglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   <radialGradient id="dfloor"><stop offset="0" stop-color="${accent}" stop-opacity="0.35"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></radialGradient></defs>
   <ellipse cx="100" cy="304" rx="70" ry="10" fill="url(#dfloor)"/>
+  ${clsBack}
   ${eq.offhand && eq.offhand.look === 4 ? g('offhand') : ''}
-  ${legsHeavy ? '' : limb('88,160 84,236 82,292', 15) + limb('112,160 116,236 118,292', 15)}
-  <ellipse cx="80" cy="298" rx="11" ry="6" fill="#18212e" stroke="${EDGE}"/><ellipse cx="120" cy="298" rx="11" ry="6" fill="#18212e" stroke="${EDGE}"/>
+  ${legsHeavy ? '' : limb('88,160 84,236 82,292', 14) + limb('112,160 116,236 118,292', 14)}
+  <polygon points="72,292 90,292 92,304 68,304" fill="#18212e" stroke="${EDGE}"/><polygon points="110,292 128,292 132,304 108,304" fill="#18212e" stroke="${EDGE}"/>
   ${g('legs')}
-  <path d="M72 70 L128 70 L122 152 L78 152 Z" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
-  <rect x="80" y="148" width="40" height="18" rx="4" fill="#18212e" stroke="${EDGE}"/>
-  ${eq.body && eq.body.look === 2 ? '' : ''}${g('body')}
-  ${limb('72,77 60,130 56,176', 12) + limb('128,77 140,130 144,176', 12)}
-  <circle cx="55" cy="182" r="6" fill="#18212e" stroke="${EDGE}"/><circle cx="145" cy="182" r="6" fill="#18212e" stroke="${EDGE}"/>
+  <polygon points="68,70 132,70 120,136 80,136" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
+  <polygon points="80,136 120,136 124,162 76,162" fill="#141c28" stroke="${EDGE}" stroke-width="1.5"/>
+  ${g('body')}
+  ${limb('70,76 58,130 55,176', 11) + limb('130,76 142,130 145,176', 11)}
+  <circle cx="55" cy="182" r="5.5" fill="#18212e" stroke="${EDGE}"/><circle cx="145" cy="182" r="5.5" fill="#18212e" stroke="${EDGE}"/>
   ${g('arms')}
-  <rect x="94" y="58" width="12" height="14" fill="#18212e" stroke="${EDGE}"/>
-  <circle cx="100" cy="44" r="17" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
+  <rect x="94" y="56" width="12" height="14" fill="#18212e" stroke="${EDGE}"/>
+  <polygon points="86,30 114,30 117,48 108,60 92,60 83,48" fill="#18212e" stroke="${EDGE}" stroke-width="2"/>
   ${eq.head ? '' : `<rect x="88" y="40" width="24" height="4" rx="2" fill="${accent}" filter="url(#dglow)"/>`}
+  ${clsFront}
   ${g('head')}${g('chassis')}${g('neural')}
   ${g('weapon')}${eq.offhand && eq.offhand.look !== 4 ? g('offhand') : ''}
 </svg>`;
@@ -957,15 +1032,15 @@ function statSheet(hero, depth) {
   }
   // abilities: the numbers combat uses, and which nodes changed them
   const ab = document.createElement('div'); ab.className = 'ssec abil';
-  ab.innerHTML = '<h3>ABILITIES</h3>' + [attackStats(S), ...['pulse', 'nova', 'dash'].map((s) => abilityStats(abilityId(hero, s), S)), stimInfo(S)].map((a, i) => abilityCard(a, ['attack', 'pulse', 'nova', 'dash', 'stim'][i])).join('');
+  ab.innerHTML = '<h3>ABILITIES</h3>' + [attackStats(S), ...SKILL_SLOTS.map((s) => abilityStats(abilityId(hero, s), S)), stimInfo(S)].map((a, i) => abilityCard(a, ['attack', ...SKILL_SLOTS, 'stim'][i])).join('');
   wrap.appendChild(ab);
   return wrap;
 }
 function stimInfo(S) {
-  const heal = STIM.heal * (1 + (S.mods['stim.heal'] || 0) / 100);
-  return { name: STIM.name, desc: STIM.desc, lines: [['Heals', `${Math.round(S.maxHp * heal)} over 1.5 s`], ['Cooldown', `${STIM.cd} s`]], mods: S.modSrc['stim.heal'] || [], feeds: [] };
+  const heal = STIM.heal * (1 + (S.mods['stim.heal'] || 0) / 100) * (1 + (S.healPower || 0) / 100);
+  return { name: STIM.name, desc: STIM.desc, lines: [['Heals', `${Math.round(S.maxHp * heal)} over 1.8 s`], ['Cooldown', `${STIM.cd} s`]], mods: S.modSrc['stim.heal'] || [], feeds: [] };
 }
-const SLOT_KEY = { attack: 'click', pulse: 'pulse', nova: 'nova', dash: 'dash', stim: 'stim' };
+const SLOT_KEY = { attack: 'basic', pulse: 'slot 1', nova: 'slot 2', dash: 'slot 3', lan: 'LAN aura', stim: 'stim' };
 function abilityCard(a, slot) {
   const mods = a.mods.length ? `<div class="amods">${a.mods.map((m) => `<div>◆ ${esc(m.from)} — ${esc(m.node.desc(m.r))}</div>`).join('')}</div>` : '';
   const feeds = a.feeds.length ? `<div class="afeed">scaled by ${a.feeds.join(', ')}</div>` : '';
@@ -973,13 +1048,15 @@ function abilityCard(a, slot) {
     <div class="alines">${a.lines.map(([k, v, n]) => `<div><span>${k}</span><b>${v}</b>${n ? `<i>${n}</i>` : ''}</div>`).join('')}</div>${feeds}${mods}</div>`;
 }
 
-// ---------------------------------------------------------------- skill trees
+// ---------------------------------------------------------------- deep 5-tier skill trees + Active Skill Loadout
+const SLOT_TITLES = { pulse: 'Slot 1 · Primary', nova: 'Slot 2 · Heavy / AoE', dash: 'Slot 3 · Tactical', lan: 'Slot 4 · LAN Packet' };
+
 function skillTrees(hero, on) {
   const C = heroClass(hero);
   const wrap = document.createElement('div'); wrap.className = 'trees';
   const free = pointsFree(hero);
   const bar = document.createElement('div'); bar.className = 'tbar';
-  bar.innerHTML = `<span><b class="${free ? 'pts' : ''}">${free}</b> skill point${free === 1 ? '' : 's'} free · one per level · tiers unlock at ${TIER_REQ[1]} and ${TIER_REQ[2]} points in a tree</span>`;
+  bar.innerHTML = `<span><b class="${free ? 'pts' : ''}">${free}</b> skill point${free === 1 ? '' : 's'} free · 5 tiers unlock at ${TIER_REQ.slice(1).join(' / ')} pts · click unlocked skills to equip</span>`;
   const rb = document.createElement('button');
   const spent = pointsSpent(hero);
   rb.textContent = `Reset all (${respecCost(hero)} ¢)`;
@@ -987,13 +1064,37 @@ function skillTrees(hero, on) {
   rb.onclick = () => on.respec();
   bar.appendChild(rb);
   wrap.appendChild(bar);
+
+  // Active Skill Loadout bar: lets players swap any unlocked active skill into its slot!
+  const lbar = document.createElement('div'); lbar.className = 'loadout-bar';
+  for (const sl of SKILL_SLOTS) {
+    const curId = abilityId(hero, sl);
+    const unlocked = Object.entries(ABILITIES)
+      .filter(([id, a]) => a.cls === C.id && a.slot === sl && isAbilityUnlocked(hero, id));
+    const box = document.createElement('div'); box.className = 'lslot';
+    box.innerHTML = `<div class="lhd">${SLOT_TITLES[sl]}</div><div class="lopts"></div>`;
+    const optsRow = box.querySelector('.lopts');
+    for (const [aid, ab] of unlocked) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = aid === curId ? 'on' : '';
+      btn.dataset.focusKey = `loadout:${aid}`;
+      btn.textContent = `${SKILL_GLYPH[aid] || '◉'} ${ab.name}`;
+      bindTipHtml(btn, () => `<div class="tt-name">${esc(ab.name)}</div><div>${esc(ab.desc)}</div><div class="tt-imp">${aid === curId ? 'Currently equipped' : 'Click to equip in ' + SLOT_TITLES[sl]}</div>`);
+      btn.onclick = () => { if (on.equipSkill) on.equipSkill(aid); };
+      optsRow.appendChild(btn);
+    }
+    lbar.appendChild(box);
+  }
+  wrap.appendChild(lbar);
+
   const cols = document.createElement('div'); cols.className = 'tcols';
   for (const tid of C.trees) {
     const T = TREES[tid];
     const n = pointsSpent(hero, tid);
     const col = document.createElement('div'); col.className = 'tree';
     col.innerHTML = `<h3 style="color:${C.color}">${T.name.toUpperCase()} <span class="dim">${n}</span></h3><div class="tblurb">${T.blurb}</div>`;
-    for (let tier = 0; tier < 3; tier++) {
+    for (let tier = 0; tier < TIER_REQ.length; tier++) {
       const row = document.createElement('div');
       const open = n >= TIER_REQ[tier];
       row.className = 'tier' + (open ? '' : ' locked');
@@ -1002,13 +1103,28 @@ function skillTrees(hero, on) {
         const r = hero.skills[node.id] || 0;
         const b = document.createElement('button');
         const can = canLearn(hero, node.id);
+        const actAb = node.active ? ABILITIES[node.active] : null;
+        const isEq = actAb && abilityId(hero, actAb.slot) === node.active;
         b.dataset.focusKey = `node:${node.id}`;
-        b.className = 'node' + (r ? ' has' : '') + (r >= node.max ? ' max' : '') + (can ? ' can' : '');
-        b.innerHTML = `<div class="nn">${esc(node.name)}</div><div class="pips">${'●'.repeat(r)}${'○'.repeat(node.max - r)}</div><div class="nd">${esc(node.desc(Math.max(1, r)))}</div>`;
+        b.className = 'node' + (r ? ' has' : '') + (r >= node.max ? ' max' : '') + (can ? ' can' : '') + (actAb ? ' act' : '') + (isEq ? ' equipped' : '');
+        const slotTag = actAb ? (actAb.isLan ? 'LAN' : actAb.isDash ? 'DASH' : actAb.slot === 'dash' ? 'TACTICAL' : actAb.slot.toUpperCase()) : '';
+        const badge = actAb
+          ? `<div class="actbadge">${isEq ? '★ EQUIPPED' : r > 0 ? '◆ UNLOCKED · CLICK TO EQUIP' : `✦ ACTIVE [${slotTag}]`}</div>`
+          : '';
+        b.innerHTML = `${badge}<div class="nn">${esc(node.name)}</div><div class="pips">${'●'.repeat(r)}${'○'.repeat(node.max - r)}</div><div class="nd">${esc(node.desc(Math.max(1, r)))}</div>`;
         bindTipHtml(b, () => `<div class="tt-name">${esc(node.name)} <span class="dim">${r}/${node.max}</span></div>` +
-          (r ? `<div>now: ${esc(node.desc(r))}</div>` : '') + (r < node.max ? `<div class="tt-imp">${r ? 'next' : 'rank 1'}: ${esc(node.desc(r + 1))}</div>` : '<div class="dim">maxed</div>') +
+          (actAb ? `<div class="tt-base">${esc(actAb.desc)}</div>` : '') +
+          (r ? `<div>now: ${esc(node.desc(r))}</div>` : '') +
+          (r < node.max ? `<div class="tt-imp">${r ? 'next' : 'rank 1'}: ${esc(node.desc(r + 1))}</div>` : '<div class="dim">maxed</div>') +
+          (actAb && r > 0 && !isEq ? '<div class="tt-imp">Click (or press Secondary) to equip into active bar</div>' : '') +
           (!open ? `<div class="tt-old">needs ${TIER_REQ[tier]} points in ${T.name}</div>` : !free && r < node.max ? '<div class="tt-old">no free points</div>' : ''));
-        b.onclick = () => { if (can) on.learn(node.id); };
+        b.onclick = () => {
+          if (can) on.learn(node.id);
+          else if (actAb && r > 0 && on.equipSkill) on.equipSkill(node.active);
+        };
+        b._padSecondary = () => {
+          if (actAb && r > 0 && on.equipSkill) on.equipSkill(node.active);
+        };
         row.appendChild(b);
       }
       col.appendChild(row);
@@ -1019,7 +1135,7 @@ function skillTrees(hero, on) {
   return wrap;
 }
 
-// ---------------------------------------------------------------- class select (new game)
+// ---------------------------------------------------------------- class select (4 distinct classes!)
 export function renderClassSelect(root, sel, onPick) {
   root.innerHTML = '';
   for (const id of CLASS_IDS) {
@@ -1029,11 +1145,11 @@ export function renderClassSelect(root, sel, onPick) {
     card.className = 'ccard' + (sel === id ? ' sel' : '');
     card.style.setProperty('--cc', C.color);
     const base = Object.entries(C.base).map(([k, v]) => statText(k, v)).join(' · ');
-    const abil = ['pulse', 'nova', 'dash'].map((s) => ABILITIES[C.skills[s]]);
+    const abil = SKILL_SLOTS.map((s) => [s, ABILITIES[C.skills[s]]]);
     card.innerHTML = `<div class="cdoll">${paperDoll(h, C.color)}</div>
       <div class="cinfo"><div class="cname" style="color:${C.color}">${C.name.toUpperCase()}</div><div class="dim">${C.title}</div>
       <p>${C.blurb}</p><div class="cbase">${base}</div>
-      <div class="cab">${abil.map((a) => `<div><b>${a.name}</b> — ${a.desc}</div>`).join('')}</div>
+      <div class="cab">${abil.map(([s, a]) => `<div><b>${s === 'lan' ? '[LAN] ' : ''}${a.name}</b> — ${a.desc}</div>`).join('')}</div>
       <div class="ctrees">${C.trees.map((t) => `<span>${TREES[t].name}</span>`).join('')}</div>
       <div class="dim">starts with: ${Object.values(h.eq).filter(Boolean).map((it) => it.kind).join(', ')}</div></div>`;
     card.onclick = () => onPick(id);
@@ -1062,6 +1178,7 @@ export function renderVendor(root, stock, hero, on) {
   const grid = document.createElement('div'); grid.className = 'grid stock';
   stock.forEach((it, i) => {
     const c = cell(it);
+    c.dataset.focusKey = `stock:${i}`;
     const price = it.value * 4;
     c.insertAdjacentHTML('beforeend', `<span class="price ${hero.credits < price ? 'poor' : ''}">${price} ¢</span>`);
     wire(c, it, hero.eq[it.slot], () => on.buy(i, price), [{ label: `Buy · ${price} ¢`, fn: () => on.buy(i, price) }]);
