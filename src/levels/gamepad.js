@@ -14,18 +14,20 @@ export function padLabels(style) {
   if (style === 'nintendo') {
     return {
       name: 'Nintendo Pro',
-      confirm: 'A', cancel: 'B',
+      confirm: 'A', cancel: 'B', secondary: 'Y',
       attack: 'ZR', pulse: 'R', nova: 'ZL', dash: 'L',
       stim: '▲', map: '▼', rotL: '◄', rotR: '►',
       interact: 'B', inv: '−', pause: '+', labels: 'L3',
+      tabL: 'L', tabR: 'R',
     };
   }
   return {
     name: 'Xbox',
-    confirm: 'A', cancel: 'B',
+    confirm: 'A', cancel: 'B', secondary: 'X',
     attack: 'RT', pulse: 'RB', nova: 'LT', dash: 'LB',
     stim: '▲', map: '▼', rotL: '◄', rotR: '►',
     interact: 'A', inv: 'View', pause: 'Menu', labels: 'L3',
+    tabL: 'LB', tabR: 'RB',
   };
 }
 
@@ -143,9 +145,11 @@ export function createGamepad(hooks) {
       const cancelBtn = style === 'nintendo' ? 0 : 1;
       if (just(confirmBtn)) hooks.onMenuNav && hooks.onMenuNav('confirm');
       else if (just(cancelBtn) || just(9)) hooks.onMenuNav && hooks.onMenuNav('cancel');
+      else if (just(2)) hooks.onMenuNav && hooks.onMenuNav('secondary');
       else if (just(8)) hooks.onMenuNav && hooks.onMenuNav('toggleInv');
       if (just(4)) hooks.onMenuNav && hooks.onMenuNav('tabPrev');
       if (just(5)) hooks.onMenuNav && hooks.onMenuNav('tabNext');
+      if (Math.abs(rs[1]) > 0.15 && hooks.onMenuScroll) hooks.onMenuScroll(rs[1] * dt);
     } else if (active) {
       // Gameplay combat & utility bindings (consistent physical layout across Xbox & Nintendo Pro)
       if (just(9)) hooks.onAction && hooks.onAction('pause');

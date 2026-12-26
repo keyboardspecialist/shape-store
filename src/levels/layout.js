@@ -106,33 +106,119 @@ export function generateLayout(seed, P) {
   const inb = (x, z) => x >= 1 && z >= 1 && x < W - 1 && z < H - 1;
   const floor = (x, z) => x >= 0 && z >= 0 && x < W && z < H && tile[I(x, z)] !== VOID;
 
-  // ---- 1. rooms
+  // ---- 1. rooms (zone-specific architectural layout archetypes)
   const rooms = [];
-  for (let a = 0; a < P.rooms * 80 && rooms.length < P.rooms; a++) {
-    let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
-    if (R() < P.bigRoom) { w = Math.round(w * 1.5); h = Math.round(h * 1.4); }
-    if (w > W - 6 || h > H - 6) continue;
-    const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
-    const pad = P.pad;
-    if (rooms.some((r) => x - pad < r.x + r.w && x + w + pad > r.x && z - pad < r.z + r.h && z + h + pad > r.z)) continue;
-    const shape = pickShape(R, P.shapes, w, h);
-    const mask = shapeMask(shape, w, h, R);
-    const room = { id: rooms.length, x, z, w, h, shape, tiles: [] };
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) {
-        if (!mask[j * w + i]) continue;
-        tile[I(x + i, z + j)] = ROOM; rid[I(x + i, z + j)] = room.id;
-        room.tiles.push([x + i, z + j]);
-      }
-    }
-    // a room tile closest to the bbox center
-    let best = null, bd = 1e9;
-    for (const [tx, tz] of room.tiles) {
+  const arch = P.arch || 'scattered';
+  const tryPlaceRoom = (x, z, w, h, shape, pad) => {
+    if (w < 3 || h < 3 || x < 2 || z < 2 || x + w > W - 2 || z + h > H - 2) return null;
+    if (rooms.some((r) => x - pad < r.x + r.w && x + w + pad > r.x && z - pad < r.z + r.h && z + h + pad > r.z)) return null;
+    const sh = shape || pickShape(R, P.shapes, w, h);
+    const mask = shapeMask(sh, w, h, R);
+    const tiles = [];
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (mask[j * w + i]) tiles.push([x + i, z + j]);
+    if (tiles.length < 6) return null;
+    const room = { id: rooms.length, x, z, w, h, shape: sh, tiles };
+    for (const [tx, tz] of tiles) { tile[I(tx, tz)] = ROOM; rid[I(tx, tz)] = room.id; }
+    let best = tiles[0], bd = 1e9;
+    for (const [tx, tz] of tiles) {
       const d = Math.abs(tx + 0.5 - (x + w / 2)) + Math.abs(tz + 0.5 - (z + h / 2));
       if (d < bd) { bd = d; best = [tx, tz]; }
     }
     room.c = best;
     rooms.push(room);
+    return room;
+  };
+
+  if (arch === 'open_atrium') {
+    // Grand central octagonal/cross atrium hall + sparse spacious outer pavilions
+    const cw = Math.min(13, Math.max(9, Math.round(W * 0.28)));
+    const cx = Math.floor((W - cw) / 2), cz = Math.floor((H - cw) / 2);
+    tryPlaceRoom(cx, cz, cw, cw, R() < 0.65 ? 'oct' : 'cross', 2);
+    const target = Math.max(5, Math.round(P.rooms * 0.72));
+    for (let a = 0; a < target * 90 && rooms.length < target; a++) {
+      let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
+      if (R() < P.bigRoom) { w = Math.round(w * 1.25); h = Math.round(h * 1.25); }
+      const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
+      tryPlaceRoom(x, z, w, h, null, P.pad);
+    }
+  } else if (arch === 'cathedral_spine') {
+    // Symmetric axial processional nave + mirrored side transepts & chapels
+    const horiz = R() < 0.5;
+    const mid = Math.floor((horiz ? H : W) / 2);
+    const spineCount = Math.max(3, Math.min(5, Math.floor((horiz ? W : H) / 11)));
+    const span = (horiz ? W : H) - 6;
+    for (let s = 0; s < spineCount; s++) {
+      const isMid = s === Math.floor(spineCount / 2);
+      const len = isMid ? ri(7, 10) : ri(5, 8);
+      const wid = isMid ? ri(7, 10) : ri(5, 8);
+      const pos = Math.round(3 + (s + 0.5) * (span / spineCount) - len / 2);
+      const w = horiz ? len : wid, h = horiz ? wid : len;
+      const x = horiz ? pos : mid - Math.floor(w / 2);
+      const z = horiz ? mid - Math.floor(h / 2) : pos;
+      tryPlaceRoom(x, z, w, h, isMid ? 'cross' : (R() < 0.5 ? 'oct' : 'cross'), 2);
+    }
+    // Mirrored side chapels flanking the nave
+    const sidePairs = Math.max(2, Math.floor((P.rooms - rooms.length) / 2));
+    for (let a = 0; a < sidePairs * 40 && rooms.length < P.rooms; a++) {
+      const w = ri(P.roomMin, P.roomMax - 1), h = ri(P.roomMin, P.roomMax - 1);
+      const along = ri(3, (horiz ? W - w : H - h) - 3);
+      const off = ri(6, Math.max(7, Math.floor((horiz ? H : W) / 2) - (horiz ? h : w) - 2));
+      const sh = pickShape(R, P.shapes, w, h);
+      if (horiz) {
+        tryPlaceRoom(along, mid - off - h, w, h, sh, 2);
+        tryPlaceRoom(along, mid + off, w, h, sh, 2);
+      } else {
+        tryPlaceRoom(mid - off - w, along, w, h, sh, 2);
+        tryPlaceRoom(mid + off, along, w, h, sh, 2);
+      }
+    }
+  } else if (arch === 'grid_catacomb') {
+    // Rigid corporate modular server grid aligned along straight orthogonal avenues
+    const cellW = ri(6, 7), cellH = ri(6, 7), gap = 3;
+    const stepX = cellW + gap, stepZ = cellH + gap;
+    const cols = Math.max(3, Math.floor((W - 4) / stepX));
+    const rows = Math.max(3, Math.floor((H - 4) / stepZ));
+    const offX = Math.floor((W - (cols * stepX - gap)) / 2);
+    const offZ = Math.floor((H - (rows * stepZ - gap)) / 2);
+    const cells = [];
+    for (let rz = 0; rz < rows; rz++) for (let cx = 0; cx < cols; cx++) cells.push([cx, rz]);
+    // Shuffle cells so sparser depths keep an organic subset on the rigid grid
+    for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+    const want = Math.max(6, Math.min(cells.length, Math.round(cells.length * 0.78)));
+    for (let k = 0; k < cells.length && rooms.length < want; k++) {
+      const [cx, rz] = cells[k];
+      const x = offX + cx * stepX, z = offZ + rz * stepZ;
+      const rw = R() < 0.25 ? cellW - 1 : cellW;
+      const rh = R() < 0.25 ? cellH - 1 : cellH;
+      tryPlaceRoom(x, z, rw, rh, 'rect', 2);
+    }
+  } else if (arch === 'industrial_halls') {
+    // Fewer, massive elongated factory bays & L-shaped assembly halls
+    const target = Math.max(5, Math.round(P.rooms * 0.62));
+    for (let a = 0; a < target * 110 && rooms.length < target; a++) {
+      const horiz = R() < 0.5;
+      let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
+      if (R() < P.bigRoom) {
+        if (horiz) w = Math.min(Math.floor(W * 0.42), Math.round(w * 1.65));
+        else h = Math.min(Math.floor(H * 0.42), Math.round(h * 1.65));
+      }
+      const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
+      tryPlaceRoom(x, z, w, h, null, P.pad);
+    }
+  } else {
+    // Scattered, dense bazaar, or compact sewer-maze rooms
+    for (let a = 0; a < P.rooms * 100 && rooms.length < P.rooms; a++) {
+      let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
+      if (R() < P.bigRoom) { w = Math.round(w * 1.45); h = Math.round(h * 1.35); }
+      if (w > W - 6 || h > H - 6) continue;
+      const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
+      tryPlaceRoom(x, z, w, h, null, P.pad);
+    }
+  }
+  // Fallback safety: if a structured archetype placed fewer than 5 rooms on a small map, top up cleanly
+  for (let a = 0; a < 200 && rooms.length < 5; a++) {
+    const w = ri(4, 6), h = ri(4, 6);
+    tryPlaceRoom(ri(2, W - w - 2), ri(2, H - h - 2), w, h, 'rect', 1);
   }
 
   // ---- 2. connection graph: MST + a few loops
@@ -255,6 +341,60 @@ export function generateLayout(seed, P) {
   }
   const failed = [];
   for (const [i, j] of edges) if (!carve(i, j)) failed.push([i, j]);
+
+  // ---- 3b. Extra labyrinthine sewer-maze bypass tunnels (drains archetype)
+  if (P.mazeLoops && P.mazeLoops > 0) {
+    const corrTiles = [];
+    for (let z = 2; z < H - 2; z++) for (let x = 2; x < W - 2; x++) if (tile[I(x, z)] === CORR) corrTiles.push([x, z]);
+    const nearAnyRoom = (x, z) => {
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, zz = z + dz;
+        if (xx >= 0 && zz >= 0 && xx < W && zz < H && tile[I(xx, zz)] === ROOM) return true;
+      }
+      return false;
+    };
+    const countFloorNb = (x, z) => {
+      let c = 0;
+      for (const [dx, dz] of DIRS) if (floor(x + dx, z + dz)) c++;
+      return c;
+    };
+    let carvedLoops = 0;
+    const wantLoops = P.mazeLoops;
+    for (let attempt = 0; attempt < wantLoops * 14 && carvedLoops < wantLoops && corrTiles.length; attempt++) {
+      const [sx, sz] = corrTiles[Math.floor(R() * corrTiles.length)];
+      let x = sx, z = sz, dir = Math.floor(R() * 4);
+      const trail = [];
+      const trailSet = new Set([I(sx, sz)]);
+      let joined = false;
+      const maxLen = ri(10, 26);
+      for (let step = 0; step < maxLen; step++) {
+        if (step > 0 && R() < 0.38) dir = (dir + (R() < 0.5 ? 1 : 3)) & 3;
+        let moved = false;
+        for (let tryD = 0; tryD < 4; tryD++) {
+          const d = (dir + tryD) & 3;
+          const nx = x + DIRS[d][0], nz = z + DIRS[d][1];
+          if (!inb(nx, nz) || trailSet.has(I(nx, nz))) continue;
+          if (tile[I(nx, nz)] === CORR && step >= 5) {
+            joined = true;
+            moved = true;
+            break;
+          }
+          if (tile[I(nx, nz)] === VOID && !nearAnyRoom(nx, nz) && countFloorNb(nx, nz) <= (step === 0 ? 1 : 0)) {
+            x = nx; z = nz; dir = d;
+            trail.push([x, z]);
+            trailSet.add(I(x, z));
+            moved = true;
+            break;
+          }
+        }
+        if (joined || !moved) break;
+      }
+      if (joined && trail.length >= 4) {
+        for (const [tx, tz] of trail) { tile[I(tx, tz)] = CORR; corrTiles.push([tx, tz]); }
+        carvedLoops++;
+      }
+    }
+  }
 
   // ---- 4. prune corridor stubs that lead nowhere
   for (let changed = true; changed;) {

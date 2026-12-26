@@ -4,7 +4,7 @@ import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim } from './combat.js';
 import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss } from './hud.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip } from './hud.js';
 import { CLASSES, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
@@ -196,6 +196,9 @@ function showMenu(id) {
   if (id) $('#' + id).classList.remove('hidden');
   game.menu = id;
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
+  clearPadFocus();
+  syncPadMenuLegend();
+  if (id && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
 }
 function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
 function popMenu() { showMenu(game.menuStack.pop() || null); }
@@ -786,20 +789,102 @@ function setTouchUI(on) { setTouchMode(on); }
 // ---- gamepad (Xbox & Nintendo Switch Pro)
 function clearPadFocus() {
   if (padFocusEl) { padFocusEl.classList.remove('pad-focus'); padFocusEl = null; }
+  hideTip();
+}
+function syncPadMenuLegend() {
+  const el = $('#padLegend');
+  if (!el) return;
+  if (!game.menu || !gamepad || !gamepad.isActive()) { el.classList.add('hidden'); return; }
+  const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
+  const extra = game.menu === 'inventory-menu'
+    ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs`
+    : game.menu === 'vendor-menu'
+      ? ` · <b>${p.secondary}</b> equip`
+      : '';
+  el.innerHTML = `<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
+  el.classList.remove('hidden');
 }
 function menuFocusables() {
   if (!game.menu) return [];
   const root = $(`#${game.menu}`);
   if (!root || root.classList.contains('hidden')) return [];
-  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .cell, .node'))
-    .filter((el) => el.offsetParent !== null);
+  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .cell, .node, summary'))
+    .filter((el) => {
+      if (el.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4;
+    });
 }
 function setPadFocus(el) {
-  clearPadFocus();
-  if (!el) return;
-  padFocusEl = el;
+  if (padFocusEl) padFocusEl.classList.remove('pad-focus');
+  padFocusEl = el || null;
+  if (!el) { hideTip(); return; }
   el.classList.add('pad-focus');
-  el.scrollIntoView({ block: 'nearest' });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  showTipForEl(el);
+}
+function focusDefaultMenuEl() {
+  const items = menuFocusables();
+  if (!items.length) return;
+  // In Gear / Vendor, prefer the first occupied bag/stock item cell so its comparison tooltip appears immediately
+  const preferred = (game.menu === 'inventory-menu' || game.menu === 'vendor-menu')
+    ? items.find((el) => el.classList.contains('cell') && !el.classList.contains('eq') && el._tipHtml)
+      || items.find((el) => el.classList.contains('cell') && el._tipHtml)
+      || items.find((el) => el.classList.contains('cell'))
+      || items[0]
+    : items[0];
+  setPadFocus(preferred);
+}
+function focusNearestToPoint(x, y) {
+  const items = menuFocusables();
+  if (!items.length) { clearPadFocus(); return; }
+  let best = items[0], bd = 1e9;
+  for (const el of items) {
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(r.left + r.width * 0.5 - x, r.top + r.height * 0.5 - y);
+    if (d < bd) { bd = d; best = el; }
+  }
+  setPadFocus(best);
+}
+// True 2D spatial directional navigation across grids (inventory, paper doll, skill trees, swatches, lists)
+function findSpatialNext(cur, items, dir) {
+  const cr = cur.getBoundingClientRect();
+  const cx = cr.left + cr.width * 0.5, cy = cr.top + cr.height * 0.5;
+  let best = null, bestScore = 1e9;
+  for (const el of items) {
+    if (el === cur) continue;
+    const r = el.getBoundingClientRect();
+    const ex = r.left + r.width * 0.5, ey = r.top + r.height * 0.5;
+    const dx = ex - cx, dy = ey - cy;
+    let prim = 0, perp = 0, overlap = false;
+    if (dir === 'up') {
+      if (dy >= -4) continue;
+      prim = -dy; perp = Math.abs(dx);
+      overlap = r.right > cr.left + 2 && r.left < cr.right - 2;
+    } else if (dir === 'down') {
+      if (dy <= 4) continue;
+      prim = dy; perp = Math.abs(dx);
+      overlap = r.right > cr.left + 2 && r.left < cr.right - 2;
+    } else if (dir === 'left') {
+      if (dx >= -4) continue;
+      prim = -dx; perp = Math.abs(dy);
+      overlap = r.bottom > cr.top + 2 && r.top < cr.bottom - 2;
+    } else {
+      if (dx <= 4) continue;
+      prim = dx; perp = Math.abs(dy);
+      overlap = r.bottom > cr.top + 2 && r.top < cr.bottom - 2;
+    }
+    // Strongly prefer items aligned in the same column (up/down) or same row (left/right)
+    const score = prim + perp * (overlap ? 1.15 : 2.8);
+    if (score < bestScore) { bestScore = score; best = el; }
+  }
+  return best;
+}
+function handlePadMenuScroll(deltaY) {
+  if (!game.menu) return;
+  const box = $(`#${game.menu} .box`);
+  if (box) box.scrollTop += deltaY * 420;
+  if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
 }
 function handlePadMenuNav(dir) {
   if (dir === 'cancel') {
@@ -815,13 +900,16 @@ function handlePadMenuNav(dir) {
     const next = order[(i + (dir === 'tabNext' ? 1 : 2)) % order.length];
     clearPadFocus();
     openInventory(next);
+    setTimeout(() => focusDefaultMenuEl(), 0);
     return;
   }
   const items = menuFocusables();
   if (!items.length) return;
-  let idx = padFocusEl ? items.indexOf(padFocusEl) : -1;
-  if (idx < 0) { setPadFocus(items[0]); return; }
-  const cur = items[idx];
+  if (!padFocusEl || !padFocusEl.isConnected || items.indexOf(padFocusEl) < 0) {
+    focusDefaultMenuEl();
+    return;
+  }
+  const cur = padFocusEl;
   if (dir === 'left' || dir === 'right') {
     const step = dir === 'right' ? 1 : -1;
     if (cur.tagName === 'SELECT') {
@@ -829,15 +917,36 @@ function handlePadMenuNav(dir) {
       cur.dispatchEvent(new Event('change'));
       return;
     }
-    setPadFocus(items[(idx + step + items.length) % items.length]);
+    if (cur.tagName === 'INPUT' && cur.type === 'number') {
+      cur.value = String(Math.max(+cur.min || 1, Math.min(+cur.max || 60, (+cur.value || 1) + step)));
+      return;
+    }
+    const next = findSpatialNext(cur, items, dir);
+    if (next) setPadFocus(next);
     return;
   }
   if (dir === 'up' || dir === 'down') {
-    const step = dir === 'down' ? 1 : -1;
-    setPadFocus(items[(idx + step + items.length) % items.length]);
+    const next = findSpatialNext(cur, items, dir);
+    if (next) setPadFocus(next);
+    else {
+      // Wrap vertically on simple single-column lists (Title, Pause, Options)
+      const wrap = dir === 'down' ? items[0] : items[items.length - 1];
+      if (wrap && wrap !== cur && !cur.classList.contains('cell')) setPadFocus(wrap);
+    }
+    return;
+  }
+  if (dir === 'secondary') {
+    if (cur._padSecondary) {
+      const r = cur.getBoundingClientRect();
+      const px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
+      cur._padSecondary();
+      setTimeout(() => { if (game.menu) focusNearestToPoint(px, py); }, 0);
+    }
     return;
   }
   if (dir === 'confirm') {
+    const r = cur.getBoundingClientRect();
+    const px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
     if (cur.tagName === 'INPUT' && cur.type === 'checkbox') {
       cur.checked = !cur.checked;
       cur.dispatchEvent(new Event('change'));
@@ -846,6 +955,11 @@ function handlePadMenuNav(dir) {
       cur.dispatchEvent(new Event('change'));
     } else {
       cur.click();
+      // Preserve focus position & refresh tooltip if the menu re-rendered (e.g. equip/unequip/buy/sell/learn)
+      setTimeout(() => {
+        if (game.menu && (!padFocusEl || !padFocusEl.isConnected)) focusNearestToPoint(px, py);
+        else if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
+      }, 0);
     }
   }
 }
@@ -869,14 +983,17 @@ const gamepad = createGamepad({
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
       if (!game.menu) tryLockPointer();
+      else focusDefaultMenuEl();
     } else {
       clearPadFocus();
       releasePointerLock();
     }
     syncPadLockHint();
+    syncPadMenuLegend();
     refreshKeyHints();
   },
   onMenuNav: handlePadMenuNav,
+  onMenuScroll: handlePadMenuScroll,
   onAction: (act) => {
     if (act === 'pause') { if (!game.menu) openPause(); return; }
     if (act === 'inventory') { toggleChar(game.charTab || 'gear'); return; }
@@ -1255,21 +1372,39 @@ function drawMinimap() {
   if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level')) return;
   const c = $('#minimap'), g = c.getContext('2d');
   const overlay = opts.mapMode === 'overlay';
-  const wantSize = overlay ? 560 : 220;
-  if (c.width !== wantSize || c.height !== wantSize) { c.width = wantSize; c.height = wantSize; }
+  const wantW = overlay ? Math.max(320, Math.round(c.clientWidth || 960)) : 220;
+  const wantH = overlay ? Math.max(320, Math.round(c.clientHeight || 600)) : 220;
+  if (c.width !== wantW || c.height !== wantH) { c.width = wantW; c.height = wantH; }
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, c.width, c.height);
-  const S = c.width;
+  const Wc = c.width, Hc = c.height, S = Math.min(Wc, Hc);
   const baseAlpha = overlay ? (opts.mapAlpha || 0.42) : 1;
   const iconAlpha = overlay ? Math.min(1, baseAlpha + 0.36) : 1;
 
+  // Align minimap 1:1 with live camera orientation:
+  // camera screen-right = (-cos(yaw), sin(yaw)), camera screen-up = (sin(yaw), cos(yaw))
+  const cs = Math.cos(cam.yaw), sn = Math.sin(cam.yaw);
+  const applyCamMapTransform = (midX, midZ, sc) => {
+    // maps world (wx, wz) -> canvas (cx, cy) centered at (Wc/2, Hc/2)
+    const a = -cs * sc, b = -sn * sc, cc = sn * sc, d = -cs * sc;
+    const e = Wc * 0.5 - (a * midX + cc * midZ);
+    const f = Hc * 0.5 - (b * midX + d * midZ);
+    g.setTransform(a, b, cc, d, e, f);
+  };
+
   if (game.mode === 'level') {
     const L = game.layout, T = LV.T;
-    const sc = S / Math.max(L.W, L.H);
-    const ox = (S - L.W * sc) * 0.5, oz = (S - L.H * sc) * 0.5;
+    const sc = overlay
+      ? S / (Math.min(Math.max(L.W, L.H) * 1.15, 38) * T)
+      : (S * 0.92) / (Math.hypot(L.W, L.H) * T);
+    const midX = overlay ? player.x : L.W * T * 0.5;
+    const midZ = overlay ? player.z : L.H * T * 0.5;
     const th = THEME_BY_ID[game.level.theme].look;
 
+    applyCamMapTransform(midX, midZ, sc);
+
     if (overlay) {
-      // Translucent architectural wireframe overlay (Diablo / PoE automap style)
+      // Translucent architectural wireframe overlay aligned with camera & centered on player
       g.save();
       g.globalAlpha = baseAlpha * 0.45;
       for (let z = 0; z < L.H; z++) {
@@ -1278,24 +1413,24 @@ function drawMinimap() {
           if (L.tile[i] === VOID || !game.explored[i] || L.blocked[i]) continue;
           const r = L.rid[i];
           g.fillStyle = r >= 0 && L.rooms[r].role === 'vault' ? '#b89438' : '#1c4460';
-          g.fillRect(ox + x * sc, oz + z * sc, Math.ceil(sc), Math.ceil(sc));
+          g.fillRect(x * T, z * T, T + 0.08, T + 0.08);
         }
       }
       // Crisp glowing wall outlines along walkable-to-wall edges
       g.globalAlpha = Math.min(1, baseAlpha * 1.45);
       g.strokeStyle = th.neon[0] || '#48c8e8';
-      g.lineWidth = Math.max(1.5, sc * 0.16);
+      g.lineWidth = Math.max(1.6 / sc, T * 0.14);
       g.beginPath();
       const open = (x, z) => x >= 0 && z >= 0 && x < L.W && z < L.H && L.tile[z * L.W + x] !== VOID && !L.blocked[z * L.W + x];
       for (let z = 0; z < L.H; z++) {
         for (let x = 0; x < L.W; x++) {
           const i = z * L.W + x;
           if (!game.explored[i] || !open(x, z)) continue;
-          const px = ox + x * sc, pz = oz + z * sc;
-          if (!open(x, z - 1)) { g.moveTo(px, pz); g.lineTo(px + sc, pz); }
-          if (!open(x, z + 1)) { g.moveTo(px, pz + sc); g.lineTo(px + sc, pz + sc); }
-          if (!open(x - 1, z)) { g.moveTo(px, pz); g.lineTo(px, pz + sc); }
-          if (!open(x + 1, z)) { g.moveTo(px + sc, pz); g.lineTo(px + sc, pz + sc); }
+          const wx = x * T, wz = z * T;
+          if (!open(x, z - 1)) { g.moveTo(wx, wz); g.lineTo(wx + T, wz); }
+          if (!open(x, z + 1)) { g.moveTo(wx, wz + T); g.lineTo(wx + T, wz + T); }
+          if (!open(x - 1, z)) { g.moveTo(wx, wz); g.lineTo(wx, wz + T); }
+          if (!open(x + 1, z)) { g.moveTo(wx + T, wz); g.lineTo(wx + T, wz + T); }
         }
       }
       g.stroke();
@@ -1307,7 +1442,7 @@ function drawMinimap() {
           if (L.tile[i] === VOID || !game.explored[i]) continue;
           const r = L.rid[i];
           g.fillStyle = L.blocked[i] ? '#3a4458' : r >= 0 && L.rooms[r].role === 'vault' ? '#6a5a2a' : r >= 0 ? '#2a3444' : '#1c2430';
-          g.fillRect(ox + x * sc, oz + z * sc, Math.ceil(sc), Math.ceil(sc));
+          g.fillRect(x * T, z * T, T + 0.12, T + 0.12);
         }
       }
     }
@@ -1316,12 +1451,14 @@ function drawMinimap() {
     g.globalAlpha = iconAlpha;
     if (opts.showPath) {
       g.fillStyle = th.accent;
-      const ps = overlay ? 3 : 2;
-      L.path.forEach(([x, z], i) => { if (i % 2 === 0 && game.explored[z * L.W + x]) g.fillRect(ox + (x + 0.5) * sc - ps / 2, oz + (z + 0.5) * sc - ps / 2, ps, ps); });
+      const ps = (overlay ? 3.2 : 2.2) / sc;
+      L.path.forEach(([x, z], i) => {
+        if (i % 2 === 0 && game.explored[z * L.W + x]) g.fillRect((x + 0.5) * T - ps / 2, (z + 0.5) * T - ps / 2, ps, ps);
+      });
     }
     const mark = (m, col) => {
       if (game.explored[m.tile[1] * L.W + m.tile[0]]) {
-        g.fillStyle = col; g.beginPath(); g.arc(ox + (m.tile[0] + 0.5) * sc, oz + (m.tile[1] + 0.5) * sc, overlay ? 6 : 4, 0, 7); g.fill();
+        g.fillStyle = col; g.beginPath(); g.arc((m.tile[0] + 0.5) * T, (m.tile[1] + 0.5) * T, (overlay ? 6 : 4) / sc, 0, 7); g.fill();
       }
     };
     mark(L.entrance, th.neon[0]);
@@ -1330,47 +1467,54 @@ function drawMinimap() {
       for (const e of game.sim.enemies) {
         if (e.dying || e.state === 'idle') continue;
         g.fillStyle = e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff6070';
-        const sz = (e.boss ? 5 : 3) * (overlay ? 1.5 : 1);
-        g.fillRect(ox + (e.x / T) * sc - sz / 2, oz + (e.z / T) * sc - sz / 2, sz, sz);
+        const sz = ((e.boss ? 5 : 3) * (overlay ? 1.5 : 1)) / sc;
+        g.fillRect(e.x - sz / 2, e.z - sz / 2, sz, sz);
       }
       for (const l of game.sim.loot) if (l.kind === 'item') {
         g.fillStyle = RARITY[l.item.rarity].color;
-        const sz = overlay ? 4 : 2;
-        g.fillRect(ox + (l.x / T) * sc - sz / 2, oz + (l.z / T) * sc - sz / 2, sz, sz);
+        const sz = (overlay ? 4.5 : 2.5) / sc;
+        g.fillRect(l.x - sz / 2, l.z - sz / 2, sz, sz);
       }
     }
-    dot(g, ox + (player.x / T) * sc, oz + (player.z / T) * sc, overlay ? 1.55 : 1);
+    dot(g, player.x, player.z, (overlay ? 1.55 : 1) / sc);
     g.restore();
   } else {
     const h = game.world.hub;
-    const sc = S / (2 * HUB.extent);
-    const tx = (x) => (x + HUB.extent) * sc;
+    const sc = overlay
+      ? S / (HUB.extent * 1.45)
+      : (S * 0.92) / (2 * HUB.extent * 1.414);
+    const midX = overlay ? player.x : 0;
+    const midZ = overlay ? player.z : 0;
+    if (!overlay) {
+      g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
+    }
+    applyCamMapTransform(midX, midZ, sc);
     g.save();
     if (overlay) {
       g.globalAlpha = baseAlpha * 0.55;
       g.strokeStyle = '#38a8c8';
       g.fillStyle = 'rgba(20, 48, 70, 0.25)';
-      g.lineWidth = 1.5;
+      g.lineWidth = 1.5 / sc;
       for (const l of h.lots) {
-        g.fillRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
-        g.strokeRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
+        g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
+        g.strokeRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
       }
       g.globalAlpha = iconAlpha;
-      g.strokeStyle = '#05d9e8'; g.lineWidth = 2.5;
-      g.beginPath(); g.arc(tx(0), tx(0), 6.4 * sc, 0, 7); g.stroke();
+      g.strokeStyle = '#05d9e8'; g.lineWidth = 2.5 / sc;
+      g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.stroke();
     } else {
-      g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
       g.fillStyle = '#2a3444';
-      for (const l of h.lots) g.fillRect(tx(l.x - l.w / 2), tx(l.z - l.d / 2), l.w * sc, l.d * sc);
-      g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(tx(0), tx(0), 6.4 * sc, 0, 7); g.fill();
+      for (const l of h.lots) g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
+      g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.fill();
     }
-    dot(g, tx(player.x), tx(player.z), overlay ? 1.55 : 1);
+    dot(g, player.x, player.z, (overlay ? 1.55 : 1) / sc);
     g.restore();
   }
+  g.setTransform(1, 0, 0, 1, 0, 0);
 }
 function dot(g, x, y, sc = 1) {
   g.fillStyle = '#ff2a6d'; g.beginPath(); g.arc(x, y, 3.5 * sc, 0, 7); g.fill();
-  g.strokeStyle = '#fff'; g.lineWidth = Math.max(1.2, sc * 1.3);
+  g.strokeStyle = '#fff'; g.lineWidth = 1.5 * sc;
   g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(player.yaw) * 9 * sc, y + Math.cos(player.yaw) * 9 * sc); g.stroke();
 }
 

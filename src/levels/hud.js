@@ -384,11 +384,34 @@ function placeTip(e) {
 }
 function bindTipHtml(el, html) {
   const tip = $('#tip');
+  el._tipHtml = html;
   el.addEventListener('mouseenter', (e) => { if (touch) return; tip.innerHTML = typeof html === 'function' ? html() : html; tip.classList.remove('hidden'); placeTip(e); });
   el.addEventListener('mousemove', placeTip);
   el.addEventListener('mouseleave', () => tip.classList.add('hidden'));
 }
 function bindTip(el, it, cmp) { bindTipHtml(el, () => tooltip(it, cmp)); }
+
+// Anchor tooltip directly beside a controller-focused element (auto-flips to stay on screen)
+export function showTipForEl(el) {
+  const tip = $('#tip');
+  if (!el || !el._tipHtml) { tip.classList.add('hidden'); return; }
+  tip.innerHTML = typeof el._tipHtml === 'function' ? el._tipHtml() : el._tipHtml;
+  tip.classList.remove('hidden');
+  const er = el.getBoundingClientRect();
+  const tr = tip.getBoundingClientRect();
+  let left = er.right + 12;
+  if (left + tr.width > innerWidth - 10) left = er.left - tr.width - 12;
+  if (left < 10) left = Math.max(10, Math.min(innerWidth - tr.width - 10, er.left));
+  let top = er.top;
+  if (top + tr.height > innerHeight - 44) top = innerHeight - tr.height - 44;
+  if (top < 10) top = 10;
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+export function hideTip() {
+  const tip = $('#tip');
+  if (tip) tip.classList.add('hidden');
+}
 
 // ---------------------------------------------------------------- paper doll
 // An SVG figure wearing the equipped gear: every slot has a few looks (item.look)
@@ -514,6 +537,7 @@ function invGrid(hero, mode, on) {
         mode === 'vendor' ? [{ label: `Sell · ${it.value} ¢`, fn: () => on.sell(i) }, { label: 'Equip', fn: () => on.equip(i) }]
           : [{ label: 'Equip', fn: () => on.equip(i) }, { label: 'Drop', fn: () => on.drop(i) }]);
       c.oncontextmenu = (e) => { e.preventDefault(); if (mode === 'vendor') on.sell(i); else on.drop(i); };
+      c._padSecondary = () => { if (mode === 'vendor') on.equip(i); else on.drop(i); };
     }
     grid.appendChild(c);
   }

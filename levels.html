@@ -58,12 +58,14 @@
   #loc .a { color: var(--dim); letter-spacing: 0.3em; font-size: calc(11px * var(--ts)); }
   #loc .n { font-size: calc(17px * var(--ts)); letter-spacing: 0.12em; }
   #minimap { position: absolute; right: 12px; top: 12px; width: 220px; height: 220px; background: rgba(4, 6, 10, 0.72); border: 1px solid #1d2a3a; image-rendering: pixelated; pointer-events: none; }
-  #minimap.overlay { position: fixed; left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%); width: min(74vh, 74vw); height: min(74vh, 74vw); background: transparent; border: none; image-rendering: auto; pointer-events: none; }
+  #minimap.overlay { position: fixed; left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%); width: 92vw; height: 92vh; background: transparent; border: none; image-rendering: auto; pointer-events: none; }
   .pad-focus { outline: 2px solid var(--acc) !important; outline-offset: 2px; box-shadow: 0 0 14px rgba(5, 217, 232, 0.55) !important; }
   body.pad-active, body.pad-active * { cursor: none !important; }
   body.pad-active #bars, body.pad-active #prompt { pointer-events: none; }
   #padLockHint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto; padding: 6px 14px; font-size: calc(12px * var(--ts)); background: rgba(8, 12, 22, 0.9); border: 1px solid var(--acc); color: var(--acc); cursor: pointer !important; z-index: 7; box-shadow: 0 0 14px rgba(5, 217, 232, 0.3); white-space: nowrap; }
   #padLockHint:hover { background: #102034; color: #fff; }
+  #padLegend { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 50; pointer-events: none; padding: 5px 14px; background: rgba(6, 10, 18, 0.92); border: 1px solid #24344a; border-left: 2px solid var(--acc); color: var(--fg); font-size: calc(12px * var(--ts)); letter-spacing: 0.04em; white-space: nowrap; box-shadow: 0 4px 20px rgba(0,0,0,0.7); }
+  #padLegend b { color: var(--acc); font-weight: normal; }
   #prompt { position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: calc(14px * var(--ts)); background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
   #prompt kbd { color: var(--hot); font: inherit; border: 1px solid var(--hot); padding: 0 5px; margin-right: 8px; }
   #hint { position: absolute; left: 14px; top: calc(52px + 12px * var(--ts)); max-width: calc(360px * max(1, var(--ts) * 0.95)); color: var(--dim); font-size: calc(11px * var(--ts)); text-shadow: 0 0 8px #000; }
@@ -435,6 +437,7 @@
 
 <div id="tip" class="hidden"></div>
 <div id="itemPop" class="hidden"></div>
+<div id="padLegend" class="hidden"></div>
 <div id="fade"></div>
 <div id="fatal"></div>
 <script type="module" src="src/levels/main.js"></script>
