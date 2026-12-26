@@ -34,11 +34,17 @@ export const KINDS = {
     { kind: 'Heavy pistol', wt: 'gun', look: 6, dmg: [6, 10], speed: 1.0, range: 10 },
     { kind: 'Smart SMG', wt: 'gun', look: 7, dmg: [3, 6], speed: 1.65, range: 9 },
     { kind: 'Rail rifle', wt: 'gun', look: 8, dmg: [13, 21], speed: 0.58, range: 13 },
+    { kind: 'Street shotgun', wt: 'gun', look: 8, dmg: [3, 5], speed: 0.78, range: 8, pellets: 5, spread: 0.56 },
+    { kind: 'Plasma launcher', wt: 'gun', look: 8, dmg: [10, 17], speed: 0.62, range: 10.5, splash: 2.8 },
     { kind: 'Cyberdeck', wt: 'deck', look: 9, dmg: [6, 10], speed: 1.0, range: 8.5, imp: { tech: 6 } },
     { kind: 'Data lash', wt: 'deck', look: 10, dmg: [5, 9], speed: 1.22, range: 7.5, imp: { dotDmg: 8 } },
+    { kind: 'Arc-chain deck', wt: 'deck', look: 9, dmg: [5, 9], speed: 0.96, range: 8.5, chains: 2, imp: { tech: 6 } },
+    { kind: 'Grav-maul', wt: 'blunt', look: 4, dmg: [11, 17], speed: 0.72, aoe360: 3.1, imp: { armor: 5 } },
     { kind: 'Scan emitter', wt: 'scan', look: 7, dmg: [5, 9], speed: 1.15, range: 10, imp: { healPower: 8 } },
     { kind: 'Firewall baton', wt: 'blunt', look: 3, dmg: [7, 11], speed: 1.1, imp: { shieldMax: 16 } },
     { kind: 'Med-beam carbine', wt: 'scan', look: 8, dmg: [7, 12], speed: 0.92, range: 11.5, imp: { lanPower: 10 } },
+    { kind: 'Wideband scanner', wt: 'scan', look: 7, dmg: [4, 7], speed: 0.94, range: 9.5, pellets: 3, spread: 0.60, pierce: 2, imp: { healPower: 8, lanPower: 6 } },
+    { kind: 'Pulse array', wt: 'scan', look: 8, dmg: [6, 10], speed: 0.84, range: 9.5, splash: 2.7, wide: 0.5, imp: { shieldMax: 18, healPower: 6 } },
   ],
   offhand: [
     { kind: 'Ballistic shield', look: 1, armor: 8, block: 12 },
@@ -212,6 +218,9 @@ export function makeItem(seed, ilvl, opts = {}) {
     const hi = Math.max(lo + 2, Math.round(base.dmg[1] * scale * (0.94 + R() * 0.14)));
     it.dmg = [lo, hi];
     if (base.range) it.range = base.range;
+    for (const k of ['pellets', 'spread', 'splash', 'chains', 'pierce', 'wide', 'aoe360']) {
+      if (base[k]) it[k] = base[k];
+    }
   }
   if (base.armor) it.armor = Math.max(1, Math.round(base.armor * scale));
   if (base.block) it.block = Math.max(5, Math.round(base.block * (0.85 + R() * 0.3)));
@@ -242,6 +251,10 @@ export function itemLines(it) {
   const out = [];
   const qTag = it.qual && it.qual !== 1 ? ` · ${Math.round(it.qual * 100)}% roll` : '';
   if (it.dmg) out.push([`${it.dmg[0]}–${it.dmg[1]} damage · ${it.speed.toFixed(2)} speed${it.range ? ` · ${it.range} m range` : ' · melee'}${qTag}`, 'base']);
+  if (it.pellets > 1) out.push([it.wt === 'scan' ? `${it.pellets}-beam piercing scan fan` : `${it.pellets}-pellet cone spread`, 'imp']);
+  if (it.splash) out.push([`${it.splash.toFixed(1)} m ${it.wt === 'scan' ? 'diagnostic AoE pulse' : 'explosive AoE splash'}`, 'imp']);
+  if (it.chains) out.push([`chains to +${it.chains} nearby enemies`, 'imp']);
+  if (it.aoe360) out.push([`${it.aoe360.toFixed(1)} m 360° shockwave cleave`, 'imp']);
   if (it.armor) out.push([`${it.armor} armor${!it.dmg ? qTag : ''}`, 'base']);
   if (it.block) out.push([`${it.block}% block chance`, 'base']);
   for (const [k, v] of Object.entries(it.imp || {})) out.push([statText(k, v), 'imp']);
@@ -305,7 +318,12 @@ export function heroStats(hero) {
   const wt = w.wt || 'blade';
   const typeInc = wt === 'gun' ? S.gunDmg : (wt === 'blade' || wt === 'blunt') ? S.meleeDmg : 0;
   const totalInc = S.dmg + typeInc;
-  S.weapon = { kind: w.kind || w.name, name: w.name || w.kind, wt, base: w.dmg.slice(), speed: w.speed, ranged: wt === 'gun' || wt === 'deck' || wt === 'scan' };
+  S.weapon = {
+    kind: w.kind || w.name, name: w.name || w.kind, wt, base: w.dmg.slice(), speed: w.speed,
+    ranged: wt === 'gun' || wt === 'deck' || wt === 'scan',
+    pellets: w.pellets || 1, spread: w.spread || 0, splash: w.splash || 0,
+    chains: w.chains || 0, pierce: w.pierce || 0, wide: w.wide || 0, aoe360: w.aoe360 || 0,
+  };
   S.dmgInc = totalInc;
   S.dmgRange = [w.dmg[0] * (1 + totalInc / 100), w.dmg[1] * (1 + totalInc / 100)];
   S.attackTime = 0.52 / (w.speed * (1 + S.haste / 100));

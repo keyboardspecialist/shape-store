@@ -635,34 +635,57 @@ export class Sim {
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     if (W.ranged) {
       const crit = st.nextCrit; st.nextCrit = false;
-      const r = this.rollDamage(1, crit, st);
       const deck = W.wt === 'deck', scan = W.wt === 'scan';
-      const sp = deck ? 21 : scan ? 28 : 35;
-      const shape = deck ? SH_VIRUS : scan ? SH_RAIL : SH_TRACER;
-      const shotCol = st.idx > 0 ? PLAYER_RGB[st.idx] : (deck ? [0.25, 0.98, 0.95] : scan ? [0.25, 1, 0.6] : [1, 0.85, 0.45]);
-      this.shots.push({
-        x: player.x + fx * 0.6, z: player.z + fz * 0.6, y: 1.25, vx: fx * sp, vz: fz * sp,
-        life: (S.reach + 1) / sp, dmg: r.v, crit: r.crit, mine: true, owner: st.idx, col: shotCol,
-        pierce: deck ? 0 : S.mods['gun.pierce'] || 0,
-        home: deck ? (target && !target.dying ? target : this.coneTarget(player, yaw, S.reach)) : null,
-        shape, small: !deck && !scan,
-      });
-      this.fx.push({ kind: 'spark', x: player.x + fx * 0.7, z: player.z + fz * 0.7, y: 1.25, r: 0.1, t: 0, life: 0.08, col: shotCol, emit: 5 });
-      this.events('attack', { kind: deck ? 'deck' : scan ? 'deck' : 'gun', x: player.x, z: player.z, idx: st.idx });
+      const pellets = W.pellets || 1;
+      const spread = W.spread || 0;
+      const sp = W.splash ? (scan ? 19 : 20) : (deck ? 21 : scan ? 27 : pellets > 1 ? 30 : 35);
+      const shape = W.splash ? (scan ? SH_SCAN : SH_ROCKET)
+        : W.chains ? SH_ARC
+        : deck ? SH_VIRUS
+        : scan ? SH_SCAN
+        : SH_TRACER;
+      const shotCol = st.idx > 0 ? PLAYER_RGB[st.idx] : (deck ? [0.25, 0.98, 0.95] : scan ? [0.25, 1, 0.6] : W.splash ? [1, 0.55, 0.2] : [1, 0.85, 0.45]);
+      const basePierce = (W.pierce || 0) + (deck ? 0 : (S.mods['gun.pierce'] || 0));
+      for (let i = 0; i < pellets; i++) {
+        const a = pellets > 1 ? yaw + (i - (pellets - 1) / 2) * (spread / Math.max(1, pellets - 1)) + (this.R() - 0.5) * 0.03 : yaw;
+        const ax = Math.sin(a), az = Math.cos(a);
+        const r = this.rollDamage(1, crit, st);
+        this.shots.push({
+          x: player.x + ax * 0.6, z: player.z + az * 0.6, y: 1.25, vx: ax * sp, vz: az * sp,
+          life: (S.reach + 1) / sp, dmg: r.v, crit: r.crit, mine: true, owner: st.idx, col: shotCol,
+          pierce: basePierce,
+          blastR: W.splash || 0,
+          chain: W.chains || 0,
+          falloff: 0.72,
+          wide: W.wide || 0,
+          home: deck ? (target && !target.dying ? target : this.coneTarget(player, a, S.reach)) : null,
+          shape, small: !deck && !scan && !W.splash,
+        });
+      }
+      this.fx.push({ kind: 'spark', x: player.x + fx * 0.7, z: player.z + fz * 0.7, y: 1.25, r: W.splash ? 0.22 : 0.12, t: 0, life: 0.09, col: shotCol, emit: 6 });
+      const snd = (pellets > 1 && !scan) ? 'scatter' : W.chains ? 'circuit' : W.splash && !scan ? 'frag_throw' : (deck || scan) ? 'deck' : 'gun';
+      this.events('attack', { kind: snd, x: player.x, z: player.z, idx: st.idx });
       return true;
     }
-    const reach = S.reach + 0.3, cone = 1.15 * (1 + (S.mods['atk.arc'] || 0) / 100);
-    const arcCol = st.idx > 0 ? PLAYER_RGB[st.idx] : [0.6, 0.95, 1];
-    this.fx.push({ kind: 'arc', mode: RM_WAVE, x: player.x, z: player.z, yaw, r: 1.9 * reach / 2.5, arc: 0.36 * cone / 1.15, t: 0, life: 0.16, col: arcCol, emit: 5, y: 0 });
-    this.events('attack', { kind: 'blade', x: player.x, z: player.z, idx: st.idx });
+    const is360 = W.aoe360 > 0;
+    const reach = is360 ? W.aoe360 : (S.reach + 0.3);
+    const cone = is360 ? Math.PI : 1.15 * (1 + (S.mods['atk.arc'] || 0) / 100);
+    const arcCol = st.idx > 0 ? PLAYER_RGB[st.idx] : (is360 ? [1, 0.72, 0.25] : [0.6, 0.95, 1]);
+    if (is360) {
+      this.fx.push({ kind: 'nova', mode: RM_WAVE, x: player.x, z: player.z, yaw: 0, r: 0.4, t: 0, life: 0.26, col: arcCol, emit: 6, max: reach });
+      this.events('attack', { kind: 'slam', x: player.x, z: player.z, idx: st.idx });
+    } else {
+      this.fx.push({ kind: 'arc', mode: RM_WAVE, x: player.x, z: player.z, yaw, r: 1.9 * reach / 2.5, arc: 0.36 * cone / 1.15, t: 0, life: 0.16, col: arcCol, emit: 5, y: 0 });
+      this.events('attack', { kind: 'blade', x: player.x, z: player.z, idx: st.idx });
+    }
     let hit = 0;
     for (const e of this.enemies) {
       if (e.dying) continue;
       const dx = e.x - player.x, dz = e.z - player.z, d = Math.hypot(dx, dz);
       if (d > reach + e.r) continue;
-      if (d > 0.8 && Math.abs(angDiff(Math.atan2(dx, dz), yaw)) > cone) continue;
+      if (!is360 && d > 0.8 && Math.abs(angDiff(Math.atan2(dx, dz), yaw)) > cone) continue;
       const r = this.rollDamage(1, false, st);
-      this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), 3, false, st);
+      this.damage(e, r.v, r.crit, dx / (d || 1), dz / (d || 1), is360 ? 5.5 : 3, false, st);
       if (S.mods.bleed) {
         e.bleed = Math.max(e.bleed || 0, 2.5);
         e.bleedDps = Math.max(e.bleedDps || 0, (r.v * S.mods.bleed / 100) / 2.2);
@@ -671,7 +694,7 @@ export class Sim {
       hit++;
     }
     const r = this.rollDamage(1, false, st);
-    hit += this.phys.swing(player.x, player.z, yaw, reach - 0.2, cone, r.v, 75);
+    hit += this.phys.swing(player.x, player.z, yaw, reach - 0.2, cone, r.v, is360 ? 115 : 75);
     if (hit) this.events('hit', { n: hit, idx: st.idx });
     return true;
   }
@@ -1869,7 +1892,8 @@ export class Sim {
   miniBlast(s, directHit) {
     const ownerSt = this.stateOf(s.owner || 0);
     const R = s.blastR || 2.3;
-    this.fx.push({ kind: 'nova', mode: RM_WAVE, x: s.x, z: s.z, yaw: 0, r: 0.3, t: 0, life: 0.28, col: s.col, emit: 6, max: R });
+    this.fx.push({ kind: 'nova', mode: s.shape === SH_SCAN ? RM_LAN : RM_WAVE, x: s.x, z: s.z, yaw: 0, r: 0.3, t: 0, life: 0.28, col: s.col, emit: 6, max: R });
+    this.events('explode', { x: s.x, z: s.z, idx: ownerSt.idx });
     for (const e of this.enemies) {
       if (e.dying || e === directHit) continue;
       const dx = e.x - s.x, dz = e.z - s.z, d = Math.hypot(dx, dz);

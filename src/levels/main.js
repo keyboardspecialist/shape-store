@@ -21,7 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.7';
+const BUILD_VERSION = 'v0.9.8';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -940,7 +940,12 @@ function setSkillBar() {
     el.title = `${a.name} — ${a.desc}`;
   }
   const W = h.eq.weapon;
-  $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : W.wt === 'scan' ? 'beam' : 'blade';
+  $('#sk-attack .n').textContent = !W ? 'fists'
+    : W.aoe360 ? 'slam'
+    : W.splash ? (W.wt === 'scan' ? 'pulse' : 'blast')
+    : W.chains ? 'chain'
+    : W.pellets > 1 ? (W.wt === 'scan' ? 'sweep' : 'spread')
+    : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : W.wt === 'scan' ? 'beam' : 'blade';
   $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck' || W.wt === 'scan') ? '⌖' : '⟋';
   refreshKeyHints();
 }
