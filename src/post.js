@@ -1,9 +1,10 @@
-// Post-processing passes after the raymarch (see renderer.js):
-//   temporal    - (quality 2) normal+depth-aware quarter-res GI upsample, 32-bit depth
-//                 reprojection with manual 2x2 depth-aware gather, and temporal accumulation
-//   denoiseH/V  - separable normal+depth-aware bilateral filter (diffuse + glossy reflections
-//                 at quality 2; glossy reflections only at quality 1; direct combine at quality 0)
-//   bloom       - 13-tap downsample chain (Karis-weighted first level) + tent upsample (UV-exact)
+// Post-processing passes after the deferred SDF raymarch passes (see renderer.js):
+//   temporal    - (q2) single-loop normal+depth-aware upsampling of half-res shadow, GI,
+//                 and reflection buffers, plus 32-bit depth 2x2 temporal reprojection
+//   denoiseH/V  - (q2) separable normal+depth-aware bilateral filter -> linear HDR
+//   fsQ1        - (q1) single-pass normal+depth-aware upsample of half-res shadow & reflection -> HDR
+//   fsFast      - (q0) zero-blur 1-tap combine -> HDR
+//   bloom       - UV-exact 13-tap downsample chain + tent upsample
 //   final       - 1-tap native or 9-tap Catmull-Rom upscale, bloom, exposure, tonemap, grain
 import { SHADER } from './shader.js';
 
@@ -39,13 +40,15 @@ fn pow16(x: f32) -> f32 { let a = pow8(x); return a * a; }
 export const TEMPORAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var curDirect: texture_2d<f32>; // .a = rough (+2 if dyn)
-@group(0) @binding(2) var curDiff: texture_2d<f32>;   // .rgb = diff, .a = octN.x
-@group(0) @binding(3) var curSpec: texture_2d<f32>;   // .rgb = spec, .a = octN.y
+@group(0) @binding(2) var curDiff: texture_2d<f32>;   // .rgb = unshadowed diff, .a = octN.x
+@group(0) @binding(3) var curSpecF: texture_2d<f32>;  // .rgb = F * specOcc, .a = octN.y
 @group(0) @binding(4) var curDepth: texture_depth_2d;
 @group(0) @binding(5) var prevDepth: texture_depth_2d;
 @group(0) @binding(6) var histDiff: texture_2d<f32>;  // .rgb = accDiff, .a = integer history count
 @group(0) @binding(7) var histSpec: texture_2d<f32>;  // .rgb = accSpec
-@group(0) @binding(8) var giTex: texture_2d<f32>;     // quarter-res bounce (Lb, valid)
+@group(0) @binding(8) var giTex: texture_2d<f32>;     // half-res bounce (Lb, valid)
+@group(0) @binding(9) var shadowTex: texture_2d<f32>; // half-res shadow delta (pickE*occ, valid)
+@group(0) @binding(10) var reflTex: texture_2d<f32>;  // half-res reflection (Lr, valid)
 struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
 
 @fragment fn fs(vin: VOut) -> TOut {
@@ -57,42 +60,71 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   if (dep < 0.0) { o.diff = vec4f(0.0); o.spec = vec4f(0.0); return o; }
 
   let cd = textureLoad(curDiff, px, 0);
-  let cs = textureLoad(curSpec, px, 0);
+  let csF = textureLoad(curSpecF, px, 0);
   let rghRaw = textureLoad(curDirect, px, 0).a;
   let dyn = rghRaw > 1.5;
   let rgh = rghRaw - select(0.0, 2.0, dyn);
-  // never let a NaN in: it would live in the history forever and bleed through the filters
-  if (!ok3(cd.rgb) || !ok3(cs.rgb)) { o.diff = vec4f(0.0, 0.0, 0.0, 1.0); o.spec = vec4f(0.0, 0.0, 0.0, 1.0); return o; }
-  let nrm = octDecode(vec2f(cd.a, cs.a));
+  if (!ok3(cd.rgb) || !ok3(csF.rgb)) { o.diff = vec4f(0.0, 0.0, 0.0, 1.0); o.spec = vec4f(0.0, 0.0, 0.0, 1.0); return o; }
+  let nrm = octDecode(vec2f(cd.a, csF.a));
 
-  // add the quarter-res bounce, upsampled with exact 32-bit depth + normal stopping
-  var cur = cd.rgb;
+  // single 3x3 half-res bilateral loop upsamples shadow, GI, and reflection together
   let gd = vec2i(textureDimensions(giTex));
   let hb = px / 2;
   let frameU = u32(u.frame.x);
-  var acc = vec3f(0.0); var ws = 0.0;
   let tol = 0.02 * dep + 0.05;
+  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.44 && lum(csF.rgb) > 0.012;
+  let sr = smoothstep(0.03, 0.42, rgh);
+  let reflInvSig = 1.0 / (1.4 + sr * 10.0);
+
+  var giAcc = vec3f(0.0); var giW = 0.0;
+  var shAcc = vec3f(0.0); var shW = 0.0;
+  var rfAcc = vec3f(0.0); var rfW = 0.0;
   for (var j = -1; j <= 1; j++) {
     for (var i = -1; i <= 1; i++) {
       let nb = clamp(hb + vec2i(i, j), vec2i(0), gd - 1);
-      let g = textureLoad(giTex, nb, 0);
-      if (g.w < 0.0 || !ok3(g.rgb)) { continue; }
       let nk = (frameU + u32(nb.x * 3 + nb.y * 5)) & 3u;
       let nfp = min(nb * 2 + vec2i(i32(nk & 1u), i32(nk >> 1u)), dimi - 1);
       let ndep = loadDep(curDepth, nfp);
       if (ndep < 0.0) { continue; }
-      let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpec, nfp, 0).a));
+      let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
       let dpx = vec2f(nfp - px);
-      let wSp = exp(-dot(dpx, dpx) * 0.18);
+      let d2 = dot(dpx, dpx);
       let wDep = exp(-abs(ndep - dep) / tol);
-      let wNrm = pow8(max(dot(nrm, nn), 0.0));
-      let w = wSp * wDep * wNrm;
-      acc += g.rgb * w; ws += w;
+      let ndot = max(dot(nrm, nn), 0.0);
+      let wN8 = pow8(ndot);
+      let wN16 = wN8 * wN8;
+
+      let g = textureLoad(giTex, nb, 0);
+      if (g.w > 0.0 && ok3(g.rgb)) {
+        let wg = exp(-d2 * 0.18) * wDep * wN8;
+        giAcc += g.rgb * wg; giW += wg;
+      }
+      let sh = textureLoad(shadowTex, nb, 0);
+      if (sh.w > 0.0 && ok3(sh.rgb)) {
+        let ws = exp(-d2 * 0.45) * wDep * wN16;
+        shAcc += sh.rgb * ws; shW += ws;
+      }
+      if (wantRefl) {
+        let rf = textureLoad(reflTex, nb, 0);
+        if (rf.w > 0.0 && ok3(rf.rgb)) {
+          let wr = exp(-d2 * reflInvSig) * wDep * wN16;
+          rfAcc += rf.rgb * wr; rfW += wr;
+        }
+      }
     }
   }
-  if (ws > 1e-4) { cur += acc / ws; }
+  var curD = cd.rgb;
+  if (shW > 1e-4) { curD = max(curD - shAcc / shW, vec3f(0.0)); }
+  if (giW > 1e-4) { curD += giAcc / giW; }
 
-  // reproject surface point to previous frame using full 32-bit depth + manual 2x2 depth-aware gather
+  let ambSpec = csF.rgb * (vec3f(0.025, 0.022, 0.035) + curD * 0.12);
+  var curS = ambSpec;
+  if (wantRefl && rfW > 1e-4) {
+    let Lr = rfAcc / rfW;
+    curS = mix(csF.rgb * Lr, ambSpec, smoothstep(0.30, 0.44, rgh));
+  }
+
+  // 32-bit reprojection + manual 2x2 depth-aware gather
   var ok = !dyn && u.frame.w < 0.5;
   var hd = vec4f(0.0); var hs = vec3f(0.0);
   if (ok) {
@@ -140,38 +172,25 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
     }
   }
   let n = select(1.0, min(floor(hd.w + 0.5), 64.0) + 1.0, ok);
-  o.diff = vec4f(mix(hd.rgb, cur, 1.0 / n), n);
-
-  // reflections: only run the 3x3 variance clip when history is valid and a reflection ray was traced
-  if (ok && rgh < 0.5) {
-    var m1 = vec3f(0.0); var m2 = vec3f(0.0);
-    for (var dy = -1; dy <= 1; dy++) {
-      for (var dx = -1; dx <= 1; dx++) {
-        let c = textureLoad(curSpec, clamp(px + vec2i(dx, dy), vec2i(0), dimi - 1), 0).rgb;
-        m1 += c; m2 += c * c;
-      }
-    }
-    m1 /= 9.0; m2 /= 9.0;
-    let sg = sqrt(max(m2 - m1 * m1, vec3f(0.0)));
-    let kc = mix(1.5, 6.0, smoothstep(0.04, 0.25, rgh));
-    let hsc = clamp(hs, m1 - kc * sg - 0.02 * kc, m1 + kc * sg + 0.02 * kc);
-    o.spec = vec4f(mix(hsc, cs.rgb, 0.6), 1.0);
+  o.diff = vec4f(mix(hd.rgb, curD, 1.0 / n), n);
+  // temporal convergence on half-res rotating reflections (settles in ~3-4 frames, clamps spikes)
+  if (ok && wantRefl) {
+    let hsc = clamp(hs, curS * 0.35 - vec3f(0.02), curS * 2.5 + vec3f(0.05));
+    o.spec = vec4f(mix(hsc, curS, 0.35), 1.0);
   } else {
-    o.spec = vec4f(cs.rgb, 1.0);
+    o.spec = vec4f(curS, 1.0);
   }
   return o;
 }
 `;
 
-// Separable 1D horizontal bilateral filter (normal + 32-bit depth edge-stopping).
-// fsH:     quality 2 — filters accumulated diffuse and glossy reflections
-// fsSpecH: quality 1 — filters glossy reflections only (diffuse is deterministic & sharp)
+// Separable 1D horizontal bilateral filter (quality 2)
 export const DENOISE_H = COMMON + /* wgsl */ `
-@group(0) @binding(0) var curDirect: texture_2d<f32>; // .a = rough (+2 if dyn)
-@group(0) @binding(1) var curDiffN: texture_2d<f32>;  // .a = octN.x
-@group(0) @binding(2) var curSpecN: texture_2d<f32>;  // .rgb = spec (for q1), .a = octN.y
+@group(0) @binding(0) var curDirect: texture_2d<f32>;
+@group(0) @binding(1) var curDiffN: texture_2d<f32>;
+@group(0) @binding(2) var curSpecN: texture_2d<f32>;
 @group(0) @binding(3) var curDepth: texture_depth_2d;
-@group(0) @binding(4) var inDiff: texture_2d<f32>;    // .rgb = accDiff, .a = hn
+@group(0) @binding(4) var inDiff: texture_2d<f32>;
 @group(0) @binding(5) var inSpec: texture_2d<f32>;
 
 struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
@@ -190,7 +209,6 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   let nrm = octDecode(vec2f(textureLoad(curDiffN, px, 0).a, textureLoad(curSpecN, px, 0).a));
   let tol = 0.015 * dep + 0.04;
 
-  // diffuse horizontal 5-tap
   let hn = max(c.w, 1.0);
   let stride = select(1, 2, hn < 8.0);
   let nb = clamp(10.0 / hn, 0.3, 1.0);
@@ -206,12 +224,12 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   }
   o.diff = vec4f(e / w, c.w);
 
-  // glossy reflection horizontal 5-tap: only where a reflection ray was traced (0.03 < rough < 0.5)
+  // glossy reflection smoothing (half-res upsample already handles subtle gloss; only widen medium-rough)
   var es = cs; var ws = 1.0;
-  if (rough > 0.03 && rough < 0.44) {
-    let sr = smoothstep(0.03, 0.42, rough);
+  if (rough > 0.1 && rough < 0.44) {
+    let sr = smoothstep(0.1, 0.42, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
-    let sstride = (1.0 + sr * 5.0) * scale;
+    let sstride = (1.0 + sr * 4.0) * scale;
     for (var dx = -2; dx <= 2; dx++) {
       if (dx == 0) { continue; }
       let q = clamp(px + vec2i(i32(round(f32(dx) * sstride)), 0), vec2i(0), dimi - 1);
@@ -225,49 +243,23 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   o.spec = vec4f(es / ws, 1.0);
   return o;
 }
-
-@fragment fn fsSpecH(vin: VOut) -> @location(0) vec4f {
-  let px = vec2i(vin.pos.xy);
-  let dimi = vec2i(textureDimensions(curDepth));
-  let dep = loadDep(curDepth, px);
-  let cs4 = textureLoad(curSpecN, px, 0);
-  if (dep < 0.0) { return vec4f(cs4.rgb, 1.0); }
-  let rghRaw = textureLoad(curDirect, px, 0).a;
-  let rough = rghRaw - select(0.0, 2.0, rghRaw > 1.5);
-  if (rough <= 0.03 || rough >= 0.44) { return vec4f(cs4.rgb, 1.0); }
-
-  let nrm = octDecode(vec2f(textureLoad(curDiffN, px, 0).a, cs4.a));
-  let tol = 0.015 * dep + 0.04;
-  let sr = smoothstep(0.03, 0.42, rough);
-  let scale = max(f32(dimi.y) / 720.0, 0.5);
-  let sstride = (1.0 + sr * 5.0) * scale;
-  var es = cs4.rgb; var ws = 1.0;
-  for (var dx = -2; dx <= 2; dx++) {
-    if (dx == 0) { continue; }
-    let q = clamp(px + vec2i(i32(round(f32(dx) * sstride)), 0), vec2i(0), dimi - 1);
-    let dq = loadDep(curDepth, q);
-    if (dq < 0.0) { continue; }
-    let sq = textureLoad(curSpecN, q, 0);
-    let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, sq.a));
-    let k = exp(-f32(dx * dx) * 0.3) * exp(-abs(dq - dep) / tol) * pow16(max(dot(nrm, nq), 0.0)) * sr;
-    es += sq.rgb * k; ws += k;
-  }
-  return vec4f(es / ws, 1.0);
-}
 `;
 
-// Vertical pass + linear HDR combine:
-//   fsV     - quality 2: vertical filter on diffuse + glossy spec, then combine
-//   fsSpecV - quality 1: vertical filter on glossy spec only, sharp diffuse, then combine
-//   fsFast  - quality 0: zero-blur 1-tap combine
-export const COMPOSITE = COMMON + /* wgsl */ `
-@group(0) @binding(0) var direct: texture_2d<f32>;   // .rgb = direct, .a = rough (+2 if dyn)
-@group(0) @binding(1) var curDiffN: texture_2d<f32>; // .rgb = sharp diff (q0/q1), .a = octN.x
-@group(0) @binding(2) var curSpecN: texture_2d<f32>; // .rgb = spec (q0), .a = octN.y
-@group(0) @binding(3) var alb: texture_2d<f32>;      // .rgb = sqrt(albedo), .a = transmittance
+// Linear HDR combine passes:
+//   fsFast - q0: zero-blur 1-tap combine
+//   fsQ1   - q1: single-pass bilateral upsample of half-res shadow & reflection + combine
+//   fsV    - q2: vertical bilateral filter + combine
+export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
+@group(0) @binding(0) var direct: texture_2d<f32>;
+@group(0) @binding(1) var curDiffN: texture_2d<f32>;
+@group(0) @binding(2) var curSpecN: texture_2d<f32>;
+@group(0) @binding(3) var alb: texture_2d<f32>;
 @group(0) @binding(4) var curDepth: texture_depth_2d;
 @group(0) @binding(5) var inDiffH: texture_2d<f32>;
 @group(0) @binding(6) var inSpecH: texture_2d<f32>;
+@group(0) @binding(7) var shadowTex: texture_2d<f32>;
+@group(0) @binding(8) var reflTex: texture_2d<f32>;
+@group(0) @binding(9) var<uniform> u: U;
 
 @fragment fn fsFast(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
@@ -279,34 +271,61 @@ export const COMPOSITE = COMMON + /* wgsl */ `
   return vec4f(d + (a.rgb * a.rgb * e + s) * a.w, 1.0);
 }
 
-@fragment fn fsSpecV(vin: VOut) -> @location(0) vec4f {
+@fragment fn fsQ1(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
   let dimi = vec2i(textureDimensions(direct));
   let d4 = textureLoad(direct, px, 0);
   let dep = loadDep(curDepth, px);
   if (dep < 0.0) { return vec4f(d4.rgb, 1.0); }
+
   let e4 = textureLoad(curDiffN, px, 0);
-  let cs = textureLoad(inSpecH, px, 0).rgb;
-  let rough = d4.a - select(0.0, 2.0, d4.a > 1.5);
-  var es = cs; var ws = 1.0;
-  if (rough > 0.03 && rough < 0.44) {
-    let nrm = octDecode(vec2f(e4.a, textureLoad(curSpecN, px, 0).a));
-    let tol = 0.015 * dep + 0.04;
-    let sr = smoothstep(0.03, 0.42, rough);
-    let scale = max(f32(dimi.y) / 720.0, 0.5);
-    let sstride = (1.0 + sr * 5.0) * scale;
-    for (var dy = -2; dy <= 2; dy++) {
-      if (dy == 0) { continue; }
-      let q = clamp(px + vec2i(0, i32(round(f32(dy) * sstride))), vec2i(0), dimi - 1);
-      let dq = loadDep(curDepth, q);
-      if (dq < 0.0) { continue; }
-      let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
-      let k = exp(-f32(dy * dy) * 0.3) * exp(-abs(dq - dep) / tol) * pow16(max(dot(nrm, nq), 0.0)) * sr;
-      es += textureLoad(inSpecH, q, 0).rgb * k; ws += k;
+  let csF = textureLoad(curSpecN, px, 0);
+  let rgh = d4.a - select(0.0, 2.0, d4.a > 1.5);
+  let nrm = octDecode(vec2f(e4.a, csF.a));
+
+  let gd = vec2i(textureDimensions(shadowTex));
+  let hb = px / 2;
+  let tol = 0.02 * dep + 0.05;
+  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.44 && lum(csF.rgb) > 0.012;
+  let sr = smoothstep(0.03, 0.42, rgh);
+  let reflInvSig = 1.0 / (1.2 + sr * 14.0);
+
+  var shAcc = vec3f(0.0); var shW = 0.0;
+  var rfAcc = vec3f(0.0); var rfW = 0.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let nb = clamp(hb + vec2i(i, j), vec2i(0), gd - 1);
+      let nfp = min(nb * 2, dimi - 1);
+      let ndep = loadDep(curDepth, nfp);
+      if (ndep < 0.0) { continue; }
+      let nn = octDecode(vec2f(textureLoad(curDiffN, nfp, 0).a, textureLoad(curSpecN, nfp, 0).a));
+      let dpx = vec2f(nfp - px);
+      let d2 = dot(dpx, dpx);
+      let wEdge = exp(-abs(ndep - dep) / tol) * pow16(max(dot(nrm, nn), 0.0));
+
+      let sh = textureLoad(shadowTex, nb, 0);
+      if (sh.w > 0.0 && ok3(sh.rgb)) {
+        let ws = exp(-d2 * 0.45) * wEdge;
+        shAcc += sh.rgb * ws; shW += ws;
+      }
+      if (wantRefl) {
+        let rf = textureLoad(reflTex, nb, 0);
+        if (rf.w > 0.0 && ok3(rf.rgb)) {
+          let wr = exp(-d2 * reflInvSig) * wEdge;
+          rfAcc += rf.rgb * wr; rfW += wr;
+        }
+      }
     }
   }
+  var e = e4.rgb;
+  if (shW > 1e-4) { e = max(e - shAcc / shW, vec3f(0.0)); }
+  let ambSpec = csF.rgb * (vec3f(0.025, 0.022, 0.035) + e * 0.12);
+  var es = ambSpec;
+  if (wantRefl && rfW > 1e-4) {
+    es = mix(csF.rgb * (rfAcc / rfW), ambSpec, smoothstep(0.30, 0.44, rgh));
+  }
   let a = textureLoad(alb, px, 0);
-  return vec4f(d4.rgb + (a.rgb * a.rgb * e4.rgb + es / ws) * a.w, 1.0);
+  return vec4f(d4.rgb + (a.rgb * a.rgb * e + es) * a.w, 1.0);
 }
 
 @fragment fn fsV(vin: VOut) -> @location(0) vec4f {
@@ -322,7 +341,6 @@ export const COMPOSITE = COMMON + /* wgsl */ `
   let nrm = octDecode(vec2f(textureLoad(curDiffN, px, 0).a, textureLoad(curSpecN, px, 0).a));
   let tol = 0.015 * dep + 0.04;
 
-  // diffuse vertical 5-tap
   let hn = max(c.w, 1.0);
   let stride = select(1, 2, hn < 8.0);
   let nb = clamp(10.0 / hn, 0.3, 1.0);
@@ -337,12 +355,11 @@ export const COMPOSITE = COMMON + /* wgsl */ `
     e += textureLoad(inDiffH, q, 0).rgb * k; w += k;
   }
 
-  // glossy reflection vertical 5-tap (only where a reflection ray was traced)
   var es = cs; var ws = 1.0;
-  if (rough > 0.03 && rough < 0.44) {
-    let sr = smoothstep(0.03, 0.42, rough);
+  if (rough > 0.1 && rough < 0.44) {
+    let sr = smoothstep(0.1, 0.42, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
-    let sstride = (1.0 + sr * 5.0) * scale;
+    let sstride = (1.0 + sr * 4.0) * scale;
     for (var dy = -2; dy <= 2; dy++) {
       if (dy == 0) { continue; }
       let q = clamp(px + vec2i(0, i32(round(f32(dy) * sstride))), vec2i(0), dimi - 1);
@@ -373,7 +390,6 @@ fn down(uv: vec2f, karis: bool) -> vec4f {
   if (!karis) {
     return vec4f(e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125, 1.0);
   }
-  // first level: weight the five 2x2 groups by 1 / (1 + luma) so single hot pixels don't flicker
   let g0 = (j + k + l + m) * 0.25; let g1 = (a + b + d + e) * 0.25; let g2 = (b + c + e + f) * 0.25;
   let g3 = (d + e + g + h) * 0.25; let g4 = (e + f + h + i) * 0.25;
   let w0 = 0.5 / (1.0 + lum(g0)); let w1 = 0.125 / (1.0 + lum(g1)); let w2 = 0.125 / (1.0 + lum(g2));
@@ -405,10 +421,9 @@ export const FINAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(1) var hdr: texture_2d<f32>;
 @group(0) @binding(2) var bloom: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
-struct Post { bloom: vec4f, out: vec4f }; // strength, levels, -, - | output w, h, -, -
+struct Post { bloom: vec4f, out: vec4f };
 @group(0) @binding(4) var<uniform> post: Post;
 
-// 9-tap Catmull-Rom: a sharp upscale from the render resolution to the canvas
 fn sampleCR(uv: vec2f, ts: vec2f) -> vec3f {
   let sp = uv * ts;
   let tp = floor(sp - 0.5) + 0.5;

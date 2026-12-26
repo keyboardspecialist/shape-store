@@ -1,38 +1,31 @@
 // WebGPU setup.
 //
-// Per frame:
-//   scene     - fullscreen raymarch into a 32-byte/px G-buffer at render resolution:
-//               direct (+roughness/dyn), diffuse (+octN.x), specular (+octN.y),
-//               albedo (+fog transmittance), and 32-bit float depth (ping-ponged)
-//   gi        - (quality 2) quarter-res 1-bounce diffuse GI using exact G-buffer depth + normal
-//   temporal  - (quality 2) normal+depth-aware GI upsample and 2x2 depth-aware temporal accumulation
-//   denoise   - separable normal+depth-aware filter (diffuse + glossy at q2, glossy only at q1,
-//               bypassed at q0), combining into linear HDR
-//   bloom     - 13-tap downsample / tent upsample chain (skipped when bloom == 0)
-//   final     - native 1-tap or 9-tap Catmull-Rom upscale to canvas, bloom, exposure, tonemap
-// plus a 1-pixel "pick" pass that marches the same SDF under the cursor.
-import { SHADER } from './shader.js';
+// Per frame (deferred SDF pipeline):
+//   primary   - lean full-res primary raymarch + direct materials/lights into a 4-target
+//               G-buffer (direct+rough, diff+octN.x, Fresnel+octN.y, albedo+T) + depth32float
+//   shadow    - (q >= 1) dedicated material-free half-res shadow raymarch
+//   refl      - (q >= 1) dedicated half-res mirror reflection raymarch (matte/sky early-out)
+//   gi        - (q >= 2) dedicated half-res 1-bounce diffuse GI raymarch
+//   temporal  - (q >= 2) unified normal+depth-aware upsample + 2x2 depth-aware accumulation
+//   denoise   - (q >= 2) separable bilateral filter -> linear HDR (q1: 1-pass upsample+combine; q0: 1-tap combine)
+//   bloom     - UV-exact 13-tap downsample / tent upsample chain (skipped when bloom == 0)
+//   final     - 1-tap native or 9-tap Catmull-Rom upscale, bloom, exposure, tonemap
+import { SHADER_PRIMARY, SHADER_SHADOW, SHADER_SECONDARY } from './shader.js';
 import { TEMPORAL, DENOISE_H, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 
 export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 more
 const U_VEC4S = UNIFORM_VEC4S + 7;
-export const MAX_ACTORS = 160; // dynamic actors (enemies, projectiles, fx, props, loot): 6 vec4 each
+export const MAX_ACTORS = 160;
 export const ACTOR_FLOATS = 24;
-export const MAX_DLIGHTS = 48; // dynamic point lights: 2 vec4 each (pos, radius | rgb, intensity), 3 per actor slot
+export const MAX_DLIGHTS = 48;
 export const DLIGHT_FLOATS = 8;
-export const MAX_CRATERS = 48; // terrain craters: 2 vec4 each, 3 per actor slot, after the lights
-const DLIGHT_SLOTS = Math.ceil(MAX_DLIGHTS / 3); // 16
-const CRATER_SLOTS = Math.ceil(MAX_CRATERS / 3); // 16
-const BOUNDS_SLOTS = Math.ceil(MAX_ACTORS / 6);  // 27 (160 vec4f compact actor bounds)
-const GRID_V4 = 32;                              // 64 cells x 2 u32 = 32 vec4f
+export const MAX_CRATERS = 48;
+const GRID_V4 = 32; // 64 cells x 2 u32 = 32 vec4f
 const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2;
 const BLOOM_LEVELS = 6;
 
-// actor types that don't cast solid shadows: bolts(4), rings(5), loot(6), chips(7), flames(9), fireballs(11), sparks(12)
 const NO_SHADOW_TYPE = new Set([4, 5, 6, 7, 9, 11, 12]);
 
-// Build an 8x8 spatial 48-bit mask grid over 2D circles (x, z, r) from a strided Float32Array.
-// Writes 128 u32s into maskOut and returns [minX, minZ, invSpanX, invSpanZ] in gridOut.
 function buildMaskGrid(f32, count, stride, radScale, radBias, maskOut, gridOut) {
   maskOut.fill(0);
   if (count <= 0) { gridOut[0] = gridOut[1] = gridOut[2] = gridOut[3] = 0; return; }
@@ -82,7 +75,9 @@ export async function createRenderer(canvas) {
     if (errors.length) throw new Error(`WGSL compile errors (${name}):\n` + errors.map((x) => `${x.lineNum}:${x.linePos} ${x.message}`).join('\n'));
     return m;
   }
-  const module = await compile(SHADER, 'scene');
+  const mPrimary = await compile(SHADER_PRIMARY, 'primary');
+  const mShadow = await compile(SHADER_SHADOW, 'shadow');
+  const mSecondary = await compile(SHADER_SECONDARY, 'secondary');
   const mTemporal = await compile(TEMPORAL, 'temporal');
   const mDenoiseH = await compile(DENOISE_H, 'denoise-h');
   const mComposite = await compile(COMPOSITE, 'composite');
@@ -90,7 +85,7 @@ export async function createRenderer(canvas) {
   const mUp = await compile(BLOOM_UP, 'bloom-up');
   const mFinal = await compile(FINAL, 'final');
 
-  // explicit layout shared by the scene, GI, and pick pipelines
+  // explicit scene layout shared by primary, shadow, secondary (refl/GI), and pick
   const F = GPUShaderStage.FRAGMENT;
   const bgl = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: F, buffer: { type: 'uniform' } }]
@@ -98,30 +93,39 @@ export async function createRenderer(canvas) {
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
   const HDR = 'rgba16float';
-  // 4 color targets = 32 bytes/sample (core WebGPU limit); depth lives in a hardware depth32float attachment
   const GBUF = [HDR, HDR, HDR, 'rgba8unorm'];
-  const bglGI = device.createBindGroupLayout({
+  const bglSec = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: F, texture: { sampleType: 'depth' } },
       { binding: 1, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 2, visibility: F, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 3, visibility: F, texture: { sampleType: 'unfilterable-float' } },
     ],
   });
+  const secLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl, bglSec] });
 
   device.pushErrorScope('validation');
   const tri = { topology: 'triangle-list' };
   const pipeline = device.createRenderPipeline({
-    layout, vertex: { module, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module, entryPoint: 'fs', targets: GBUF.map((f) => ({ format: f })) },
+    layout, vertex: { module: mPrimary, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mPrimary, entryPoint: 'fs', targets: GBUF.map((f) => ({ format: f })) },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
   });
-  const pGI = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [bgl, bglGI] }), vertex: { module, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module, entryPoint: 'fsGI', targets: [{ format: HDR }] },
-  });
   const pickPipeline = device.createRenderPipeline({
-    layout, vertex: { module, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] },
+    layout, vertex: { module: mPrimary, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mPrimary, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] },
+  });
+  const pShadow = device.createRenderPipeline({
+    layout: secLayout, vertex: { module: mShadow, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mShadow, entryPoint: 'fsShadow', targets: [{ format: HDR }] },
+  });
+  const pRefl = device.createRenderPipeline({
+    layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mSecondary, entryPoint: 'fsRefl', targets: [{ format: HDR }] },
+  });
+  const pGI = device.createRenderPipeline({
+    layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] },
   });
   const post = (m, entry, formats) => device.createRenderPipeline({
     layout: 'auto', vertex: { module: m, entryPoint: 'vs' }, primitive: tri,
@@ -129,9 +133,8 @@ export async function createRenderer(canvas) {
   });
   const pTemporal = post(mTemporal, 'fs', [HDR, HDR]);
   const pDenoiseH = post(mDenoiseH, 'fsH', [HDR, HDR]);
-  const pSpecH = post(mDenoiseH, 'fsSpecH', [HDR]);
   const pCompV = post(mComposite, 'fsV', [HDR]);
-  const pSpecV = post(mComposite, 'fsSpecV', [HDR]);
+  const pCompQ1 = post(mComposite, 'fsQ1', [HDR]);
   const pCompFast = post(mComposite, 'fsFast', [HDR]);
   const pDownK = post(mDown, 'fsDownKaris', [HDR]);
   const pDown = post(mDown, 'fsDown', [HDR]);
@@ -150,16 +153,13 @@ export async function createRenderer(canvas) {
   let buffers = [];
   let bindGroup = null;
 
-  // Single storage buffer for dynamic data (flat vec4f layout matching shader.js)
-  const DLIGHT_OFF = MAX_ACTORS * 6 * 16;                    // 960 * 16
-  const CRATER_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2) * 16; // 1056 * 16
-  const BOUNDS_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2) * 16; // 1152 * 16
-  const DLGRID_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS) * 16; // 1312 * 16
-  const CRGRID_OFF = DLGRID_OFF + GRID_V4 * 16;               // 1344 * 16
+  const DLIGHT_OFF = MAX_ACTORS * 6 * 16;
+  const CRATER_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2) * 16;
+  const BOUNDS_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2) * 16;
+  const DLGRID_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS) * 16;
+  const CRGRID_OFF = DLGRID_OFF + GRID_V4 * 16;
   const actorBuf = device.createBuffer({ size: TOTAL_V4 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  void DLIGHT_SLOTS; void CRATER_SLOTS; void BOUNDS_SLOTS;
 
-  // Reusable staging arrays (zero per-frame allocations)
   const boundsStaging = new Float32Array(MAX_ACTORS * 4);
   const dlMask = new Uint32Array(128);
   const crMask = new Uint32Array(128);
@@ -189,12 +189,10 @@ export async function createRenderer(canvas) {
     state.hasPrev = false;
   }
 
-  // per-frame dynamic actors and lights (only used by the next render)
   function setActors(f32, count, lights, nLights) {
     const na = Math.min(count, MAX_ACTORS);
     if (na > 0) {
       device.queue.writeBuffer(actorBuf, 0, f32.buffer, f32.byteOffset, na * ACTOR_FLOATS * 4);
-      // pack compact 16-byte SoA bounds: (x, y + by, z, signedRadius)
       for (let i = 0; i < na; i++) {
         const o = i * ACTOR_FLOATS, bo = i * 4;
         const ty = Math.round(f32[o + 3]);
@@ -219,12 +217,10 @@ export async function createRenderer(canvas) {
     }
   }
 
-  // terrain craters (persist until replaced; caller passes count and simTime in u.deform)
   function setCraters(f32, n) {
     const nc = Math.min(n, MAX_CRATERS);
     if (nc > 0) {
       device.queue.writeBuffer(actorBuf, CRATER_OFF, f32.buffer, f32.byteOffset, nc * DLIGHT_FLOATS * 4);
-      // cover scorch radius (0.835 * 1.9 * r ~ 1.59*r) + margin so both carve() and craterShade() hit
       buildMaskGrid(f32, nc, DLIGHT_FLOATS, 1.65, 0.1, crMask, crGridMeta);
       device.queue.writeBuffer(actorBuf, CRGRID_OFF, crMask.buffer, 0, crMask.byteLength);
     } else {
@@ -232,7 +228,7 @@ export async function createRenderer(canvas) {
     }
   }
 
-  // ---- render targets & cached views, rebuilt only when render size changes
+  // ---- render targets & cached views
   let T = null;
   function tex(w, h, fmt) {
     return device.createTexture({ size: [w, h], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
@@ -242,11 +238,14 @@ export async function createRenderer(canvas) {
     if (T) for (const t of T.all) t.destroy();
     const all = [];
     const mk = (ww, hh, f) => { const t = tex(ww, hh, f); all.push(t); return { t, v: t.createView() }; };
+    const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
     const g = [mk(w, h, HDR), mk(w, h, HDR), mk(w, h, HDR), mk(w, h, 'rgba8unorm')];
-    const depth = [mk(w, h, 'depth32float'), mk(w, h, 'depth32float')]; // ping-pong hardware 32-bit depth
-    const hist = [[mk(w, h, HDR), mk(w, h, HDR)], [mk(w, h, HDR), mk(w, h, HDR)]]; // [diff, spec] x2
+    const depth = [mk(w, h, 'depth32float'), mk(w, h, 'depth32float')];
+    const hist = [[mk(w, h, HDR), mk(w, h, HDR)], [mk(w, h, HDR), mk(w, h, HDR)]];
     const hdr = mk(w, h, HDR);
-    const gi = mk(Math.max(1, (w + 1) >> 1), Math.max(1, (h + 1) >> 1), HDR);
+    const shadow = mk(hw, hh, HDR);
+    const refl = mk(hw, hh, HDR);
+    const gi = mk(hw, hh, HDR);
     const down = [], up = [];
     let mw = w, mh = h;
     for (let i = 0; i < BLOOM_LEVELS; i++) {
@@ -259,15 +258,18 @@ export async function createRenderer(canvas) {
     const bg = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: entries.map(([b, r]) => ({ binding: b, resource: r })) });
     const seq = (list) => list.map((r, i) => [i, r]);
 
-    // ping-pong k = 0 or 1: scene writes depth[1-k], temporal reads hist[k]/depth[k] and writes hist[1-k],
-    // denoiseH reads hist[1-k] and writes scratch into hist[k] (dead for rest of frame), compositeV reads hist[k]
     const sceneViews = [g[0].v, g[1].v, g[2].v, g[3].v];
-    const giBG = [0, 1].map((k) => device.createBindGroup({
-      layout: bglGI,
-      entries: [{ binding: 0, resource: depth[1 - k].v }, { binding: 1, resource: g[1].v }, { binding: 2, resource: g[2].v }],
+    const secBG = [0, 1].map((k) => device.createBindGroup({
+      layout: bglSec,
+      entries: [
+        { binding: 0, resource: depth[1 - k].v },
+        { binding: 1, resource: g[0].v },
+        { binding: 2, resource: g[1].v },
+        { binding: 3, resource: g[2].v },
+      ],
     }));
     const temporal = [0, 1].map((k) => bg(pTemporal, seq([
-      { buffer: uniformBuf }, g[0].v, g[1].v, g[2].v, depth[1 - k].v, depth[k].v, hist[k][0].v, hist[k][1].v, gi.v,
+      { buffer: uniformBuf }, g[0].v, g[1].v, g[2].v, depth[1 - k].v, depth[k].v, hist[k][0].v, hist[k][1].v, gi.v, shadow.v, refl.v,
     ])));
     const denoiseH = [0, 1].map((k) => bg(pDenoiseH, seq([
       g[0].v, g[1].v, g[2].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v,
@@ -275,12 +277,9 @@ export async function createRenderer(canvas) {
     const compV = [0, 1].map((k) => bg(pCompV, seq([
       g[0].v, g[1].v, g[2].v, g[3].v, depth[1 - k].v, hist[k][0].v, hist[k][1].v,
     ])));
-    // quality 1: spec-only separable blur using hist[0][1] as horizontal scratch, sharp diffuse from g[1]
-    const specH = [0, 1].map((k) => bg(pSpecH, seq([g[0].v, g[1].v, g[2].v, depth[1 - k].v])));
-    const specV = [0, 1].map((k) => bg(pSpecV, [
-      [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [6, hist[0][1].v],
+    const compQ1 = [0, 1].map((k) => bg(pCompQ1, [
+      [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [7, shadow.v], [8, refl.v], [9, { buffer: uniformBuf }],
     ]));
-    // quality 0: zero-blur direct combine
     const compFast = [0, 1].map((k) => bg(pCompFast, seq([g[0].v, g[1].v, g[2].v, g[3].v, depth[1 - k].v])));
 
     const downBG = down.map((t, i) => bg(i === 0 ? pDownK : pDown, seq([i === 0 ? hdr.v : down[i - 1].v, sampler])));
@@ -289,8 +288,8 @@ export async function createRenderer(canvas) {
 
     const histViews = [0, 1].map((k) => [hist[k][0].v, hist[k][1].v]);
     T = {
-      w, h, all, g, depth, hist, histViews, hdr, gi, giBG, down, up,
-      sceneViews, temporal, denoiseH, compV, specH, specV, compFast, downBG, upBG, finalBG, cur: 0,
+      w, h, all, g, depth, hist, histViews, hdr, shadow, refl, gi, secBG, down, up,
+      sceneViews, temporal, denoiseH, compV, compQ1, compFast, downBG, upBG, finalBG, cur: 0,
     };
     state.reset = true;
   }
@@ -298,6 +297,7 @@ export async function createRenderer(canvas) {
   const ext = new Float32Array(U_VEC4S * 4);
   const postU = new Float32Array(8);
   const CLEAR = { r: 0, g: 0, b: 0, a: 0 };
+  const CLEAR_INVALID = { r: 0, g: 0, b: 0, a: -1 };
   const pass = (enc, views, pipe, group) => {
     const p = enc.beginRenderPass({ colorAttachments: views.map((v) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR })) });
     p.setPipeline(pipe);
@@ -305,8 +305,15 @@ export async function createRenderer(canvas) {
     p.draw(3);
     p.end();
   };
+  const secPass = (enc, view, pipe, secGroup) => {
+    const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR_INVALID }] });
+    p.setPipeline(pipe);
+    p.setBindGroup(0, bindGroup);
+    p.setBindGroup(1, secGroup);
+    p.draw(3);
+    p.end();
+  };
 
-  // pick: {meta, onResult(floats[4], meta)} — skipped while a readback is in flight
   function render(uniforms, pick) {
     if (!bindGroup) return;
     const maxDim = device.limits.maxTextureDimension2D || 4096;
@@ -314,10 +321,10 @@ export async function createRenderer(canvas) {
     const H = Math.max(16, Math.min(maxDim, Math.round(canvas.height * state.scale)));
     ensureTargets(W, H);
     ext.set(uniforms.subarray(0, UNIFORM_VEC4S * 4));
-    ext[24] = W; ext[25] = H; // res: the render resolution
+    ext[24] = W; ext[25] = H;
     if (state.actorCount !== null) ext[54] = state.actorCount;
     const P0 = UNIFORM_VEC4S * 4, F0 = P0 + 16, DL0 = F0 + 4, CR0 = DL0 + 4;
-    ext.set(state.hasPrev ? state.prev : uniforms.subarray(0, 16), P0); // previous camera
+    ext.set(state.hasPrev ? state.prev : uniforms.subarray(0, 16), P0);
     ext[F0] = state.frame;
     ext[F0 + 1] = state.quality;
     ext[F0 + 2] = state.actorCount !== null ? state.dlightCount : 0;
@@ -345,16 +352,18 @@ export async function createRenderer(canvas) {
       });
       sp.setPipeline(pipeline); sp.setBindGroup(0, bindGroup); sp.draw(3); sp.end();
     }
+    if (state.quality >= 1) {
+      secPass(enc, T.shadow.v, pShadow, T.secBG[k]);
+      if (ext[23] > 0.5) secPass(enc, T.refl.v, pRefl, T.secBG[k]);
+    }
     if (state.quality >= 2) {
-      const p = enc.beginRenderPass({ colorAttachments: [{ view: T.gi.v, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: -1 } }] });
-      p.setPipeline(pGI); p.setBindGroup(0, bindGroup); p.setBindGroup(1, T.giBG[k]); p.draw(3); p.end();
+      secPass(enc, T.gi.v, pGI, T.secBG[k]);
       pass(enc, T.histViews[1 - k], pTemporal, T.temporal[k]);
       pass(enc, T.histViews[k], pDenoiseH, T.denoiseH[k]);
       pass(enc, [T.hdr.v], pCompV, T.compV[k]);
       T.cur = 1 - k;
-    } else if (state.quality === 1 && ext[23] > 0.5) {
-      pass(enc, [T.hist[0][1].v], pSpecH, T.specH[k]);
-      pass(enc, [T.hdr.v], pSpecV, T.specV[k]);
+    } else if (state.quality === 1) {
+      pass(enc, [T.hdr.v], pCompQ1, T.compQ1[k]);
     } else {
       pass(enc, [T.hdr.v], pCompFast, T.compFast[k]);
     }
@@ -389,9 +398,7 @@ export async function createRenderer(canvas) {
 
   return {
     device, setScene, setActors, setCraters, render,
-    // lighting quality: 0 = classic (no shadows / GI), 1 = shadows + glossy reflections, 2 = + one-bounce GI
     setQuality: (q) => { state.quality = Math.max(0, Math.min(2, q | 0)); state.reset = true; },
-    // fraction of the canvas resolution that is raymarched (the rest is a sharp upscale; >1 supersamples)
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
     get quality() { return state.quality; },
