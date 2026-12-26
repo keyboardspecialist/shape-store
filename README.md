@@ -169,6 +169,12 @@ An action-RPG loop: fight down through the acts, pick up gear, sell it in the hu
   and hit them with anything to break them. Some drop loot, some explode, and tall ones stop enemy bolts.
 - **Deformable floors:** explosions, Seismic Slam and Frag Grenades blow craters into the level: scorched
   bowls with glowing cracks while they're fresh (see *Craters* below).
+- **Local co-op (1–4 players):** choose 1–4 players in **New descent** or drop in/out mid-run from
+  **Pause → Local co-op party** (or press Start/A on an unassigned controller to hot-join). Up to 4 Xbox /
+  Nintendo Pro controllers are supported simultaneously (or KB+M for P1 plus 1–3 controllers). The shared camera
+  tracks the party centroid and zooms dynamically; downed teammates can be revived by standing near them;
+  enemies scale in count, HP, damage, elite rate and boss escorts, and loot drops, credits, stims and rarity
+  luck scale up with class-biased drops across the whole party.
 
 ### Classes and skill trees
 `src/levels/classes.js` holds the classes, their skills and the trees. Each class has three trees of six nodes

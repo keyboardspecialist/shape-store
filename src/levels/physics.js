@@ -313,8 +313,8 @@ export class Physics {
       S.damage(e, Math.max(1, Math.round(48 * (1 + d * 0.3) * f)), false, dx / (dist || 1), dz / (dist || 1), 14 * f);
       e.stun = Math.max(e.stun || 0, 0.6 * f);
     }
-    const p = this.player;
-    if (p) {
+    const ps = this.players || (this.player ? [this.player] : []);
+    for (const p of ps) {
       const dist = Math.hypot(p.x - x, p.z - z);
       if (dist < RAD) S.hurtPlayer(Math.round(24 * (1 + d * 0.22) * (1 - dist / RAD) ** 2), p);
     }
@@ -372,8 +372,10 @@ export class Physics {
   }
 
   // ------------------------------------------------------------ simulation
-  update(dt, player) {
-    this.player = player;
+  update(dt, players) {
+    const ps = Array.isArray(players) ? players : (players ? [players] : []);
+    this.players = ps;
+    this.player = ps[0] || null;
     this.time += dt;
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const S = this.sim, R = this.R, d = S.depth || 0;
@@ -410,7 +412,7 @@ export class Physics {
         if (b.zap <= 0) {
           b.zap = 0.5;
           for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - b.x, e.z - b.z) < 1.8 + e.r) S.damage(e, 5 + d, false, 0, 0, 0);
-          if (player && Math.hypot(player.x - b.x, player.z - b.z) < 1.6) S.hurtPlayer(4 + d, player);
+          for (const p of ps) if (Math.hypot(p.x - b.x, p.z - b.z) < 1.6) S.hurtPlayer(4 + d, p);
         }
         if (b.wreck <= 0) b.emit = 0;
       }
@@ -426,7 +428,7 @@ export class Physics {
       if (f.tick > 0) continue;
       f.tick = 0.45;
       for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - f.x, e.z - f.z) < f.r + e.r) S.damage(e, 4 + d, false, 0, 0, 0);
-      if (player && Math.hypot(player.x - f.x, player.z - f.z) < f.r + 0.3) S.hurtPlayer(3 + d * 0.6, player);
+      for (const p of ps) if (Math.hypot(p.x - f.x, p.z - f.z) < f.r + 0.3) S.hurtPlayer(3 + d * 0.6, p);
       for (const b of this.bodies) if (!b.dead && Math.hypot(b.x - f.x, b.z - f.z) < f.r + b.bound) this.hit(b, 2, null, null, 'fire');
     }
     this.fires = this.fires.filter((f) => f.t < f.life);
@@ -436,7 +438,7 @@ export class Physics {
       if (c.tick > 0) continue;
       c.tick = 0.5;
       for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - c.x, e.z - c.z) < c.r) S.damage(e, 3 + d, false, 0, 0, 0);
-      if (player && Math.hypot(player.x - c.x, player.z - c.z) < c.r) S.hurtPlayer(3 + d * 0.5, player);
+      for (const p of ps) if (Math.hypot(p.x - c.x, p.z - c.z) < c.r) S.hurtPlayer(3 + d * 0.5, p);
     }
     this.clouds = this.clouds.filter((c) => c.t < c.life);
     for (const f of this.fx) f.t += dt;

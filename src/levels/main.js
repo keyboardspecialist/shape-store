@@ -2,10 +2,10 @@
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
-import { Sim } from './combat.js';
+import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
 import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip } from './hud.js';
-import { CLASSES, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher } from './hud.js';
+import { CLASSES, CLASS_IDS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
@@ -36,21 +36,33 @@ const opts = load(OPT_KEY, {
   padStyle: 'auto',
   padLock: true,
   rumble: true,
+  p1PadMode: 'auto',
 });
 if (!opts.mapMode) opts.mapMode = opts.minimap === false ? 'off' : 'corner';
 const MAP_MODES = ['corner', 'overlay', 'off'];
 const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' };
 let curNormal = 'crosshair', curEnemy = 'pointer', curLoot = 'pointer';
-let padState = { connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
+let padStates = [];
+let padState = { slot: 0, connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
 let padFocusEl = null;
 const PAD_AIM_MAX = 6.8;
-const padAim = { dirX: 0, dirZ: 1, dist: 4.2, x: 0, z: 0, sx: -1, sy: -1, enemy: null, aiming: false };
 const lastRealMouse = { x: -1, y: -1 };
 const ZOOM_STEPS = [26, 42, 66];
 let zoomIdx = 1;
 let save = load(SAVE_KEY, null);
 if (!save || !save.seed) save = null;
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
+
+function makeRuntimePlayer(idx) {
+  return {
+    idx,
+    id: `P${idx + 1}`,
+    color: PLAYER_COLORS[idx] || '#05d9e8',
+    x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null,
+    hero: null,
+    padAim: { dirX: 0, dirZ: 1, dist: 4.2, x: 0, z: 0, sx: -1, sy: -1, enemy: null, aiming: false },
+  };
+}
 
 // ------------------------------------------------------------------ runtime state
 const game = {
@@ -61,10 +73,14 @@ const game = {
   plan: null, level: null, layout: null,
   world: null,       // { kind, nav, grid, floorY, interact: [...] }
   explored: null,
-  hero: null, sim: null, opened: new Set(), stock: null, stockSeed: 0,
+  hero: null, heroes: [], sim: null, opened: new Set(), stock: null, stockSeed: 0,
+  coopCount: 1, coopClasses: ['ronin', 'netrunner', 'gunslinger', 'ronin'], coopEditSlot: 0,
+  charIdx: 0, vendIdx: 0,
 };
-const player = { x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null };
-const cam = { target: [0, 0], dist: 42, view: 0, yaw: viewYaw(0), pitch: -0.95, fov: 38, orbit: 0 };
+const players = [makeRuntimePlayer(0)];
+const player = players[0];
+const padAim = player.padAim;
+const cam = { target: [0, 0], dist: 42, baseDist: 42, view: 0, yaw: viewYaw(0), pitch: -0.95, fov: 38, orbit: 0 };
 const grammar = new Grammar();
 installLevelRules(grammar);
 let renderer = null;
@@ -89,10 +105,13 @@ function enterHub(spawn) {
   game.mode = 'hub';
   game.level = null; game.layout = null;
   makeSim(null);
-  // the city patches you up
-  game.hero.hp = game.sim.stats.maxHp; game.hero.en = game.sim.stats.maxEn;
+  // the city patches the whole party up
+  for (const st of game.sim.pStates) {
+    st.downed = false; st.reviveProg = 0;
+    st.hero.hp = st.stats.maxHp; st.hero.en = st.stats.maxEn;
+  }
   if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, game.hero.cls); }
-  placePlayer(spawn || h.spawn, Math.PI);
+  placeParty(spawn || h.spawn, Math.PI);
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
 }
@@ -107,14 +126,23 @@ function enterLevel(i) {
   game.world = null;
   rebuildLevel();
   makeSim(game.level);
+  // Revive any downed teammates when descending to a fresh floor
+  for (const st of game.sim.pStates) {
+    if (st.downed || st.hero.hp <= 0) {
+      st.downed = false; st.reviveProg = 0;
+      st.hero.hp = Math.round(st.stats.maxHp * 0.65);
+      st.hero.en = Math.round(st.stats.maxEn * 0.65);
+    }
+  }
   game.sim.populate();
   const L = game.layout, T = LV.T;
   const en = L.entrance.tile, ex = L.exit.tile;
   // spawn on the lift, facing into the room
-  placePlayer([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
+  placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
   persist();
   const th = THEME_BY_ID[game.level.theme];
-  card(`ACT ${game.level.actName}`, th.name.toUpperCase(), `level ${game.level.inAct + 1} of ${game.level.actLength} · depth ${game.level.depth + 1}`, th.look.neon[0]);
+  const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
+  card(`ACT ${game.level.actName}`, th.name.toUpperCase(), `level ${game.level.inAct + 1} of ${game.level.actLength} · depth ${game.level.depth + 1}${coopSub}`, th.look.neon[0]);
   void ex;
 }
 function rebuildLevel() {
@@ -157,15 +185,32 @@ function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dy
 function makeSim(level) {
   game.sim = new Sim({
     nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
-    hero: game.hero, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent, bodies: game.world.bodies,
+    hero: game.hero, heroes: game.heroes, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent, bodies: game.world.bodies,
   });
 }
 function onSimEvent(type, d) {
-  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
-  else if (type === 'loot') { toast(`picked up ${d.item.name}`, RARITY[d.item.rarity].color); persist(); }
-  else if (type === 'full') toast('Inventory full (I to manage)', '#ff2a6d');
+  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
+  else if (type === 'loot') {
+    const pfx = players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : '';
+    toast(`${pfx}picked up ${d.item.name}`, RARITY[d.item.rarity].color);
+    persist();
+  }
+  else if (type === 'full') toast(`${players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : ''}Inventory full (I to manage)`, '#ff2a6d');
+  else if (type === 'downed') {
+    const slot = padSlotForPlayer(d.idx);
+    if (slot >= 0) gamepad.rumble(0.95, 0.8, 260, slot);
+    toast(`P${d.idx + 1} DOWNED — stand near them to revive!`, '#ff2a6d');
+  }
+  else if (type === 'revive') {
+    const slot = padSlotForPlayer(d.idx);
+    if (slot >= 0) gamepad.rumble(0.4, 0.6, 180, slot);
+    toast(`P${d.idx + 1} REVIVED!`, PLAYER_COLORS[d.idx] || '#39ff14');
+  }
   else if (type === 'boss') { card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
-  else if (type === 'death') { player.path = null; player.target = null; setTimeout(() => { $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`; showMenu('death-menu'); }, 900); }
+  else if (type === 'death') {
+    for (const p of players) { p.path = null; p.target = null; }
+    setTimeout(() => { $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`; showMenu('death-menu'); }, 900);
+  }
 }
 function toast(text, col) {
   const box = $('#toasts');
@@ -176,14 +221,82 @@ function toast(text, col) {
   setTimeout(() => d.remove(), 3400);
   while (box.children.length > 5) box.firstChild.remove();
 }
-function placePlayer(p, yaw) {
-  player.x = p[0]; player.z = p[1]; player.yaw = yaw || 0;
-  player.path = null; player.speed = 0; player.visible = true; player.target = null; player.loot = null;
+function spawnOffsetNear(bx, bz, idx) {
+  if (idx === 0 || !game.world || !game.world.nav) return [bx, bz];
+  const offs = [[1.25, 0], [-1.25, 0], [0, 1.25], [0, -1.25], [1.1, 1.1], [-1.1, 1.1], [1.1, -1.1], [-1.1, -1.1]];
+  const nav = game.world.nav;
+  for (let k = 0; k < offs.length; k++) {
+    const [ox, oz] = offs[(idx - 1 + k) % offs.length];
+    if (nav.fits(bx + ox, bz + oz, PLAYER_R)) return [bx + ox, bz + oz];
+  }
+  return [bx, bz];
+}
+function placeParty(p, yaw) {
+  for (let i = 0; i < players.length; i++) {
+    const pl = players[i];
+    const [sx, sz] = spawnOffsetNear(p[0], p[1], i);
+    pl.x = sx; pl.z = sz; pl.yaw = yaw || 0;
+    pl.path = null; pl.speed = 0; pl.visible = true; pl.target = null; pl.loot = null;
+    pl.hero = game.heroes[i];
+  }
   cam.target = [p[0], p[1]];
+  cam.baseDist = 32;
   cam.dist = 32;
 }
+function placePlayer(p, yaw) { placeParty(p, yaw); }
+function makeCoopHero(cls, refHero) {
+  const h = newHero(cls || 'ronin');
+  if (refHero) {
+    h.lvl = refHero.lvl || 1;
+    h.xp = refHero.xp || 0;
+    h.credits = refHero.credits || 0;
+    h.stims = Math.max(h.stims, refHero.stims || 3);
+  }
+  return h;
+}
+function syncRuntimePlayers() {
+  while (players.length < game.heroes.length) {
+    const i = players.length;
+    const np = makeRuntimePlayer(i);
+    const [sx, sz] = spawnOffsetNear(player.x, player.z, i);
+    np.x = sx; np.z = sz; np.yaw = player.yaw; np.visible = player.visible;
+    players.push(np);
+  }
+  if (players.length > game.heroes.length) players.length = game.heroes.length;
+  for (let i = 0; i < players.length; i++) {
+    players[i].idx = i;
+    players[i].id = `P${i + 1}`;
+    players[i].color = PLAYER_COLORS[i] || '#05d9e8';
+    players[i].hero = game.heroes[i];
+  }
+  game.hero = game.heroes[0];
+  game.coopCount = game.heroes.length;
+  if (game.charIdx >= game.heroes.length) game.charIdx = 0;
+  if (game.vendIdx >= game.heroes.length) game.vendIdx = 0;
+}
+function setPartySize(n) {
+  n = Math.max(1, Math.min(4, n | 0));
+  const prev = game.heroes.length;
+  while (game.heroes.length < n) {
+    const i = game.heroes.length;
+    const cls = game.coopClasses[i] || CLASS_IDS[i % CLASS_IDS.length];
+    game.heroes.push(makeCoopHero(cls, game.heroes[0]));
+  }
+  if (game.heroes.length > n) game.heroes.length = n;
+  syncRuntimePlayers();
+  if (game.sim) game.sim.syncParty(game.heroes);
+  persist();
+  if (n !== prev) {
+    const sc = partyScale(n);
+    toast(n === 1 ? 'Switched to 1P Solo scaling' : `${n}P Co-op active · Enemies ${sc.hpMult.toFixed(2)}× HP · Loot ${sc.lootMult.toFixed(2)}×`, '#05d9e8');
+  }
+}
 function persist() {
-  save = { seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(), hero: game.hero };
+  save = {
+    seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(),
+    hero: game.heroes[0] || game.hero,
+    heroes: game.heroes,
+  };
   store(SAVE_KEY, save);
 }
 
@@ -204,18 +317,56 @@ function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
 function popMenu() { showMenu(game.menuStack.pop() || null); }
 function openTitle() {
   game.mode = 'title';
-  player.visible = false;
+  for (const p of players) p.visible = false;
   $('#btnContinue').disabled = !save;
-  $('#saveNote').textContent = save ? `saved: depth ${save.deepest + 1} reached · ${save.where === 'level' ? 'in the depths' : 'in the hub'}` : '';
+  const pCount = save && save.heroes && save.heroes.length > 1 ? ` · ${save.heroes.length}P co-op` : '';
+  $('#saveNote').textContent = save ? `saved: depth ${save.deepest + 1} reached · ${save.where === 'level' ? 'in the depths' : 'in the hub'}${pCount}` : '';
   game.menuStack = [];
   showMenu('title-menu');
 }
 function openPause() {
   if (game.mode !== 'hub' && game.mode !== 'level') return;
   $('#btnRecall').classList.toggle('hidden', game.mode !== 'level');
+  $('#btnCoop').textContent = `Local co-op party (${players.length}P active)…`;
   $('#pauseWhere').textContent = whereText();
   game.menuStack = [];
   showMenu('pause-menu');
+}
+function openCoopMenu() {
+  const redraw = () => {
+    const conn = gamepad.connectedCount();
+    renderCoopSetup($('#coopMenuBody'), {
+      count: game.heroes.length,
+      classes: game.heroes.map((h, i) => h ? h.cls : game.coopClasses[i]),
+      activeSlot: -1,
+      inputLabels: game.heroes.map((_, i) => inputLabelForPlayer(i)),
+      midRun: true,
+    }, {
+      setCount: (n) => { setPartySize(n); redraw(); },
+      cycleClass: (i) => {
+        if (i === 0) return;
+        const cur = game.heroes[i];
+        const nextCls = CLASS_IDS[(CLASS_IDS.indexOf(cur.cls) + 1) % CLASS_IDS.length];
+        game.coopClasses[i] = nextCls;
+        // Only swap class cleanly if still freshly joined / no spent points, else keep & toast
+        if (pointsSpent(cur) === 0) {
+          game.heroes[i] = makeCoopHero(nextCls, game.heroes[0]);
+          syncRuntimePlayers();
+          if (game.sim) game.sim.syncParty(game.heroes);
+          persist();
+        } else {
+          toast(`P${i + 1} already spent skill points — reset skills or start a new run to change class`, '#ffd02a');
+        }
+        redraw();
+      },
+    });
+    $('#optP1Pad').value = opts.p1PadMode || 'auto';
+    $('#coopPadNote').textContent = conn
+      ? `${conn} controller${conn === 1 ? '' : 's'} connected. Tip: press Start/A on an unassigned controller during gameplay to hot-join.`
+      : 'No controllers detected yet. Connect 1–4 Xbox or Nintendo Pro controllers (or add P2–P4 here to preview scaling).';
+  };
+  redraw();
+  pushMenu('coop-menu');
 }
 function openTerminal() {
   const box = $('#termActs');
@@ -247,19 +398,23 @@ function openTerminal() {
   game.menuStack = [];
   showMenu('terminal');
 }
-function openInventory(tab) {
+function openInventory(tab, pIdx) {
   if (!game.sim) return;
+  if (typeof pIdx === 'number') game.charIdx = Math.max(0, Math.min(game.heroes.length - 1, pIdx));
+  if (game.charIdx >= game.heroes.length) game.charIdx = 0;
+  const idx = game.charIdx;
   game.charTab = tab || game.charTab || 'gear';
-  const redraw = () => openInventory(game.charTab);
-  const h = game.hero;
-  const on = Object.assign(invActions(redraw), {
-    tab: (t) => openInventory(t),
-    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(); persist(); redraw(); setSkillBar(); } },
+  const redraw = () => openInventory(game.charTab, idx);
+  const h = game.heroes[idx] || game.hero;
+  renderPartySwitcher($('#charPartyBar'), game.heroes, idx, (ni) => openInventory(game.charTab, ni));
+  const on = Object.assign(invActions(redraw, idx), {
+    tab: (t) => openInventory(t, idx),
+    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); persist(); redraw(); if (idx === 0) setSkillBar(); } },
     respec: () => {
       const cost = respecCost(h);
       if (!pointsSpent(h)) return;
       if (h.credits < cost) { toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
-      h.credits -= cost; respec(h); game.sim.refreshStats(); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+      h.credits -= cost; respec(h); game.sim.refreshStats(idx); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
     },
   });
   renderCharacter($('#charBody'), h, game.charTab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
@@ -269,9 +424,10 @@ function openInventory(tab) {
   showMenu('inventory-menu');
 }
 // toggle a character tab from a key / button
-function toggleChar(tab) {
-  if (game.menu === 'inventory-menu' && game.charTab === tab) showMenu(null);
-  else if ((!game.menu || game.menu === 'inventory-menu') && game.sim && game.hero.hp > 0) openInventory(tab);
+function toggleChar(tab, pIdx) {
+  const wantIdx = typeof pIdx === 'number' ? pIdx : game.charIdx;
+  if (game.menu === 'inventory-menu' && game.charTab === tab && game.charIdx === wantIdx) showMenu(null);
+  else if ((!game.menu || game.menu === 'inventory-menu') && game.sim && game.heroes.some((h) => h.hp > 0)) openInventory(tab, wantIdx);
 }
 // the skill bar shows this class's abilities
 const GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
@@ -289,20 +445,25 @@ function setSkillBar() {
   $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : 'blade';
   $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck') ? '⌖' : '⟋';
 }
-function invActions(redraw) {
-  const h = game.hero;
-  const done = () => { game.sim.refreshStats(); persist(); redraw(); setSkillBar(); };
+function invActions(redraw, idx = 0) {
+  const h = game.heroes[idx] || game.hero;
+  const pl = players[idx] || player;
+  const done = () => { game.sim.refreshStats(idx); persist(); redraw(); if (idx === 0) setSkillBar(); };
   return {
     equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); done(); },
     unequip: (slot) => { const it = h.eq[slot]; if (!it) return; if (h.inv.length >= INV_SIZE) { toast('Inventory full', '#ff2a6d'); return; } h.eq[slot] = null; h.inv.push(it); done(); },
-    drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(player.x, player.z, 'item', 1, it); done(); },
+    drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(pl.x, pl.z, 'item', 1, it); done(); },
     sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
   };
 }
-function openVendor() {
-  const h = game.hero;
-  const redraw = () => openVendor();
-  const on = invActions(redraw);
+function openVendor(pIdx) {
+  if (typeof pIdx === 'number') game.vendIdx = Math.max(0, Math.min(game.heroes.length - 1, pIdx));
+  if (game.vendIdx >= game.heroes.length) game.vendIdx = 0;
+  const idx = game.vendIdx;
+  const h = game.heroes[idx] || game.hero;
+  const redraw = () => openVendor(idx);
+  renderPartySwitcher($('#vendPartyBar'), game.heroes, idx, (ni) => openVendor(ni));
+  const on = invActions(redraw, idx);
   renderVendor($('#vendStock'), game.stock, h, {
     buy: (i, price) => {
       if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
@@ -311,26 +472,25 @@ function openVendor() {
     },
   });
   renderInventory($('#vendInv'), h, 'vendor', on);
-  $('#vendCredits').textContent = `${h.credits} ¢ · stims ×${h.stims}`;
+  $('#vendCredits').textContent = `${players.length > 1 ? `P${idx + 1} · ` : ''}${h.credits} ¢ · stims ×${h.stims}`;
   game.menuStack = [];
   showMenu('vendor-menu');
 }
 function buyStim() {
-  const h = game.hero, price = 20 + game.deepest * 3;
+  const h = game.heroes[game.vendIdx] || game.hero, price = 20 + game.deepest * 3;
   if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
-  h.credits -= price; h.stims++; persist(); openVendor();
+  h.credits -= price; h.stims++; persist(); openVendor(game.vendIdx);
 }
 function sellCommons() {
-  const h = game.hero;
+  const h = game.heroes[game.vendIdx] || game.hero;
   let n = 0, v = 0;
   h.inv = h.inv.filter((it) => { if (it.rarity === 0) { n++; v += it.value; return false; } return true; });
   h.credits += v;
   if (n) toast(`sold ${n} common items for ${v} ¢`, '#ffd02a');
-  persist(); openVendor();
+  persist(); openVendor(game.vendIdx);
 }
 function respawn() {
-  const h = game.hero;
-  h.credits -= Math.floor(h.credits * 0.1);
+  for (const h of game.heroes) h.credits -= Math.floor(h.credits * 0.1);
   transition(() => enterHub());
 }
 function openDev() {
@@ -451,7 +611,13 @@ function bindMenus() {
     continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { openClassSelect(); },
-    'class-go': () => { const cls = game.pickCls || 'ronin'; save = null; if (gamepad.isConnected()) tryLockPointer(); startGame((Math.random() * 1e9) >>> 0, 0, null, cls); },
+    'class-go': () => {
+      const classes = game.coopClasses.slice(0, game.coopCount);
+      save = null;
+      if (gamepad.isConnected()) tryLockPointer();
+      startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
+    },
+    coop: () => openCoopMenu(),
     options: () => { syncOptions(); pushMenu('options-menu'); },
     controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
     'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
@@ -482,6 +648,7 @@ function bindMenus() {
   $('#optPadStyle').onchange = (e) => { opts.padStyle = e.target.value; store(OPT_KEY, opts); refreshKeyHints(); };
   $('#optPadLock').onchange = (e) => { opts.padLock = e.target.checked; store(OPT_KEY, opts); if (!opts.padLock) releasePointerLock(); syncPadLockHint(); };
   $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
+  $('#optP1Pad').onchange = (e) => { opts.p1PadMode = e.target.value; store(OPT_KEY, opts); if (game.menu === 'coop-menu') openCoopMenu(); };
   $('#padLockHint').addEventListener('click', (e) => { e.stopPropagation(); tryLockPointer(); });
   const swBox = $('#optCurColors');
   swBox.innerHTML = '';
@@ -561,17 +728,44 @@ function refreshKeyHints() {
   $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
 function openClassSelect() {
-  game.pickCls = game.pickCls || 'ronin';
+  game.coopCount = Math.max(1, Math.min(4, game.coopCount || Math.max(1, gamepad.connectedCount())));
+  game.coopEditSlot = Math.min(game.coopEditSlot || 0, game.coopCount - 1);
   const draw = () => {
-    renderClassSelect($('#classList'), game.pickCls, (id) => { game.pickCls = id; draw(); });
-    $('#btnClassGo').textContent = `Begin the descent as a ${CLASSES[game.pickCls].name}`;
+    const slot = game.coopEditSlot;
+    const sel = game.coopClasses[slot] || 'ronin';
+    renderCoopSetup($('#coopSetup'), {
+      count: game.coopCount,
+      classes: game.coopClasses,
+      activeSlot: slot,
+      inputLabels: Array.from({ length: game.coopCount }, (_, i) => inputLabelForPlayer(i, game.coopCount)),
+      midRun: false,
+    }, {
+      setCount: (n) => { game.coopCount = n; if (game.coopEditSlot >= n) game.coopEditSlot = n - 1; draw(); },
+      selectSlot: (i) => { game.coopEditSlot = i; draw(); },
+    });
+    renderClassSelect($('#classList'), sel, (id) => {
+      game.coopClasses[slot] = id;
+      game.pickCls = game.coopClasses[0];
+      draw();
+    });
+    $('#btnClassGo').textContent = game.coopCount === 1
+      ? `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`
+      : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`;
   };
   draw();
   pushMenu('class-menu');
 }
-function startGame(seed, deepest, levelIndex, cls) {
+function startGame(seed, deepest, levelIndex, clsOrClasses) {
   game.seed = seed; game.deepest = deepest;
-  game.hero = (save && save.seed === seed && save.hero && migrateHero(save.hero)) || newHero(cls);
+  if (save && save.seed === seed && (save.heroes || save.hero)) {
+    const raw = (save.heroes && save.heroes.length) ? save.heroes : [save.hero];
+    game.heroes = raw.slice(0, 4).map((h) => migrateHero(h));
+  } else if (Array.isArray(clsOrClasses)) {
+    game.heroes = clsOrClasses.slice(0, 4).map((c) => newHero(c || 'ronin'));
+  } else {
+    game.heroes = [newHero(clsOrClasses || 'ronin')];
+  }
+  syncRuntimePlayers();
   game.craters = null;
   setSkillBar();
   game.stock = null;
@@ -585,7 +779,7 @@ function enterHubBackdrop() {
   setWorld({ kind: 'hub', prims: h.prims, lights: h.lights, nav: h.nav, floorY: 0, interact: [], hub: h });
   game.level = null; game.layout = null;
   game.sim = null;
-  player.visible = false;
+  for (const p of players) p.visible = false;
 }
 
 // ------------------------------------------------------------------ input
@@ -796,10 +990,12 @@ function syncPadMenuLegend() {
   if (!el) return;
   if (!game.menu || !gamepad || !gamepad.isActive()) { el.classList.add('hidden'); return; }
   const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
+  const pSw = players.length > 1 && (game.menu === 'inventory-menu' || game.menu === 'vendor-menu')
+    ? ` · <b>${p.playerPrev}/${p.playerNext}</b> player` : '';
   const extra = game.menu === 'inventory-menu'
-    ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs`
+    ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${pSw}`
     : game.menu === 'vendor-menu'
-      ? ` · <b>${p.secondary}</b> equip`
+      ? ` · <b>${p.secondary}</b> equip${pSw}`
       : '';
   el.innerHTML = `<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
   el.classList.remove('hidden');
@@ -894,6 +1090,21 @@ function handlePadMenuNav(dir) {
     return;
   }
   if (dir === 'toggleInv' && game.menu === 'inventory-menu') { clearPadFocus(); showMenu(null); return; }
+  if ((dir === 'playerPrev' || dir === 'playerNext') && players.length > 1) {
+    const step = dir === 'playerNext' ? 1 : -1;
+    if (game.menu === 'inventory-menu') {
+      clearPadFocus();
+      openInventory(game.charTab, (game.charIdx + step + players.length) % players.length);
+      setTimeout(() => focusDefaultMenuEl(), 0);
+      return;
+    }
+    if (game.menu === 'vendor-menu') {
+      clearPadFocus();
+      openVendor((game.vendIdx + step + players.length) % players.length);
+      setTimeout(() => focusDefaultMenuEl(), 0);
+      return;
+    }
+  }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'inventory-menu') {
     const order = ['gear', 'stats', 'skills'];
     const i = order.indexOf(game.charTab || 'gear');
@@ -964,26 +1175,69 @@ function handlePadMenuNav(dir) {
   }
 }
 
+function padModeIsKbmOnly(partyCount = players.length) {
+  if (opts.p1PadMode === 'kbm') return true;
+  if (opts.p1PadMode === 'pad0') return false;
+  const conn = gamepad ? gamepad.connectedCount() : 0;
+  return partyCount > 1 && conn > 0 && conn < partyCount;
+}
+function padSlotForPlayer(pi, partyCount = players.length) {
+  if (padModeIsKbmOnly(partyCount)) return pi === 0 ? -1 : (pi - 1);
+  return pi;
+}
+function playerIdxForPad(padSlot) {
+  for (let i = 0; i < players.length; i++) {
+    if (padSlotForPlayer(i) === padSlot) return i;
+  }
+  return -1;
+}
+function padStateForPlayer(pi) {
+  const slot = padSlotForPlayer(pi);
+  if (slot < 0) return null;
+  return padStates[slot] || null;
+}
+function inputLabelForPlayer(pi, partyCount = players.length) {
+  const slot = padSlotForPlayer(pi, partyCount);
+  const conn = gamepad ? gamepad.connectedCount() : 0;
+  if (pi === 0) {
+    if (slot < 0) return 'KB+M';
+    return slot < conn ? 'KB+M / Pad 1' : 'KB+M (or Pad 1)';
+  }
+  return slot < conn ? `Pad ${slot + 1} (ready)` : `Pad ${slot + 1}`;
+}
+
 const gamepad = createGamepad({
   rumbleEnabled: () => opts.rumble !== false,
-  onConnect: (info) => {
-    toast(`${info.labels.name} controller connected`, '#05d9e8');
-    refreshKeyHints();
+  isPadBound: (padSlot) => playerIdxForPad(padSlot) >= 0,
+  onJoinRequest: (padSlot, info) => {
+    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return;
+    if (players.length >= 4) return;
+    const newIdx = players.length;
+    setPartySize(newIdx + 1);
+    const cls = CLASSES[game.heroes[newIdx].cls].name;
+    toast(`P${newIdx + 1} joined as ${cls} (${info.labels.name} Pad ${padSlot + 1})!`, PLAYER_COLORS[newIdx]);
   },
-  onDisconnect: () => {
-    clearPadFocus();
-    releasePointerLock();
-    document.body.classList.remove('pad-active');
+  onConnect: (info) => {
+    toast(`${info.labels.name} controller #${info.slot + 1} connected`, PLAYER_COLORS[info.slot] || '#05d9e8');
+    refreshKeyHints();
+    if (game.menu === 'coop-menu') openCoopMenu();
+  },
+  onDisconnect: (slot) => {
+    if (!gamepad.isConnected()) {
+      clearPadFocus();
+      releasePointerLock();
+      document.body.classList.remove('pad-active');
+    }
     syncPadLockHint();
-    toast('Controller disconnected', '#7a8aa0');
+    toast(`Controller #${(slot || 0) + 1} disconnected`, '#7a8aa0');
     refreshKeyHints();
   },
   onActiveChange: (on) => {
-    document.body.classList.toggle('pad-active', on);
+    document.body.classList.toggle('pad-active', on && !padModeIsKbmOnly());
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
-      if (!game.menu) tryLockPointer();
-      else focusDefaultMenuEl();
+      if (!game.menu && !padModeIsKbmOnly()) tryLockPointer();
+      else if (game.menu) focusDefaultMenuEl();
     } else {
       clearPadFocus();
       releasePointerLock();
@@ -994,24 +1248,31 @@ const gamepad = createGamepad({
   },
   onMenuNav: handlePadMenuNav,
   onMenuScroll: handlePadMenuScroll,
-  onAction: (act) => {
+  onAction: (act, padSlot = 0) => {
+    const pi = playerIdxForPad(padSlot);
+    const pl = pi >= 0 ? players[pi] : player;
+    const ps = padStates[padSlot] || padState;
     if (act === 'pause') { if (!game.menu) openPause(); return; }
-    if (act === 'inventory') { toggleChar(game.charTab || 'gear'); return; }
+    if (act === 'inventory') { toggleChar(game.charTab || 'gear', pi >= 0 ? pi : 0); return; }
     if (act === 'map') { cycleMapMode(); return; }
     if (act === 'rotL') { rotate(-1); return; }
     if (act === 'rotR') { rotate(1); return; }
-    if (act === 'zoomCycle') { zoomIdx = (zoomIdx + 1) % ZOOM_STEPS.length; cam.dist = ZOOM_STEPS[zoomIdx]; return; }
-    if (act === 'stim') { useSkill('stim', true); return; }
+    if (act === 'zoomCycle') { zoomIdx = (zoomIdx + 1) % ZOOM_STEPS.length; cam.baseDist = ZOOM_STEPS[zoomIdx]; cam.dist = cam.baseDist; return; }
+    if (act === 'stim') { useSkillFor(pl, 'stim', true, ps); return; }
     if (act === 'pulse' || act === 'nova' || act === 'dash') {
-      useSkill(act, false);
+      useSkillFor(pl, act, false, ps);
       return;
     }
     if (act === 'south') {
-      if (nearestInteract()) interact();
-      else if (game.sim && game.hero.hp > 0) {
-        const tgt = padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null;
-        const yaw = tgt ? Math.atan2(tgt.x - player.x, tgt.z - player.z) : padAimYaw();
-        game.sim.attack(player, yaw, tgt);
+      const it = nearestInteract(pl);
+      if (it) interact(pl);
+      else if (game.sim) {
+        const st = game.sim.stateOf(pl);
+        if (!st.downed && st.hero.hp > 0) {
+          const tgt = pl.padAim.enemy && !pl.padAim.enemy.dying ? pl.padAim.enemy : null;
+          const yaw = tgt ? Math.atan2(tgt.x - pl.x, tgt.z - pl.z) : padAimYawFor(pl);
+          game.sim.attack(pl, yaw, tgt);
+        }
       }
     }
   },
@@ -1022,119 +1283,125 @@ function padStickWorld(sx, sy) {
   const fl = Math.hypot(fwd[0], fwd[2]) || 1;
   return [(fwd[0] / fl) * -sy + right[0] * sx, (fwd[2] / fl) * -sy + right[2] * sx];
 }
-function padAimYaw() {
-  if (padAim.enemy && !padAim.enemy.dying) {
-    return Math.atan2(padAim.enemy.x - player.x, padAim.enemy.z - player.z);
+function padAimYawFor(pl) {
+  const aim = pl.padAim;
+  if (aim.enemy && !aim.enemy.dying) {
+    return Math.atan2(aim.enemy.x - pl.x, aim.enemy.z - pl.z);
   }
-  return Math.atan2(padAim.dirX, padAim.dirZ);
+  return Math.atan2(aim.dirX, aim.dirZ);
 }
 // Broad magnetic cone target lock for twin-stick controller aiming
-function pickPadTarget(dirX, dirZ, activeStick) {
+function pickPadTargetFor(pl, dirX, dirZ, activeStick) {
   if (!game.sim || !game.world) return null;
   const maxRange = activeStick ? 14.5 : 10.5;
-  const minCos = activeStick ? 0.72 : 0.45; // generous ±44° cone on RS, wider auto-assist when cruising
+  const minCos = activeStick ? 0.72 : 0.45;
   let best = null, bestScore = 1e9;
   for (const e of game.sim.enemies) {
     if (e.dying || e.hp <= 0) continue;
-    const dx = e.x - player.x, dz = e.z - player.z;
+    const dx = e.x - pl.x, dz = e.z - pl.z;
     const d = Math.hypot(dx, dz);
     if (d > maxRange || d < 0.05) continue;
     const cs = (dx * dirX + dz * dirZ) / d;
     if (cs < minCos && d > 3.2) continue;
-    if (!game.world.nav.los(player.x, player.z, e.x, e.z, 0.08)) continue;
+    if (!game.world.nav.los(pl.x, pl.z, e.x, e.z, 0.08)) continue;
     const angPen = Math.acos(Math.max(-1, Math.min(1, cs)));
-    const score = d * 0.55 + angPen * 7.5 - (e === padAim.enemy ? 1.2 : 0); // slight hysteresis prevents flicker
+    const score = d * 0.55 + angPen * 7.5 - (e === pl.padAim.enemy ? 1.2 : 0);
     if (score < bestScore) { bestScore = score; best = e; }
   }
   return best;
 }
-function updatePadAim(dt) {
-  const rsLen = Math.hypot(padState.rs[0], padState.rs[1]);
-  const lsLen = Math.hypot(padState.ls[0], padState.ls[1]);
-  padAim.aiming = rsLen > 0.14;
-  let wantDX = padAim.dirX, wantDZ = padAim.dirZ;
+function updatePadAimFor(pl, ps, dt) {
+  const aim = pl.padAim;
+  const rsLen = Math.hypot(ps.rs[0], ps.rs[1]);
+  const lsLen = Math.hypot(ps.ls[0], ps.ls[1]);
+  aim.aiming = rsLen > 0.14;
+  let wantDX = aim.dirX, wantDZ = aim.dirZ;
   let wantDist = 4.2;
   if (rsLen > 0.14) {
-    const w = padStickWorld(padState.rs[0], padState.rs[1]);
+    const w = padStickWorld(ps.rs[0], ps.rs[1]);
     const wl = Math.hypot(w[0], w[1]) || 1;
     wantDX = w[0] / wl; wantDZ = w[1] / wl;
-    // Nonlinear curve keeps reticle slow & controllable near center, capped inside comfort ring
     const curved = Math.pow(Math.min(1, rsLen), 1.55);
     wantDist = 2.0 + curved * (PAD_AIM_MAX - 2.0);
   } else if (lsLen > 0.2) {
-    const w = padStickWorld(padState.ls[0], padState.ls[1]);
+    const w = padStickWorld(ps.ls[0], ps.ls[1]);
     const wl = Math.hypot(w[0], w[1]) || 1;
     wantDX = w[0] / wl; wantDZ = w[1] / wl;
     wantDist = 4.2;
   } else {
-    wantDX = Math.sin(player.yaw); wantDZ = Math.cos(player.yaw);
+    wantDX = Math.sin(pl.yaw); wantDZ = Math.cos(pl.yaw);
     wantDist = 4.2;
   }
   const kDir = 1 - Math.exp(-dt * (rsLen > 0.14 ? 14 : 7));
-  const nx = padAim.dirX + (wantDX - padAim.dirX) * kDir;
-  const nz = padAim.dirZ + (wantDZ - padAim.dirZ) * kDir;
+  const nx = aim.dirX + (wantDX - aim.dirX) * kDir;
+  const nz = aim.dirZ + (wantDZ - aim.dirZ) * kDir;
   const nl = Math.hypot(nx, nz) || 1;
-  padAim.dirX = nx / nl;
-  padAim.dirZ = nz / nl;
-  padAim.dist += (wantDist - padAim.dist) * (1 - Math.exp(-dt * 11));
+  aim.dirX = nx / nl;
+  aim.dirZ = nz / nl;
+  aim.dist += (wantDist - aim.dist) * (1 - Math.exp(-dt * 11));
 
-  padAim.enemy = pickPadTarget(padAim.dirX, padAim.dirZ, rsLen > 0.14);
-  if (padAim.enemy) {
-    padAim.x = padAim.enemy.x;
-    padAim.z = padAim.enemy.z;
+  aim.enemy = pickPadTargetFor(pl, aim.dirX, aim.dirZ, rsLen > 0.14);
+  if (aim.enemy) {
+    aim.x = aim.enemy.x;
+    aim.z = aim.enemy.z;
   } else {
-    padAim.x = player.x + padAim.dirX * padAim.dist;
-    padAim.z = player.z + padAim.dirZ * padAim.dist;
+    aim.x = pl.x + aim.dirX * aim.dist;
+    aim.z = pl.z + aim.dirZ * aim.dist;
   }
 
-  // Project onto screen and clamp softly within inner viewport margin so it never hits edges/menus
-  const sp = project(padAim.x, game.world.floorY + (padAim.enemy ? 0.9 : 0.05), padAim.z);
+  const sp = project(aim.x, game.world.floorY + (aim.enemy ? 0.9 : 0.05), aim.z);
   if (sp) {
     const W = canvas.clientWidth, H = canvas.clientHeight;
-    const padX = W * 0.12, padY = H * 0.12;
-    padAim.sx = Math.max(padX, Math.min(W - padX, sp[0]));
-    padAim.sy = Math.max(padY, Math.min(H - padY, sp[1]));
+    const padX = W * 0.1, padY = H * 0.1;
+    aim.sx = Math.max(padX, Math.min(W - padX, sp[0]));
+    aim.sy = Math.max(padY, Math.min(H - padY, sp[1]));
   } else {
-    padAim.sx = -1; padAim.sy = -1;
+    aim.sx = -1; aim.sy = -1;
   }
 }
 
-window.addEventListener('keydown', () => { if (gamepad.isActive()) gamepad.setInactive(); }, true);
+window.addEventListener('keydown', () => {
+  const p0Slot = padSlotForPlayer(0);
+  if (p0Slot >= 0 && gamepad.getSlot(p0Slot).active) gamepad.setInactive(p0Slot);
+}, true);
 
-function useSkill(id, auto) {
+function useSkill(id, auto) { useSkillFor(player, id, auto, padStateForPlayer(0)); }
+function useSkillFor(pl, id, auto, ps) {
   const sim = game.sim;
-  if (!sim || game.menu || busy || game.hero.hp <= 0) return;
-  const usePad = padState.active && !auto;
-  let c = usePad ? [padAim.x, padAim.z] : (!auto && cursorFloor(hover.x, hover.y));
+  if (!sim || game.menu || busy) return;
+  const st = sim.stateOf(pl);
+  if (st.downed || st.hero.hp <= 0) return;
+  const isP1 = pl.idx === 0;
+  const usePad = !!(ps && ps.active && !auto) || !isP1;
+  const aim = pl.padAim;
+  let c = usePad ? [aim.x, aim.z] : (!auto && cursorFloor(hover.x, hover.y));
   if (!c) {
-    // touch fallback: aim along stick, else nearest enemy, else facing
-    const sl = Math.hypot(stick.x, stick.y);
-    let yaw = player.yaw;
+    const sl = isP1 ? Math.hypot(stick.x, stick.y) : 0;
+    let yaw = pl.yaw;
     if (sl > 0.2) yaw = Math.atan2(stickWorld()[0], stickWorld()[1]);
-    else if (id !== 'dash') { const e = nearestEnemy(14); if (e) yaw = Math.atan2(e.x - player.x, e.z - player.z); }
-    c = [player.x + Math.sin(yaw) * 8, player.z + Math.cos(yaw) * 8];
+    else if (id !== 'dash') { const e = nearestEnemy(14); if (e) yaw = Math.atan2(e.x - pl.x, e.z - pl.z); }
+    c = [pl.x + Math.sin(yaw) * 8, pl.z + Math.cos(yaw) * 8];
   }
   const lockedEnemy = usePad
-    ? (padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null)
+    ? (aim.enemy && !aim.enemy.dying ? aim.enemy : null)
     : (!auto && hover.enemy && !hover.enemy.dying ? hover.enemy : null);
   let ok = false;
   if (id === 'pulse') {
     const t = lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
-    ok = sim.pulse(player, t[0], t[1], lockedEnemy);
-    if (ok) player.path = null;
+    ok = sim.pulse(pl, t[0], t[1], lockedEnemy);
+    if (ok) pl.path = null;
   } else if (id === 'nova') {
     let t = lockedEnemy ? [lockedEnemy.x, lockedEnemy.z] : c;
     if (auto) { const e = nearestEnemy(11); if (e) t = [e.x, e.z]; }
-    ok = sim.nova(player, t[0], t[1]);
+    ok = sim.nova(pl, t[0], t[1]);
   } else if (id === 'dash') {
-    // Dash goes along movement stick if held, else aim direction
-    if (usePad && Math.hypot(padState.ls[0], padState.ls[1]) > 0.2) {
-      const w = padStickWorld(padState.ls[0], padState.ls[1]);
-      c = [player.x + w[0] * 8, player.z + w[1] * 8];
+    if (usePad && ps && Math.hypot(ps.ls[0], ps.ls[1]) > 0.2) {
+      const w = padStickWorld(ps.ls[0], ps.ls[1]);
+      c = [pl.x + w[0] * 8, pl.z + w[1] * 8];
     }
-    ok = sim.dash(player, c[0], c[1]);
-  } else if (id === 'stim') ok = sim.stim();
-  if (!ok && id !== 'stim' && sim.cd[id] <= 0 && game.hero.en < (sim.ab[id].cost || 0)) flashSkill(id);
+    ok = sim.dash(pl, c[0], c[1]);
+  } else if (id === 'stim') ok = sim.stim(pl);
+  if (isP1 && !ok && id !== 'stim' && st.cd[id] <= 0 && st.hero.en < (st.ab[id].cost || 0)) flashSkill(id);
 }
 // the stick direction on the floor: up on screen = away from the camera
 function stickWorld() {
@@ -1185,7 +1452,7 @@ function pickHover() {
     if (d < 1 && d < best) { best = d; hover.enemy = e; }
   }
 }
-canvas.addEventListener('wheel', (e) => { cam.dist = Math.max(18, Math.min(110, cam.dist * Math.exp(e.deltaY * 0.0012))); e.preventDefault(); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { cam.baseDist = Math.max(18, Math.min(110, cam.baseDist * Math.exp(e.deltaY * 0.0012))); cam.dist = cam.baseDist; e.preventDefault(); }, { passive: false });
 
 function rotate(dir) {
   cam.view = (cam.view + dir + 4) % 4;
@@ -1225,44 +1492,114 @@ function moveToCursor(force) {
   const path = game.world.nav.path(player.x, player.z, p[0], p[1], PLAYER_R);
   if (path && path.length) player.path = path;
 }
-function nearestInteract() {
+function nearestInteract(who) {
   if (!game.world || !game.world.interact) return null;
+  const list = who ? [who] : players;
   let best = null, bd = 1e9;
-  for (const it of game.world.interact) {
-    if (!it.label) continue;
-    const d = Math.hypot(player.x - it.x, player.z - it.z);
-    if (d < it.r && d < bd) { bd = d; best = it; }
+  for (const pl of list) {
+    if (game.sim && game.sim.stateOf(pl).downed) continue;
+    for (const it of game.world.interact) {
+      if (!it.label) continue;
+      const d = Math.hypot(pl.x - it.x, pl.z - it.z);
+      if (d < it.r && d < bd) { bd = d; best = it; }
+    }
   }
   return best;
 }
-function interact() {
+function interact(who) {
   if (game.menu || busy) return;
-  const it = nearestInteract();
-  if (it) it.act();
+  const it = nearestInteract(who);
+  if (it) {
+    if (who && it.act === openVendor) game.vendIdx = who.idx;
+    it.act();
+  }
 }
 
 // ------------------------------------------------------------------ update
-function updatePlayer(dt, now) {
+function updateParty(dt, now) {
+  const p0Pad = padStateForPlayer(0);
+  updatePlayer(dt, now, p0Pad);
+  for (let i = 1; i < players.length; i++) {
+    updateCoopPlayer(players[i], dt, padStateForPlayer(i));
+  }
+  // Soft party tether: keep stragglers from getting stranded far behind a corner
+  if (players.length > 1 && game.sim && game.world && game.world.nav) {
+    const alive = players.filter((p) => !game.sim.stateOf(p).downed);
+    if (alive.length > 1) {
+      let cx = 0, cz = 0;
+      for (const p of alive) { cx += p.x; cz += p.z; }
+      cx /= alive.length; cz /= alive.length;
+      const anchor = alive[0];
+      for (const p of alive) {
+        if (Math.hypot(p.x - cx, p.z - cz) > 22) {
+          const [nx, nz] = spawnOffsetNear(anchor.x, anchor.z, p.idx);
+          p.x = nx; p.z = nz; p.path = null;
+          game.sim.stateOf(p).invuln = Math.max(game.sim.stateOf(p).invuln, 0.8);
+          game.sim.floaters.push({ x: nx, y: 2.2, z: nz, text: 'WARP', col: p.color, t: 0 });
+        }
+      }
+    }
+  }
+  revealAround();
+}
+function updateCoopPlayer(pl, dt, ps) {
   const nav = game.world.nav;
   const sim = game.sim;
-  const run = RUN * (1 + (sim ? sim.stats.move : 0) / 100);
-  if (sim && (game.hero.hp <= 0 || sim.dashing)) {
-    const ox = player.x, oz = player.z;
-    void ox; void oz;
-    player.speed *= 0.9;
-    if (sim.dashing) { player.phase += dt * 20; player.speed = 1; }
-    revealAround();
+  const st = sim ? sim.stateOf(pl) : null;
+  if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
+    pl.speed *= 0.9;
+    if (st.dashing) { pl.phase += dt * 20; pl.speed = 1; }
     return;
   }
+  const run = RUN * (1 + (st ? st.stats.move : 0) / 100);
+  if (ps && ps.active) {
+    updatePadAimFor(pl, ps, dt);
+    if (sim && ps.attackHeld) {
+      const tgt = pl.padAim.enemy && !pl.padAim.enemy.dying ? pl.padAim.enemy : null;
+      const yaw = tgt ? Math.atan2(tgt.x - pl.x, tgt.z - pl.z) : padAimYawFor(pl);
+      sim.attack(pl, yaw, tgt);
+    }
+    const ox = pl.x, oz = pl.z;
+    let mx = 0, mz = 0;
+    if (Math.hypot(ps.ls[0], ps.ls[1]) > 0.05) {
+      const w = padStickWorld(ps.ls[0], ps.ls[1]);
+      mx += w[0]; mz += w[1];
+    }
+    if (mx || mz) {
+      const l = Math.hypot(mx, mz);
+      const s = run * dt * Math.min(1, l) / l;
+      [pl.x, pl.z] = nav.step(pl.x, pl.z, mx * s, mz * s, PLAYER_R);
+      pl.yaw = turn(pl.yaw, Math.atan2(mx, mz), dt);
+    }
+    const moved = Math.hypot(pl.x - ox, pl.z - oz);
+    pl.phase += moved * 2.6;
+    const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
+    pl.speed += (target - pl.speed) * (1 - Math.exp(-dt * 12));
+  } else {
+    pl.speed *= Math.exp(-dt * 10);
+  }
+}
+function updatePlayer(dt, now, p0Pad) {
+  const nav = game.world.nav;
+  const sim = game.sim;
+  const st = sim ? sim.stateOf(player) : null;
+  const run = RUN * (1 + (st ? st.stats.move : 0) / 100);
+  if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
+    player.speed *= 0.9;
+    if (st.dashing) { player.phase += dt * 20; player.speed = 1; }
+    return;
+  }
+  const pActive = !!(p0Pad && p0Pad.active);
+  if (pActive) updatePadAimFor(player, p0Pad, dt);
   // touch or controller attack button: lock onto broad-locked enemy or aim inside comfort circle
-  if (sim && padState.attackHeld && !player.target) {
+  if (sim && pActive && p0Pad.attackHeld && !player.target) {
     const tgt = padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null;
     player.path = null;
     const yaw = tgt ? Math.atan2(tgt.x - player.x, tgt.z - player.z) : Math.atan2(padAim.dirX, padAim.dirZ);
     sim.attack(player, yaw, tgt);
   } else if (sim && attackHeld.on && !player.target) {
     const hasMove = Math.hypot(stick.x, stick.y) > 0.2;
-    const e = !hasMove ? nearestEnemy(sim.stats.weapon.ranged ? sim.stats.reach : 9) : null;
+    const e = !hasMove ? nearestEnemy(st.stats.weapon.ranged ? st.stats.reach : 9) : null;
     if (e) player.target = e;
     else { player.path = null; sim.attack(player, hasMove ? Math.atan2(...stickWorld()) : player.yaw); }
   }
@@ -1272,8 +1609,7 @@ function updatePlayer(dt, now) {
     if (e.dying || e.hp <= 0) { player.target = null; player.path = null; }
     else {
       const d = Math.hypot(e.x - player.x, e.z - player.z);
-      const S = sim.stats;
-      // guns and decks shoot from range (with a clear line), blades close in
+      const S = st.stats;
       const inReach = S.weapon.ranged ? d <= S.reach * 0.92 + e.r && game.world.nav.los(player.x, player.z, e.x, e.z, 0.05) : d <= S.reach + e.r;
       if (inReach) {
         player.path = null;
@@ -1298,7 +1634,7 @@ function updatePlayer(dt, now) {
   if (held('right')) { mx += rt[0]; mz += rt[1]; }
   if (held('left')) { mx -= rt[0]; mz -= rt[1]; }
   if (Math.hypot(stick.x, stick.y) > 0.15) { const w = stickWorld(); mx += w[0]; mz += w[1]; }
-  if (Math.hypot(padState.ls[0], padState.ls[1]) > 0.05) { const w = padStickWorld(padState.ls[0], padState.ls[1]); mx += w[0]; mz += w[1]; }
+  if (pActive && Math.hypot(p0Pad.ls[0], p0Pad.ls[1]) > 0.05) { const w = padStickWorld(p0Pad.ls[0], p0Pad.ls[1]); mx += w[0]; mz += w[1]; }
   let moved = 0;
   const ox = player.x, oz = player.z;
   if (mx || mz) {
@@ -1330,18 +1666,29 @@ function updatePlayer(dt, now) {
   player.phase += moved * 2.6;
   const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
   player.speed += (target - player.speed) * (1 - Math.exp(-dt * 12));
-  revealAround();
 }
-// reveal the map around the player
+// reveal the map around all active players
 function revealAround() {
   if (game.mode === 'level') {
     const L = game.layout, T = LV.T;
-    const cx = Math.floor(player.x / T), cz = Math.floor(player.z / T);
-    for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
-      const x = cx + dx, z = cz + dz;
-      if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 17) game.explored[z * L.W + x] = 1;
+    for (const pl of players) {
+      const cx = Math.floor(pl.x / T), cz = Math.floor(pl.z / T);
+      for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
+        const x = cx + dx, z = cz + dz;
+        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 17) game.explored[z * L.W + x] = 1;
+      }
     }
   }
+}
+function partyFocus() {
+  const list = game.sim ? players.filter((p) => !game.sim.stateOf(p).downed) : players;
+  const use = list.length ? list : players;
+  let cx = 0, cz = 0;
+  for (const p of use) { cx += p.x; cz += p.z; }
+  cx /= use.length; cz /= use.length;
+  let spread = 0;
+  for (const p of use) spread = Math.max(spread, Math.hypot(p.x - cx, p.z - cz));
+  return { cx, cz, spread };
 }
 function turn(a, b, dt) {
   let d = b - a;
@@ -1361,9 +1708,14 @@ function updateCamera(dt, now) {
   let d = yt - cam.yaw;
   d = Math.atan2(Math.sin(d), Math.cos(d));
   cam.yaw += d * (1 - Math.exp(-dt * 8));
+  const { cx, cz, spread } = partyFocus();
   const k = 1 - Math.exp(-dt * 6);
-  cam.target[0] += (player.x - cam.target[0]) * k;
-  cam.target[1] += (player.z - cam.target[1]) * k;
+  cam.target[0] += (cx - cam.target[0]) * k;
+  cam.target[1] += (cz - cam.target[1]) * k;
+  if (players.length > 1) {
+    const wantDist = Math.max(cam.baseDist, Math.min(86, cam.baseDist + Math.max(0, spread - 4.5) * 1.95));
+    cam.dist += (wantDist - cam.dist) * (1 - Math.exp(-dt * 4));
+  }
   void now;
 }
 
@@ -1397,8 +1749,9 @@ function drawMinimap() {
     const sc = overlay
       ? S / (Math.min(Math.max(L.W, L.H) * 1.15, 38) * T)
       : (S * 0.92) / (Math.hypot(L.W, L.H) * T);
-    const midX = overlay ? player.x : L.W * T * 0.5;
-    const midZ = overlay ? player.z : L.H * T * 0.5;
+    const pf = partyFocus();
+    const midX = overlay ? pf.cx : L.W * T * 0.5;
+    const midZ = overlay ? pf.cz : L.H * T * 0.5;
     const th = THEME_BY_ID[game.level.theme].look;
 
     applyCamMapTransform(midX, midZ, sc);
@@ -1476,15 +1829,16 @@ function drawMinimap() {
         g.fillRect(l.x - sz / 2, l.z - sz / 2, sz, sz);
       }
     }
-    dot(g, player.x, player.z, (overlay ? 1.55 : 1) / sc);
+    for (const pl of players) dot(g, pl.x, pl.z, (overlay ? 1.55 : 1) / sc, pl.yaw, players.length > 1 ? pl.color : '#ff2a6d');
     g.restore();
   } else {
     const h = game.world.hub;
     const sc = overlay
       ? S / (HUB.extent * 1.45)
       : (S * 0.92) / (2 * HUB.extent * 1.414);
-    const midX = overlay ? player.x : 0;
-    const midZ = overlay ? player.z : 0;
+    const pf = partyFocus();
+    const midX = overlay ? pf.cx : 0;
+    const midZ = overlay ? pf.cz : 0;
     if (!overlay) {
       g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
     }
@@ -1507,15 +1861,15 @@ function drawMinimap() {
       for (const l of h.lots) g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
       g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.fill();
     }
-    dot(g, player.x, player.z, (overlay ? 1.55 : 1) / sc);
+    for (const pl of players) dot(g, pl.x, pl.z, (overlay ? 1.55 : 1) / sc, pl.yaw, players.length > 1 ? pl.color : '#ff2a6d');
     g.restore();
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
-function dot(g, x, y, sc = 1) {
-  g.fillStyle = '#ff2a6d'; g.beginPath(); g.arc(x, y, 3.5 * sc, 0, 7); g.fill();
+function dot(g, x, y, sc = 1, yaw = player.yaw, col = '#ff2a6d') {
+  g.fillStyle = col; g.beginPath(); g.arc(x, y, 3.5 * sc, 0, 7); g.fill();
   g.strokeStyle = '#fff'; g.lineWidth = 1.5 * sc;
-  g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(player.yaw) * 9 * sc, y + Math.cos(player.yaw) * 9 * sc); g.stroke();
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(yaw) * 9 * sc, y + Math.cos(yaw) * 9 * sc); g.stroke();
 }
 
 // ------------------------------------------------------------------ frame
@@ -1566,18 +1920,25 @@ function frame(now) {
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
-  padState = gamepad.poll(dt, !!game.menu, opts.padStyle);
+  padStates = gamepad.pollAll(dt, !!game.menu, opts.padStyle);
+  padState = padStateForPlayer(0) || padStates[0] || padState;
   syncPadLockHint();
   const sim = game.sim;
   if (playing) {
-    if (padState.active) updatePadAim(dt);
     const prevShake = sim ? sim.shake : 0;
-    const prevHurt = sim ? sim.hurtFlash : 0;
-    updatePlayer(dt, now);
+    const prevHurts = sim ? players.map((p) => sim.stateOf(p).hurtFlash || 0) : [];
+    updateParty(dt, now);
     if (sim) {
-      sim.update(dt, player);
-      if (padState.active && (sim.shake > prevShake + 0.15 || sim.hurtFlash > prevHurt + 0.2)) {
-        gamepad.rumble(Math.min(1, Math.max(sim.shake * 0.6, sim.hurtFlash * 0.8)), 0.45, 130);
+      sim.update(dt, players);
+      const shook = sim.shake > prevShake + 0.15;
+      for (let i = 0; i < players.length; i++) {
+        const slot = padSlotForPlayer(i);
+        const ps = slot >= 0 ? padStates[slot] : null;
+        if (!ps || !ps.active) continue;
+        const hurt = (sim.stateOf(players[i]).hurtFlash || 0) > (prevHurts[i] || 0) + 0.2;
+        if (shook || hurt) {
+          gamepad.rumble(Math.min(1, Math.max(sim.shake * 0.6, hurt ? 0.85 : 0)), 0.45, 130, slot);
+        }
       }
     }
     if (now - (persist.t || 0) > 15000) { persist.t = now; persist(); }
@@ -1586,14 +1947,25 @@ function frame(now) {
   drawMinimap();
   let nActors = 0;
   if (sim && (game.mode === 'hub' || game.mode === 'level')) {
-    nActors = sim.pack(player);
+    nActors = sim.pack(players);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
-    const usePad = padState.active && !game.menu;
+    const p0Pad = padStateForPlayer(0);
+    const usePad = !!(p0Pad && p0Pad.active && !game.menu);
+    const anyLabelsHeld = held('labels') || padStates.some((ps) => ps && ps.labelsHeld);
     const floorPt = usePad ? [padAim.x, padAim.z] : (!game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
     const uiHover = usePad ? { x: padAim.sx, y: padAim.sy } : hover;
     const uiEnemy = usePad ? padAim.enemy : (hover.enemy || player.target);
-    labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, held('labels') || padState.labelsHeld, {
+    const partyUi = players.length > 1 ? players.map((p) => {
+      const st = sim.stateOf(p);
+      const ps = padStateForPlayer(p.idx);
+      return {
+        idx: p.idx, x: p.x, z: p.z, visible: p.visible, color: p.color,
+        downed: st.downed, reviveProg: st.reviveProg,
+        padActive: !!(ps && ps.active), padAim: p.padAim,
+      };
+    }) : null;
+    labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
       textScale: opts.textScale || 1,
       cursorViz: opts.cursorViz || 'lock',
       cursorColor: opts.cursorColor || '#05d9e8',
@@ -1601,13 +1973,17 @@ function frame(now) {
       hover: uiHover,
       floorPt,
       playerPt: [player.x, player.z],
-      clicking: !!(mouse && mouse.down) || padState.attackHeld,
+      clicking: !!(mouse && mouse.down) || (usePad && p0Pad.attackHeld),
       padActive: usePad,
       padRadius: PAD_AIM_MAX,
       padAiming: padAim.aiming,
+      party: partyUi,
     });
-    updateHud(sim, game.hero);
-    canvas.style.cursor = padState.active ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
+    updateHud(sim, game.hero, {
+      players,
+      onOpenChar: (idx) => { if (!game.menu) openInventory(game.charTab || 'gear', idx); },
+    });
+    canvas.style.cursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
   } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
   const it = playing ? nearestInteract() : null;
@@ -1676,4 +2052,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, openCoopMenu, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };

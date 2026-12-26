@@ -57,6 +57,53 @@
   #loc { position: absolute; left: 14px; top: 12px; text-shadow: 0 0 10px #000; }
   #loc .a { color: var(--dim); letter-spacing: 0.3em; font-size: calc(11px * var(--ts)); }
   #loc .n { font-size: calc(17px * var(--ts)); letter-spacing: 0.12em; }
+  #coopBadge { position: absolute; left: 14px; top: calc(50px + 8px * var(--ts)); padding: 3px 9px; background: rgba(6, 10, 18, 0.84); border: 1px solid #24344a; border-left: 3px solid var(--acc); color: var(--acc); font-size: calc(10.5px * var(--ts)); letter-spacing: 0.08em; text-shadow: 0 0 6px #000; }
+  #coopBadge b { color: #ffd02a; font-weight: normal; }
+  body.coop #hint { top: calc(78px + 20px * var(--ts)); }
+  body.coop #prompt { bottom: max(16%, 122px); }
+  #partyHud { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 8px; max-width: 96vw; pointer-events: auto; }
+  .pcard { --pc: #05d9e8; width: calc(228px * max(0.88, min(1.15, var(--ts)))); background: rgba(5, 8, 14, 0.86); border: 1px solid #1d2a3a; border-left: 3px solid var(--pc); padding: 6px 8px 5px; box-shadow: 0 4px 16px rgba(0,0,0,0.6); transition: border-color 0.15s, box-shadow 0.15s; }
+  .pcard.downed { border-color: #ff2a6d; box-shadow: 0 0 18px rgba(255,42,109,0.55); animation: downedPulse 1s infinite; }
+  @keyframes downedPulse { 0%, 100% { background: rgba(45, 6, 16, 0.88); } 50% { background: rgba(18, 6, 12, 0.88); } }
+  .pcard .ptop { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; font-size: calc(11px * var(--ts)); }
+  .pcard .pbadge { color: var(--pc); font-weight: bold; letter-spacing: 0.08em; }
+  .pcard .pcls { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pcard .plvl { color: var(--acc); margin-left: auto; white-space: nowrap; }
+  .pcard .plvl.pts { color: #ffd02a; }
+  .pcard .pcred { color: #ffd02a; font-size: calc(10px * var(--ts)); white-space: nowrap; }
+  .pcard .pbar { position: relative; height: calc(13px * max(0.9, var(--ts) * 0.92)); background: rgba(4,6,10,0.9); border: 1px solid #1d2a3a; margin-bottom: 3px; }
+  .pcard .pbar.en { height: calc(9px * max(0.9, var(--ts) * 0.9)); }
+  .pcard .pbar .fill { position: absolute; inset: 0 auto 0 0; transition: width 0.1s; }
+  .pcard .pbar.hp .fill { background: linear-gradient(#ff4a6a, #b0103a); }
+  .pcard.downed .pbar.hp .fill { background: linear-gradient(#39ff8a, #0e8a4a); }
+  .pcard .pbar.en .fill { background: linear-gradient(#3af0ff, #0a7ab0); }
+  .pcard .pbar span { position: absolute; inset: 0; text-align: center; font-size: calc(10px * var(--ts)); line-height: calc(13px * max(0.9, var(--ts) * 0.92)); text-shadow: 0 0 4px #000; }
+  .pcard .pskills { display: flex; gap: 4px; align-items: center; margin-top: 3px; }
+  .pcard .psk { position: relative; flex: 1; height: 18px; background: rgba(8, 12, 20, 0.9); border: 1px solid #24344a; font-size: calc(9.5px * var(--ts)); display: flex; align-items: center; justify-content: center; gap: 2px; overflow: hidden; color: var(--fg); }
+  .pcard .psk .cd { position: absolute; inset: auto 0 0 0; background: rgba(0,0,0,0.72); }
+  .pcard .psk.dim { opacity: 0.4; }
+  .pcard .pxp { height: 2px; background: #141c28; margin-top: 4px; }
+  .pcard .pxp .fill { height: 100%; background: #ffd02a; width: 0; }
+  /* co-op lobby & party switcher */
+  .coop-bar { background: #080d16; border: 1px solid #1d2a3a; border-left: 3px solid var(--acc); padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .coop-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .coop-row .lbl { color: var(--dim); font-size: calc(11.5px * var(--ts)); letter-spacing: 0.12em; text-transform: uppercase; margin-right: 4px; }
+  .coop-cnt button { padding: 4px 10px; font-size: calc(12px * var(--ts)); }
+  .coop-cnt button.on { border-color: var(--acc); background: #12243c; color: #fff; box-shadow: 0 0 10px rgba(5,217,232,0.3); }
+  .coop-scale { margin-left: auto; font-size: calc(11px * var(--ts)); color: var(--dim); }
+  .coop-scale b { color: #ffd02a; font-weight: normal; }
+  .coop-slots { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pslot { --pc: #05d9e8; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; background: #0a101b; border: 1px solid #24344a; border-left: 3px solid var(--pc); font-size: calc(12px * var(--ts)); cursor: pointer; }
+  .pslot.on { border-color: var(--pc); background: #121e30; color: #fff; box-shadow: 0 0 12px color-mix(in srgb, var(--pc) 35%, transparent); }
+  .pslot .tag { color: var(--pc); font-weight: bold; }
+  .pslot .inp { color: var(--dim); font-size: calc(10px * var(--ts)); }
+  .pswitch { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #1a2636; }
+  .pswitch button { --pc: #05d9e8; border-left: 3px solid var(--pc); padding: 4px 10px; font-size: calc(12px * var(--ts)); }
+  .pswitch button.on { border-color: var(--pc); background: #122034; color: #fff; }
+  .pswitch button .pts { color: #ffd02a; margin-left: 4px; }
+  @media (max-width: 960px) {
+    .pcard { width: 22vw; min-width: 140px; padding: 4px 5px; }
+  }
   #minimap { position: absolute; right: 12px; top: 12px; width: 220px; height: 220px; background: rgba(4, 6, 10, 0.72); border: 1px solid #1d2a3a; image-rendering: pixelated; pointer-events: none; }
   #minimap.overlay { position: fixed; left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%); width: 92vw; height: 92vh; background: transparent; border: none; image-rendering: auto; pointer-events: none; }
   .pad-focus { outline: 2px solid var(--acc) !important; outline-offset: 2px; box-shadow: 0 0 14px rgba(5, 217, 232, 0.55) !important; }
@@ -265,12 +312,14 @@
 
 <div id="hud" class="hidden">
   <div id="loc"><div class="a"></div><div class="n"></div></div>
+  <div id="coopBadge" class="hidden"></div>
   <canvas id="minimap" width="220" height="220"></canvas>
   <div id="prompt" class="hidden"></div>
   <button id="padLockHint" class="hidden" type="button">Click anywhere to lock mouse for controller · Esc unlocks</button>
   <div id="hint">click: move / attack · shift+click: attack in place · RMB: pulse · 1 nova · 2 dash · Q stim · I inventory · Alt: loot · E: interact · Z/C: rotate · M: map</div>
   <div id="bossbar" class="hidden"><div class="name"></div><div class="track"><div class="fill"></div></div></div>
   <div id="toasts"></div>
+  <div id="partyHud" class="hidden"></div>
   <div id="bars">
     <div><div id="lvl">LV 1</div><div class="bar"><div class="fill" id="hpFill"></div><span id="hpText"></span></div></div>
     <div id="skills">
@@ -325,6 +374,7 @@
     <div class="sub" id="pauseWhere"></div>
     <div class="items">
       <button data-act="resume">Resume</button>
+      <button data-act="coop" id="btnCoop">Local co-op party (1–4P)…</button>
       <button data-act="recall" id="btnRecall">Return to the hub</button>
       <button data-act="options">Options</button>
       <button data-act="dev">Level inspector</button>
@@ -396,8 +446,27 @@
   </div>
 </div>
 
+<div id="coop-menu" class="menu hidden">
+  <div class="box wide">
+    <h2>LOCAL CO-OP PARTY (1–4 PLAYERS)</h2>
+    <div class="sub">Add or remove local teammates mid-run, pick classes for new slots, or press Start/A on extra controllers to hot-join.</div>
+    <div id="coopMenuBody"></div>
+    <div class="opt" style="margin-top:10px">
+      <label>Player 1 input assignment</label>
+      <select id="optP1Pad">
+        <option value="auto">auto (KB+M + pads; if fewer pads than players, Pad 1 → P2)</option>
+        <option value="pad0">Pad 1 → P1 (4 controllers)</option>
+        <option value="kbm">KB+M → P1 (Pad 1 → P2, Pad 2 → P3, Pad 3 → P4)</option>
+      </select>
+    </div>
+    <div class="note" id="coopPadNote"></div>
+    <div class="items" style="margin-top:14px"><button data-act="back">Back</button></div>
+  </div>
+</div>
+
 <div id="inventory-menu" class="menu hidden">
   <div class="box wide char">
+    <div id="charPartyBar" class="pswitch hidden"></div>
     <div id="charBody"></div>
     <div class="note" id="invNote"></div>
     <div class="items" style="margin-top:10px"><button data-act="close">Close</button></div>
@@ -407,7 +476,8 @@
 <div id="class-menu" class="menu hidden">
   <div class="box wide classes">
     <h2>CHOOSE YOUR EDGE</h2>
-    <div class="sub">Three ways to survive the descent. The class decides your skills, your skill trees and the kit you start with; gear can be anything.</div>
+    <div class="sub">Play solo or up to 4-player local co-op. Enemy strength, pack counts, and loot drops scale with your party size.</div>
+    <div id="coopSetup"></div>
     <div id="classList"></div>
     <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="back">Back</button></div>
   </div>
@@ -416,6 +486,7 @@
 <div id="vendor-menu" class="menu hidden">
   <div class="box wide">
     <h2>MAGS · FIXER</h2>
+    <div id="vendPartyBar" class="pswitch hidden"></div>
     <div class="sub">"Everything here fell off something. Don't ask what." — <span id="vendCredits"></span></div>
     <div class="vend">
       <div><h3>FOR SALE</h3><div id="vendStock"></div>
