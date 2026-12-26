@@ -710,6 +710,8 @@ fn actorCount() -> u32 { return u32(u.pick.z + 0.5); }
 const MAX_CAND = 16u;
 var<private> cand: array<u32, 16>;
 var<private> candN: u32 = 0u;
+var<private> skipPrimId: i32 = -1;
+var<private> skipHolos: bool = false;
 
 fn carve(p: vec3f, d: f32) -> f32 {
   let m = gridMask(CRGRID_V4, u.crGrid, p.xz);
@@ -830,8 +832,11 @@ fn mapBandDist(p: vec3f, br: vec2u) -> f32 {
   let end = br.x + br.y;
   for (var k = br.x; k < end; k++) {
     let i = primIdx[k];
+    if (i32(i) == skipPrimId) { continue; }
     let pr = prims[i];
-    let op = u32(pr.c.w + 0.5) & 3u;
+    let pflags = u32(pr.c.w + 0.5);
+    if (skipHolos && (pflags >> 4u) == 7u) { continue; }
+    let op = pflags & 3u;
     var bc = pr.a.xyz;
     if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
     let rad = pr.c.z;
@@ -1366,6 +1371,261 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, see
   return s;
 }
 
+// ---- Real translucent animated 3D holograms (8 distinct variants!)
+// Variants (encoded in floor(seed / 1000.0) mod 8, or auto-hashed from world pos if seed == 0):
+//   0 = 3D Rotating Cyber-Globe & Orbiting Satellites
+//   1 = Swimming Neon Cyber-Koi / Dragon Ribbon
+//   2 = Spinning 3D DNA Double Helix & Bio-Scanner
+//   3 = Cyber-Oni / Sentinel Hologram Mask
+//   4 = Rotating 3D Tesseract / Gyroscope Core
+//   5 = Matrix Cyber-Ad & Scrolling Glyph Rain
+//   6 = Synthwave Horizon Sun & Live Audio Spectrum
+//   7 = Blade Runner Rotating Cyber-Figure & Rising Rings
+fn rot2(p: vec2f, a: f32) -> vec2f {
+  let c = cos(a); let s = sin(a);
+  return vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+fn holoCore2D(uv: vec2f, tm: f32, vtype: i32, sub: f32, vd: vec3f) -> vec2f {
+  // Returns vec2f(primaryIntensity, secondaryAccentIntensity)
+  var p1 = 0.0;
+  var p2 = 0.0;
+  // Subtle view-angle parallax shift for real 3D floating depth
+  let par = vd.xy * 0.08;
+  let u0 = uv + par;
+
+  if (vtype == 0) {
+    // 0: ROTATING 3D WIREFRAME CYBER-GLOBE + ORBITAL RING + SATELLITES
+    let r = 0.56;
+    let d2 = dot(u0, u0);
+    if (d2 < r * r) {
+      let z = sqrt(max(r * r - d2, 0.0));
+      var sp = vec3f(u0.x, u0.y, z) / r;
+      let tilt = rot2(sp.yz, 0.32); sp.y = tilt.x; sp.z = tilt.y;
+      let lon = atan2(sp.x, sp.z) + tm * 0.9 + sub;
+      let lat = asin(clamp(sp.y, -1.0, 1.0));
+      let glon = smoothstep(0.08, 0.0, abs(fract(lon / 0.5236) - 0.5));
+      let glat = smoothstep(0.08, 0.0, abs(fract(lat / 0.3927) - 0.5));
+      let rim = pow(1.0 - clamp(z / r, 0.0, 1.0), 2.2);
+      let cont = smoothstep(0.54, 0.62, noise2(vec2f(lon * 1.4, lat * 2.2) + sub));
+      p1 = max(max(glon, glat) * 0.9, rim * 1.15) + cont * 0.28;
+      // Pulsing city node dots on globe
+      let b1 = smoothstep(0.09, 0.0, length(vec2f(fract(lon * 0.95) - 0.5, fract(lat * 1.6) - 0.5)));
+      p2 += b1 * 1.1;
+    }
+    // Tilted 3D orbital ring + racing satellite node
+    let ru = rot2(u0, -0.35);
+    let ringD = abs(length(vec2f(ru.x, ru.y * 3.1)) - 0.80);
+    let ring = smoothstep(0.032, 0.0, ringD);
+    let satAng = tm * 1.9 + sub;
+    let satP = vec2f(cos(satAng) * 0.80, sin(satAng) * 0.80 / 3.1);
+    let sat = smoothstep(0.06, 0.0, length(ru - satP));
+    p2 = max(p2, ring * 0.85 + sat * 1.5);
+  } else if (vtype == 1) {
+    // 1: SWIMMING NEON CYBER-KOI / DRAGON SERPENT
+    let t = tm * 1.7 + sub;
+    var bestB = 1e3;
+    var bestF = 1e3;
+    for (var i = 0; i < 11; i++) {
+      let fi = f32(i) / 10.0;
+      let ph = t - fi * 1.35;
+      let pos = vec2f(sin(ph) * 0.58, sin(ph * 2.0) * 0.30 + cos(ph * 0.7) * 0.14);
+      let rad = (0.115 * sin(fi * 3.14159) + 0.025) * (1.15 - fi * 0.55);
+      let d = length(u0 - pos) - rad;
+      bestB = min(bestB, d);
+      if (i == 2 || i == 6 || i == 9) {
+        let flap = sin(t * 6.0 - fi * 5.0) * 0.08;
+        let fpos = pos + vec2f(0.0, (select(-1.0, 1.0, i == 2)) * (0.11 + flap));
+        bestF = min(bestF, length((u0 - fpos) * vec2f(1.0, 2.2)) - 0.075);
+      }
+    }
+    let scaleGrid = 0.65 + 0.35 * sin((u0.x + u0.y) * 38.0 - t * 6.0);
+    p1 = smoothstep(0.028, 0.0, abs(bestB)) * 1.25 + smoothstep(0.01, -0.05, bestB) * 0.55 * scaleGrid;
+    p2 = smoothstep(0.025, 0.0, bestF) * 1.15;
+    // Water ripple rings behind koi
+    let rip = abs(fract(length(u0) * 2.4 - tm * 0.45) - 0.5);
+    p1 += smoothstep(0.04, 0.0, rip) * 0.25 * smoothstep(0.95, 0.2, length(u0));
+  } else if (vtype == 2) {
+    // 2: SPINNING 3D DNA DOUBLE HELIX + BIO-SCANNER
+    let y = u0.y;
+    let ph = y * 5.2 + tm * 2.4 + sub;
+    let x1 = sin(ph) * 0.34;
+    let x2 = -x1;
+    let z1 = cos(ph);
+    let d1 = abs(u0.x - x1);
+    let d2 = abs(u0.x - x2);
+    let s1 = smoothstep(0.042, 0.0, d1) * (0.65 + 0.45 * z1);
+    let s2 = smoothstep(0.042, 0.0, d2) * (0.65 - 0.45 * z1);
+    p1 = max(s1, s2) * 1.25;
+    // Horizontal base-pair rungs
+    let ry = abs(fract(y * 3.8 + tm * 0.55) - 0.5);
+    let inSpan = step(min(x1, x2), u0.x) * step(u0.x, max(x1, x2));
+    p2 = smoothstep(0.09, 0.0, ry) * inSpan * 0.95;
+    // Side diagnostic telemetry ruler ticks
+    let side = smoothstep(0.02, 0.0, abs(abs(u0.x) - 0.66)) * step(0.5, fract(u0.y * 9.0 - tm * 1.2));
+    p2 += side * 0.55;
+  } else if (vtype == 3) {
+    // 3: CYBER-ONI / SENTINEL HOLOGRAM MASK
+    let ax = vec2f(abs(u0.x), u0.y);
+    let bob = sin(tm * 2.1 + sub) * 0.04;
+    let m = vec2f(ax.x, ax.y - bob);
+    // Angular mask outline + jawline
+    let face = max(abs(m.x) - 0.44 + max(0.0, -m.y) * 0.42, abs(m.y - 0.02) - 0.48);
+    let outline = smoothstep(0.032, 0.0, abs(face));
+    // Swept Oni horns
+    let horn = segDist(m, vec2f(0.24, 0.42), vec2f(0.56, 0.80));
+    // Glowing slanted cyber visor eyes + scanning pupil
+    let eye = segDist(m, vec2f(0.11, 0.14), vec2f(0.32, 0.21));
+    let scanX = 0.21 + sin(tm * 3.5 + sub) * 0.08;
+    let pupil = smoothstep(0.055, 0.0, length(m - vec2f(scanX, 0.175)));
+    // Cyber-fang grill
+    let mouth = smoothstep(0.024, 0.0, abs(m.y + 0.21)) * step(m.x, 0.25) * step(0.35, fract(m.x * 16.0));
+    p1 = outline * 1.15 + smoothstep(0.035, 0.0, horn) * 1.2 + mouth * 0.9;
+    p2 = smoothstep(0.04, 0.0, eye) * 1.45 + pupil * 1.6;
+    // Rotating outer halo behind mask
+    let haloD = abs(length(u0 - vec2f(0.0, bob)) - 0.72);
+    p1 += smoothstep(0.022, 0.0, haloD) * step(0.3, fract(atan2(u0.y, u0.x) * 2.5 + tm * 0.8)) * 0.65;
+  } else if (vtype == 4) {
+    // 4: ROTATING 3D TESSERACT / GYROSCOPE CORE
+    let a1 = tm * 1.15 + sub;
+    let a2 = tm * 0.78 - sub * 0.5;
+    // 3 counter-rotating gimbal ellipses
+    let g1 = rot2(u0, a1);
+    let g2 = rot2(u0, -a2 * 1.3);
+    let g3 = rot2(u0, a1 * 0.6 + 1.1);
+    let r1 = smoothstep(0.026, 0.0, abs(length(vec2f(g1.x, g1.y * 2.2)) - 0.68));
+    let r2 = smoothstep(0.026, 0.0, abs(length(vec2f(g2.x * 2.1, g2.y)) - 0.56));
+    let r3 = smoothstep(0.026, 0.0, abs(length(g3) - 0.44));
+    // Spinning diamond octahedron core
+    let dc = rot2(u0, -a1 * 1.7);
+    let oct = abs(abs(dc.x) + abs(dc.y) - 0.28);
+    let core = smoothstep(0.025, 0.0, oct) * 1.35 + smoothstep(0.14, 0.0, length(u0)) * (0.7 + 0.3 * sin(tm * 6.0));
+    p1 = max(r1, r3) * 1.1 + core * 0.6;
+    p2 = max(r2 * 1.15, core * 1.25);
+  } else if (vtype == 5) {
+    // 5: SCROLLING MATRIX CYBER-AD & BRAND EMBLEM
+    // Multi-column falling cyber-glyph rain
+    let colI = floor((u0.x + 1.0) * 5.0);
+    let spd = 0.7 + hash11(colI + sub) * 1.1;
+    let gy = u0.y * 4.0 + tm * spd + hash11(colI * 3.1 + sub) * 6.0;
+    let rowI = floor(gy);
+    let cell = vec2f(fract((u0.x + 1.0) * 5.0), fract(gy));
+    let gd = glyphDist((cell - 0.5) * 3.2 + 1.0, colI * 13.7 + rowI * 5.3 + sub);
+    let rain = smoothstep(0.24, 0.0, gd) * (0.45 + 0.55 * hash11(rowI + colI * 11.0));
+    // Foreground rotating neon diamond brand crest + promo bars
+    let du = rot2(u0 - vec2f(0.0, 0.08), sin(tm * 0.9 + sub) * 0.25);
+    let crest = smoothstep(0.03, 0.0, abs(abs(du.x) + abs(du.y) - 0.42));
+    let innerC = smoothstep(0.025, 0.0, abs(abs(du.x) + abs(du.y) - 0.24));
+    let ticker = smoothstep(0.03, 0.0, abs(u0.y + 0.62)) * step(0.35, fract(u0.x * 5.0 - tm * 1.8));
+    p1 = rain * 0.72 + crest * 1.25;
+    p2 = innerC * 1.3 + ticker * 1.1;
+  } else if (vtype == 6) {
+    // 6: SYNTHWAVE HORIZON SUN + PERSPECTIVE GRID + LIVE AUDIO SPECTRUM
+    let sunP = u0 - vec2f(0.0, 0.22);
+    let sunD = length(sunP) - 0.42;
+    let sunSlice = step(0.28 + max(0.0, -sunP.y) * 1.1, fract(sunP.y * 9.0 - tm * 0.9));
+    let sun = smoothstep(0.02, 0.0, sunD) * select(1.0, sunSlice, sunP.y < 0.05);
+    // Perspective scrolling synthwave floor grid below horizon
+    var grid = 0.0;
+    if (u0.y < -0.08) {
+      let depth = 0.35 / max(-u0.y - 0.04, 0.04);
+      let gx = abs(fract(u0.x * depth * 0.75) - 0.5);
+      let gz = abs(fract(depth * 0.65 - tm * 1.5) - 0.5);
+      grid = max(smoothstep(0.06, 0.0, gx), smoothstep(0.06, 0.0, gz)) * smoothstep(-0.08, -0.22, u0.y);
+    }
+    // Live bouncing audio spectrum bars along horizon
+    let bi = floor((u0.x + 1.0) * 8.0);
+    let bh = 0.10 + 0.36 * abs(sin(tm * 4.5 + bi * 1.7 + sub) * cos(tm * 2.3 - bi * 0.9));
+    let bar = step(0.18, fract((u0.x + 1.0) * 8.0)) * step(fract((u0.x + 1.0) * 8.0), 0.82)
+      * step(-0.08, u0.y) * step(u0.y, -0.08 + bh);
+    p1 = grid * 1.0 + bar * 0.95;
+    p2 = sun * 1.35;
+  } else {
+    // 7: BLADE RUNNER ROTATING CYBER-SILHOUETTE + RISING ENERGY RINGS
+    let bob = sin(tm * 2.2 + sub) * 0.05;
+    let sway = sin(tm * 1.6 + sub) * 0.06;
+    let m = u0 - vec2f(0.0, bob);
+    let ax = vec2f(abs(m.x), m.y);
+    // Sculpted silhouette: head, V-torso, flared arms, legs
+    let hd = length(m - vec2f(sway * 0.4, 0.48)) - 0.11;
+    let tr = max(abs(m.x - sway * 0.2) - (0.16 + m.y * 0.14), abs(m.y - 0.14) - 0.22);
+    let arm = segDist(ax, vec2f(0.17, 0.30), vec2f(0.42, 0.10 + sin(tm * 2.4 + sub) * 0.16)) - 0.038;
+    let leg = segDist(ax, vec2f(0.08, -0.08), vec2f(0.14, -0.62)) - 0.048;
+    let fig = min(min(hd, tr), min(arm, leg));
+    let figEdge = smoothstep(0.028, 0.0, abs(fig));
+    let figFill = smoothstep(0.0, -0.03, fig) * (0.45 + 0.35 * sin(m.y * 42.0 - tm * 8.0));
+    // Rising elliptical hologram rings around figure
+    let ry = fract((u0.y + 0.85) * 0.55 - tm * 0.35) * 1.7 - 0.85;
+    let rng = smoothstep(0.025, 0.0, abs(length(vec2f(u0.x, (u0.y - ry) * 4.5)) - 0.56));
+    p1 = figEdge * 1.35 + figFill * 0.75;
+    p2 = rng * 1.15;
+  }
+  return vec2f(p1, p2);
+}
+
+fn holoEval(p: vec3f, rd: vec3f, id: i32) -> vec4f {
+  let pr = prims[id];
+  let mt = mats[id];
+  let q = toLocal(p, pr);
+  let h = max(pr.b.xyz, vec3f(0.04));
+  let rdL = dirToLocal(rd, pr);
+  let col = mt.d.rgb;
+  let em = max(mt.d.w, 1.5);
+  let rawSeed = mt.e.x;
+  let posHash = hash31(floor(pr.a.xyz * 0.35));
+  let vtype = select(i32(floor(posHash * 8.0)) % 8, i32(floor(rawSeed / 1000.0)) % 8, rawSeed >= 1.0);
+  let sub = select(posHash * 62.8, (rawSeed % 1000.0) * 0.0628, rawSeed >= 1.0);
+  let tm = time();
+
+  // Map surface point into [-1..1] hologram plane coordinates (works on flat signs, deep volumes, AND cylinders/statues!)
+  let tp = i32(pr.a.w + 0.5);
+  var uv: vec2f;
+  var edgeD: f32;
+  if (tp == 1 || tp == 2) {
+    // Cylindrical / spherical hologram: wrap horizontally by angle, vertically by y
+    let ang = atan2(q.x, q.z);
+    uv = vec2f(sin(ang + tm * 0.4) * 0.9, clamp(q.y / max(h.y, 0.2), -1.0, 1.0));
+    edgeD = 1.0 - abs(uv.y);
+  } else {
+    // Box hologram: use the two largest axes as width/height (with slight glitch tear!)
+    var u2: vec2f;
+    if (h.z <= h.x && h.z <= h.y) { u2 = q.xy / h.xy; }
+    else if (h.x <= h.y && h.x <= h.z) { u2 = q.zy / h.zy; }
+    else { u2 = q.xz / h.xz; }
+    uv = u2;
+    edgeD = min(1.0 - abs(uv.x), 1.0 - abs(uv.y));
+  }
+
+  // Occasional horizontal digital glitch tear!
+  let gTick = floor(tm * 7.0 + sub);
+  let gRow = hash11(gTick * 1.7 + floor(uv.y * 7.0));
+  let glitchOn = step(0.92, hash11(gTick * 3.3 + sub)) * step(0.75, gRow);
+  let gShift = (hash11(gTick + floor(uv.y * 12.0)) - 0.5) * 0.22 * glitchOn;
+  let uvG = vec2f(uv.x + gShift, uv.y);
+
+  // Chromatic RGB aberration + animated 3D core evaluation
+  let coreC = holoCore2D(uvG, tm, vtype, sub, rdL);
+  let coreR = holoCore2D(uvG + vec2f(0.018, 0.0), tm, vtype, sub, rdL);
+
+  // Secondary complementary neon accent
+  let col2 = normalize(vec3f(col.z + 0.12, col.x + 0.08, col.y + 0.15)) * max(length(col), 0.7);
+  let colMix = col * coreC.x + col2 * coreC.y + vec3f(col.r * 0.65, 0.05, col2.b * 0.55) * max(0.0, coreR.x - coreC.x) * 1.4;
+
+  // Fine holographic scanlines + subtle vertical projector interference + Fresnel edge shimmer
+  let scan = 0.68 + 0.32 * sin(p.y * 28.0 - tm * 10.0);
+  let flicker = 0.90 + 0.10 * hash11(floor(tm * 18.0) + sub);
+  // Corner framing brackets & subtle edge rim
+  let corner = smoothstep(0.045, 0.0, edgeD) * step(0.55, max(abs(uv.x), abs(uv.y)));
+  let rim = smoothstep(0.14, 0.0, edgeD) * 0.38 + corner * 0.95;
+  // Faint volumetric projector haze inside bounds
+  let haze = 0.09 * smoothstep(1.25, 0.1, length(uv));
+
+  let intensity = clamp(coreC.x + coreC.y, 0.0, 1.8);
+  let rgb = (colMix + col * (rim + haze) + vec3f(1.0) * smoothstep(1.1, 1.65, intensity) * 0.55) * em * scan * flicker;
+  let alpha = clamp(haze * 1.4 + rim * 0.45 + intensity * 0.68, 0.10, 0.92);
+  return vec4f(rgb, alpha);
+}
+
 fn screenPattern(st: vec2f, aspect: f32, col: vec3f, p0: f32) -> vec3f {
   let ty = floor(p0 / 1000.0);
   let sd = p0 - ty * 1000.0;
@@ -1673,9 +1933,8 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
     }
     case 6: { s = signPattern(q, nl, h, p, col, em, mt.e.x); }
     case 7: {
-      let scan = 0.45 + 0.55 * step(0.4, fract(p.y * 6.0 - time() * 2.0));
-      let fl = 0.85 + 0.15 * hash11(floor(time() * 20.0));
-      s.emit = col * em * scan * fl;
+      let he = holoEval(p, normalize(p - u.camPos.xyz), id);
+      s.emit = he.rgb;
       s.alb = vec3f(0.0);
     }
     case 9: {
@@ -1825,8 +2084,10 @@ fn mapBandRaw(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
   let end = br.x + br.y;
   for (var k = br.x; k < end; k++) {
     let i = primIdx[k];
+    if (i32(i) == skipPrimId) { continue; }
     let pr = prims[i];
     let flags = u32(pr.c.w + 0.5);
+    if (skipHolos && (flags >> 4u) == 7u) { continue; }
     let op = flags & 3u;
     let glowing = (flags & 8u) != 0u;
     var bc = pr.a.xyz;
@@ -2073,12 +2334,26 @@ struct GOut {
   var T = 1.0;
   var rghOut = 0.0;
   let q = u.frame.y;
-  if (hit.id == -2) {
+  // True translucent hologram pass-through: when primary ray hits mat==7, evaluate the
+  // animated 3D hologram, then march cleanly through it to composite over the real scene behind!
+  var hitUse = hit;
+  var holoLayer = vec4f(0.0);
+  var holoFog = 1.0;
+  if (hit.id >= 0 && (u32(prims[hit.id].c.w + 0.5) >> 4u) == 7u) {
+    let hp = ro + rd * hit.t;
+    holoLayer = holoEval(hp, rd, hit.id);
+    let hfd = u.res.z * (0.55 + 0.45 * exp(-max(hp.y, 0.0) * 0.02));
+    holoFog = exp(-hit.t * hfd);
+    skipPrimId = hit.id;
+    hitUse = march(ro, rd, hit.t + 0.04, 650.0, 52, false);
+    skipPrimId = -1;
+  }
+  if (hitUse.id == -2) {
     col = select(sky(rd), fogColor(rd), u.city.x < 0.0);
   } else {
-    let p = ro + rd * hit.t;
+    let p = ro + rd * hitUse.t;
     var n = vec3f(0.0, 1.0, 0.0);
-    let s = surfaceAt(p, rd, hit.id, hit.t, &n);
+    let s = surfaceAt(p, rd, hitUse.id, hitUse.t, &n);
     var ao: f32;
     if (q > 1.5) { ao = clamp(0.5 + 2.2 * mapAll(p + n * 0.25), 0.0, 1.0) * clamp(0.6 + 0.4 * mapAll(p + n * 1.0), 0.0, 1.0); }
     else { ao = calcAO(p, n); }
@@ -2097,8 +2372,8 @@ struct GOut {
     let F = envBRDF(P.f0, nv, P.r) * specOcc;
     let specOut = select(F, F * Eind, q < 0.5);
 
-    if (hit.id >= 0) {
-      if (abs(mats[hit.id].e.w - u.gridDim.z) < 0.5) {
+    if (hitUse.id >= 0) {
+      if (abs(mats[hitUse.id].e.w - u.gridDim.z) < 0.5) {
         let rim = pow(1.0 - abs(dot(n, -rd)), 3.0);
         let stripes = step(0.85, fract(p.y * 0.5 - time() * 0.8));
         col += vec3f(0.1, 0.8, 1.0) * (0.06 + rim * 0.5 + stripes * 0.15);
@@ -2106,15 +2381,18 @@ struct GOut {
     }
 
     let fd = u.res.z * (0.55 + 0.45 * exp(-max(p.y, 0.0) * 0.02));
-    let fogT = exp(-hit.t * fd);
+    let fogT = exp(-hitUse.t * fd);
     col = col * fogT + fogColor(rd) * (1.0 - fogT);
     T = fogT;
     let on = octEncode(n);
-    rghOut = P.r + select(0.0, 2.0, hit.id <= -3);
+    rghOut = P.r + select(0.0, 2.0, hitUse.id <= -3);
     o.diff = vec4f(finite3(E), on.x);
     o.spec = vec4f(finite3(specOut), on.y);
     o.alb = vec4f(sqrt(P.diff), 1.0);
-    o.depth = clamp(hit.t / 1200.0, 0.0, 0.99999);
+    o.depth = clamp(hitUse.t / 1200.0, 0.0, 0.99999);
+  }
+  if (holoLayer.a > 0.001) {
+    col = col * (1.0 - holoLayer.a * 0.42) + holoLayer.rgb * holoFog;
   }
   col += hit.glow * u.res.w * 0.2;
 
@@ -2325,6 +2603,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
 
 // Half-res dominant-light shadow pass: returns (subtractedDiffuse.rgb, valid)
 @fragment fn fsShadow(vin: VSOut) -> @location(0) vec4f {
+  skipHolos = true;
   let hp = vec2i(vin.pos.xy);
   let fd = vec2i(textureDimensions(gDepth));
   let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5);
@@ -2413,8 +2692,11 @@ fn mapBandHit(p: vec3f, br: vec2u) -> vec2f {
   let end = br.x + br.y;
   for (var k = br.x; k < end; k++) {
     let i = primIdx[k];
+    if (i32(i) == skipPrimId) { continue; }
     let pr = prims[i];
-    let op = u32(pr.c.w + 0.5) & 3u;
+    let pflags = u32(pr.c.w + 0.5);
+    if (skipHolos && (pflags >> 4u) == 7u) { continue; }
+    let op = pflags & 3u;
     var bc = pr.a.xyz;
     if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
     let rad = pr.c.z;

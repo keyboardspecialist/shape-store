@@ -114,7 +114,7 @@ export function installLevelRules(G) {
   G.rule('WallDeco_chapel', (c) => {
     inner(c, 0, 0, 0.45, c.h, 0.35).box('concrete', { color: '#1e1824' });
     inner(c, 0.17, 0.5, 0.1, c.h - 1.2, 0.1).neon(neonOf(c, 0), { emit: 2 });
-    if (c.chance(0.3)) inner(c, c.w / 2 - 0.4, 2.6, 0.8, 0.8, 0.1).box('holo', { color: neonOf(c, 1), emit: 1.6 });
+    if (c.chance(0.3)) inner(c, c.w / 2 - 0.4, 2.6, 0.8, 0.8, 0.1).box('holo', { color: neonOf(c, 1), emit: 1.8, p0: c.randi(0, 7) * 1000 + c.randi(1, 999) });
     if (c.ix % 3 === 2) c.light(c.attr.theme.light, 7, 0.5, [c.w / 2, 3, -1]);
   });
 
@@ -278,7 +278,7 @@ export function installLevelRules(G) {
   G.rule('Terminal', (s) => {
     s.at(0.5, 0, T - 1.2, 2.0, 0.9, 0.9).box('metal', { color: '#1a1e28' });
     s.at(0.7, 0.9, T - 0.6, 1.6, 1.0, 0.08).box('screen', { color: neonOf(s, 0), emit: 1.8 });
-    s.at(0.9, 2.0, T - 1.0, 1.2, 0.7, 0.05).box('holo', { color: neonOf(s, 2), emit: 1.4 });
+    s.at(0.9, 2.0, T - 1.0, 1.2, 0.7, 0.05).box('holo', { color: neonOf(s, 2), emit: 1.7, p0: s.randi(0, 7) * 1000 + s.randi(1, 999) });
     s.light(neonOf(s, 0), 5, 0.8, [T / 2, 1.5, T - 1.6]);
   });
   G.rule('CableTray', (s) => {
@@ -415,9 +415,10 @@ export function installLevelRules(G) {
     s.at(0.6, 0, 0.6, 1.8, 0.5, 1.8).cyl('concrete', { color: '#b0b4b8' });
     const c = neonOf(s, 0);
     if (!s.attr.cut) {
-      s.at(1.2, 0.5, 1.2, 0.6, 1.4, 0.6).box('holo', { color: c, emit: 2.2 });
-      s.at(1.25, 1.9, 1.25, 0.5, 0.5, 0.5).sphere('holo', { color: c, emit: 2.2 });
-      s.at(0.9, 1.4, 1.35, 1.2, 0.2, 0.3).box('holo', { color: c, emit: 2.2 });
+      const hp0 = s.randi(0, 7) * 1000 + s.randi(1, 999);
+      s.at(1.2, 0.5, 1.2, 0.6, 1.4, 0.6).box('holo', { color: c, emit: 2.3, p0: hp0 });
+      s.at(1.25, 1.9, 1.25, 0.5, 0.5, 0.5).sphere('holo', { color: c, emit: 2.3, p0: hp0 });
+      s.at(0.9, 1.4, 1.35, 1.2, 0.2, 0.3).box('holo', { color: c, emit: 2.3, p0: hp0 });
     }
     s.at(0.65, 0.5, 0.65, 1.7, 0.04, 1.7).cyl('neon', { color: c, emit: 2 });
     s.light(c, 9, 1.1, [T / 2, 1.6, T / 2]);
@@ -436,7 +437,7 @@ export function installLevelRules(G) {
     const c = neonOf(s, 1);
     s.at(0.5, 0, T - 0.9, 2.0, tall(s, 3.2), 0.6).box('concrete', { color: '#1a1420' });
     s.at(0.7, 0, T - 1.3, 1.6, 0.5, 0.5).box('concrete', { color: '#2a2030' });
-    if (!s.attr.cut) s.at(1.0, 1.6, T - 0.98, 1.0, 1.0, 0.08).box('holo', { color: c, emit: 2.4 });
+    if (!s.attr.cut) s.at(1.0, 1.6, T - 0.98, 1.0, 1.0, 0.08).box('holo', { color: c, emit: 2.4, p0: s.randi(0, 7) * 1000 + s.randi(1, 999) });
     s.at(0.9, 0.5, T - 1.2, 1.2, 0.06, 0.3).neon('#ffb05a', { emit: 3 });
     s.light(c, 6, 0.9, [T / 2, 1.8, T - 1.6]);
   });
@@ -537,7 +538,7 @@ export function installLevelRules(G) {
     s.at(c - 1.8, 0.3, c + 3.0, 0.4, 4.2, 0.6).box('metal', { color: '#30323a' });
     s.at(c + 1.4, 0.3, c + 3.0, 0.4, 4.2, 0.6).box('metal', { color: '#30323a' });
     s.at(c - 1.8, 4.5, c + 3.0, 3.6, 0.6, 0.6).box('metal', { color: '#30323a' });
-    s.at(c - 1.4, 0.35, c + 3.2, 2.8, 4.1, 0.05).box('holo', { color: col, emit: 1.1 });
+    s.at(c - 1.4, 0.35, c + 3.2, 2.8, 4.1, 0.05).box('holo', { color: col, emit: 1.5, p0: 7 * 1000 + 42 });
     // terminal kiosk in front of the gate
     s.at(c + 2.4, 0.3, c + 4.6, 1.2, 1.2, 0.8).box('metal', { color: '#1e2028' });
     s.at(c + 2.5, 1.5, c + 4.9, 1.0, 0.8, 0.08).box('screen', { color: col, emit: 2.0 });

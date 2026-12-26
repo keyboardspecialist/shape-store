@@ -189,6 +189,7 @@ export function createAudio() {
   function stopAmbience() {
     if (!ambNodes) return;
     try {
+      if (ambNodes.rainTimer) clearInterval(ambNodes.rainTimer);
       for (const n of ambNodes.stops) n.stop();
       ambNodes.out.disconnect();
     } catch (_) { /* */ }
@@ -201,64 +202,69 @@ export function createAudio() {
     const t = ctx.currentTime;
     const out = ctx.createGain();
     out.gain.setValueAtTime(0.0001, t);
-    out.gain.linearRampToValueAtTime(1.0, t + 1.2);
+    out.gain.linearRampToValueAtTime(1.0, t + 1.0);
     out.connect(ambBus);
 
     const stops = [];
-    // Dark cyberpunk sub-pad drone (two detuned low oscillators through slow LFO lowpass)
-    const rootFreq = ambMode === 'hub' ? 55 : 46.25; // A1 in hub, F#1 in depths
-    const lpf = ctx.createBiquadFilter();
-    lpf.type = 'lowpass';
-    lpf.frequency.value = ambMode === 'hub' ? 210 : 145;
-    lpf.Q.value = 1.4;
-    const droneGain = ctx.createGain();
-    droneGain.gain.value = ambMode === 'hub' ? 0.14 : 0.18;
-    lpf.connect(droneGain);
-    droneGain.connect(out);
+    let rainTimer = 0;
 
-    for (const [mult, type, det] of [[1, 'sawtooth', -4], [1, 'triangle', 4], [1.5, 'sine', 2]]) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = rootFreq * mult;
-      o.detune.value = det;
-      o.connect(lpf);
-      o.start(t);
-      stops.push(o);
+    if (ambMode === 'hub') {
+      // Main menu & Neon Hub: NO static noise hiss or sawtooth buzz — gentle rain patter only!
+      if (ambRain && noiseBuf) {
+        rainTimer = setInterval(() => {
+          if (!ctx || ctx.state !== 'running' || ambVol <= 0.001) return;
+          // 2-3 soft randomized raindrop patters per tick (soft low-mid water taps, zero white-noise static)
+          const drops = 2 + (Math.random() < 0.5 ? 1 : 0);
+          for (let i = 0; i < drops; i++) {
+            const delay = Math.random() * 0.14;
+            const dt = ctx.currentTime + delay;
+            const s = ctx.createBufferSource();
+            s.buffer = noiseBuf;
+            const bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.value = 900 + Math.random() * 1400;
+            bp.Q.value = 2.6 + Math.random() * 1.8;
+            const g = ctx.createGain();
+            const v = 0.025 + Math.random() * 0.035;
+            g.gain.setValueAtTime(0.0001, dt);
+            g.gain.linearRampToValueAtTime(v, dt + 0.004);
+            g.gain.exponentialRampToValueAtTime(0.0001, dt + 0.022 + Math.random() * 0.028);
+            s.connect(bp);
+            bp.connect(g);
+            if (ctx.createStereoPanner) {
+              const pan = ctx.createStereoPanner();
+              pan.pan.value = (Math.random() - 0.5) * 1.3;
+              g.connect(pan);
+              pan.connect(out);
+            } else {
+              g.connect(out);
+            }
+            s.start(dt, Math.random() * 1.5, 0.06);
+          }
+        }, 140);
+      }
+    } else {
+      // Subterranean depths: soft clean sub-hum (sine/triangle only, no harsh buzz)
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.value = 120;
+      lpf.Q.value = 1.0;
+      const droneGain = ctx.createGain();
+      droneGain.gain.value = 0.12;
+      lpf.connect(droneGain);
+      droneGain.connect(out);
+      for (const [mult, type, det] of [[1, 'triangle', -3], [1.5, 'sine', 3]]) {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.value = 46.25 * mult;
+        o.detune.value = det;
+        o.connect(lpf);
+        o.start(t);
+        stops.push(o);
+      }
     }
 
-    // Slow filter breathing LFO
-    const lfo = ctx.createOscillator();
-    const lfoG = ctx.createGain();
-    lfo.frequency.value = 0.09;
-    lfoG.gain.value = 45;
-    lfo.connect(lfoG);
-    lfoG.connect(lpf.frequency);
-    lfo.start(t);
-    stops.push(lfo);
-
-    // Subtle rain bed in hub (when rain option enabled)
-    if (ambMode === 'hub' && ambRain && noiseBuf) {
-      const src = ctx.createBufferSource();
-      src.buffer = noiseBuf;
-      src.loop = true;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 1850;
-      bp.Q.value = 0.55;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 700;
-      const rg = ctx.createGain();
-      rg.gain.value = 0.12;
-      src.connect(bp);
-      bp.connect(hp);
-      hp.connect(rg);
-      rg.connect(out);
-      src.start(t);
-      stops.push(src);
-    }
-
-    ambNodes = { out, stops };
+    ambNodes = { out, stops, rainTimer };
   }
 
   function setAmbience(mode, rain = true) {

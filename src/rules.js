@@ -465,7 +465,7 @@ G.rule('Lamp', l => {
 G.paint = { cell: 4, floor: FLOOR };
 G.styles = ['concrete', 'glass', 'pods', 'shanty', 'industrial'];
 G.roofs = ['auto', 'antenna', 'helipad', 'tanks', 'billboard', 'spire', 'garden', 'none'];
-G.signs = ['billboard', 'glyph', 'blade', 'neon', 'holo'];
+G.signs = ['billboard', 'glyph', 'blade', 'neon', 'holo', 'holo-globe', 'holo-koi', 'holo-dna', 'holo-oni', 'holo-gyro', 'holo-ad', 'holo-wave', 'holo-dancer'];
 
 // Each style has its own wall + window treatment and its own silhouette
 // features, so they read differently even from a distance.
@@ -609,10 +609,40 @@ G.rule('PSign', f => {
       break;
     }
     case 'holo':
-      f.at(0.6, 0.6, 1.6, W - 1.2, Hh - 1.2, 0.08).box('holo', { color: c, emit: 2.2 });
-      for (const x of [0.8, W - 1.0]) for (const y of [0.8, Hh - 1.0]) f.at(x, y, 0, 0.15, 0.15, 1.6).box('metal', { color: '#222' });
-      f.light(c, Math.max(12, Math.min(26, W)), 1.4, [W / 2, Hh / 2, 3]);
+    case 'holo-globe':
+    case 'holo-koi':
+    case 'holo-dna':
+    case 'holo-oni':
+    case 'holo-gyro':
+    case 'holo-ad':
+    case 'holo-wave':
+    case 'holo-dancer': {
+      const HOLO_MAP = { 'holo-globe': 0, 'holo-koi': 1, 'holo-dna': 2, 'holo-oni': 3, 'holo-gyro': 4, 'holo-ad': 5, 'holo-wave': 6, 'holo-dancer': 7 };
+      const vt = f.attr.sign in HOLO_MAP ? HOLO_MAP[f.attr.sign] : f.randi(0, 7);
+      const p0 = vt * 1000 + f.randi(1, 999);
+      const tallColumn = f.attr.sign === 'holo' && Hh > W * 1.45 && W >= 3.0 && f.chance(0.4);
+      if (tallColumn) {
+        // Cylindrical 3D holographic projection column with neon emitter rings!
+        const dia = Math.min(W - 0.8, 3.8);
+        f.at((W - dia) / 2, 0.65, 1.1, dia, Hh - 1.3, dia).cyl('holo', { color: c, emit: 2.3, p0 });
+        f.at((W - dia) / 2 - 0.1, 0.45, 1.0, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
+        f.at((W - dia) / 2, 0.60, 1.1, dia, 0.07, dia).cyl('neon', { color: c, emit: 3.4 });
+        f.at((W - dia) / 2 - 0.1, Hh - 0.63, 1.0, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
+        f.at((W - dia) / 2, Hh - 0.68, 1.1, dia, 0.07, dia).cyl('neon', { color: c, emit: 3.4 });
+      } else {
+        // Floating translucent street hologram + hardware emitter arms with glowing lenses!
+        f.at(0.55, 0.55, 1.75, W - 1.1, Hh - 1.1, 0.14).box('holo', { color: c, emit: 2.3, p0 });
+        for (const x of [0.75, W - 0.95]) for (const y of [0.75, Hh - 0.95]) {
+          f.at(x, y, 0, 0.16, 0.16, 1.65).box('metal', { color: '#1c1e26' });
+          f.at(x + 0.02, y + 0.02, 1.60, 0.12, 0.12, 0.10).neon(c, { emit: 3.5 });
+        }
+        // Emitter rail bar along bottom
+        f.at(0.65, 0.38, 1.45, W - 1.3, 0.12, 0.28).box('metal', { color: '#181a22' });
+        f.at(0.85, 0.48, 1.55, W - 1.7, 0.05, 0.10).neon(c, { emit: 3.2 });
+      }
+      f.light(c, Math.max(14, Math.min(28, W * 1.1)), 1.55, [W / 2, Hh / 2, 3.2]);
       break;
+    }
     default: break;
   }
 });
