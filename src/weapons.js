@@ -1,0 +1,1037 @@
+// Cyberpunk city-destruction weapons simulation.
+// Drives WebGPU SDF actors (beams, warheads, shockwaves, fireballs, tumbling
+// 3D rubble, flames, spark/debris bursts, lit volumetric smoke), dynamic point
+// lights, 3D SDF blast craters, camera shake, and optional Web Audio SFX.
+import {
+  MAX_ACTORS, ACTOR_FLOATS,
+  MAX_DLIGHTS, DLIGHT_FLOATS,
+  MAX_CRATERS,
+} from './renderer.js';
+
+export const WEAPONS = [
+  {
+    id: 'orbital',
+    name: 'ion cannon',
+    key: 'Z',
+    hold: true,
+    radius: 7.5,
+    color: [0.15, 0.92, 1.0],
+    hint: 'hold & drag to sweep an orbital plasma beam through skyscrapers',
+  },
+  {
+    id: 'railgun',
+    name: 'hyper-railgun',
+    key: 'X',
+    hold: false,
+    radius: 5.5,
+    color: [1.0, 0.25, 0.72],
+    hint: 'click to punch a hypersonic plasma tunnel clean through buildings',
+  },
+  {
+    id: 'missiles',
+    name: 'micro-missiles',
+    key: 'C',
+    hold: false,
+    radius: 7.0,
+    color: [1.0, 0.56, 0.14],
+    hint: 'click to launch a 6-warhead homing salvo with fire & debris',
+  },
+  {
+    id: 'singularity',
+    name: 'singularity',
+    key: 'V',
+    hold: false,
+    radius: 14.5,
+    color: [0.68, 0.22, 1.0],
+    hint: 'click to deploy a gravity well that rips buildings apart then implodes',
+  },
+  {
+    id: 'thermite',
+    name: 'thermite',
+    key: 'B',
+    hold: false,
+    radius: 6.0,
+    color: [1.0, 0.42, 0.08],
+    hint: 'click to splash burning thermite that melts downward through floors',
+  },
+];
+
+export const WEAPON_IDS = WEAPONS.map((w) => w.id);
+
+// ------------------------------------------------------------------ procedural Web Audio SFX
+function createAudio() {
+  let ctx = null;
+  let noiseBuf = null;
+  function ensure() {
+    if (ctx) {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      return ctx;
+    }
+    const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!AC) return null;
+    try {
+      ctx = new AC();
+      const len = Math.floor(ctx.sampleRate * 1.5);
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      return ctx;
+    } catch (_) {
+      return null;
+    }
+  }
+  function boom(vol = 0.28, dur = 0.7, freq = 140) {
+    const c = ensure();
+    if (!c || !noiseBuf) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const flt = c.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(freq * 4, t);
+    flt.frequency.exponentialRampToValueAtTime(36, t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(flt).connect(g).connect(c.destination);
+    src.start(t); src.stop(t + dur + 0.05);
+
+    const osc = c.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(24, t + dur * 0.85);
+    const og = c.createGain();
+    og.gain.setValueAtTime(vol * 0.85, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.85);
+    osc.connect(og).connect(c.destination);
+    osc.start(t); osc.stop(t + dur);
+  }
+  function zap(f0 = 920, f1 = 110, dur = 0.42, vol = 0.2) {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    const osc = c.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const flt = c.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(f0 * 1.2, t);
+    flt.Q.value = 2.0;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(flt).connect(g).connect(c.destination);
+    osc.start(t); osc.stop(t + dur + 0.04);
+  }
+  function whoosh(vol = 0.12, dur = 0.32) {
+    const c = ensure();
+    if (!c || !noiseBuf) return;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuf;
+    const flt = c.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(350, t);
+    flt.frequency.exponentialRampToValueAtTime(1900, t + dur * 0.5);
+    flt.frequency.exponentialRampToValueAtTime(420, t + dur);
+    flt.Q.value = 3.0;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(flt).connect(g).connect(c.destination);
+    src.start(t); src.stop(t + dur + 0.04);
+  }
+  return { boom, zap, whoosh };
+}
+
+// ------------------------------------------------------------------ math helpers
+function rand(a, b) { return a + Math.random() * (b - a); }
+function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+function norm3(x, y, z) {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+function integrateQuat(q, wx, wy, wz, dt) {
+  const [x, y, z, w] = q;
+  const hx = 0.5 * dt * (wx * w + wy * z - wz * y);
+  const hy = 0.5 * dt * (wy * w + wz * x - wx * z);
+  const hz = 0.5 * dt * (wz * w + wx * y - wy * x);
+  const hw = 0.5 * dt * (-wx * x - wy * y - wz * z);
+  const nx = x + hx, ny = y + hy, nz = z + hz, nw = w + hw;
+  const inv = 1 / (Math.hypot(nx, ny, nz, nw) || 1);
+  q[0] = nx * inv; q[1] = ny * inv; q[2] = nz * inv; q[3] = nw * inv;
+}
+
+const RUBBLE_MATS = [
+  { mat: 0, col: [0.22, 0.23, 0.27], em: 0.0 },
+  { mat: 1, col: [0.34, 0.37, 0.42], em: 0.0 },
+  { mat: 2, col: [0.12, 0.25, 0.35], em: 0.0 },
+  { mat: 6, col: [0.05, 0.9, 1.0], em: 3.2 },
+  { mat: 6, col: [1.0, 0.16, 0.48], em: 3.2 },
+  { mat: 6, col: [1.0, 0.62, 0.08], em: 2.8 },
+];
+
+export class WeaponSim {
+  constructor(opts = {}) {
+    this.onCarve = opts.onCarve || null;
+    this.power = 1.0;
+    this.sound = true;
+    this.time = 0;
+    this.shake = 0;
+
+    this.beams = [];         // type 14 glowing beam segments
+    this.missiles = [];      // type 4 homing/arcing warheads
+    this.singularities = []; // type 4 gravity wells with pull-in + detonation
+    this.rings = [];         // type 5 shockwave rings
+    this.fireballs = [];     // type 11 boiling explosions
+    this.debris = [];        // type 8 rigid-body rubble chunks
+    this.fires = [];         // type 9 lingering flames (thermite & blast fires)
+    this.bursts = [];        // type 12/13 spark & debris bursts
+    this.smoke = [];         // type 10 lit volumetric smoke plumes
+    this.flashes = [];       // transient dynamic point lights
+    this.craters = [];       // 3D SDF blast craters: { x, y, z, r, t }
+    this.craterDirty = false;
+
+    this._beamCarveT = 0;
+    this._beamSfxT = 0;
+    this._lastBeamPos = null;
+    this._audio = createAudio();
+
+    this.actorBuf = new Float32Array(MAX_ACTORS * ACTOR_FLOATS);
+    this.lightBuf = new Float32Array(MAX_DLIGHTS * DLIGHT_FLOATS);
+    this.craterBuf = new Float32Array(MAX_CRATERS * DLIGHT_FLOATS);
+  }
+
+  clear() {
+    this.beams.length = 0;
+    this.missiles.length = 0;
+    this.singularities.length = 0;
+    this.rings.length = 0;
+    this.fireballs.length = 0;
+    this.debris.length = 0;
+    this.fires.length = 0;
+    this.bursts.length = 0;
+    this.smoke.length = 0;
+    this.flashes.length = 0;
+    if (this.craters.length) {
+      this.craters.length = 0;
+      this.craterDirty = true;
+    }
+    this.shake = 0;
+    this._lastBeamPos = null;
+  }
+
+  hasActive() {
+    return (
+      this.beams.length > 0 || this.missiles.length > 0 || this.singularities.length > 0 ||
+      this.rings.length > 0 || this.fireballs.length > 0 || this.debris.length > 0 ||
+      this.fires.length > 0 || this.bursts.length > 0 || this.smoke.length > 0 ||
+      this.flashes.length > 0 || this.craters.length > 0 || this.shake > 0.01
+    );
+  }
+
+  addShake(amount) {
+    this.shake = Math.min(3.5, Math.max(this.shake, amount));
+  }
+
+  shakeOffset() {
+    if (this.shake < 0.005) return [0, 0, 0];
+    const s = this.shake * this.shake * 0.9;
+    const t = this.time * 52;
+    return [
+      Math.sin(t * 1.13) * s,
+      Math.cos(t * 1.47) * s * 0.85,
+      Math.sin(t * 0.89 + 2.1) * s * 0.6,
+    ];
+  }
+
+  addCrater(x, y, z, r) {
+    const rad = clamp(r, 1.5, 22);
+    // merge into an overlapping crater if very close
+    for (const c of this.craters) {
+      const d = Math.hypot(c.x - x, c.y - y, c.z - z);
+      if (d < Math.min(c.r, rad) * 0.62) {
+        c.r = Math.min(24, Math.max(c.r, rad) + 0.85);
+        c.t = this.time;
+        this.craterDirty = true;
+        return;
+      }
+    }
+    if (this.craters.length >= MAX_CRATERS) this.craters.shift();
+    this.craters.push({ x, y, z, r: rad, t: this.time });
+    this.craterDirty = true;
+  }
+
+  addFlash(x, y, z, r, col, intensity, life) {
+    if (this.flashes.length > 64) this.flashes.shift();
+    this.flashes.push({ x, y, z, r, col, intensity, age: 0, life });
+  }
+
+  spawnRing(x, y, z, r0, r1, col, em, life, scale = 1.0) {
+    if (this.rings.length > 24) this.rings.shift();
+    this.rings.push({ x, y, z, r0, r1, col, em, age: 0, life, scale });
+  }
+
+  spawnFireball(x, y, z, r0, r1, col, em, life) {
+    if (this.fireballs.length > 24) this.fireballs.shift();
+    this.fireballs.push({ x, y, z, r0, r1, col, em, age: 0, life });
+  }
+
+  spawnBurst(x, y, z, sparks, count, speed, sz, col, em, life, mat = 0) {
+    if (this.bursts.length > 24) this.bursts.shift();
+    this.bursts.push({
+      x, y, z, sparks, count: Math.min(12, count), speed, sz, col, em,
+      seed: Math.random() * 1000, age: 0, life, mat,
+    });
+  }
+
+  spawnSmoke(x, y, z, r0, r1, density, vy, life, col = [0.16, 0.15, 0.19], glow = 0.0) {
+    if (this.smoke.length >= 34) this.smoke.shift();
+    this.smoke.push({
+      x, y, z, vx: rand(-2.2, 2.2), vy, vz: rand(-2.2, 2.2),
+      r0, r1, density, col, glow, phase: Math.random() * 10, age: 0, life,
+    });
+  }
+
+  spawnRubble(x, y, z, count, speed, scale = 1.0, biasDir = null) {
+    const maxDebris = 42;
+    for (let i = 0; i < count; i++) {
+      if (this.debris.length >= maxDebris) this.debris.shift();
+      const pick = RUBBLE_MATS[Math.random() < 0.22 ? Math.floor(rand(3, 6)) : Math.floor(rand(0, 3))];
+      const ang = Math.random() * Math.PI * 2;
+      const el = rand(0.18, 1.15);
+      const sp = speed * rand(0.45, 1.15);
+      let vx = Math.cos(ang) * Math.cos(el) * sp;
+      let vy = Math.sin(el) * sp;
+      let vz = Math.sin(ang) * Math.cos(el) * sp;
+      if (biasDir) {
+        vx += biasDir[0] * sp * 0.85;
+        vy += biasDir[1] * sp * 0.65;
+        vz += biasDir[2] * sp * 0.85;
+      }
+      const s = scale * rand(0.55, 1.35);
+      this.debris.push({
+        x: x + rand(-1.5, 1.5),
+        y: Math.max(0.6, y + rand(-1.0, 2.0)),
+        z: z + rand(-1.5, 1.5),
+        vx, vy, vz,
+        q: [0, 0, 0, 1],
+        wx: rand(-6, 6), wy: rand(-6, 6), wz: rand(-6, 6),
+        h: [rand(0.45, 1.25) * s, rand(0.35, 1.0) * s, rand(0.45, 1.25) * s],
+        shape: [0, 3, 8, 9][Math.floor(Math.random() * 4)],
+        mat: pick.mat,
+        col: pick.col,
+        em: pick.em,
+        dmg: rand(0.35, 0.95),
+        age: 0,
+        life: rand(6.0, 11.0),
+      });
+    }
+  }
+
+  spawnFire(x, y, z, scale, life, thermite = false) {
+    if (this.fires.length >= 26) this.fires.shift();
+    this.fires.push({
+      x, y: Math.max(0.1, y), z,
+      scale,
+      col: thermite ? [1.0, 0.52, 0.14] : [1.0, 0.34, 0.08],
+      em: thermite ? 4.8 : 3.2,
+      phase: Math.random() * 10,
+      age: 0,
+      life,
+      thermite,
+      burnT: thermite ? 0.55 : 999,
+      smokeT: rand(0.1, 0.45),
+    });
+  }
+
+  // ------------------------------------------------------------------ firing entry points
+  fire(weaponId, origin, target, camRight, camUp) {
+    const p = this.power;
+    const dx = target[0] - origin[0];
+    const dy = target[1] - origin[1];
+    const dz = target[2] - origin[2];
+    const dir = norm3(dx, dy, dz);
+
+    if (weaponId === 'orbital') {
+      this._lastBeamPos = target.slice();
+      this._beamCarveT = 0;
+      this._beamSfxT = 0;
+      this._pulseOrbital(target, true);
+      return;
+    }
+
+    if (weaponId === 'railgun') {
+      const start = [
+        origin[0] + dir[0] * 14.0 + camRight[0] * 6.0 - camUp[0] * 3.0,
+        Math.max(1.5, origin[1] + dir[1] * 14.0 + camRight[1] * 6.0 - camUp[1] * 3.0),
+        origin[2] + dir[2] * 14.0 + camRight[2] * 6.0 - camUp[2] * 3.0,
+      ];
+      const pen = 88 * p;
+      const end = [
+        target[0] + dir[0] * pen,
+        Math.max(0.2, target[1] + dir[1] * pen),
+        target[2] + dir[2] * pen,
+      ];
+      this.beams.push({
+        a: start, e: end,
+        r0: 0.9 * Math.sqrt(p), r1: 0.14,
+        col: [1.0, 0.24, 0.72], em: 7.0,
+        phase: Math.random() * 10, age: 0, life: 1.25,
+      });
+      this.addShake(1.45 * Math.sqrt(p));
+      if (this.sound) {
+        this._audio.zap(1400, 95, 0.45, 0.24);
+        this._audio.boom(0.32, 0.65, 160);
+      }
+
+      // Carve a hypersonic bore tunnel + craters + sonic rings along the shot axis
+      const steps = 4;
+      const r = 5.4 * p;
+      for (let i = 0; i < steps; i++) {
+        const dist = i * (11.0 * p);
+        const cx = target[0] + dir[0] * dist;
+        const cy = Math.max(0.4, target[1] + dir[1] * dist);
+        const cz = target[2] + dir[2] * dist;
+        if (this.onCarve) this.onCarve([cx, cy, cz], r * (1.0 - i * 0.08), 'sphere');
+        if (i < 3) this.addCrater(cx, cy, cz, r * 0.78);
+        this.spawnFireball(cx, cy, cz, 1.4, r * 0.72, [1.0, 0.3, 0.78], 5.0, 0.45 + i * 0.08);
+        this.spawnRing(cx, cy, cz, 1.0, r * 1.75, [1.0, 0.45, 0.85], 4.0, 0.55 + i * 0.06, 1.2);
+        this.addFlash(cx, cy, cz, 38 * p, [1.0, 0.3, 0.75], 5.5, 0.45);
+        this.spawnSmoke(cx, cy + 1.5, cz, 2.2, 8.5 * p, 0.14, rand(3.5, 6.5), rand(3.2, 5.0), [0.22, 0.14, 0.24], 0.35);
+      }
+      this.spawnBurst(target[0], target[1], target[2], true, 12, 34, 0.16, [1.0, 0.6, 0.9], 6.5, 1.1);
+      this.spawnRubble(target[0], target[1], target[2], 12, 26 * Math.sqrt(p), 1.0 * Math.sqrt(p), dir);
+      return;
+    }
+
+    if (weaponId === 'missiles') {
+      const count = 6;
+      if (this.sound) this._audio.whoosh(0.18, 0.38);
+      for (let i = 0; i < count; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const spread = 12 * p;
+        const sx = origin[0] + camRight[0] * side * (4.0 + i * 0.8) + camUp[0] * rand(-1.5, 2.5);
+        const sy = Math.max(2.0, origin[1] + camRight[1] * side * 4.0 + camUp[1] * rand(-1.5, 2.5));
+        const sz = origin[2] + camRight[2] * side * (4.0 + i * 0.8) + camUp[2] * rand(-1.5, 2.5);
+        const tx = target[0] + rand(-spread, spread);
+        const ty = Math.max(0.4, target[1] + rand(-spread * 0.45, spread * 0.55));
+        const tz = target[2] + rand(-spread, spread);
+        const dist = Math.hypot(tx - sx, ty - sy, tz - sz);
+        const dur = clamp(dist / 135, 0.32, 1.35);
+        // arc control point curving high and outward for classic cyberpunk Macross salvo look
+        const mx = 0.5 * (sx + tx) + camRight[0] * side * rand(14, 34) + rand(-8, 8);
+        const my = Math.max(sy, ty) + rand(16, 42);
+        const mz = 0.5 * (sz + tz) + camRight[2] * side * rand(14, 34) + rand(-8, 8);
+        this.missiles.push({
+          kind: 'missile',
+          p0: [sx, sy, sz],
+          p1: [mx, my, mz],
+          p2: [tx, ty, tz],
+          pos: [sx, sy, sz],
+          delay: i * 0.075,
+          t: 0,
+          dur,
+          smokeT: 0,
+          col: [1.0, 0.52, 0.14],
+        });
+      }
+      return;
+    }
+
+    if (weaponId === 'singularity') {
+      const start = [
+        origin[0] + camUp[0] * -1.2,
+        Math.max(1.5, origin[1] + camUp[1] * -1.2),
+        origin[2] + camUp[2] * -1.2,
+      ];
+      const dist = Math.hypot(target[0] - start[0], target[1] - start[1], target[2] - start[2]);
+      const dur = clamp(dist / 115, 0.25, 1.15);
+      if (this.sound) this._audio.zap(220, 680, 0.5, 0.2);
+      this.missiles.push({
+        kind: 'singularity',
+        p0: start,
+        p1: [0.5 * (start[0] + target[0]), Math.max(start[1], target[1]) + 10, 0.5 * (start[2] + target[2])],
+        p2: target.slice(),
+        pos: start.slice(),
+        delay: 0,
+        t: 0,
+        dur,
+        smokeT: 0,
+        col: [0.68, 0.22, 1.0],
+      });
+      return;
+    }
+
+    if (weaponId === 'thermite') {
+      const count = 5;
+      if (this.sound) this._audio.whoosh(0.16, 0.35);
+      for (let i = 0; i < count; i++) {
+        const spread = 11 * p;
+        const tx = target[0] + (i === 0 ? 0 : rand(-spread, spread));
+        const ty = Math.max(0.3, target[1] + (i === 0 ? 0 : rand(-spread * 0.35, spread * 0.35)));
+        const tz = target[2] + (i === 0 ? 0 : rand(-spread, spread));
+        const dist = Math.hypot(tx - origin[0], ty - origin[1], tz - origin[2]);
+        const dur = clamp(dist / 95, 0.3, 1.25);
+        this.missiles.push({
+          kind: 'thermite',
+          p0: origin.slice(),
+          p1: [0.5 * (origin[0] + tx) + rand(-6, 6), Math.max(origin[1], ty) + rand(18, 32), 0.5 * (origin[2] + tz) + rand(-6, 6)],
+          p2: [tx, ty, tz],
+          pos: origin.slice(),
+          delay: i * 0.055,
+          t: 0,
+          dur,
+          smokeT: 0,
+          col: [1.0, 0.72, 0.22],
+        });
+      }
+    }
+  }
+
+  // Continuous sweep for Orbital Ion Cannon while pointer is held down
+  holdBeam(target, dt) {
+    this._beamCarveT -= dt;
+    this._beamSfxT -= dt;
+    const moved = !this._lastBeamPos ||
+      Math.hypot(target[0] - this._lastBeamPos[0], target[1] - this._lastBeamPos[1], target[2] - this._lastBeamPos[2]) > 3.2;
+    if (this._beamCarveT <= 0 || moved) {
+      this._pulseOrbital(target, false);
+      this._lastBeamPos = target.slice();
+      this._beamCarveT = 0.11;
+    }
+    if (this._beamSfxT <= 0 && this.sound) {
+      this._audio.zap(420 + Math.random() * 140, 130, 0.26, 0.14);
+      this._beamSfxT = 0.24;
+    }
+  }
+
+  _pulseOrbital(target, initial) {
+    const p = this.power;
+    const [tx, ty, tz] = target;
+    const topY = 250;
+    const r = 7.2 * p;
+    // Update or create the active orbital beam
+    const existing = this.beams.find((b) => b.orbital);
+    if (existing) {
+      existing.a = [tx, topY, tz];
+      existing.e = [tx, Math.max(0.0, ty - 2.0), tz];
+      existing.age = 0;
+      existing.life = 0.65;
+      existing.r0 = 1.9 * Math.sqrt(p);
+    } else {
+      this.beams.push({
+        orbital: true,
+        a: [tx, topY, tz],
+        e: [tx, Math.max(0.0, ty - 2.0), tz],
+        r0: 2.05 * Math.sqrt(p),
+        r1: 0.22,
+        col: [0.18, 0.94, 1.0],
+        em: 7.5,
+        phase: Math.random() * 10,
+        age: 0,
+        life: 1.15,
+      });
+    }
+    if (this.onCarve) this.onCarve([tx, ty, tz], r, 'column');
+    this.addCrater(tx, Math.max(0.2, ty), tz, r * 0.92);
+    this.addShake(initial ? 1.8 * Math.sqrt(p) : 0.95 * Math.sqrt(p));
+    this.addFlash(tx, ty + 3.0, tz, 55 * p, [0.22, 0.95, 1.0], 7.0, 0.35);
+    this.addFlash(tx, ty + 35.0, tz, 65 * p, [0.12, 0.78, 1.0], 4.2, 0.3);
+    this.spawnRing(tx, Math.max(0.4, ty + 0.5), tz, 1.5, r * 2.4, [0.3, 0.96, 1.0], 5.0, 0.55, 1.6);
+    this.spawnFireball(tx, Math.max(1.0, ty + 1.5), tz, 1.8, r * 0.85, [0.35, 0.95, 1.0], 5.5, 0.45);
+    this.spawnBurst(tx, ty + 1.0, tz, true, 10, 30, 0.18, [0.5, 0.98, 1.0], 6.0, 0.95);
+    this.spawnRubble(tx, ty + 2.0, tz, initial ? 8 : 3, 22 * Math.sqrt(p), 1.0 * Math.sqrt(p));
+    this.spawnSmoke(tx + rand(-2, 2), ty + 2.5, tz + rand(-2, 2), 2.8, 10.5 * p, 0.16, rand(5.5, 9.5), rand(3.5, 5.5), [0.16, 0.22, 0.28], 0.45);
+    if (initial && this.sound) {
+      this._audio.zap(760, 72, 0.65, 0.24);
+      this._audio.boom(0.36, 0.9, 110);
+    }
+  }
+
+  _detonateMissile(pos) {
+    const p = this.power;
+    const [x, y, z] = pos;
+    const r = 7.2 * p;
+    if (this.onCarve) this.onCarve([x, y, z], r, 'sphere');
+    this.addCrater(x, y, z, r * 0.85);
+    this.addShake(1.25 * Math.sqrt(p));
+    if (this.sound) this._audio.boom(0.24, 0.65, rand(105, 155));
+
+    this.spawnFireball(x, y + 0.8, z, 1.5, r * 0.92, [1.0, 0.44, 0.1], 5.6, 0.65);
+    this.spawnRing(x, Math.max(0.4, y), z, 1.2, r * 2.1, [1.0, 0.6, 0.18], 4.2, 0.55, 1.35);
+    this.addFlash(x, y + 2.0, z, 46 * p, [1.0, 0.5, 0.14], 6.0, 0.55);
+    this.spawnBurst(x, y + 0.5, z, true, 10, 26, 0.15, [1.0, 0.72, 0.25], 5.5, 1.0);
+    this.spawnRubble(x, y + 1.0, z, 6, 20 * Math.sqrt(p), 0.95 * Math.sqrt(p));
+    this.spawnFire(x + rand(-2, 2), y, z + rand(-2, 2), rand(2.2, 3.8) * Math.sqrt(p), rand(4.5, 7.5), false);
+    this.spawnSmoke(x, y + 2.0, z, 2.5, 11.5 * p, 0.19, rand(4.0, 7.5), rand(4.5, 7.5), [0.15, 0.13, 0.16], 0.32);
+  }
+
+  _spawnSingularity(pos) {
+    const p = this.power;
+    const [x, y, z] = pos;
+    this.singularities.push({
+      x, y: Math.max(2.0, y), z,
+      age: 0,
+      life: 1.45,
+      radius: 15.0 * p,
+      ringT: 0,
+      ripT: 0,
+    });
+    this.addShake(0.6);
+    if (this.sound) this._audio.zap(95, 360, 1.35, 0.22);
+    // Rip an initial halo of masonry chunks to swirl into the gravity well
+    this.spawnRubble(x, Math.max(2.0, y), z, 14, 18 * Math.sqrt(p), 1.05 * Math.sqrt(p));
+  }
+
+  _detonateSingularity(s) {
+    const p = this.power;
+    const { x, y, z, radius } = s;
+    if (this.onCarve) this.onCarve([x, y, z], radius, 'sphere');
+    this.addCrater(x, y, z, radius * 0.95);
+    this.addShake(2.6 * Math.sqrt(p));
+    if (this.sound) {
+      this._audio.boom(0.45, 1.25, 72);
+      this._audio.zap(1100, 48, 0.75, 0.25);
+    }
+    this.spawnFireball(x, y, z, 2.2, radius * 0.95, [0.58, 0.22, 1.0], 7.0, 0.85);
+    this.spawnRing(x, y, z, 1.5, radius * 2.5, [0.4, 0.85, 1.0], 6.0, 0.85, 2.0);
+    this.spawnRing(x, y + 3.0, z, 1.0, radius * 1.9, [0.85, 0.25, 1.0], 5.0, 0.7, 1.5);
+    this.addFlash(x, y + 3.0, z, 82 * p, [0.66, 0.34, 1.0], 9.0, 0.85);
+    this.spawnBurst(x, y, z, true, 12, 42, 0.22, [0.65, 0.88, 1.0], 7.0, 1.3);
+    this.spawnBurst(x, y, z, false, 12, 30, 0.65, [0.28, 0.24, 0.36], 0.2, 2.0, 1);
+    // Blast all nearby swirling debris violently outward
+    for (const d of this.debris) {
+      const dx = d.x - x, dy = d.y - y, dz = d.z - z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < radius * 2.5 && dist > 0.1) {
+        const push = 38 * Math.sqrt(p) / Math.max(2.0, dist * 0.25);
+        d.vx += (dx / dist) * push;
+        d.vy += (dy / dist) * push + 10;
+        d.vz += (dz / dist) * push;
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      this.spawnSmoke(
+        x + rand(-4, 4), y + rand(0, 5), z + rand(-4, 4),
+        3.5, 15.0 * p, 0.18, rand(3.5, 7.0), rand(5.0, 8.0),
+        [0.14, 0.11, 0.22], 0.5,
+      );
+    }
+  }
+
+  _detonateThermite(pos) {
+    const p = this.power;
+    const [x, y, z] = pos;
+    const r = 4.8 * p;
+    if (this.onCarve) this.onCarve([x, y, z], r, 'sphere');
+    this.addCrater(x, y, z, r * 0.9);
+    this.addShake(0.65 * Math.sqrt(p));
+    if (this.sound) this._audio.boom(0.18, 0.45, 180);
+
+    this.spawnFireball(x, y + 0.5, z, 1.0, r * 0.7, [1.0, 0.72, 0.25], 6.0, 0.5);
+    this.addFlash(x, y + 2.0, z, 36 * p, [1.0, 0.58, 0.16], 5.5, 0.65);
+    this.spawnBurst(x, y + 0.8, z, true, 10, 20, 0.14, [1.0, 0.82, 0.35], 6.5, 1.15);
+    this.spawnFire(x, y, z, rand(3.4, 5.2) * Math.sqrt(p), rand(6.5, 9.0), true);
+    this.spawnFire(x + rand(-2.5, 2.5), y, z + rand(-2.5, 2.5), rand(2.2, 3.6) * Math.sqrt(p), rand(5.5, 8.0), true);
+    this.spawnSmoke(x, y + 3.0, z, 2.2, 10.0 * p, 0.2, rand(4.5, 7.5), rand(5.0, 8.0), [0.14, 0.12, 0.13], 0.28);
+  }
+
+  // ------------------------------------------------------------------ per-frame update
+  update(dt) {
+    this.time += dt;
+    this.shake = Math.max(0, this.shake - dt * 2.8);
+
+    // 1. Beams
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const b = this.beams[i];
+      b.age += dt;
+      if (b.age >= b.life) this.beams.splice(i, 1);
+    }
+
+    // 2. Missiles / projectiles
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i];
+      if (m.delay > 0) { m.delay -= dt; continue; }
+      m.t += dt / m.dur;
+      const u = clamp(m.t, 0, 1);
+      const o = 1 - u;
+      m.pos[0] = o * o * m.p0[0] + 2 * o * u * m.p1[0] + u * u * m.p2[0];
+      m.pos[1] = o * o * m.p0[1] + 2 * o * u * m.p1[1] + u * u * m.p2[1];
+      m.pos[2] = o * o * m.p0[2] + 2 * o * u * m.p1[2] + u * u * m.p2[2];
+      m.smokeT -= dt;
+      if (m.smokeT <= 0 && m.kind !== 'singularity') {
+        m.smokeT = 0.065;
+        this.spawnSmoke(m.pos[0], m.pos[1], m.pos[2], 0.8, 3.4, 0.12, 1.2, 1.4, [0.28, 0.24, 0.26], 0.25);
+      }
+      if (m.t >= 1) {
+        this.missiles.splice(i, 1);
+        if (m.kind === 'missile') this._detonateMissile(m.p2);
+        else if (m.kind === 'singularity') this._spawnSingularity(m.p2);
+        else if (m.kind === 'thermite') this._detonateThermite(m.p2);
+      }
+    }
+
+    // 3. Singularities (pull debris into vortex, then implode)
+    for (let i = this.singularities.length - 1; i >= 0; i--) {
+      const s = this.singularities[i];
+      s.age += dt;
+      s.ringT -= dt;
+      s.ripT -= dt;
+      if (s.ringT <= 0) {
+        s.ringT = 0.22;
+        this.spawnRing(s.x, s.y, s.z, s.radius * 1.15, 0.8, [0.68, 0.25, 1.0], 5.0, 0.36, 1.3);
+      }
+      if (s.ripT <= 0) {
+        s.ripT = 0.32;
+        if (this.onCarve) {
+          this.onCarve(
+            [s.x + rand(-5, 5), Math.max(0.5, s.y + rand(-4, 4)), s.z + rand(-5, 5)],
+            4.5 * this.power,
+            'sphere',
+          );
+        }
+        this.spawnRubble(s.x + rand(-7, 7), Math.max(1.5, s.y + rand(-3, 6)), s.z + rand(-7, 7), 4, 8, 0.9);
+      }
+      // Pull nearby debris inward with tangential swirl
+      for (const d of this.debris) {
+        const dx = s.x - d.x, dy = s.y - d.y, dz = s.z - d.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < s.radius * 2.8 && dist > 0.6) {
+          const pull = (46 * dt) / Math.max(2.0, dist * 0.22);
+          d.vx += (dx / dist) * pull - (dz / dist) * pull * 0.45;
+          d.vy += (dy / dist) * pull + 14 * dt;
+          d.vz += (dz / dist) * pull + (dx / dist) * pull * 0.45;
+        }
+      }
+      if (s.age >= s.life) {
+        this.singularities.splice(i, 1);
+        this._detonateSingularity(s);
+      }
+    }
+
+    // 4. Shockwave rings
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.age += dt;
+      if (r.age >= r.life) this.rings.splice(i, 1);
+    }
+
+    // 5. Fireballs
+    for (let i = this.fireballs.length - 1; i >= 0; i--) {
+      const f = this.fireballs[i];
+      f.age += dt;
+      if (f.age >= f.life) this.fireballs.splice(i, 1);
+    }
+
+    // 6. Rigid-body rubble chunks
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i];
+      d.age += dt;
+      if (d.age >= d.life) { this.debris.splice(i, 1); continue; }
+      d.vy -= 24.0 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      const minY = Math.min(d.h[0], d.h[1], d.h[2]) * 0.85;
+      if (d.y < minY) {
+        d.y = minY;
+        if (Math.abs(d.vy) > 2.2) {
+          d.vy = -d.vy * 0.34;
+          d.vx *= 0.68;
+          d.vz *= 0.68;
+          d.wx *= 0.72; d.wy *= 0.72; d.wz *= 0.72;
+        } else {
+          d.vy = 0;
+          d.vx *= Math.max(0, 1 - 6.0 * dt);
+          d.vz *= Math.max(0, 1 - 6.0 * dt);
+          d.wx *= Math.max(0, 1 - 6.0 * dt);
+          d.wy *= Math.max(0, 1 - 6.0 * dt);
+          d.wz *= Math.max(0, 1 - 6.0 * dt);
+        }
+      }
+      integrateQuat(d.q, d.wx, d.wy, d.wz, dt);
+    }
+
+    // 7. Fires (thermite continues melting downward!)
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i];
+      f.age += dt;
+      if (f.age >= f.life) { this.fires.splice(i, 1); continue; }
+      f.smokeT -= dt;
+      if (f.smokeT <= 0) {
+        f.smokeT = rand(0.45, 0.9);
+        this.spawnSmoke(
+          f.x + rand(-1.2, 1.2), f.y + f.scale * 0.8, f.z + rand(-1.2, 1.2),
+          1.4, 6.2, 0.14, rand(3.5, 6.0), rand(2.6, 4.2), [0.13, 0.11, 0.13], 0.22,
+        );
+      }
+      if (f.thermite) {
+        f.burnT -= dt;
+        if (f.burnT <= 0) {
+          f.burnT = rand(0.9, 1.35);
+          f.y = Math.max(0.15, f.y - 3.3);
+          const r = 4.2 * this.power;
+          if (this.onCarve) this.onCarve([f.x, f.y, f.z], r, 'sphere');
+          this.addCrater(f.x, f.y, f.z, r * 0.85);
+          this.spawnBurst(f.x, f.y + 0.5, f.z, true, 7, 14, 0.12, [1.0, 0.78, 0.28], 6.0, 0.85);
+        }
+      }
+    }
+
+    // 8. Ballistic bursts
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const b = this.bursts[i];
+      b.age += dt;
+      if (b.age >= b.life) this.bursts.splice(i, 1);
+    }
+
+    // 9. Volumetric smoke
+    for (let i = this.smoke.length - 1; i >= 0; i--) {
+      const s = this.smoke[i];
+      s.age += dt;
+      if (s.age >= s.life) { this.smoke.splice(i, 1); continue; }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+      s.vy *= Math.max(0.2, 1 - 0.35 * dt);
+    }
+
+    // 10. Transient dynamic point lights
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const l = this.flashes[i];
+      l.age += dt;
+      if (l.age >= l.life) this.flashes.splice(i, 1);
+    }
+  }
+
+  // ------------------------------------------------------------------ GPU buffer packing
+  pack(camPos) {
+    const ab = this.actorBuf;
+    const lb = this.lightBuf;
+    let na = 0;
+    const lights = [];
+
+    const pushActor = (
+      ax, ay, az, ty,
+      b0, b1, b2, b3,
+      cr, cg, cb, em,
+      d0, d1, br, by,
+      e0, e1, e2, e3,
+      f0, f1, f2, f3,
+    ) => {
+      if (na >= MAX_ACTORS) return;
+      const o = na * ACTOR_FLOATS;
+      ab[o] = ax; ab[o + 1] = ay; ab[o + 2] = az; ab[o + 3] = ty;
+      ab[o + 4] = b0; ab[o + 5] = b1; ab[o + 6] = b2; ab[o + 7] = b3;
+      ab[o + 8] = cr; ab[o + 9] = cg; ab[o + 10] = cb; ab[o + 11] = em;
+      ab[o + 12] = d0; ab[o + 13] = d1; ab[o + 14] = br; ab[o + 15] = by;
+      ab[o + 16] = e0; ab[o + 17] = e1; ab[o + 18] = e2; ab[o + 19] = e3;
+      ab[o + 20] = f0; ab[o + 21] = f1; ab[o + 22] = f2; ab[o + 23] = f3;
+      na++;
+    };
+
+    const pushLight = (x, y, z, r, col, intensity) => {
+      if (intensity <= 0.02 || r <= 0.5) return;
+      const d2 = (x - camPos[0]) ** 2 + (y - camPos[1]) ** 2 + (z - camPos[2]) ** 2;
+      lights.push({ x, y, z, r, col, intensity, score: (intensity * r * r) / (d2 + 120) });
+    };
+
+    // Reserve slots at the tail for smoke plumes (shader walks backward from nActors - 1)
+    const maxNonSmoke = MAX_ACTORS - Math.min(this.smoke.length, 34);
+
+    // Beams (type 14)
+    for (const b of this.beams) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(b.age / b.life, 0, 1);
+      const rad = b.r0 + (b.r1 - b.r0) * (k * k);
+      const em = b.em * (1 - k * 0.85);
+      pushActor(
+        b.a[0], b.a[1], b.a[2], 14,
+        0, b.phase, 1, 0,
+        b.col[0], b.col[1], b.col[2], em,
+        rad, 0, 0, 0,
+        b.e[0], b.e[1], b.e[2], 0,
+        0, 0, 0, 0,
+      );
+      pushLight(b.e[0], b.e[1] + 2.5, b.e[2], 48, b.col, em * 0.85);
+    }
+
+    // Active singularities (type 4 pulsing orb)
+    for (const s of this.singularities) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(s.age / s.life, 0, 1);
+      const sc = (2.8 + 4.8 * k) * (1 + 0.14 * Math.sin(this.time * 28));
+      pushActor(
+        s.x, s.y - 1.1 * sc, s.z, 4,
+        0, this.time * 8, sc, 0,
+        0.72, 0.25, 1.0, 5.5 + 4.0 * k,
+        0, 0, 0.28 * sc + 1.0, 1.1 * sc,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      );
+      pushLight(s.x, s.y, s.z, 45 + 30 * k, [0.68, 0.28, 1.0], 5.5 + 5.0 * k);
+    }
+
+    // Missiles & projectiles (type 4 glowing warheads)
+    for (const m of this.missiles) {
+      if (m.delay > 0 || na >= maxNonSmoke) continue;
+      const sc = m.kind === 'singularity' ? 3.2 : 2.0;
+      pushActor(
+        m.pos[0], m.pos[1] - 1.1 * sc, m.pos[2], 4,
+        0, this.time * 12, sc, 0,
+        m.col[0], m.col[1], m.col[2], 5.5,
+        0, 0, 0.25 * sc + 0.8, 1.1 * sc,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      );
+      pushLight(m.pos[0], m.pos[1], m.pos[2], 24, m.col, 3.2);
+    }
+
+    // Fireballs (type 11)
+    for (const f of this.fireballs) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(f.age / f.life, 0, 1);
+      const ease = 1 - (1 - k) * (1 - k);
+      const r = f.r0 + (f.r1 - f.r0) * ease;
+      const em = f.em * (1 - k) * (1 - k * 0.4);
+      pushActor(
+        f.x, f.y, f.z, 11,
+        0, 0, 1.0, 0,
+        f.col[0], f.col[1], f.col[2], em,
+        r, 0, r * 1.18 + 0.5, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      );
+    }
+
+    // Shockwave rings (type 5)
+    for (const r of this.rings) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(r.age / r.life, 0, 1);
+      const ease = 1 - (1 - k) * (1 - k);
+      const rad = (r.r0 + (r.r1 - r.r0) * ease) / r.scale;
+      const em = r.em * (1 - k);
+      pushActor(
+        r.x, r.y, r.z, 5,
+        0, 0, r.scale, 0,
+        r.col[0], r.col[1], r.col[2], em,
+        rad, 1.0, (rad + 0.35) * r.scale + 0.5, 0.12 * r.scale,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      );
+    }
+
+    // Flames (type 9)
+    for (const f of this.fires) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(f.age / f.life, 0, 1);
+      const fade = k > 0.72 ? (1 - k) / 0.28 : 1;
+      const sc = f.scale * (0.4 + 0.6 * fade) * (0.9 + 0.14 * Math.sin(this.time * 13 + f.phase));
+      pushActor(
+        f.x, f.y, f.z, 9,
+        0, f.phase, sc, 0,
+        f.col[0], f.col[1], f.col[2], f.em * fade,
+        0, 0, 0.72 * sc + 0.4, 0.55 * sc,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+      );
+      pushLight(f.x, f.y + sc * 0.9, f.z, 22 + sc * 4.5, f.col, 2.8 * fade * (0.85 + 0.2 * Math.sin(this.time * 17 + f.phase)));
+    }
+
+    // Ballistic spark & rubble bursts (type 12 / 13)
+    for (const b of this.bursts) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(b.age / b.life, 0, 1);
+      const br = Math.min(75, Math.max(b.speed * b.age, 4.9 * b.age * b.age) + b.sz * 2.5 + 2.5);
+      pushActor(
+        b.x, b.y, b.z, b.sparks ? 12 : 13,
+        b.seed, b.age, 1.0, 0,
+        b.col[0], b.col[1], b.col[2], b.em * (1 - k),
+        b.count, b.speed, br, 0,
+        Math.max(0.2, b.y), b.sz, b.mat, 0,
+        0, 0, 0, 0,
+      );
+    }
+
+    // Rigid-body tumbling rubble (type 8)
+    for (const d of this.debris) {
+      if (na >= maxNonSmoke) break;
+      const k = clamp(d.age / d.life, 0, 1);
+      const shrink = k > 0.82 ? Math.max(0.05, (1 - k) / 0.18) : 1.0;
+      const hx = d.h[0] * shrink, hy = d.h[1] * shrink, hz = d.h[2] * shrink;
+      const br = Math.hypot(hx, hy, hz) + 0.15;
+      pushActor(
+        d.x, d.y, d.z, 8,
+        0, 0, 1.0, 0,
+        d.col[0], d.col[1], d.col[2], d.em * shrink,
+        d.shape, d.dmg, br, 0,
+        d.q[0], d.q[1], d.q[2], d.q[3],
+        hx, hy, hz, d.mat,
+      );
+    }
+
+    // Smoke plumes MUST BE PACKED LAST (shader walks backward from nActors - 1)
+    for (const s of this.smoke) {
+      if (na >= MAX_ACTORS) break;
+      const k = clamp(s.age / s.life, 0, 1);
+      const r = s.r0 + (s.r1 - s.r0) * Math.sqrt(k);
+      const env = Math.sin(clamp(k * Math.PI, 0, Math.PI));
+      const dens = s.density * env;
+      if (dens < 0.004) continue;
+      pushActor(
+        s.x, s.y, s.z, 10,
+        0, s.phase, 1.0, 0,
+        s.col[0], s.col[1], s.col[2], dens,
+        0, 0, r, 0,
+        s.glow * (1 - k), 0, 0, 0,
+        0, 0, 0, 0,
+      );
+    }
+
+    // Transient flash lights
+    for (const f of this.flashes) {
+      const k = clamp(f.age / f.life, 0, 1);
+      pushLight(f.x, f.y, f.z, f.r, f.col, f.intensity * (1 - k) * (1 - k));
+    }
+
+    // Sort dynamic lights by visual impact & pack up to MAX_DLIGHTS
+    lights.sort((a, b) => b.score - a.score);
+    const nl = Math.min(lights.length, MAX_DLIGHTS);
+    for (let i = 0; i < nl; i++) {
+      const l = lights[i];
+      const o = i * DLIGHT_FLOATS;
+      lb[o] = l.x; lb[o + 1] = l.y; lb[o + 2] = l.z; lb[o + 3] = l.r;
+      lb[o + 4] = l.col[0]; lb[o + 5] = l.col[1]; lb[o + 6] = l.col[2]; lb[o + 7] = l.intensity;
+    }
+
+    // Pack craters when dirty
+    const craterDirty = this.craterDirty;
+    if (craterDirty) {
+      const nc = Math.min(this.craters.length, MAX_CRATERS);
+      for (let i = 0; i < nc; i++) {
+        const c = this.craters[i];
+        const o = i * DLIGHT_FLOATS;
+        this.craterBuf[o] = c.x;
+        this.craterBuf[o + 1] = c.y;
+        this.craterBuf[o + 2] = c.z;
+        this.craterBuf[o + 3] = c.r;
+        this.craterBuf[o + 4] = c.t;
+        this.craterBuf[o + 5] = 0;
+        this.craterBuf[o + 6] = 0;
+        this.craterBuf[o + 7] = 0;
+      }
+      this.craterDirty = false;
+    }
+
+    return {
+      nActors: na,
+      nLights: nl,
+      nCraters: Math.min(this.craters.length, MAX_CRATERS),
+      craterDirty,
+    };
+  }
+}

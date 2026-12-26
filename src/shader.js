@@ -347,6 +347,7 @@ fn humanoid(q: vec3f, ph: f32, sp: f32, bulk: f32, coat: bool) -> f32 {
 // ---- dynamic actors
 fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 fn actorLocal(p: vec3f, A: Actor) -> vec3f {
+  if (A.a.w > 13.5) { return p; }
   let q = p - A.a.xyz;
   if (A.a.w > 7.5 && A.a.w < 8.5) { return qrot(vec4f(-A.e.xyz, A.e.w), q); }
   let c = cos(A.b.x); let s = sin(A.b.x);
@@ -455,6 +456,10 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
     let r = A.d.x; let t = time() * 4.0;
     let n = sin(q.x * 5.0 + t) * sin(q.y * 4.0 - t * 1.3) * sin(q.z * 5.0 + t * 0.7);
     return (length(q) - r * (0.92 + 0.12 * n)) * 0.8;
+  }
+  if (ty == 14) {
+    let pulse = 1.0 + 0.14 * sin(time() * 48.0 + A.b.y);
+    return sdSeg(q, A.a.xyz, A.e.xyz, A.d.x * pulse);
   }
   if (ty == 12) { return burstShape(q, A, true); }
   if (ty == 13) { return burstShape(q, A, false); }
@@ -712,6 +717,24 @@ fn classCol() -> vec3f {
 
 fn applyCraterShade(p: vec3f, k: u32, s: ptr<function, Surf>) {
   let c = crater(k);
+  if (u.city.x >= 0.0) {
+    // city mode: 3D blast scorch and glowing molten rim on walls, roofs, and streets
+    let dist = length(p - c.xyz);
+    if (dist > c.w * 1.85) { return; }
+    let rim = 1.0 - smoothstep(c.w * 0.85, c.w * 1.8, dist);
+    let g = noise2(p.xz * 2.2 + vec2f(p.y * 2.2, f32(k) * 3.7));
+    let burn = rim * (0.65 + 0.35 * g);
+    (*s).alb *= 1.0 - 0.85 * burn;
+    (*s).refl *= 1.0 - burn;
+    (*s).rough = mix((*s).rough, 0.94, burn);
+    (*s).spec *= 1.0 - 0.7 * burn;
+    (*s).emit *= 1.0 - 0.85 * burn;
+    let age = craterAge(k);
+    let hot = (1.0 - smoothstep(0.0, c.w * 0.28, abs(dist - c.w))) * exp(-age * 0.22);
+    let crack = smoothstep(0.42, 0.85, g);
+    (*s).emit += vec3f(2.4, 0.52, 0.1) * hot * (0.35 + 1.65 * crack) * 2.6;
+    return;
+  }
   let fy = c.y - c.w * 0.55;
   let open = c.w * 0.835;
   let dd = length(p.xz - c.xz);
@@ -737,7 +760,7 @@ fn applyCraterShade(p: vec3f, k: u32, s: ptr<function, Surf>) {
   }
 }
 fn craterShade(p: vec3f, s: ptr<function, Surf>) {
-  if (p.y > u.deform.z + 0.65) { return; }
+  if (u.city.x < 0.0 && p.y > u.deform.z + 0.65) { return; }
   let m = gridMask(CRGRID_V4, u.crGrid, p.xz);
   for (var w = 0u; w < 2u; w++) {
     var bits = select(m.x, m.y, w == 1u);
@@ -827,6 +850,13 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
   if (ty == 11) {
     let k = clamp(length(q) / max(A.d.x, 0.01), 0.0, 1.0);
     return Surf(vec3f(0.02), mix(vec3f(1.0, 0.72, 0.35) * 1.2, col, smoothstep(0.2, 0.9, k)) * em, 0.0, 0.0, 1.0, 0.0);
+  }
+  if (ty == 14) {
+    let pa = p - A.a.xyz; let ba = A.e.xyz - A.a.xyz;
+    let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    let radial = length(pa - ba * h) / max(A.d.x, 0.01);
+    let core = mix(col, vec3f(1.0), smoothstep(0.95, 0.2, radial) * 0.85);
+    return Surf(vec3f(0.0), core * em, 0.0, 0.0, 1.0, 0.0);
   }
   if (ty == 12) { return Surf(vec3f(0.0), col * em, 0.0, 0.0, 1.0, 0.0); }
   if (ty == 13) {
@@ -1508,8 +1538,10 @@ fn mapBand(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
 
 // 3D ray-AABB entry jump into the scene volume (skips empty air above levels and outside the city)
 fn primaryStart(ro: vec3f, rd: vec3f) -> f32 {
+  let hasA = actorCount() > 0u;
+  if (hasA && u.city.x >= 0.0) { return 0.0; }
   let cs = u.grid.z;
-  let pad = select(0.0, 2.5, u.player.w > 0.5 || actorCount() > 0u);
+  let pad = select(0.0, 2.5, u.player.w > 0.5 || hasA);
   let gmin = u.grid.xy - vec2f(pad);
   let gmax = u.grid.xy + u.gridDim.xy * cs + vec2f(pad);
   let topY = max(u.grid.w + 0.2, select(-1e9, u.player.y + 4.0, u.player.w > 0.5));
@@ -1540,6 +1572,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   let tEnd = min(tmax, tG);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
   let hasDyn = pRayHit || candN > 0u;
+  let ceilY = max(topY, select(-1e9, select(u.player.y + 4.0, 280.0, u.city.x >= 0.0), hasDyn));
   var t = t0;
   var lastId = -2;
   var lastD = 1e9;
@@ -1547,7 +1580,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   for (; i < maxSteps; i++) {
     if (t >= tEnd) { break; }
     let p = ro + rd * t;
-    if (p.y > max(topY, select(-1e9, u.player.y + 4.0, hasDyn)) && rd.y >= 0.0) { break; }
+    if (p.y > ceilY && rd.y >= 0.0) { break; }
     let eps = 0.0012 + t * 0.0005;
     var dp = 1e9;
     var dynId = -2.0;
@@ -1600,7 +1633,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
         }
       }
     } else {
-      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { break; }
+      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
       lastId = -2; lastD = 1e9;
@@ -1609,7 +1642,11 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
     if (wantGlow && dynId < -99.0) {
       let ab = u32(-100.0 - dynId) * 6u;
       let ty = dynBuf[ab].w;
-      if ((ty > 3.5 && ty < 5.5) || (ty > 8.5 && ty < 9.5) || (ty > 10.5 && ty < 12.5)) {
+      if (ty > 13.5) {
+        let col = dynBuf[ab + 2u];
+        let bd = max(sdSeg(p, dynBuf[ab].xyz, dynBuf[ab + 4u].xyz, dynBuf[ab + 3u].x), 0.0);
+        h.glow += col.rgb * col.w * exp(-bd * 0.95) * min(dt, 2.5) * 0.42;
+      } else if ((ty > 3.5 && ty < 5.5) || (ty > 8.5 && ty < 9.5) || (ty > 10.5 && ty < 12.5)) {
         let col = dynBuf[ab + 2u];
         h.glow += col.rgb * col.w * exp(-dp * 2.5) * min(dt, 1.0) * 0.6;
       }
@@ -1637,7 +1674,9 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
   if (id == -1) {
     let w = vec2f(noise2(p.xz * 1.7 + vec2f(time() * 0.6, 0.0)), noise2(p.xz * 1.7 + vec2f(5.2, time() * 0.5))) - 0.5;
     *n = normalize(vec3f(w.x * 0.022, 1.0, w.y * 0.022));
-    return groundSurf(p);
+    var s = groundSurf(p);
+    if (u.deform.x > 0.5 && u.city.x >= 0.0) { craterShade(p, &s); }
+    return s;
   }
   *n = calcNormalFor(p, t, id);
   if (id == -3) { return playerSurf(p, *n); }
@@ -1926,7 +1965,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
         }
       }
     } else {
-      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { break; }
+      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
     }
@@ -2115,7 +2154,7 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> vec2f {
         }
       }
     } else {
-      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { break; }
+      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
     }
@@ -2159,6 +2198,7 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   var s2: Surf;
   if (hid == -1) {
     s2 = groundSurf(p2);
+    if (u.deform.x > 0.5 && u.city.x >= 0.0) { craterShade(p2, &s2); }
   } else if (hid >= 0) {
     if (u.deform.x > 0.5 && p2.y < u.deform.z - 0.01) { n2 = calcNormalFor(p2, h.x + tAcc, hid); }
     else { n2 = primNormal(p2, prims[hid]); }

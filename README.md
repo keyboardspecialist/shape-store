@@ -80,6 +80,21 @@ The side panel exposes per-lot parameters (type, seed, height, footprint, rotati
 lit-window fraction), city layout parameters, render settings, and the rule editor
 (⌘/Ctrl+Enter applies). Save/Load store the lots and rules in localStorage.
 
+### Weapons (city destruction)
+
+| key | weapon | what it does |
+|---|---|---|
+| `Z` | ion cannon | hold & drag to sweep an orbital plasma beam from space straight down through skyscrapers |
+| `X` | hyper-railgun | punches a hypersonic plasma bore tunnel clean through buildings with sonic shockwaves |
+| `C` | micro-missiles | launches a 6-warhead arcing salvo that detonates with fireballs, smoke, and debris |
+| `V` | singularity | deploys a gravity well that pulls rubble into a vortex before imploding into a massive void |
+| `B` | thermite | splashes burning thermite pools that keep melting downward through floors |
+
+Impacts automatically convert hit generated buildings into painted cells within a single undoable stroke,
+carve real voxel cavities, subtract glowing 3D SDF blast craters into walls and streets, spawn tumbling
+3D rubble, flames, lit volumetric smoke, and dynamic point lights, and synthesize optional Web Audio sound
+effects. `⌘Z` restores demolished buildings.
+
 ## SHAPE//DESCENT (`levels.html`)
 A small game built on the same renderer: you start in **the hub**, a low-rise neon district from the city generator
 with a descent elevator in a cleared plaza. Its terminal lists every depth you've reached. Each level's entrance

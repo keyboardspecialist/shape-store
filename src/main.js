@@ -3,6 +3,7 @@ import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
+import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gpu');
@@ -14,7 +15,8 @@ const state = {
     resScale: 0.6, exposure: 1.3, fog: 0.0035, glow: 0.035, bloom: 0.045, reflections: true,
     wet: 0.8, lit: 1, steps: 200, cell: 4, rain: true, debug: 0, fov: 60,
   },
-  mode: 'select', // select | place | grab | <brush tool id>
+  mode: 'select', // select | place | grab | <brush tool id> | <weapon id>
+  firing: false,
   place: { type: 'Tower', w: 18, d: 18, height: 80 },
   brush: {
     radius: 1, round: true, style: 'concrete', hue: 0, detail: 1,
@@ -64,9 +66,56 @@ const scene = new Scene();
 let renderer = null;
 let grid = null;
 let dirty = true;
+let lastRebuild = 0;
 let nextId = 1;
 let rulesSrc = '';
 let defaultRules = '';
+
+// Structural destruction: voxelize any generated skyscrapers inside the blast
+// volume (within an undoable stroke so ⌘Z restores them), then carve cells.
+function carveBlast(center, radius, shape) {
+  const [cx, cy, cz] = center;
+  const P = paintDims();
+  const own = !scene.paint.stroke;
+  if (own) scene.paint.begin();
+  const pad = radius + P.cell;
+  const hitLots = scene.lots.filter((lot) => {
+    if (shape !== 'column' && cy - radius > (lot.maxY || lot.height || 0) + 2) return false;
+    const lotR = Math.hypot(lot.w, lot.d) * 0.5;
+    return Math.hypot(lot.x - cx, lot.z - cz) <= lotR + pad;
+  });
+  for (const lot of hitLots) voxelizeLot(lot, true);
+
+  let carved = hitLots.length > 0;
+  const x0 = Math.floor((cx - radius) / P.cell), x1 = Math.ceil((cx + radius) / P.cell);
+  const z0 = Math.floor((cz - radius) / P.cell), z1 = Math.ceil((cz + radius) / P.cell);
+  const r2 = radius * radius;
+  for (let gx = x0; gx <= x1; gx++) {
+    const wx = (gx + 0.5) * P.cell - cx;
+    for (let gz = z0; gz <= z1; gz++) {
+      const wz = (gz + 0.5) * P.cell - cz;
+      const d2xz = wx * wx + wz * wz;
+      if (d2xz > r2) continue;
+      if (shape === 'column') {
+        const top = Math.max(scene.paint.topOf(gx, gz), Math.ceil((cy + radius) / P.floor));
+        for (let gy = 0; gy < top; gy++) {
+          if (scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) carved = true;
+        }
+      } else {
+        const y0 = Math.max(0, Math.floor((cy - radius) / P.floor));
+        const y1 = Math.ceil((cy + radius) / P.floor);
+        for (let gy = y0; gy <= y1; gy++) {
+          const wy = (gy + 0.5) * P.floor - cy;
+          if (d2xz + wy * wy <= r2 && scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) carved = true;
+        }
+      }
+    }
+  }
+  if (own) scene.paint.end();
+  if (carved) dirty = true;
+}
+
+const weapons = new WeaponSim({ onCarve: carveBlast });
 
 // ------------------------------------------------------------------ rules
 function applyRules(src) {
@@ -87,6 +136,7 @@ function applyRules(src) {
 }
 
 function regenerateCity() {
+  weapons.clear();
   scene.lots = layoutCity(state.city, scene.grammar.types);
   // converted lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) e.l = null;
@@ -102,6 +152,7 @@ function rebuild() {
   grid = buildGrid(prims, lights, state.view.cell);
   const t2 = performance.now();
   renderer.setScene(grid);
+  if (weapons.craters.length) weapons.craterDirty = true;
   const s = grid.stats;
   $('#stats').textContent =
     `lots ${scene.lots.length} · painted cells ${scene.paint.count} · prims ${s.prims} · lights ${s.lights}\n` +
@@ -109,6 +160,7 @@ function rebuild() {
     `grammar ${(t1 - t0).toFixed(1)}ms · grid ${(t2 - t1).toFixed(1)}ms`;
   $('#warn').textContent = scene.warnings.slice(0, 6).join('\n');
   dirty = false;
+  lastRebuild = t2;
 }
 
 // ------------------------------------------------------------------ camera
@@ -180,7 +232,30 @@ function focusLot(lot) {
 let drag = null;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 const isBrush = () => BRUSH_TOOLS.indexOf(state.mode) >= 0;
+const isWeapon = () => WEAPON_IDS.indexOf(state.mode) >= 0;
 const paintDims = () => scene.grammar.paint || { cell: 4, floor: 3.3 };
+
+function weaponTarget(ray) {
+  const pk = state.pick;
+  if (pk && pk.t > 0) {
+    return [pk.ro[0] + pk.rd[0] * pk.t, Math.max(0.1, pk.ro[1] + pk.rd[1] * pk.t), pk.ro[2] + pk.rd[2] * pk.t];
+  }
+  const P = paintDims();
+  const vh = scene.paint.raycast(ray.ro, ray.rd, P.cell, P.floor);
+  if (vh && !vh.ground) {
+    return [ray.ro[0] + ray.rd[0] * vh.t, Math.max(0.1, ray.ro[1] + ray.rd[1] * vh.t), ray.ro[2] + ray.rd[2] * vh.t];
+  }
+  const lot = pickLot(ray);
+  if (lot) return [lot.x, Math.max(2, (lot.maxY || lot.height || 20) * 0.5), lot.z];
+  const g = groundHit(ray);
+  return g ? [g[0], 0.1, g[1]] : null;
+}
+
+function fireWeaponAt(target, weaponId = state.mode) {
+  if (!target) return;
+  const { right, up } = camBasis();
+  weapons.fire(weaponId, cam.pos.slice(), target, right, up);
+}
 
 // What the brush is pointing at. The voxel DDA only knows painted cells, so it
 // is reconciled with the GPU pick (true SDF depth of whatever is visible):
@@ -291,6 +366,13 @@ canvas.addEventListener('pointerdown', (e) => {
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
   drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
   if (isBrush() && e.button === 0) startStroke(e);
+  else if (isWeapon() && e.button === 0) {
+    state.firing = true;
+    const w = WEAPONS.find((x) => x.id === state.mode);
+    if (w && w.hold && !scene.paint.stroke) scene.paint.begin();
+    const t = weaponTarget(rayFromScreen(e.clientX, e.clientY));
+    if (t) fireWeaponAt(t);
+  }
 });
 canvas.addEventListener('pointermove', (e) => {
   const ray = rayFromScreen(e.clientX, e.clientY);
@@ -310,7 +392,7 @@ canvas.addEventListener('pointermove', (e) => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   drag.x = e.clientX; drag.y = e.clientY;
-  if (drag.moved > 4 && !(isBrush() && drag.button === 0)) {
+  if (drag.moved > 4 && !((isBrush() || isWeapon()) && drag.button === 0)) {
     cam.yaw -= dx * 0.004;
     cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - dy * 0.004));
   }
@@ -318,8 +400,13 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   const wasClick = drag && drag.moved <= 4 && drag.button === 0;
   drag = null;
+  if (state.firing) {
+    state.firing = false;
+    if (scene.paint.stroke && !state.stroke) scene.paint.end();
+    return;
+  }
   if (state.stroke) { endStroke(); return; }
-  if (!wasClick || isBrush()) return;
+  if (!wasClick || isBrush() || isWeapon()) return;
   const ray = rayFromScreen(e.clientX, e.clientY);
   if (state.mode === 'grab') { endGrab(true); return; }
   if (state.mode === 'place') {
@@ -367,6 +454,10 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
   const tool = TOOLS.find((t) => t.key && 'Digit' + t.key === e.code);
   if (tool) { setMode(tool.id); return; }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    const wp = WEAPONS.find((w) => w.key && 'Key' + w.key === e.code);
+    if (wp) { setMode(wp.id); return; }
+  }
   if (isBrush() && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + (e.code === 'BracketRight' ? 1 : -1)));
     syncBrushUI();
@@ -534,6 +625,7 @@ function endGrab(commit) {
 }
 function setMode(m) {
   if (state.mode === 'grab') endGrab(false);
+  if (state.firing) { state.firing = false; if (scene.paint.stroke && !state.stroke) scene.paint.end(); }
   endStroke();
   state.mode = m;
   updateModeUI();
@@ -544,13 +636,16 @@ function updateModeUI() {
   $('#brushOpts').style.display = isBrush() ? '' : 'none';
   for (const r of brushRows) r.row.style.display = !r.tools || r.tools.indexOf(state.mode) >= 0 ? '' : 'none';
   const tool = TOOLS.find((t) => t.id === state.mode);
+  const wp = WEAPONS.find((w) => w.id === state.mode);
   $('#modeHint').textContent = tool
     ? tool.hint + ' · [ ] size · alt-click: pick · right-drag: look · ⌘Z / ⇧⌘Z undo/redo'
-    : {
-      select: 'click a building to select · G grab · R rotate · N reseed · [ ] height · F focus · Del delete',
-      place: 'click the ground to emplace a new lot',
-      grab: 'move the mouse to drag · click to drop · Esc cancel',
-    }[state.mode];
+    : wp
+      ? wp.hint + ' · right-drag: look · ⌘Z restores buildings'
+      : {
+        select: 'click a building to select · G grab · R rotate · N reseed · [ ] height · F focus · Del delete',
+        place: 'click the ground to emplace a new lot',
+        grab: 'move the mouse to drag · click to drop · Esc cancel',
+      }[state.mode];
 }
 
 // ------------------------------------------------------------------ UI builders
@@ -692,11 +787,24 @@ function buildUI() {
     slider(s, 'lit fraction', 0, 1, 0.01, () => L().lit || 0, setL('lit')),
   ];
 
-  document.querySelectorAll('#ui > .panel [data-mode]:not(#toolButtons *)').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  document.querySelectorAll('#ui > .panel [data-mode]:not(#toolButtons *):not(#weaponButtons *)').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   buildToolbox();
+  const wb = $('#weaponButtons');
+  for (const w of WEAPONS) {
+    const b = document.createElement('button');
+    b.dataset.mode = w.id;
+    b.textContent = `${w.key} · ${w.name}`;
+    b.title = w.hint;
+    b.addEventListener('click', () => setMode(w.id));
+    wb.appendChild(b);
+  }
+  const wo = $('#weaponOpts');
+  slider(wo, 'blast power', 0.5, 2.0, 0.1, () => weapons.power, (x) => (weapons.power = x));
+  checkbox(wo, 'sound effects', () => weapons.sound, (x) => (weapons.sound = x));
+  $('#clearWreck').addEventListener('click', () => { weapons.clear(); flash('wreckage & craters cleared'); });
   $('#voxBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) voxelizeLot(l); });
   $('#regen').addEventListener('click', regenerateCity);
-  $('#clear').addEventListener('click', () => { scene.lots = []; select(-1); dirty = true; });
+  $('#clear').addEventListener('click', () => { weapons.clear(); scene.lots = []; select(-1); dirty = true; });
   $('#reseed').addEventListener('click', () => { const l = lotById(state.selected); if (l) { l.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } });
   $('#grabBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) startGrab(l); });
   $('#focusBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) focusLot(l); });
@@ -778,6 +886,7 @@ window.addEventListener('resize', resize);
 
 const U = new Float32Array(UNIFORM_VEC4S * 4);
 let lastPickKey = '', lastPickTime = 0;
+let lastActors = 0, lastLights = 0;
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
 
@@ -796,7 +905,29 @@ function frame(now) {
     const hit = brushHit(rayFromScreen(state.mouse.x, state.mouse.y));
     if (hit) dab(hit, st.erase);
   }
-  if (dirty) rebuild();
+  // continuous orbital beam sweep while holding mouse button
+  if (state.firing && state.mode === 'orbital' && state.mouse) {
+    const t = weaponTarget(rayFromScreen(state.mouse.x, state.mouse.y));
+    if (t) weapons.holdBeam(t, dt);
+  }
+  weapons.update(dt);
+
+  // throttle scene rebuilds slightly during rapid continuous weapon carving
+  if (dirty && (!weapons.hasActive() || now - lastRebuild > 85)) rebuild();
+
+  let nActors = 0, nCraters = Math.min(weapons.craters.length, 48);
+  if (weapons.hasActive() || lastActors > 0 || lastLights > 0 || weapons.craterDirty) {
+    const pk = weapons.pack(cam.pos);
+    nActors = pk.nActors;
+    nCraters = pk.nCraters;
+    if (nActors > 0 || pk.nLights > 0 || lastActors > 0 || lastLights > 0) {
+      renderer.setActors(weapons.actorBuf, nActors, weapons.lightBuf, pk.nLights);
+      lastActors = nActors;
+      lastLights = pk.nLights;
+    }
+    if (pk.craterDirty) renderer.setCraters(weapons.craterBuf, nCraters);
+  }
+
   state.cursor = null;
   if (isBrush() && state.mouse) {
     const hit = brushHit(rayFromScreen(state.mouse.x, state.mouse.y));
@@ -805,27 +936,41 @@ function frame(now) {
       const erase = st ? st.erase : state.mouse.shift;
       state.cursor = preview(scene.paint, state.mode, hit, state.brush, erase, P.cell, P.floor);
     }
+  } else if (isWeapon() && state.mouse) {
+    const t = weaponTarget(rayFromScreen(state.mouse.x, state.mouse.y));
+    if (t) {
+      const wp = WEAPONS.find((w) => w.id === state.mode);
+      const r = (wp ? wp.radius : 6) * weapons.power * 0.55;
+      state.cursor = {
+        min: [t[0] - r, Math.max(0.05, t[1] - r), t[2] - r],
+        max: [t[0] + r, Math.max(0.05, t[1] - r) + r * 2, t[2] + r],
+        color: 1,
+      };
+    }
   }
   const cur = state.cursor;
   let pickReq = null, pickNdc = [0, 0];
+  const wantPick = (isBrush() || isWeapon()) && state.mouse;
   const pickKey = state.mouse ? [state.mouse.x, state.mouse.y, cam.pos.join(), cam.yaw, cam.pitch, grid.stats.prims, grid.stats.refs].join('|') : '';
-  if (isBrush() && state.mouse && (pickKey !== lastPickKey || now - lastPickTime > 500)) {
+  const pickInterval = state.firing ? 65 : 500;
+  if (wantPick && (pickKey !== lastPickKey || now - lastPickTime > pickInterval)) {
     lastPickKey = pickKey; lastPickTime = now;
     pickNdc = screenNdc(state.mouse.x, state.mouse.y);
     pickReq = {
       meta: rayFromScreen(state.mouse.x, state.mouse.y),
       onResult: (v, ray) => { state.pick = { ro: ray.ro, rd: ray.rd, t: v[0], n: [v[1], v[2], v[3]] }; },
     };
-  } else if (!isBrush() || !state.mouse) {
+  } else if (!wantPick) {
     state.pick = null;
   }
 
   const { fwd, right, up } = camBasis();
+  const shk = weapons.shakeOffset();
   const v = state.view, g = grid.grid;
   const time = (now - t0) / 1000;
   const lotSel = lotById(state.selected);
   let ghost = [0, 0, 0, 0], ghost2 = [1, 0, 0, v.lit];
-  if (isBrush()) {
+  if (isBrush() || isWeapon()) {
     ghost2 = [1, 0, 0, v.lit];
   } else if (state.mode === 'place' && state.hover) {
     ghost = [state.hover[0], state.hover[1], state.place.w / 2, state.place.d / 2];
@@ -836,7 +981,7 @@ function frame(now) {
     ghost2 = [Math.cos(yaw), Math.sin(yaw), 1, v.lit];
   }
   U.set([
-    cam.pos[0], cam.pos[1], cam.pos[2], time,
+    cam.pos[0] + shk[0], cam.pos[1] + shk[1], cam.pos[2] + shk[2], time,
     fwd[0], fwd[1], fwd[2], Math.tan((v.fov * Math.PI) / 360),
     right[0], right[1], right[2], canvas.width / canvas.height,
     up[0], up[1], up[2], 0,
@@ -849,8 +994,9 @@ function frame(now) {
     v.exposure, v.steps, v.rain ? 1 : 0, v.debug,
     cur ? cur.min[0] - 0.05 : 0, cur ? cur.min[1] - 0.05 : 0, cur ? cur.min[2] - 0.05 : 0, cur ? 1 : 0,
     cur ? cur.max[0] + 0.05 : 0, cur ? cur.max[1] + 0.05 : 0, cur ? cur.max[2] + 0.05 : 0, cur ? cur.color : 0,
-    pickNdc[0], pickNdc[1], 0, 0,
+    pickNdc[0], pickNdc[1], nActors, 0,
   ]);
+  U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = 0;
   renderer.render(U, pickReq);
   requestAnimationFrame(frame);
 }
@@ -896,4 +1042,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { get renderer() { return renderer; }, state, cam, scene, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, fireWeaponAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

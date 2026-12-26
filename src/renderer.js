@@ -24,7 +24,7 @@ const GRID_V4 = 32; // 64 cells x 2 u32 = 32 vec4f
 const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2;
 const BLOOM_LEVELS = 6;
 
-const NO_SHADOW_TYPE = new Set([4, 5, 6, 7, 9, 11, 12]);
+const NO_SHADOW_TYPE = new Set([4, 5, 6, 7, 9, 11, 12, 14]);
 
 function buildMaskGrid(f32, count, stride, radScale, radBias, maskOut, gridOut) {
   maskOut.fill(0);
@@ -196,11 +196,21 @@ export async function createRenderer(canvas) {
       for (let i = 0; i < na; i++) {
         const o = i * ACTOR_FLOATS, bo = i * 4;
         const ty = Math.round(f32[o + 3]);
-        boundsStaging[bo] = f32[o];
-        boundsStaging[bo + 1] = f32[o + 1] + f32[o + 15];
-        boundsStaging[bo + 2] = f32[o + 2];
-        const br = f32[o + 14];
-        boundsStaging[bo + 3] = ty === 10 ? 0 : NO_SHADOW_TYPE.has(ty) ? -br : br;
+        if (ty === 14) {
+          // world-space beam segment (a.xyz -> e.xyz): bounding sphere around midpoint
+          const ax = f32[o], ay = f32[o + 1], az = f32[o + 2];
+          const ex = f32[o + 16], ey = f32[o + 17], ez = f32[o + 18];
+          boundsStaging[bo] = 0.5 * (ax + ex);
+          boundsStaging[bo + 1] = 0.5 * (ay + ey);
+          boundsStaging[bo + 2] = 0.5 * (az + ez);
+          boundsStaging[bo + 3] = -(0.5 * Math.hypot(ex - ax, ey - ay, ez - az) + f32[o + 12] * 1.3 + 0.5);
+        } else {
+          boundsStaging[bo] = f32[o];
+          boundsStaging[bo + 1] = f32[o + 1] + f32[o + 15];
+          boundsStaging[bo + 2] = f32[o + 2];
+          const br = f32[o + 14];
+          boundsStaging[bo + 3] = ty === 10 ? 0 : NO_SHADOW_TYPE.has(ty) ? -br : br;
+        }
       }
       device.queue.writeBuffer(actorBuf, BOUNDS_OFF, boundsStaging.buffer, 0, na * 16);
     }
