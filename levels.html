@@ -48,6 +48,9 @@
   .keyslot.empty { color: #4a5a70; }
   .keyslot.wait { border-color: var(--hot); color: var(--hot); }
   .opt select { background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; padding: 3px; }
+  .opt-range { display: flex; align-items: center; gap: 10px; }
+  .opt-range input[type=range] { accent-color: var(--acc); width: 150px; cursor: pointer; }
+  .opt-range .rval { min-width: 122px; text-align: right; color: var(--acc); font-size: calc(12px * var(--ts)); }
   #terminal .acts { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
   #terminal .act { border-left: 3px solid; padding-left: 10px; }
   #terminal .act b { display: block; letter-spacing: 0.12em; }
@@ -443,7 +446,7 @@
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
-    <div class="ver" id="buildVer">BUILD v0.9.1</div>
+    <div class="ver" id="buildVer">BUILD v0.9.2</div>
   </div>
 </div>
 
@@ -477,6 +480,13 @@
 <div id="options-menu" class="menu hidden">
   <div class="box">
     <h2>OPTIONS</h2>
+    <div class="opt">
+      <label>difficulty (live enemy HP / dmg)</label>
+      <div class="opt-range">
+        <input type="range" id="optDiff" min="0.4" max="2.0" step="0.1" value="1.0">
+        <span class="rval" id="optDiffVal">1.0× · Standard</span>
+      </div>
+    </div>
     <div class="opt"><label>render scale</label><select id="optRes"><option value="0.5">0.5× (fast)</option><option value="0.75">0.75×</option><option value="1">1× (sharp)</option></select></div>
     <div class="opt"><label>lighting</label><select id="optLight"><option value="2">full (shadows, GI, glossy reflections)</option><option value="1">shadows + reflections</option><option value="0">classic (fastest)</option></select></div>
     <div class="opt"><label>text size</label><select id="optText"><option value="0.85">small (85%)</option><option value="1">normal (100%)</option><option value="1.18">large (118%)</option><option value="1.35">extra large (135%)</option></select></div>

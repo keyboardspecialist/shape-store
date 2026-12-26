@@ -147,6 +147,7 @@ export class Sim {
     this.lanAuras = []; // squad-wide active LAN packet buffs [{ id, name, ownerIdx, left, maxLeft, col, mult, buff }]
     this.time = 0;
     this.depth = ctx.level ? ctx.level.depth : 0;
+    this.difficulty = Math.max(0.4, Math.min(2.0, Number(ctx.difficulty) || 1.0));
     this.boss = null;
     this.flow = null; this.flowKey = ''; this.flowT = 0;
     this.grenades = [];
@@ -310,10 +311,26 @@ export class Sim {
     for (const st of this.pStates) this.refreshState(st);
   }
 
+  setDifficulty(next) {
+    const d = Math.max(0.4, Math.min(2.0, +(Number(next) || 1.0).toFixed(2)));
+    this.difficulty = d;
+    const dmgM = Math.pow(d, 0.85);
+    const xpM = 1 + Math.max(0, d - 1) * 0.25;
+    for (const e of this.enemies) {
+      if (e.dying || !e.baseMaxHp) continue;
+      const frac = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 1;
+      e.maxHp = Math.max(5, Math.round(e.baseMaxHp * d));
+      e.hp = Math.max(1, Math.round(e.maxHp * frac));
+      e.dmg = e.baseDmg * dmgM;
+      e.armor = e.baseArmor * d;
+      e.xp = Math.round(e.baseXp * xpM);
+    }
+  }
+
   partyLuck(base = 0) {
     let bestFind = 0;
     for (const st of this.pStates) bestFind = Math.max(bestFind, st.stats ? st.stats.find : 0);
-    return base + bestFind / 80 + this.scale.luckBonus;
+    return base + bestFind / 80 + this.scale.luckBonus + Math.max(0, this.difficulty - 1) * 0.25;
   }
 
   pickDropClass() {
@@ -431,7 +448,15 @@ export class Sim {
       hp *= 1.55; dmg *= 1.15; armor += 5; scale = Math.max(scale, 1.16); xp *= 2.1;
       col = [1.0, 0.68, 0.14];
     }
-    hp = Math.round(hp);
+    const baseMaxHp = Math.max(5, Math.round(hp));
+    const baseDmg = dmg;
+    const baseArmor = armor;
+    const baseXp = Math.round(xp);
+    const diff = this.difficulty || 1.0;
+    hp = Math.max(5, Math.round(baseMaxHp * diff));
+    dmg = baseDmg * Math.pow(diff, 0.85);
+    armor = baseArmor * diff;
+    xp = Math.round(baseXp * (1 + Math.max(0, diff - 1) * 0.25));
     if (!this.nav.fits(x, z, A.r * scale)) {
       const c = this.nav.nearest(x, z, 4);
       if (!c) return null;
@@ -439,7 +464,7 @@ export class Sim {
     }
     const e = {
       arch, A, name: label, lvl, x, z, yaw: this.R() * 6.28, phase: this.R() * 10, speed01: 0,
-      hp, maxHp: hp, dmg, armor, xp: Math.round(xp), scale, col, r: A.r * scale,
+      hp, maxHp: hp, dmg, armor, xp, baseMaxHp, baseDmg, baseArmor, baseXp, scale, col, r: A.r * scale,
       elite: !!o.elite, boss: !!o.boss, leader: isLeader, pack: o.pack,
       state: 'idle', t: 0, cd: 0.45 + this.R() * 0.8, flash: 0, kx: 0, kz: 0, aggroT: this.R() * 0.3, dying: 0,
       strafe: this.R() < 0.5 ? 1 : -1, burstLeft: 0,

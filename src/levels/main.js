@@ -21,7 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.1';
+const BUILD_VERSION = 'v0.9.2';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -44,6 +44,7 @@ const opts = load(OPT_KEY, {
   sfxVol: 0.75,
   ambVol: 0.35,
   musicVol: 0.55,
+  difficulty: 1.0,
 });
 const audio = createAudio();
 audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol);
@@ -232,7 +233,8 @@ function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dy
 function makeSim(level) {
   game.sim = new Sim({
     nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
-    hero: game.hero, heroes: game.heroes, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent, bodies: game.world.bodies,
+    hero: game.hero, heroes: game.heroes, seed: level ? level.seed : 7, floorY: game.world.floorY,
+    events: onSimEvent, bodies: game.world.bodies, difficulty: opts.difficulty ?? 1.0,
   });
 }
 function panAt(x, z) {
@@ -1238,7 +1240,14 @@ document.addEventListener('pointerlockchange', () => {
   if (isPointerLocked() && padState.active) toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
 });
 
+function diffLabel(v) {
+  const tier = v <= 0.55 ? 'Story' : v <= 0.85 ? 'Casual' : v <= 1.15 ? 'Standard' : v <= 1.45 ? 'Hard' : v <= 1.75 ? 'Brutal' : 'Nightmare';
+  return `${v.toFixed(1)}× · ${tier}`;
+}
 function syncOptions() {
+  const dVal = Math.max(0.4, Math.min(2.0, +(opts.difficulty ?? 1.0)));
+  opts.difficulty = dVal;
+  if ($('#optDiff')) { $('#optDiff').value = dVal.toFixed(1); $('#optDiffVal').textContent = diffLabel(dVal); }
   $('#optRes').value = String(opts.resScale);
   $('#optLight').value = String(opts.lighting);
   $('#optText').value = String(opts.textScale || 1);
@@ -1297,6 +1306,15 @@ function bindMenus() {
     'dev-go': () => { const d = Math.max(1, Math.min(CAMPAIGN_LEN, +$('#devDepth').value | 0)); transition(() => enterLevel(d - 1)); },
   };
   for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => { audio.play('ui_click'); act[b.dataset.act] && act[b.dataset.act](); });
+  if ($('#optDiff')) {
+    $('#optDiff').oninput = (e) => {
+      const v = Math.max(0.4, Math.min(2.0, +Number(e.target.value).toFixed(1)));
+      opts.difficulty = v;
+      store(OPT_KEY, opts);
+      $('#optDiffVal').textContent = diffLabel(v);
+      if (game.sim) game.sim.setDifficulty(v);
+    };
+  }
   $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optLight').onchange = (e) => { opts.lighting = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optText').onchange = (e) => { opts.textScale = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
@@ -1689,7 +1707,7 @@ function menuFocusables() {
   if (!game.menu) return [];
   const root = $(`#${game.menu}`);
   if (!root || root.classList.contains('hidden')) return [];
-  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .rcard, .cell, .node, summary'))
+  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], input[type=range], .ccard, .rcard, .cell, .node, summary'))
     .filter((el) => {
       if (el.offsetParent === null) return false;
       const r = el.getBoundingClientRect();
@@ -1990,6 +2008,14 @@ function handlePadMenuNav(dir, padSlot = 0) {
     }
     if (cur.tagName === 'INPUT' && cur.type === 'number') {
       cur.value = String(Math.max(+cur.min || 1, Math.min(+cur.max || 60, (+cur.value || 1) + step)));
+      return;
+    }
+    if (cur.tagName === 'INPUT' && cur.type === 'range') {
+      const stp = +cur.step || 0.1;
+      const mn = +cur.min || 0, mx = +cur.max || 2;
+      const nv = Math.max(mn, Math.min(mx, +(Number(cur.value) + step * stp).toFixed(2)));
+      cur.value = String(nv);
+      cur.dispatchEvent(new Event('input'));
       return;
     }
     const next = findSpatialNext(cur, items, dir);
