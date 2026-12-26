@@ -35,7 +35,66 @@ struct U {
   frame: vec4f,    // frame index, lighting quality 0..2, dynamic light count, history reset
   dlGrid: vec4f,   // 8x8 dynamic light grid: minX, minZ, invSpanX, invSpanZ
   crGrid: vec4f,   // 8x8 crater grid: minX, minZ, invSpanX, invSpanZ
+  splitMeta: vec4f,  // x: splitCount (0=single, 2=2P L/R, 4=2x2 quad), y: activePlayers (1..4), z: 0, w: 0
+  splitCam0: vec4f,  // viewport 0 camera origin xyz
+  splitCam1: vec4f,  // viewport 1 camera origin xyz
+  splitCam2: vec4f,  // viewport 2 camera origin xyz
+  splitCam3: vec4f,  // viewport 3 camera origin xyz
+  prevSplit0: vec4f, // viewport 0 previous camera origin xyz
+  prevSplit1: vec4f, // viewport 1 previous camera origin xyz
+  prevSplit2: vec4f, // viewport 2 previous camera origin xyz
+  prevSplit3: vec4f, // viewport 3 previous camera origin xyz
 };
+
+struct SplitView { vp: i32, isActive: bool, ro: vec3f, prevRo: vec3f, ndc: vec2f, asp: f32, uvMin: vec2f, uvMax: vec2f };
+
+fn splitCamPos(vp: i32) -> vec3f {
+  if (vp == 1) { return u.splitCam1.xyz; }
+  if (vp == 2) { return u.splitCam2.xyz; }
+  if (vp == 3) { return u.splitCam3.xyz; }
+  return u.splitCam0.xyz;
+}
+fn splitPrevPos(vp: i32) -> vec3f {
+  if (vp == 1) { return u.prevSplit1.xyz; }
+  if (vp == 2) { return u.prevSplit2.xyz; }
+  if (vp == 3) { return u.prevSplit3.xyz; }
+  return u.prevSplit0.xyz;
+}
+fn splitView(uv: vec2f) -> SplitView {
+  let sc = u.splitMeta.x;
+  var sv: SplitView;
+  if (sc < 1.5) {
+    sv.vp = 0;
+    sv.isActive = true;
+    sv.ro = u.camPos.xyz;
+    sv.prevRo = u.prevPos.xyz;
+    sv.asp = u.camRight.w;
+    sv.uvMin = vec2f(0.0, 0.0);
+    sv.uvMax = vec2f(1.0, 1.0);
+  } else if (sc < 3.0) {
+    let right = uv.x >= 0.5;
+    sv.vp = select(0, 1, right);
+    sv.uvMin = vec2f(select(0.0, 0.5, right), 0.0);
+    sv.uvMax = vec2f(select(0.5, 1.0, right), 1.0);
+    sv.asp = u.camRight.w * 0.5;
+    sv.ro = splitCamPos(sv.vp);
+    sv.prevRo = splitPrevPos(sv.vp);
+    sv.isActive = sv.vp < i32(u.splitMeta.y + 0.5);
+  } else {
+    let right = uv.x >= 0.5;
+    let bot = uv.y >= 0.5;
+    sv.vp = select(0, 1, right) + select(0, 2, bot);
+    sv.uvMin = vec2f(select(0.0, 0.5, right), select(0.0, 0.5, bot));
+    sv.uvMax = vec2f(select(0.5, 1.0, right), select(0.5, 1.0, bot));
+    sv.asp = u.camRight.w;
+    sv.ro = splitCamPos(sv.vp);
+    sv.prevRo = splitPrevPos(sv.vp);
+    sv.isActive = sv.vp < i32(u.splitMeta.y + 0.5);
+  }
+  let localUv = (uv - sv.uvMin) / (sv.uvMax - sv.uvMin);
+  sv.ndc = vec2f(localUv.x * 2.0 - 1.0, 1.0 - localUv.y * 2.0);
+  return sv;
+}
 
 struct Prim { a: vec4f, b: vec4f, c: vec4f };
 struct Mat { d: vec4f, e: vec4f };
@@ -915,6 +974,7 @@ fn calcNormalFor(p: vec3f, t: f32, id: i32) -> vec3f {
 // ------------------------------------------------------------------ materials & lighting (primary + secondary)
 const MATERIALS_WGSL = /* wgsl */ `
 const HORIZON = vec3f(0.085, 0.03, 0.09);
+var<private> curCamPos: vec3f = vec3f(0.0);
 
 fn fogColor(rd: vec3f) -> vec3f {
   let dn = clamp(-rd.y * 2.5, 0.0, 1.0);
@@ -1364,7 +1424,7 @@ fn signPattern(q: vec3f, nl: vec3f, h: vec3f, p: vec3f, col: vec3f, em: f32, see
   if (face != thin) { s.alb = vec3f(0.04); s.spec = 0.6; return s; }
   var uvv: vec2f; var ext: vec2f;
   if (thin == 0) { uvv = q.zy; ext = h.zy; } else if (thin == 1) { uvv = q.xz; ext = h.xz; } else { uvv = q.xy; ext = h.xy; }
-  let px = max(length(p - u.camPos.xyz) * u.camFwd.w * 2.0 / u.res.y, 0.004);
+  let px = max(length(p - curCamPos) * u.camFwd.w * 2.0 / u.res.y, 0.004);
   let tm = time();
   let h1 = hash11(seed + 3.1); let h2 = hash11(seed * 1.7 + 9.2);
   let col2 = select(normalize(col.zxy + vec3f(0.05)) * length(col), vec3f(1.0, 0.86, 0.7) * length(col) * 0.75, h2 > 0.55);
@@ -1973,7 +2033,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
     }
     case 6: { s = signPattern(q, nl, h, p, col, em, mt.e.x); }
     case 7: {
-      let he = holoEval(p, normalize(p - u.camPos.xyz), id);
+      let he = holoEval(p, normalize(p - curCamPos), id);
       s.emit = he.rgb;
       s.alb = vec3f(0.0);
     }
@@ -2351,15 +2411,27 @@ struct GOut {
 };
 
 @fragment fn fs(vin: VSOut) -> GOut {
-  let ro = u.camPos.xyz;
-  let tf = u.camFwd.w;
-  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * vin.ndc.x * tf * u.camRight.w + u.camUp.xyz * vin.ndc.y * tf);
-  let hit = march(ro, rd, primaryStart(ro, rd), 1200.0, i32(u.misc.y), true);
+  let uv = vec2f(vin.ndc.x * 0.5 + 0.5, 0.5 - vin.ndc.y * 0.5);
+  let sv = splitView(uv);
   var o: GOut;
   o.diff = vec4f(0.0);
   o.spec = vec4f(0.0);
   o.alb = vec4f(0.0, 0.0, 0.0, 1.0);
   o.depth = 1.0;
+
+  if (!sv.isActive) {
+    let g = abs(fract(sv.ndc * vec2f(8.0 * sv.asp, 8.0)) - 0.5);
+    let line = 1.0 - smoothstep(0.0, 0.032, min(g.x, g.y));
+    let bg = vec3f(0.015, 0.02, 0.032) + vec3f(0.006, 0.016, 0.024) * line;
+    o.direct = vec4f(bg, 1.0);
+    return o;
+  }
+
+  let ro = sv.ro;
+  curCamPos = ro;
+  let tf = u.camFwd.w;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
+  let hit = march(ro, rd, primaryStart(ro, rd), 1200.0, i32(u.misc.y), true);
 
   if (u.misc.w > 0.5) {
     var dbg: vec3f;
@@ -2488,7 +2560,7 @@ struct GOut {
   let npX = coopPlayerCount();
   for (var pi = 0; pi < npX; pi++) {
     let D = loadPlayer(pi);
-    if (D.p.w > 0.5 && playerIdxFromId(hit.id) != pi) {
+    if (D.p.w > 0.5 && playerIdxFromId(hitUse.id) != pi) {
       let oc = ro - (D.p.xyz + vec3f(0.0, 0.95, 0.0));
       let b = dot(oc, rd);
       let cc = dot(oc, oc) - 1.6 * 1.6;
@@ -2503,7 +2575,7 @@ struct GOut {
           tp += d;
           if (tp > tEndP) { break; }
         }
-        if (hitP && tp > hit.t) { col = mix(col, playerAccentCol(pi), 0.45); T *= 0.55; }
+        if (hitP && tp > hitUse.t) { col = mix(col, playerAccentCol(pi), 0.45); T *= 0.55; }
       }
     }
   }
@@ -2543,7 +2615,7 @@ struct GOut {
     for (var l = 0; l < 2; l++) {
       let fl = f32(l);
       let sc = vec2f(160.0 + fl * 90.0, 1.2 + fl * 0.6);
-      let sp = vec2f((vin.ndc.x + vin.ndc.y * 0.06) * sc.x, vin.ndc.y * sc.y + time() * (2.2 + fl));
+      let sp = vec2f((sv.ndc.x + sv.ndc.y * 0.06) * sc.x, sv.ndc.y * sc.y + time() * (2.2 + fl));
       let cid = floor(sp.x);
       let r = hash11(cid * 1.37 + fl * 31.0);
       let ph = fract(sp.y + r * 7.0);
@@ -2657,10 +2729,12 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
   let dn = textureLoad(gDepth, fp, 0);
   if (dn >= 0.99999) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
-  let ndc = vec2f((f32(fp.x) + 0.5) / f32(fd.x) * 2.0 - 1.0, 1.0 - (f32(fp.y) + 0.5) / f32(fd.y) * 2.0);
+  let uv = (vec2f(fp) + 0.5) / vec2f(fd);
+  let sv = splitView(uv);
+  if (!sv.isActive) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let tf = u.camFwd.w;
-  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * ndc.x * tf * u.camRight.w + u.camUp.xyz * ndc.y * tf);
-  let p = u.camPos.xyz + rd * t;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
+  let p = sv.ro + rd * t;
   let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, textureLoad(gSpecF, fp, 0).a));
   // avoid unused binding elimination mismatch on gDirect if needed
   let _r = textureLoad(gDirect, fp, 0).a;
@@ -2922,10 +2996,13 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   let sp4 = textureLoad(gSpecF, fp, 0);
   if (rgh >= 0.44 || lum(sp4.rgb) <= 0.012) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
-  let ndc = vec2f((f32(fp.x) + 0.5) / f32(fd.x) * 2.0 - 1.0, 1.0 - (f32(fp.y) + 0.5) / f32(fd.y) * 2.0);
+  let uv = (vec2f(fp) + 0.5) / vec2f(fd);
+  let sv = splitView(uv);
+  if (!sv.isActive) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+  curCamPos = sv.ro;
   let tf = u.camFwd.w;
-  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * ndc.x * tf * u.camRight.w + u.camUp.xyz * ndc.y * tf);
-  let p = u.camPos.xyz + rd * t;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
+  let p = sv.ro + rd * t;
   let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, sp4.a));
   let dir = reflect(rd, n);
   let range = select(300.0, 110.0, u.city.x < 0.0);
@@ -2944,10 +3021,13 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   let dn = textureLoad(gDepth, fp, 0);
   if (dn >= 0.99999) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
-  let ndc = vec2f((f32(fp.x) + 0.5) / f32(fd.x) * 2.0 - 1.0, 1.0 - (f32(fp.y) + 0.5) / f32(fd.y) * 2.0);
+  let uv = (vec2f(fp) + 0.5) / vec2f(fd);
+  let sv = splitView(uv);
+  if (!sv.isActive) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+  curCamPos = sv.ro;
   let tf = u.camFwd.w;
-  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * ndc.x * tf * u.camRight.w + u.camUp.xyz * ndc.y * tf);
-  let p = u.camPos.xyz + rd * t;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
+  let p = sv.ro + rd * t;
   let _r = textureLoad(gDirect, fp, 0).a;
   let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, textureLoad(gSpecF, fp, 0).a));
   rinit(vin.pos.xy * 3.0 + vec2f(17.0, 5.0), u.frame.x);

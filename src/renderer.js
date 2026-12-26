@@ -13,8 +13,8 @@
 import { SHADER_PRIMARY, SHADER_SHADOW, SHADER_SECONDARY } from './shader.js';
 import { TEMPORAL, DENOISE_H, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 
-export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 more
-const U_VEC4S = UNIFORM_VEC4S + 7;
+export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 + 9 more
+const U_VEC4S = UNIFORM_VEC4S + 7 + 9;
 export const MAX_ACTORS = 256;
 export const ACTOR_FLOATS = 24;
 export const MAX_DLIGHTS = 48;
@@ -176,7 +176,12 @@ export async function createRenderer(canvas) {
     return buf;
   }
 
-  const state = { frame: 0, reset: true, prev: new Float32Array(16), hasPrev: false, actorCount: null, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045 };
+  const state = {
+    frame: 0, reset: true, prev: new Float32Array(16), hasPrev: false,
+    splitCount: 0, activePlayers: 1, splitCams: new Float32Array(16), prevSplit: new Float32Array(16),
+    hasPrevSplit: false, hasSplitCamData: false,
+    actorCount: null, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045,
+  };
 
   function setScene(g) {
     for (const b of buffers) b.destroy();
@@ -190,6 +195,34 @@ export async function createRenderer(canvas) {
     crGridMeta.fill(0);
     state.reset = true;
     state.hasPrev = false;
+    state.hasPrevSplit = false;
+  }
+
+  function setSplitCameras(splitCount, camPositions, activePlayers) {
+    const sc = splitCount >= 3 ? 4 : splitCount >= 2 ? 2 : 0;
+    const defaultActive = camPositions && camPositions.length ? camPositions.length : 1;
+    const ap = Math.max(1, Math.min(4, (activePlayers != null ? activePlayers : defaultActive) | 0));
+    if (sc !== state.splitCount || ap !== state.activePlayers) {
+      state.splitCount = sc;
+      state.activePlayers = ap;
+      state.reset = true;
+      state.hasPrev = false;
+      state.hasPrevSplit = false;
+    }
+    if (sc > 0 && camPositions && camPositions.length > 0) {
+      const fb = camPositions[0];
+      for (let i = 0; i < 4; i++) {
+        const c = camPositions[i] || fb;
+        const o = i * 4;
+        state.splitCams[o] = c[0] || 0;
+        state.splitCams[o + 1] = c[1] || 0;
+        state.splitCams[o + 2] = c[2] || 0;
+        state.splitCams[o + 3] = 0;
+      }
+      state.hasSplitCamData = true;
+    } else {
+      state.hasSplitCamData = false;
+    }
   }
 
   function setActors(f32, count, lights, nLights) {
@@ -292,11 +325,11 @@ export async function createRenderer(canvas) {
       { buffer: uniformBuf }, g[0].v, g[1].v, g[2].v, depth[1 - k].v, depth[k].v, hist[k][0].v, hist[k][1].v, gi.v, shadow.v, refl.v,
     ])));
     const denoiseH = [0, 1].map((k) => bg(pDenoiseH, seq([
-      g[0].v, g[1].v, g[2].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v,
+      g[0].v, g[1].v, g[2].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v, { buffer: uniformBuf },
     ])));
-    const compV = [0, 1].map((k) => bg(pCompV, seq([
-      g[0].v, g[1].v, g[2].v, g[3].v, depth[1 - k].v, hist[k][0].v, hist[k][1].v,
-    ])));
+    const compV = [0, 1].map((k) => bg(pCompV, [
+      [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [5, hist[k][0].v], [6, hist[k][1].v], [9, { buffer: uniformBuf }],
+    ]));
     const compQ1 = [0, 1].map((k) => bg(pCompQ1, [
       [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [7, shadow.v], [8, refl.v], [9, { buffer: uniformBuf }],
     ]));
@@ -337,13 +370,20 @@ export async function createRenderer(canvas) {
   function render(uniforms, pick) {
     if (!bindGroup) return;
     const maxDim = device.limits.maxTextureDimension2D || 4096;
-    const W = Math.max(16, Math.min(maxDim, Math.round(canvas.width * state.scale)));
-    const H = Math.max(16, Math.min(maxDim, Math.round(canvas.height * state.scale)));
+    const rawW = Math.round(canvas.width * state.scale);
+    const rawH = Math.round(canvas.height * state.scale);
+    const W = state.splitCount > 0
+      ? Math.max(16, Math.min(maxDim & ~3, rawW & ~3))
+      : Math.max(16, Math.min(maxDim, rawW));
+    const H = state.splitCount > 0
+      ? Math.max(16, Math.min(maxDim & ~3, rawH & ~3))
+      : Math.max(16, Math.min(maxDim, rawH));
     ensureTargets(W, H);
     ext.set(uniforms.subarray(0, UNIFORM_VEC4S * 4));
     ext[24] = W; ext[25] = H;
     if (state.actorCount !== null) ext[54] = state.actorCount;
     const P0 = UNIFORM_VEC4S * 4, F0 = P0 + 16, DL0 = F0 + 4, CR0 = DL0 + 4;
+    const SM0 = CR0 + 4, SC0 = SM0 + 4, PS0 = SC0 + 16;
     ext.set(state.hasPrev ? state.prev : uniforms.subarray(0, 16), P0);
     ext[F0] = state.frame;
     ext[F0 + 1] = state.quality;
@@ -354,8 +394,27 @@ export async function createRenderer(canvas) {
     if (ext[80] > 0.5) ext.set(crGridMeta, CR0);
     else { ext[CR0] = ext[CR0 + 1] = ext[CR0 + 2] = ext[CR0 + 3] = 0; }
 
+    if (state.splitCount === 0 || !state.hasSplitCamData) {
+      const cx = uniforms[0], cy = uniforms[1], cz = uniforms[2];
+      for (let i = 0; i < 4; i++) {
+        const o = i * 4;
+        state.splitCams[o] = cx;
+        state.splitCams[o + 1] = cy;
+        state.splitCams[o + 2] = cz;
+        state.splitCams[o + 3] = 0;
+      }
+    }
+    ext[SM0] = state.splitCount;
+    ext[SM0 + 1] = state.activePlayers;
+    ext[SM0 + 2] = 0;
+    ext[SM0 + 3] = 0;
+    ext.set(state.splitCams, SC0);
+    ext.set(state.hasPrevSplit ? state.prevSplit : state.splitCams, PS0);
+
     state.prev.set(uniforms.subarray(0, 16));
     state.hasPrev = true;
+    state.prevSplit.set(state.splitCams);
+    state.hasPrevSplit = true;
     state.actorCount = null; state.dlightCount = 0; state.reset = false;
     state.frame = (state.frame + 1) % 65536;
     device.queue.writeBuffer(uniformBuf, 0, ext);
@@ -417,7 +476,7 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, setScene, setActors, setCraters, setCoopPlayers, render,
+    device, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(2, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },

@@ -55,6 +55,13 @@
   #lifebox h3 { color: #39ff14; }
   #lifeButtons button { min-width: 78px; }
   #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
+  #padReticle { position: fixed; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none; z-index: 8; display: none; }
+  body.pad-active #padReticle { display: block; }
+  body.pad-active canvas#gpu { cursor: none; }
+  #padReticle::before, #padReticle::after { content: ''; position: absolute; background: var(--rc, var(--acc)); box-shadow: 0 0 8px var(--rc, var(--acc)); }
+  #padReticle::before { left: 12px; top: 0; width: 2px; height: 26px; }
+  #padReticle::after { top: 12px; left: 0; height: 2px; width: 26px; }
+  #padReticle i { position: absolute; inset: 5px; border: 1.5px solid var(--rc, var(--acc)); border-radius: 50%; box-shadow: 0 0 10px var(--rc, var(--acc)); background: rgba(0, 0, 0, 0.2); }
   body.noui #help { display: none; }
   #status { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
   /* embed (player card) mode */
@@ -72,6 +79,7 @@
 </head>
 <body>
 <canvas id="gpu"></canvas>
+<div id="padReticle"><i></i></div>
 <div id="status"></div>
 <div id="fatal"></div>
 <a id="embedBadge" href="./" target="_blank" rel="noopener"><b>SHAPE//CITY</b> <span>· drag to look · WASD to fly ·</span> open the editor ↗</a>

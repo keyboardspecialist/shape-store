@@ -3,8 +3,8 @@ import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
-import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
+import { newHero, newArcadeHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
+import { drawOverlay, drawSplitChrome, renderSplitPane, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
 import { CLASSES, CLASS_IDS, SKILL_SLOTS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor, abilityId, equipAbility } from './classes.js';
 import { loadRoster, upsertRosterHeroes, deleteRosterHero, ensureHeroMeta, randomHandle } from './roster.js';
 import { generateLayout, VOID } from './layout.js';
@@ -22,8 +22,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.9';
-const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best';
+const BUILD_VERSION = 'v0.9.12';
+const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
 // ------------------------------------------------------------------ persistent state
@@ -46,7 +46,9 @@ const opts = load(OPT_KEY, {
   ambVol: 0.35,
   musicVol: 0.55,
   difficulty: 1.0,
+  splitScreen: 'shared',
 });
+opts.splitScreen = opts.splitScreen === 'split' ? 'split' : 'shared';
 const audio = createAudio();
 audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol);
 const unlockAudio = () => audio.unlock();
@@ -76,7 +78,8 @@ const MAP_MODES = ['corner', 'overlay', 'off'];
 const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' };
 let curNormal = 'crosshair', curEnemy = 'pointer', curLoot = 'pointer';
 let padStates = [];
-let padState = { slot: 0, connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
+const IDLE_PAD_STATE = { slot: -1, connected: false, active: false, style: 'xbox', ls: [0, 0], rs: [0, 0], attackHeld: false, labelsHeld: false };
+let padState = IDLE_PAD_STATE;
 let padFocusEl = null;
 const PAD_AIM_MAX = 6.8;
 const lastRealMouse = { x: -1, y: -1 };
@@ -91,6 +94,13 @@ function saveRoyaleBest(w) {
     try { localStorage.setItem(ROYALE_BEST_KEY, String(royaleBest)); } catch (_) { /* */ }
   }
 }
+let arcadeBest = (() => { try { return Math.max(0, +(localStorage.getItem(ARCADE_BEST_KEY) || 0) | 0); } catch (e) { return 0; } })();
+function saveArcadeBest(sc) {
+  if (sc > arcadeBest) {
+    arcadeBest = sc;
+    try { localStorage.setItem(ARCADE_BEST_KEY, String(arcadeBest)); } catch (_) { /* */ }
+  }
+}
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
 
 function makeRuntimePlayer(idx) {
@@ -101,9 +111,14 @@ function makeRuntimePlayer(idx) {
     padSlot: -1, // -1 = KB+M / unassigned; 0..7 = explicit Gamepad.index
     x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null,
     hero: null,
+    menuOpen: false,
+    input: null,
+    _camTarget: { x: 0, z: 0 },
+    _camPos: [0, 10, 0],
     padAim: { dirX: 0, dirZ: 1, dist: 4.2, x: 0, z: 0, sx: -1, sy: -1, enemy: null, aiming: false },
   };
 }
+const personalMenus = [null, null, null, null];
 let lastKbmTime = 0;
 
 // ------------------------------------------------------------------ runtime state
@@ -138,6 +153,7 @@ function setWorld(w) {
   if (game.sim && game.sim.nCraters) game.sim.craterDirty = true;
 }
 function enterHub(spawn) {
+  closeAllPersonalMenus();
   const h = buildHub(game.seed, grammar);
   setWorld({
     kind: 'hub', prims: h.prims, lights: h.lights, nav: h.nav, floorY: 0,
@@ -148,7 +164,7 @@ function enterHub(spawn) {
     hub: h,
   });
   game.mode = 'hub';
-  document.body.classList.remove('royale');
+  document.body.classList.remove('royale', 'arcade');
   if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   game.level = null; game.layout = null;
   makeSim(null);
@@ -165,6 +181,7 @@ function enterHub(spawn) {
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
 }
 function enterLevel(i, savedPartySize) {
+  closeAllPersonalMenus();
   game.levelIndex = Math.max(0, Math.min(CAMPAIGN_LEN - 1, i));
   game.deepest = Math.max(game.deepest, game.levelIndex);
   game.level = game.plan[game.levelIndex];
@@ -176,7 +193,7 @@ function enterLevel(i, savedPartySize) {
   game.layout = generateLayout(game.level.seed, lp);
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
   game.mode = 'level';
-  document.body.classList.remove('royale');
+  document.body.classList.remove('royale', 'arcade');
   if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   game.opened = new Set();
   game.world = null;
@@ -206,23 +223,45 @@ function enterLevel(i, savedPartySize) {
   void ex;
 }
 function rebuildLevel() {
+  const isArcade = game.mode === 'arcade';
   const out = buildLevel(game.layout, game.level, grammar, { view: cam.view, cutaway: opts.cutaway, showPath: opts.showPath });
   const L = game.layout, T = LV.T;
   const same = game.world && game.world.kind === 'level' && game.world.layout === L;
   const next = game.level.nextTheme ? THEME_BY_ID[game.level.nextTheme] : null;
-  const exitLabel = game.levelIndex + 1 >= CAMPAIGN_LEN ? 'The bottom. (There is nothing deeper yet.)'
-    : next ? `Descend into ${next.name}` : `Descend to depth ${game.level.depth + 2}`;
+  const arcFloor = () => (game.sim && game.sim.arcade ? game.sim.arcade.floor : game.levelIndex + 1);
+  const exitLabel = () => isArcade
+    ? `Warp to Arcade Floor ${arcFloor() + 1} (+${arcFloor() * 1000} bonus pts)`
+    : game.levelIndex + 1 >= CAMPAIGN_LEN ? 'The bottom. (There is nothing deeper yet.)'
+      : next ? `Descend into ${next.name}` : `Descend to depth ${game.level.depth + 2}`;
+  const acts = [];
+  if (!isArcade) {
+    acts.push({ x: (L.entrance.tile[0] + 0.5) * T, z: (L.entrance.tile[1] + 0.5) * T, r: 3.2, label: 'Ride the lift back to the hub', act: () => transition(() => enterHub()) });
+  }
+  acts.push({
+    x: (L.exit.tile[0] + 0.5) * T, z: (L.exit.tile[1] + 0.5) * T, r: 4.2,
+    get label() { return bossAlive() ? `Sealed — destroy ${game.sim.boss.name}` : exitLabel(); },
+    act: () => {
+      if (bossAlive()) { toast('The exit is sealed while the boss lives.', '#ff2a6d'); return; }
+      if (isArcade) {
+        const ar = game.sim && game.sim.arcade;
+        const fl = arcFloor();
+        const bonus = fl * 1000;
+        const nextCarry = ar
+          ? { floor: ar.floor + 1, score: ar.score + bonus, kills: ar.kills, bestCombo: ar.bestCombo }
+          : { floor: fl + 1, score: bonus, kills: 0, bestCombo: 0 };
+        saveArcadeBest(nextCarry.score);
+        transition(() => enterArcadeFloor((game.levelIndex + 1) % CAMPAIGN_LEN, nextCarry));
+        return;
+      }
+      if (game.levelIndex + 1 < CAMPAIGN_LEN) transition(() => enterLevel(game.levelIndex + 1));
+    },
+  });
+  if (!isArcade) acts.push(...caches(L));
   setWorld({
     // physics props come from the first build only; later rebuilds (view turns) keep the live ones
     kind: 'level', prims: out.prims, lights: out.lights, nav: same ? game.world.nav : levelNav(L, out.freeTiles), bodies: same ? game.world.bodies : out.bodies,
     floorY: LV.BASE, layout: L,
-    interact: [
-      { x: (L.entrance.tile[0] + 0.5) * T, z: (L.entrance.tile[1] + 0.5) * T, r: 3.2, label: 'Ride the lift back to the hub', act: () => transition(() => enterHub()) },
-      { x: (L.exit.tile[0] + 0.5) * T, z: (L.exit.tile[1] + 0.5) * T, r: 4.2,
-        get label() { return bossAlive() ? `Sealed — destroy ${game.sim.boss.name}` : exitLabel; },
-        act: () => { if (bossAlive()) { toast('The exit is sealed while the act boss lives.', '#ff2a6d'); return; } if (game.levelIndex + 1 < CAMPAIGN_LEN) transition(() => enterLevel(game.levelIndex + 1)); } },
-      ...caches(L),
-    ],
+    interact: acts,
   });
   game.world.checks = L.checks;
   game.world.stats = { prims: out.prims.length, lights: out.lights.length };
@@ -242,15 +281,73 @@ function caches(L) {
   return out;
 }
 function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dying); }
-function makeSim(level, royaleArena) {
+function makeSim(level, royaleArena, arcadeState) {
   game.sim = new Sim({
     nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
     hero: game.hero, heroes: game.heroes, seed: level ? level.seed : (game.seed || 7), floorY: game.world.floorY,
     events: onSimEvent, bodies: game.world.bodies, difficulty: opts.difficulty ?? 1.0,
     royale: royaleArena || null,
+    arcade: arcadeState || null,
+    splitScreen: isSplitActive(),
   });
+  game.sim.splitScreen = isSplitActive();
+}
+function enterArcadeFloor(i, carry) {
+  closeAllPersonalMenus();
+  game.levelIndex = Math.max(0, Math.min(CAMPAIGN_LEN - 1, i));
+  game.level = game.plan[game.levelIndex];
+  const lpSize = Math.max(1, Math.min(4, (players.length || 1) | 0));
+  game.levelPartySize = lpSize;
+  // Tight, high-action dungeon footprint for classic Gauntlet pacing
+  const lp = Object.assign({}, layoutParams(game.level, lpSize));
+  lp.W = Math.min(lp.W, 48 + (lpSize - 1) * 5);
+  lp.H = Math.min(lp.H, 48 + (lpSize - 1) * 5);
+  game.layout = generateLayout(game.level.seed, lp);
+  game.explored = new Uint8Array(game.layout.W * game.layout.H);
+  game.mode = 'arcade';
+  document.body.classList.remove('royale');
+  document.body.classList.add('arcade');
+  game.opened = new Set();
+  game.world = null;
+  rebuildLevel();
+  const arcState = carry || { floor: game.levelIndex + 1, score: 0, kills: 0, bestCombo: 0 };
+  makeSim(game.level, null, arcState);
+  for (const st of game.sim.pStates) {
+    if (st.downed || st.hero.hp <= 0) {
+      st.downed = false; st.reviveProg = 0;
+      st.hero.hp = Math.round(st.stats.maxHp * 0.75);
+      st.hero.en = st.stats.maxEn;
+    } else if (arcState.floor > 1) {
+      st.hero.hp = Math.min(st.stats.maxHp, st.hero.hp + Math.round(st.stats.maxHp * 0.45));
+      st.hero.en = st.stats.maxEn;
+      st.hero.stims = Math.min(6, (st.hero.stims || 0) + 1);
+    }
+  }
+  const L = game.layout, T = LV.T;
+  const en = L.entrance.tile;
+  placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
+  audio.setAmbience('level', false);
+  audio.setMusic(game.level.theme);
+  audio.play('descend');
+  const th = THEME_BY_ID[game.level.theme];
+  const bossTag = arcState.floor % 3 === 0 ? ' · BOSS FLOOR' : '';
+  const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
+  card(`GAUNTLET FLOOR ${arcState.floor}`, th.name.toUpperCase(), `smash nexus pods · grab food, overdrive & bombs${bossTag}${coopSub}`, '#ff52f0');
+}
+function startArcade(classes) {
+  const clsList = Array.isArray(classes) ? classes : [classes || 'ronin'];
+  game.seed = (Math.random() * 1e9) >>> 0;
+  game.heroes = clsList.slice(0, 4).map((c) => newArcadeHero(c || 'ronin'));
+  syncRuntimePlayers();
+  game.craters = null;
+  setSkillBar();
+  game.stock = null;
+  game.plan = planCampaign(game.seed, CAMPAIGN_LEN);
+  game.menuStack = [];
+  transition(() => enterArcadeFloor(0, { floor: 1, score: 0, kills: 0, bestCombo: 0 }));
 }
 function enterRoyale(seed) {
+  closeAllPersonalMenus();
   game.seed = (seed || ((Math.random() * 1e9) >>> 0)) >>> 0;
   const cg = getCityGrammar();
   const arena = buildRoyaleArena(game.seed, cg, grammar);
@@ -267,6 +364,7 @@ function enterRoyale(seed) {
     royale: arena,
   });
   game.mode = 'royale';
+  document.body.classList.remove('arcade');
   document.body.classList.add('royale');
   game.level = null;
   game.layout = null;
@@ -299,7 +397,15 @@ function startRoyale(classes) {
 function panAt(x, z) {
   if (typeof x !== 'number' || typeof z !== 'number') return 0;
   const { right } = camBasis(cam.yaw, cam.pitch);
-  const dx = x - cam.target[0], dz = z - cam.target[1];
+  let refX = cam.target[0], refZ = cam.target[1];
+  if (isSplitRendering() && players.length > 1) {
+    let bestD = 1e9;
+    for (const pl of players) {
+      const d = Math.hypot(x - pl.x, z - pl.z);
+      if (d < bestD) { bestD = d; refX = pl.x; refZ = pl.z; }
+    }
+  }
+  const dx = x - refX, dz = z - refZ;
   return Math.max(-0.8, Math.min(0.8, (dx * right[0] + dz * right[2]) / 16));
 }
 function onSimEvent(type, d) {
@@ -336,16 +442,27 @@ function onSimEvent(type, d) {
   if (type === 'pickup_stim') { audio.play('pickup_stim', { pan }); return; }
   if (type === 'explode') { audio.play('explode', { pan }); return; }
   if (type === 'prop_break') { audio.play('prop_break', { pan }); return; }
-  if (type === 'levelup') { audio.play('levelup'); toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
+  if (type === 'levelup') {
+    audio.play('levelup');
+    if (game.mode !== 'arcade') {
+      toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8');
+      toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a');
+      persist();
+      for (let i = 0; i < players.length; i++) if (personalMenus[i]) renderPersonalMenuPane(i);
+    }
+  }
   else if (type === 'loot') {
     audio.play('loot', { rarity: d.item.rarity, pan });
     const pfx = players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : '';
     toast(`${pfx}picked up ${d.item.name}`, RARITY[d.item.rarity].color);
     persist();
+    const lIdx = d.idx !== undefined ? d.idx : 0;
+    if (personalMenus[lIdx]) renderPersonalMenuPane(lIdx);
   }
   else if (type === 'full') { audio.play('ui_err'); toast(`${players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : ''}Inventory full (I to manage)`, '#ff2a6d'); }
   else if (type === 'downed') {
     audio.play('downed');
+    if (personalMenus[d.idx]) closePersonalMenu(d.idx);
     const slot = padSlotForPlayer(d.idx);
     if (slot >= 0) gamepad.rumble(0.95, 0.8, 260, slot);
     toast(`P${d.idx + 1} DOWNED — stand near them to revive!`, '#ff2a6d');
@@ -368,9 +485,16 @@ function onSimEvent(type, d) {
     toast(`WAVE ${d.wave} CLEARED · +${d.credBonus} ¢ · +${d.xpBonus} XP · Supply Drop at plaza!`, '#ffd02a');
   } else if (type === 'death') {
     audio.play('death');
+    closeAllPersonalMenus();
     for (const p of players) { p.path = null; p.target = null; }
     setTimeout(() => {
-      if (game.mode === 'royale' && game.sim && game.sim.royale) {
+      if (game.mode === 'arcade' && game.sim && game.sim.arcade) {
+        const ar = game.sim.arcade;
+        saveArcadeBest(ar.score);
+        $('#deathSub').textContent = 'Run ended in the Gauntlet.';
+        $('#deathLoss').textContent = `Floor ${ar.floor} · Score ${ar.score.toLocaleString()} · ${ar.kills} kills · Best Combo ×${1 + Math.min(7, Math.floor(ar.bestCombo / 4))} · High Score ${arcadeBest.toLocaleString()}`;
+        $('#btnRespawn').textContent = 'Play Gauntlet again';
+      } else if (game.mode === 'royale' && game.sim && game.sim.royale) {
         const ry = game.sim.royale;
         saveRoyaleBest(Math.max(0, ry.wave - (ry.state === 'active' ? 1 : 0)));
         $('#deathSub').textContent = 'The district overwhelmed your squad.';
@@ -405,16 +529,18 @@ function spawnOffsetNear(bx, bz, idx) {
   return [bx, bz];
 }
 function placeParty(p, yaw) {
+  cam.target = [p[0], p[1]];
+  cam.baseDist = 32;
+  cam.dist = 32;
   for (let i = 0; i < players.length; i++) {
     const pl = players[i];
     const [sx, sz] = spawnOffsetNear(p[0], p[1], i);
     pl.x = sx; pl.z = sz; pl.yaw = yaw || 0;
     pl.path = null; pl.speed = 0; pl.visible = true; pl.target = null; pl.loot = null;
     pl.hero = game.heroes[i];
+    pl._camTarget = { x: sx, z: sz };
+    pl._camPos = camPosForTarget(sx, sz, cam.baseDist);
   }
-  cam.target = [p[0], p[1]];
-  cam.baseDist = 32;
-  cam.dist = 32;
 }
 function placePlayer(p, yaw) { placeParty(p, yaw); }
 function makeCoopHero(cls, name) {
@@ -429,6 +555,8 @@ function syncRuntimePlayers() {
     const np = makeRuntimePlayer(i);
     const [sx, sz] = spawnOffsetNear(player.x, player.z, i);
     np.x = sx; np.z = sz; np.yaw = player.yaw; np.visible = player.visible;
+    np._camTarget = { x: sx, z: sz };
+    np._camPos = camPosForTarget(sx, sz, cam.baseDist);
     players.push(np);
   }
   if (players.length > game.heroes.length) players.length = game.heroes.length;
@@ -438,6 +566,8 @@ function syncRuntimePlayers() {
     players[i].id = `P${i + 1}`;
     players[i].color = PLAYER_COLORS[i] || '#05d9e8';
     players[i].hero = game.heroes[i];
+    if (!players[i]._camTarget) players[i]._camTarget = { x: players[i].x, z: players[i].z };
+    if (!players[i]._camPos) players[i]._camPos = camPosForTarget(players[i].x, players[i].z, cam.baseDist);
     const pref = game.coopInputs[i];
     if (pref && pref.startsWith('pad:')) players[i].padSlot = +pref.slice(4);
     else if (pref === 'kbm' || pref === 'none') players[i].padSlot = -1;
@@ -446,6 +576,10 @@ function syncRuntimePlayers() {
   game.coopCount = game.heroes.length;
   if (game.charIdx >= game.heroes.length) game.charIdx = 0;
   if (game.vendIdx >= game.heroes.length) game.vendIdx = 0;
+  if (game.sim) game.sim.splitScreen = isSplitActive();
+  syncSplitUi();
+  if (!isSplitActive()) closeAllPersonalMenus();
+  else layoutPersonalMenuPanes();
 }
 function addCoopPlayer(heroOrCls, padSlot = -1, name = '') {
   if (game.heroes.length >= 4) return -1;
@@ -458,7 +592,10 @@ function addCoopPlayer(heroOrCls, padSlot = -1, name = '') {
   game.heroes.push(hero);
   syncRuntimePlayers();
   if (padSlot >= 0) assignPadToPlayer(idx, padSlot);
-  if (game.sim) game.sim.syncParty(game.heroes);
+  if (game.sim) {
+    game.sim.syncParty(game.heroes);
+    game.sim.splitScreen = isSplitActive();
+  }
   persist();
   const sc = partyScale(game.heroes.length);
   toast(`P${idx + 1} · ${hero.name} (${CLASSES[hero.cls].name} LV ${hero.lvl}) joined · Enemies ${sc.hpMult.toFixed(2)}× HP · Loot ${sc.lootMult.toFixed(2)}×`, PLAYER_COLORS[idx]);
@@ -466,6 +603,7 @@ function addCoopPlayer(heroOrCls, padSlot = -1, name = '') {
 }
 function removeCoopPlayer(idx) {
   if (idx <= 0 || idx >= game.heroes.length) return;
+  closeAllPersonalMenus();
   // Save the departing player's real character back to the persistent roster before removing!
   upsertRosterHeroes([game.heroes[idx]]);
   const left = game.heroes[idx];
@@ -474,7 +612,10 @@ function removeCoopPlayer(idx) {
   game.coopInputs.splice(idx, 1);
   game.coopInputs.push('auto');
   syncRuntimePlayers();
-  if (game.sim) game.sim.syncParty(game.heroes);
+  if (game.sim) {
+    game.sim.syncParty(game.heroes);
+    game.sim.splitScreen = isSplitActive();
+  }
   persist();
   const sc = partyScale(game.heroes.length);
   toast(`${left.name || `P${idx + 1}`} saved to roster · ${game.heroes.length === 1 ? '1P Solo scaling' : `${game.heroes.length}P Co-op (${sc.hpMult.toFixed(2)}× HP)`}`, '#05d9e8');
@@ -482,6 +623,7 @@ function removeCoopPlayer(idx) {
 function setPartySize(n) {
   n = Math.max(1, Math.min(4, n | 0));
   const prev = game.heroes.length;
+  if (n !== prev) closeAllPersonalMenus();
   while (game.heroes.length < n) {
     const i = game.heroes.length;
     const cls = game.coopClasses[i] || CLASS_IDS[i % CLASS_IDS.length];
@@ -492,7 +634,10 @@ function setPartySize(n) {
     game.heroes.length = n;
   }
   syncRuntimePlayers();
-  if (game.sim) game.sim.syncParty(game.heroes);
+  if (game.sim) {
+    game.sim.syncParty(game.heroes);
+    game.sim.splitScreen = isSplitActive();
+  }
   persist();
   if (n !== prev) {
     const sc = partyScale(n);
@@ -500,7 +645,7 @@ function setPartySize(n) {
   }
 }
 function persist() {
-  if (game.mode === 'royale') return;
+  if (game.mode === 'royale' || game.mode === 'arcade') return;
   if (game.heroes && game.heroes.length) upsertRosterHeroes(game.heroes);
   save = {
     seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(),
@@ -511,15 +656,548 @@ function persist() {
   store(SAVE_KEY, save);
 }
 
+// ------------------------------------------------------------------ split-screen & non-pausing personal menus
+function isGameplayMode() {
+  return game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale' || game.mode === 'arcade';
+}
+function isSplitActive() {
+  return opts.splitScreen === 'split' && players.length > 1;
+}
+function isSplitRendering() {
+  return isSplitActive() && isGameplayMode();
+}
+function getViewportRect(pIdx = 0, count = players.length, W = canvas.clientWidth || window.innerWidth || 1, H = canvas.clientHeight || window.innerHeight || 1) {
+  const c = Math.max(1, count | 0);
+  if (!isSplitActive() || c <= 1) {
+    return { x: 0, y: 0, w: W, h: H, aspect: W / Math.max(1, H), splitCount: 0, vp: 0 };
+  }
+  const idx = Math.max(0, Math.min(3, pIdx | 0));
+  if (c === 2) {
+    const hw = W / 2;
+    return { x: idx * hw, y: 0, w: hw, h: H, aspect: hw / Math.max(1, H), splitCount: 2, vp: idx };
+  }
+  const col = idx % 2;
+  const row = idx >> 1;
+  const hw = W / 2, hh = H / 2;
+  return { x: col * hw, y: row * hh, w: hw, h: hh, aspect: hw / Math.max(1, hh), splitCount: 4, vp: idx };
+}
+function isPadInMenu(si) {
+  if (game.menu) return true;
+  const pi = playerIdxForPad(si);
+  return pi >= 0 && !!personalMenus[pi];
+}
+function syncSplitUi() {
+  const isSplitOpt = opts.splitScreen === 'split';
+  const sel = $('#optCoopScreen');
+  if (sel) sel.value = opts.splitScreen;
+  const coopBtn = $('#coopScreenToggleBtn');
+  if (coopBtn) {
+    coopBtn.textContent = isSplitOpt
+      ? 'Co-op Screen: SPLIT SCREEN (Live Menus)'
+      : 'Co-op Screen: SINGLE SCREEN (Shared)';
+    coopBtn.classList.toggle('on', isSplitOpt);
+    coopBtn.classList.toggle('is-split', isSplitOpt);
+    coopBtn.setAttribute('aria-pressed', isSplitOpt ? 'true' : 'false');
+  }
+  const clsBtn = $('#classScreenToggleBtn');
+  if (clsBtn) {
+    clsBtn.textContent = isSplitOpt ? 'Screen: SPLIT' : 'Screen: SINGLE';
+    clsBtn.classList.toggle('on', isSplitOpt);
+    clsBtn.classList.toggle('is-split', isSplitOpt);
+    clsBtn.setAttribute('aria-pressed', isSplitOpt ? 'true' : 'false');
+  }
+  const splitNow = isSplitRendering();
+  document.body.classList.toggle('split-screen', splitNow);
+  document.body.dataset.splitCount = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
+}
+function setSplitScreen(mode) {
+  const next = (mode === true || mode === 'split') ? 'split' : 'shared';
+  const changed = opts.splitScreen !== next;
+  opts.splitScreen = next;
+  store(OPT_KEY, opts);
+  closeAllPersonalMenus();
+  if (game.sim) game.sim.splitScreen = isSplitActive();
+  if (isSplitActive()) {
+    for (const pl of players) {
+      pl._camTarget = { x: pl.x, z: pl.z };
+      pl._camPos = camPosForTarget(pl.x, pl.z, cam.baseDist);
+    }
+  }
+  syncOptions();
+  syncSplitUi();
+  if (changed) {
+    toast(next === 'split'
+      ? 'Co-op screen: Split Screen (independent cameras & live menus)'
+      : 'Co-op screen: Single Screen (classic shared camera)', '#05d9e8');
+  }
+}
+function toggleSplitScreen() {
+  setSplitScreen(opts.splitScreen === 'split' ? 'shared' : 'split');
+}
+function swallowSlotCompat(slot) {
+  if (slot < 0 || !gamepad) return;
+  if (typeof gamepad.swallowSlot === 'function') gamepad.swallowSlot(slot);
+  else if (typeof gamepad.swallowPad === 'function') gamepad.swallowPad(slot);
+}
+function nearestVendorInteract(pl) {
+  if (!pl || !game.world || !game.world.interact) return null;
+  for (const it of game.world.interact) {
+    if (!it.label) continue;
+    const isVend = it.act === openVendor || /mags|kiosk|trade|vendor/i.test(it.label);
+    if (!isVend) continue;
+    if (Math.hypot(pl.x - it.x, pl.z - it.z) <= it.r + 1.5) return it;
+  }
+  return null;
+}
+function canUseVendor(pIdx) {
+  if (game.mode === 'arcade') return false;
+  return !!nearestVendorInteract(players[pIdx]);
+}
+function layoutPersonalMenuPanes() {
+  const layer = $('#splitMenusLayer');
+  if (!layer) return;
+  const W = canvas.clientWidth || window.innerWidth || 1280;
+  const H = canvas.clientHeight || window.innerHeight || 720;
+  const pad = 8;
+  for (let i = 0; i < 4; i++) {
+    const pane = layer.querySelector(`.split-menu-pane[data-pidx="${i}"]`);
+    if (!pane) continue;
+    if (!personalMenus[i] || i >= players.length || !isSplitActive()) {
+      pane.remove();
+      continue;
+    }
+    const vp = getViewportRect(i, players.length, W, H);
+    pane.style.left = `${Math.round(vp.x + pad)}px`;
+    pane.style.top = `${Math.round(vp.y + pad)}px`;
+    pane.style.width = `${Math.max(180, Math.round(vp.w - pad * 2))}px`;
+    pane.style.height = `${Math.max(140, Math.round(vp.h - pad * 2))}px`;
+    pane.classList.toggle('quad', vp.splitCount >= 4);
+  }
+}
+function getPersonalPaneFocusables(pIdx) {
+  const layer = $('#splitMenusLayer');
+  if (!layer) return [];
+  const pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  if (!pane) return [];
+  return Array.from(pane.querySelectorAll('[data-pane-act]:not(:disabled), button:not(:disabled)'))
+    .filter((el) => {
+      if (el.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4;
+    });
+}
+function applyPersonalPaneFocus(pIdx) {
+  const pm = personalMenus[pIdx];
+  const layer = $('#splitMenusLayer');
+  if (!pm || !layer) return;
+  const pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  if (!pane) return;
+  for (const old of pane.querySelectorAll('.pad-focus')) old.classList.remove('pad-focus');
+  const items = getPersonalPaneFocusables(pIdx);
+  if (!items.length) { pm.focusIdx = 0; return; }
+  const idx = Math.max(0, Math.min(items.length - 1, pm.focusIdx | 0));
+  pm.focusIdx = idx;
+  const el = items[idx];
+  if (el) {
+    el.classList.add('pad-focus');
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
+function renderPersonalMenuPane(pIdx) {
+  const pm = personalMenus[pIdx];
+  const layer = $('#splitMenusLayer');
+  if (!pm || !layer || !players[pIdx] || !game.sim || !isSplitActive()) {
+    if (layer) {
+      const old = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+      if (old) old.remove();
+    }
+    return;
+  }
+  const pl = players[pIdx];
+  const W = canvas.clientWidth || window.innerWidth || 1280;
+  const H = canvas.clientHeight || window.innerHeight || 720;
+  const vp = getViewportRect(pIdx, players.length, W, H);
+  const pad = 8;
+
+  let pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  if (!pane) {
+    pane = document.createElement('div');
+    pane.className = 'split-menu-pane';
+    pane.dataset.pidx = String(pIdx);
+    layer.appendChild(pane);
+  }
+  const prevBody = pane.querySelector('.split-pane-body');
+  if (prevBody) pm.scrollTop = prevBody.scrollTop;
+
+  pane.style.left = `${Math.round(vp.x + pad)}px`;
+  pane.style.top = `${Math.round(vp.y + pad)}px`;
+  pane.style.width = `${Math.max(180, Math.round(vp.w - pad * 2))}px`;
+  pane.style.height = `${Math.max(140, Math.round(vp.h - pad * 2))}px`;
+  const accent = pl.color || PLAYER_COLORS[pIdx] || '#05d9e8';
+  pane.style.setProperty('--pane-accent', accent);
+  pane.style.setProperty('--pc', accent);
+  pane.style.setProperty('--fc', accent);
+  pane.classList.toggle('quad', vp.splitCount >= 4);
+
+  const pLbl = padLabelsForPlayer(pIdx);
+  const ctx = {
+    player: pl,
+    hero: pl.hero,
+    playerIndex: pIdx,
+    playerColor: accent,
+    accent,
+    sim: game.sim,
+    vendorItems: (canUseVendor(pIdx) || pm.kind === 'vendor') ? (game.stock || []) : null,
+    canVendor: canUseVendor(pIdx),
+    mode: game.mode,
+    opts,
+    activeTab: pm.kind,
+    focusIdx: pm.focusIdx || 0,
+    padLabels: pLbl.p || pLbl,
+    isSplit: isSplitActive(),
+  };
+  if (typeof renderSplitPane === 'function') {
+    renderSplitPane(pane, pm.kind, ctx);
+  }
+  const newBody = pane.querySelector('.split-pane-body');
+  if (newBody && pm.scrollTop) newBody.scrollTop = pm.scrollTop;
+  applyPersonalPaneFocus(pIdx);
+}
+function openPersonalMenu(pIdx = 0, kind = 'inventory') {
+  const idx = Math.max(0, Math.min(players.length - 1, pIdx | 0));
+  if (!game.sim || game.menu) return false;
+  if (!isSplitActive()) {
+    if (kind === 'pause') openPause(idx, padSlotForPlayer(idx));
+    else if (kind === 'vendor') openVendor(idx);
+    else if (kind === 'character') openInventory('skills', idx);
+    else openInventory('gear', idx);
+    return false;
+  }
+  const validKinds = ['inventory', 'character', 'vendor', 'pause'];
+  const k = validKinds.includes(kind) ? kind : 'inventory';
+  if (game.mode === 'arcade' && k !== 'pause') {
+    toast('Gauntlet Arcade — pure beat \'em up! Press Esc/Start for menu', '#ff52f0');
+    return false;
+  }
+  const st = game.sim.stateOf(players[idx]);
+  if (k !== 'pause' && st && (st.downed || st.hero.hp <= 0)) {
+    toast(`P${idx + 1} is downed — wait for revive!`, '#ff2a6d');
+    return false;
+  }
+  if (k === 'vendor' && !game.stock) {
+    game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, (game.heroes[idx] || game.hero)?.cls || 'ronin');
+  }
+  const existing = personalMenus[idx];
+  const vendRef = k === 'vendor' ? nearestVendorInteract(players[idx]) : null;
+  personalMenus[idx] = {
+    kind: k,
+    focusIdx: (existing && existing.kind === k) ? existing.focusIdx : 0,
+    scrollTop: (existing && existing.kind === k) ? existing.scrollTop : 0,
+    _vendorRef: vendRef,
+  };
+  const pl = players[idx];
+  if (pl) {
+    pl.path = null;
+    pl.target = null;
+    pl.loot = null;
+    pl.menuOpen = true;
+    pl.input = { mx: 0, mz: 0, attack: false, menuOpen: true };
+    if (idx === 0) {
+      mouse = null;
+      attackHeld.on = false;
+      keys.delete('mouse0'); keys.delete('mouse2');
+      releasePointerLock();
+    }
+  }
+  swallowSlotCompat(padSlotForPlayer(idx));
+  renderPersonalMenuPane(idx);
+  syncPadLockHint();
+  return true;
+}
+function closePersonalMenu(pIdx) {
+  const idx = Math.max(0, Math.min(3, pIdx | 0));
+  if (!personalMenus[idx]) return;
+  personalMenus[idx] = null;
+  if (players[idx]) {
+    players[idx].menuOpen = false;
+    players[idx].input = null;
+  }
+  const layer = $('#splitMenusLayer');
+  if (layer) {
+    const pane = layer.querySelector(`.split-menu-pane[data-pidx="${idx}"]`);
+    if (pane) pane.remove();
+  }
+  swallowSlotCompat(padSlotForPlayer(idx));
+  syncPadLockHint();
+}
+function closeAllPersonalMenus() {
+  for (let i = 0; i < 4; i++) {
+    if (personalMenus[i]) closePersonalMenu(i);
+  }
+  const layer = $('#splitMenusLayer');
+  if (layer) layer.innerHTML = '';
+}
+function cyclePersonalMenuTab(pIdx, step = 1) {
+  const pm = personalMenus[pIdx];
+  if (!pm || game.mode === 'arcade') return;
+  const order = ['inventory', 'character'];
+  if (canUseVendor(pIdx) || pm.kind === 'vendor') order.push('vendor');
+  order.push('pause');
+  const cur = order.indexOf(pm.kind);
+  const next = order[((cur < 0 ? 0 : cur) + step + order.length) % order.length];
+  pm.kind = next;
+  pm.focusIdx = 0;
+  pm.scrollTop = 0;
+  pm._vendorRef = next === 'vendor' ? nearestVendorInteract(players[pIdx]) : null;
+  if (next === 'vendor' && !game.stock) {
+    game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, (game.heroes[pIdx] || game.hero)?.cls || 'ronin');
+  }
+  audio.play('ui_click');
+  renderPersonalMenuPane(pIdx);
+}
+function refreshOpenVendorPanes() {
+  for (let i = 0; i < players.length; i++) {
+    if (personalMenus[i] && personalMenus[i].kind === 'vendor') renderPersonalMenuPane(i);
+  }
+}
+function handleSplitPaneAction(pIdx, btn) {
+  const pm = personalMenus[pIdx];
+  const pl = players[pIdx];
+  const h = game.heroes[pIdx];
+  if (!pm || !pl || !h || !game.sim || !btn || !btn.dataset) return;
+  const act = btn.dataset.paneAct;
+  const ds = btn.dataset;
+  const idx = ds.idx !== undefined && ds.idx !== '' ? +ds.idx : -1;
+  const doneHero = () => {
+    game.sim.refreshStats(pIdx);
+    persist();
+    if (pIdx === 0) setSkillBar();
+    renderPersonalMenuPane(pIdx);
+  };
+
+  if (act === 'tab-inv') {
+    if (game.mode === 'arcade') return;
+    pm.kind = 'inventory'; pm.focusIdx = 0; pm.scrollTop = 0; pm._vendorRef = null;
+    renderPersonalMenuPane(pIdx);
+  } else if (act === 'tab-char') {
+    if (game.mode === 'arcade') return;
+    pm.kind = 'character'; pm.focusIdx = 0; pm.scrollTop = 0; pm._vendorRef = null;
+    renderPersonalMenuPane(pIdx);
+  } else if (act === 'tab-vendor') {
+    if (game.mode === 'arcade') return;
+    if (!game.stock) game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, h.cls);
+    pm.kind = 'vendor'; pm.focusIdx = 0; pm.scrollTop = 0; pm._vendorRef = nearestVendorInteract(pl);
+    renderPersonalMenuPane(pIdx);
+  } else if (act === 'tab-pause') {
+    pm.kind = 'pause'; pm.focusIdx = 0; pm.scrollTop = 0; pm._vendorRef = null;
+    renderPersonalMenuPane(pIdx);
+  } else if (act === 'equip' || act === 'use-bag') {
+    if (ds.slot === 'stim' || ds.idx === 'stim') {
+      if (game.sim.stim(pl)) renderPersonalMenuPane(pIdx);
+      else audio.play('ui_err');
+      return;
+    }
+    const it = idx >= 0 ? h.inv[idx] : null;
+    if (!it) { audio.play('ui_err'); return; }
+    const old = h.eq[it.slot];
+    h.eq[it.slot] = it;
+    h.inv.splice(idx, 1);
+    if (old) h.inv.splice(idx, 0, old);
+    audio.play('ui_equip');
+    doneHero();
+  } else if (act === 'unequip') {
+    const slot = ds.slot;
+    const it = slot ? h.eq[slot] : null;
+    if (!it) return;
+    if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast(`P${pIdx + 1} Inventory full`, '#ff2a6d'); return; }
+    h.eq[slot] = null;
+    h.inv.push(it);
+    audio.play('ui_equip');
+    doneHero();
+  } else if (act === 'drop-bag') {
+    if (idx < 0 || idx >= h.inv.length) return;
+    const it = h.inv.splice(idx, 1)[0];
+    if (game.sim && it) game.sim.drop(pl.x, pl.z, 'item', 1, it);
+    audio.play('ui_click');
+    doneHero();
+  } else if (act === 'salvage-bag') {
+    if (idx < 0 || idx >= h.inv.length) return;
+    const it = h.inv.splice(idx, 1)[0];
+    const cred = Math.max(5, Math.round((it.value || 10) * 0.6));
+    h.credits += cred;
+    audio.play('ui_buy');
+    toast(`P${pIdx + 1} salvaged ${it.name} (+${cred} ¢)`, '#ffd02a');
+    doneHero();
+  } else if (act === 'skill-up') {
+    const sid = ds.skill;
+    if (sid && learn(h, sid)) {
+      audio.play('ui_equip');
+      doneHero();
+    } else {
+      audio.play('ui_err');
+    }
+  } else if (act === 'skill-slot') {
+    const sid = ds.skill;
+    if (sid && equipAbility(h, sid)) {
+      audio.play('ui_equip');
+      doneHero();
+    } else {
+      audio.play('ui_err');
+    }
+  } else if (act === 'respec') {
+    const cost = respecCost(h);
+    if (!pointsSpent(h)) return;
+    if (h.credits < cost) { audio.play('ui_err'); toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
+    h.credits -= cost;
+    respec(h);
+    audio.play('ui_buy');
+    toast(`P${pIdx + 1} skill points refunded (−${cost} ¢)`, '#ffd02a');
+    doneHero();
+  } else if (act === 'buy-item') {
+    if (ds.slot === 'stim' || ds.idx === 'stim') {
+      buyStim(pIdx);
+      renderPersonalMenuPane(pIdx);
+      return;
+    }
+    if (!game.stock || idx < 0 || idx >= game.stock.length) {
+      audio.play('ui_err');
+      refreshOpenVendorPanes();
+      return;
+    }
+    const it = game.stock[idx];
+    const price = ds.price !== undefined && ds.price !== '' && !Number.isNaN(+ds.price) ? +ds.price : (it.value * 4);
+    if (h.credits < price) { audio.play('ui_err'); toast(`P${pIdx + 1} Not enough credits`, '#ff2a6d'); return; }
+    if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast(`P${pIdx + 1} Inventory full`, '#ff2a6d'); return; }
+    h.credits -= price;
+    h.inv.push(game.stock.splice(idx, 1)[0]);
+    audio.play('ui_buy');
+    persist();
+    refreshOpenVendorPanes();
+  } else if (act === 'sell-item') {
+    if (ds.slot === 'commons' || ds.idx === 'commons') {
+      sellCommons(pIdx);
+      renderPersonalMenuPane(pIdx);
+      return;
+    }
+    if (idx < 0 || idx >= h.inv.length) return;
+    const it = h.inv.splice(idx, 1)[0];
+    h.credits += it.value;
+    audio.play('ui_buy');
+    toast(`P${pIdx + 1} sold ${it.name} for ${it.value} ¢`, '#ffd02a');
+    doneHero();
+  } else if (act === 'resume') {
+    closePersonalMenu(pIdx);
+  } else if (act === 'toggle-split') {
+    closeAllPersonalMenus();
+    toggleSplitScreen();
+  } else if (act === 'open-global-options') {
+    closeAllPersonalMenus();
+    syncOptions();
+    game.menuStack = [];
+    showMenu('options-menu', padSlotForPlayer(pIdx));
+  } else if (act === 'open-coop') {
+    closeAllPersonalMenus();
+    game.menuStack = [];
+    game.menuOwnerPad = padSlotForPlayer(pIdx);
+    openCoopMenu();
+  } else if (act === 'to-hub') {
+    if (game.mode !== 'level') return;
+    closeAllPersonalMenus();
+    transition(() => enterHub());
+  } else if (act === 'to-title') {
+    closeAllPersonalMenus();
+    persist();
+    transition(() => { enterHubBackdrop(); openTitle(); });
+  }
+}
+function handlePersonalPaneNav(pIdx, dir) {
+  const pm = personalMenus[pIdx];
+  if (!pm) return;
+  if (dir === 'cancel') {
+    audio.play('ui_click');
+    closePersonalMenu(pIdx);
+    return;
+  }
+  if (dir === 'toggleInv') {
+    if (pm.kind === 'inventory' || pm.kind === 'character') {
+      audio.play('ui_click');
+      closePersonalMenu(pIdx);
+    } else if (game.mode !== 'arcade') {
+      pm.kind = 'inventory';
+      pm.focusIdx = 0;
+      pm.scrollTop = 0;
+      pm._vendorRef = null;
+      audio.play('ui_click');
+      renderPersonalMenuPane(pIdx);
+    }
+    return;
+  }
+  if (dir === 'tabPrev' || dir === 'tabNext') {
+    cyclePersonalMenuTab(pIdx, dir === 'tabNext' ? 1 : -1);
+    return;
+  }
+  const items = getPersonalPaneFocusables(pIdx);
+  if (!items.length) return;
+  const curIdx = Math.max(0, Math.min(items.length - 1, pm.focusIdx | 0));
+  const cur = items[curIdx];
+  if (dir === 'confirm') {
+    if (cur) {
+      audio.play('ui_click');
+      if (cur.dataset && cur.dataset.paneAct) handleSplitPaneAction(pIdx, cur);
+      else cur.click();
+    }
+    return;
+  }
+  if (dir === 'secondary') {
+    if (cur && cur.dataset && (cur.dataset.paneAct === 'equip' || cur.dataset.paneAct === 'use-bag') && cur.dataset.idx !== undefined) {
+      handleSplitPaneAction(pIdx, { dataset: { paneAct: 'drop-bag', idx: cur.dataset.idx } });
+    } else if (cur && cur._padSecondary) {
+      cur._padSecondary();
+    }
+    return;
+  }
+  if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') {
+    const next = findSpatialNextIn(cur, items, dir);
+    if (next) {
+      pm.focusIdx = items.indexOf(next);
+    } else if (dir === 'down' || dir === 'right') {
+      pm.focusIdx = (curIdx + 1) % items.length;
+    } else {
+      pm.focusIdx = (curIdx - 1 + items.length) % items.length;
+    }
+    applyPersonalPaneFocus(pIdx);
+  }
+}
+
 // ------------------------------------------------------------------ menus / HUD
 // Per-player independent character & vendor windows (supports 1-4 side-by-side windows in co-op!)
 const openChars = new Map(); // playerIdx -> { tab, focusEl, focusKey }
 const openVends = new Map(); // playerIdx -> { focusEl, focusKey }
 
-function showMenu(id) {
+function resolveMenuOwnerPad() {
+  if (!gamepad) return -1;
+  if (game.menu === 'join-menu' && game.pendingJoin && game.pendingJoin.padSlot >= 0) {
+    return game.pendingJoin.padSlot;
+  }
+  if (typeof game.menuOwnerPad === 'number' && game.menuOwnerPad >= 0) {
+    const st = gamepad.getSlot(game.menuOwnerPad);
+    if (st && st.connected) return game.menuOwnerPad;
+  }
+  const p0 = padSlotForPlayer(0);
+  if (p0 >= 0) {
+    const st = gamepad.getSlot(p0);
+    if (st && st.connected) return p0;
+  }
+  const conn = gamepad.connectedSlots();
+  return conn.length ? conn[0] : -1;
+}
+function showMenu(id, ownerPad) {
   const same = id && game.menu === id;
+  if (id) closeAllPersonalMenus();
   game.capture = null; // a controls slot waiting for a key or controller button
   if (gamepad && gamepad.cancelCapture) gamepad.cancelCapture();
+  if (!id) game.menuOwnerPad = -1;
+  else if (typeof ownerPad === 'number') game.menuOwnerPad = ownerPad;
   if (id !== 'inventory-menu') openChars.clear();
   if (id !== 'vendor-menu') openVends.clear();
   for (const m of $$('.menu')) m.classList.add('hidden');
@@ -539,30 +1217,33 @@ function showMenu(id) {
 function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
 function popMenu() { showMenu(game.menuStack.pop() || null); }
 function openTitle() {
+  closeAllPersonalMenus();
   game.mode = 'title';
-  document.body.classList.remove('royale');
+  document.body.classList.remove('royale', 'arcade', 'split-screen');
   if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   for (const p of players) p.visible = false;
   $('#btnContinue').disabled = !save;
   const pCount = save && save.heroes && save.heroes.length > 1 ? ` · ${save.heroes.length}P co-op` : '';
   const parts = [];
   if (save) parts.push(`descent: depth ${save.deepest + 1} · ${save.where === 'level' ? 'in the depths' : 'in the hub'}${pCount}`);
+  if (arcadeBest > 0) parts.push(`arcade high score: ${arcadeBest.toLocaleString()}`);
   if (royaleBest > 0) parts.push(`street royale best: wave ${royaleBest}`);
   $('#saveNote').textContent = parts.join('  |  ');
   game.menuStack = [];
-  showMenu('title-menu');
+  showMenu('title-menu', -1);
 }
-function openPause(pIdx) {
-  if (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') return;
+function openPause(pIdx, ownerPad) {
+  if (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale' && game.mode !== 'arcade') return;
   if (typeof pIdx === 'number' && pIdx >= 0 && pIdx < players.length) game.charIdx = pIdx;
   $('#btnRecall').classList.toggle('hidden', game.mode !== 'level');
+  $('#btnPauseChar').classList.toggle('hidden', game.mode === 'arcade');
   $('#btnPauseChar').textContent = players.length > 1
     ? `Character / Gear / Skills (P${game.charIdx + 1} · switch P1–P${players.length})`
     : 'Character / Gear / Skills';
   $('#btnCoop').textContent = `Local co-op party (${players.length}P active)…`;
   $('#pauseWhere').textContent = whereText();
   game.menuStack = [];
-  showMenu('pause-menu');
+  showMenu('pause-menu', typeof ownerPad === 'number' ? ownerPad : -1);
 }
 function renderPlayerInputRows(root, count, classes, allowRemove, onUpdate) {
   root.innerHTML = '';
@@ -800,11 +1481,12 @@ function openCoopMenu() {
     $('#coopPadNote').textContent = conn.length
       ? `Detected controller slots: ${conn.map((s) => `#${s + 1}`).join(', ')}. Press Start/A on any unassigned controller during gameplay to hot-join with character select.`
       : 'No controllers detected yet. Press any button on a connected Xbox or Nintendo Pro controller for the browser to wake it up.';
+    syncSplitUi();
   };
   redraw();
   if (game.menu !== 'coop-menu') pushMenu('coop-menu');
 }
-function openTerminal() {
+function openTerminal(who) {
   const box = $('#termActs');
   box.innerHTML = '';
   const acts = new Map();
@@ -832,7 +1514,8 @@ function openTerminal() {
     box.appendChild(d);
   }
   game.menuStack = [];
-  showMenu('terminal');
+  const owner = who && typeof who.idx === 'number' ? padSlotForPlayer(who.idx) : -1;
+  showMenu('terminal', owner);
 }
 function charWinEl(idx) { return $(`#charWin-${idx}`); }
 function charWinFocusables(idx) {
@@ -1003,7 +1686,21 @@ function closeCharWindow(idx) {
 }
 // toggle a player's personal character window (Select / View / - or I / P / K)
 function toggleChar(tab, pIdx) {
+  if (game.mode === 'arcade') {
+    toast('Gauntlet Arcade — pure beat \'em up! Smash pods for Food, Overdrive & Bombs', '#ff52f0');
+    return;
+  }
   const wantIdx = Math.max(0, Math.min(game.heroes.length - 1, typeof pIdx === 'number' ? pIdx : 0));
+  if (isSplitActive() && !game.menu && game.sim && isGameplayMode()) {
+    const mapped = tab === 'skills' || tab === 'stats' ? 'character' : 'inventory';
+    const cur = personalMenus[wantIdx];
+    if (cur && (!tab || cur.kind === mapped)) {
+      closePersonalMenu(wantIdx);
+    } else {
+      openPersonalMenu(wantIdx, mapped);
+    }
+    return;
+  }
   if (game.menu === 'inventory-menu' && openChars.has(wantIdx)) {
     const cur = openChars.get(wantIdx);
     if (!tab || cur.tab === tab) closeCharWindow(wantIdx);
@@ -1199,6 +1896,10 @@ function syncAllVendWindowTips() {
 }
 function openVendor(pIdx) {
   const idx = Math.max(0, Math.min(game.heroes.length - 1, typeof pIdx === 'number' ? pIdx : (game.vendIdx || 0)));
+  if (isSplitActive() && !game.menu && game.sim && isGameplayMode()) {
+    openPersonalMenu(idx, 'vendor');
+    return;
+  }
   game.vendIdx = idx;
   if (!openVends.has(idx)) openVends.set(idx, { focusEl: null, focusKey: null });
   const wasOpen = game.menu === 'vendor-menu';
@@ -1238,6 +1939,11 @@ function sellCommons(idx = game.vendIdx) {
   if (openVends.has(idx)) renderVendWindow(idx, true);
 }
 function respawn() {
+  if (game.mode === 'arcade') {
+    const classes = game.heroes.map((h) => h.cls);
+    startArcade(classes);
+    return;
+  }
   if (game.mode === 'royale') {
     const classes = game.heroes.map((h) => h.cls);
     startRoyale(classes);
@@ -1260,6 +1966,10 @@ function openDev() {
 }
 function whereText() {
   if (game.mode === 'hub') return 'The hub · Neon Row';
+  if (game.mode === 'arcade') {
+    const ar = game.sim && game.sim.arcade;
+    return ar ? `Gauntlet Arcade · Floor ${ar.floor} · Score ${ar.score.toLocaleString()}` : 'Gauntlet Arcade';
+  }
   if (game.mode === 'royale') {
     const ry = game.sim && game.sim.royale;
     return ry ? `Street Royale · Wave ${ry.wave} · ${ry.kills} kills` : 'Street Royale';
@@ -1285,6 +1995,7 @@ let busy = false;
 function transition(fn) {
   if (busy) return;
   busy = true;
+  closeAllPersonalMenus();
   const f = $('#fade');
   f.style.opacity = 1;
   setTimeout(() => {
@@ -1337,7 +2048,8 @@ function releasePointerLock() {
 function syncPadLockHint() {
   const el = $('#padLockHint');
   if (!el) return;
-  const show = padState.active && opts.padLock !== false && !isPointerLocked() && !game.menu && (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale');
+  const p0Active = player.padSlot >= 0 && padState && padState.active && !personalMenus[0];
+  const show = p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && isGameplayMode();
   el.classList.toggle('hidden', !show);
 }
 document.addEventListener('pointerlockchange', () => {
@@ -1377,18 +2089,24 @@ function syncOptions() {
   const mm = $('#minimap');
   mm.classList.toggle('hidden', opts.mapMode === 'off');
   mm.classList.toggle('overlay', opts.mapMode === 'overlay');
+  syncSplitUi();
   applyDisplayOpts();
 }
+const syncOptionsUi = syncOptions;
 function bindMenus() {
+  const p0PadConnected = () => player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).connected && !personalMenus[0];
   const act = {
-    continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
+    continue: () => { if (!save) return; if (p0PadConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
     new: () => { game.pickMode = 'descent'; if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
+    arcade: () => { game.pickMode = 'arcade'; openClassSelect(); },
     royale: () => { game.pickMode = 'royale'; openClassSelect(); },
     'class-go': () => {
       const classes = game.coopClasses.slice(0, game.coopCount);
-      if (gamepad.isConnected()) tryLockPointer();
-      if (game.pickMode === 'royale') {
+      if (p0PadConnected()) tryLockPointer();
+      if (game.pickMode === 'arcade') {
+        startArcade(classes);
+      } else if (game.pickMode === 'royale') {
         startRoyale(classes);
       } else {
         save = null;
@@ -1398,6 +2116,7 @@ function bindMenus() {
     char: () => { if (game.sim) openInventory(game.charTab || 'gear', game.charIdx); },
     coop: () => openCoopMenu(),
     'coop-add': () => openJoinSelect(-1, null, 'coop-menu'),
+    'toggle-split-screen': () => toggleSplitScreen(),
     'join-go': () => confirmHotJoin(),
     'join-cancel': () => cancelHotJoin(),
     options: () => { syncOptions(); pushMenu('options-menu'); },
@@ -1426,7 +2145,7 @@ function bindMenus() {
     },
     editor: () => { location.href = './'; },
     back: () => popMenu(),
-    resume: () => { if (gamepad.isConnected()) tryLockPointer(); showMenu(null); },
+    resume: () => { if (p0PadConnected()) tryLockPointer(); showMenu(null); },
     recall: () => transition(() => enterHub()),
     quit: () => { persist(); transition(() => { enterHubBackdrop(); openTitle(); }); },
     close: () => showMenu(null),
@@ -1436,7 +2155,36 @@ function bindMenus() {
     respawn: () => respawn(),
     'dev-go': () => { const d = Math.max(1, Math.min(CAMPAIGN_LEN, +$('#devDepth').value | 0)); transition(() => enterLevel(d - 1)); },
   };
-  for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => { audio.play('ui_click'); act[b.dataset.act] && act[b.dataset.act](); });
+  for (const b of $$('.menu button[data-act]')) {
+    b.dataset.actBound = '1';
+    b.addEventListener('click', () => { audio.play('ui_click'); act[b.dataset.act] && act[b.dataset.act](); });
+  }
+  for (const b of $$('[data-act="toggle-split-screen"]')) {
+    if (b.dataset.actBound) continue;
+    b.dataset.actBound = '1';
+    b.addEventListener('click', () => { audio.play('ui_click'); toggleSplitScreen(); });
+  }
+  if ($('#optCoopScreen')) {
+    $('#optCoopScreen').onchange = (e) => { setSplitScreen(e.target.value); };
+  }
+  const splitLayer = $('#splitMenusLayer');
+  if (splitLayer) {
+    splitLayer.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pane-act]');
+      if (!btn) return;
+      const pane = btn.closest('.split-menu-pane');
+      if (!pane) return;
+      const pIdx = +(pane.dataset.pidx ?? -1);
+      if (pIdx < 0 || !personalMenus[pIdx]) return;
+      e.preventDefault();
+      e.stopPropagation();
+      audio.play('ui_click');
+      const items = getPersonalPaneFocusables(pIdx);
+      const fi = items.indexOf(btn);
+      if (fi >= 0) personalMenus[pIdx].focusIdx = fi;
+      handleSplitPaneAction(pIdx, btn);
+    });
+  }
   if ($('#optDiff')) {
     $('#optDiff').oninput = (e) => {
       const v = Math.max(0.4, Math.min(2.0, +Number(e.target.value).toFixed(1)));
@@ -1617,9 +2365,10 @@ function p1PadInfo() {
     const st = gamepad.getSlot(p0Slot);
     if (st && st.connected && (st.active || !p1PreferKbm)) return st;
   }
-  if (gamepad.isConnected() && (gamepad.isActive() || !p1PreferKbm)) {
+  if (gamepad.isConnected() && !p1PreferKbm) {
     const conn = gamepad.connectedSlots();
-    if (conn.length) return gamepad.getSlot(conn[0]);
+    const free = conn.find((s) => playerIdxForPad(s) <= 0);
+    if (free !== undefined) return gamepad.getSlot(free);
   }
   return null;
 }
@@ -1667,6 +2416,7 @@ function refreshKeyHints() {
 function openClassSelect() {
   game.coopCount = Math.max(1, Math.min(4, game.coopCount || 1));
   game.coopEditSlot = Math.min(game.coopEditSlot || 0, game.coopCount - 1);
+  game.menuOwnerPad = -1; // Always controlled cleanly by Player 1 so co-op pads never fight over class cards
   const draw = () => {
     const slot = game.coopEditSlot;
     const sel = game.coopClasses[slot] || 'ronin';
@@ -1677,7 +2427,7 @@ function openClassSelect() {
       inputLabels: Array.from({ length: game.coopCount }, (_, i) => inputLabelForPlayer(i, game.coopCount)),
       midRun: false,
     }, {
-      setCount: (n) => { game.coopCount = n; if (game.coopEditSlot >= n) game.coopEditSlot = n - 1; draw(); },
+      setCount: (n) => { game.coopCount = n; if (game.coopEditSlot >= n) game.coopEditSlot = n - 1; draw(); syncPadMenuLegend(); },
       selectSlot: (i) => { game.coopEditSlot = i; draw(); },
     });
     const ciEl = $('#classInputs');
@@ -1688,17 +2438,34 @@ function openClassSelect() {
       ciEl.classList.add('hidden');
       ciEl.innerHTML = '';
     }
+    const ban = $('#classActiveBanner');
+    if (ban) {
+      if (game.coopCount > 1) {
+        const col = PLAYER_COLORS[slot] || '#05d9e8';
+        ban.classList.remove('hidden');
+        ban.style.borderLeftColor = col;
+        ban.innerHTML = `<b style="color:${col}">PICKING CLASS FOR P${slot + 1}</b> · P1 controls menu (LB / RB switches P1–P${game.coopCount})`;
+      } else {
+        ban.classList.add('hidden');
+      }
+    }
     renderClassSelect($('#classList'), sel, (id) => {
       game.coopClasses[slot] = id;
       game.pickCls = game.coopClasses[0];
       draw();
     });
     const isRoy = game.pickMode === 'royale';
+    const isArc = game.pickMode === 'arcade';
     $('#btnClassGo').textContent = game.coopCount === 1
-      ? (isRoy ? `Drop into Street Royale as a ${CLASSES[game.coopClasses[0]].name}` : `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`)
-      : (isRoy ? `Drop ${game.coopCount}P co-op into Street Royale (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
-        : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`);
+      ? (isArc ? `Start Gauntlet Arcade as a ${CLASSES[game.coopClasses[0]].name}`
+        : isRoy ? `Drop into Street Royale as a ${CLASSES[game.coopClasses[0]].name}`
+          : `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`)
+      : (isArc ? `Start ${game.coopCount}P Gauntlet Arcade (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
+        : isRoy ? `Drop ${game.coopCount}P co-op into Street Royale (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
+          : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`);
+    syncSplitUi();
   };
+  game._redrawClassSelect = draw;
   draw();
   pushMenu('class-menu');
 }
@@ -1767,7 +2534,14 @@ window.addEventListener('keydown', (e) => {
   if (k === 'escape') {
     if (game.menu === 'death-menu') return;
     if (game.menu && game.menu !== 'title-menu') { if (game.menuStack.length) popMenu(); else showMenu(null); }
-    else if (!game.menu) openPause();
+    else if (!game.menu) {
+      if (isSplitRendering()) {
+        if (personalMenus[0]) closePersonalMenu(0);
+        else openPersonalMenu(0, 'pause');
+      } else {
+        openPause();
+      }
+    }
     return;
   }
   const acts = actionsFor(binds, k);
@@ -1779,6 +2553,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (game.menu) return;
+  if (personalMenus[0]) {
+    if (k === 'tab') { e.preventDefault(); cyclePersonalMenuTab(0, e.shiftKey ? -1 : 1); return; }
+    if (k === 'arrowup') { e.preventDefault(); handlePersonalPaneNav(0, 'up'); return; }
+    if (k === 'arrowdown') { e.preventDefault(); handlePersonalPaneNav(0, 'down'); return; }
+    if (k === 'arrowleft') { e.preventDefault(); handlePersonalPaneNav(0, 'left'); return; }
+    if (k === 'arrowright') { e.preventDefault(); handlePersonalPaneNav(0, 'right'); return; }
+    if (k === 'enter' || k === ' ') { e.preventDefault(); handlePersonalPaneNav(0, 'confirm'); return; }
+    return; // block gameplay keys while P1's personal menu is open
+  }
   keys.add(k);
   if (e.repeat) return;
   pickHover();
@@ -1807,7 +2590,7 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (game.menu) return;
+  if (game.menu || personalMenus[0]) return;
   if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
     const recentPad = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
     if (isPointerLocked() || recentPad) { e.preventDefault(); return; }
@@ -1875,7 +2658,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
+  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   const recentPad = p0Active && (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
   if (p0Active && !game.menu && (isPointerLocked() || recentPad)) {
     // Absorb synthetic SteamOS desktop-mode mouse clicks while using controller so they never trigger mouse0/mouse2 skills!
@@ -1977,13 +2760,26 @@ function syncPadMenuLegend() {
   const el = $('#padLegend');
   if (!el) return;
   if (!game.menu || !gamepad || !gamepad.isActive()) { el.classList.add('hidden'); return; }
-  const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
+  const ownerSlot = resolveMenuOwnerPad();
+  const ownerPi = ownerSlot >= 0 ? playerIdxForPad(ownerSlot) : 0;
+  const ownerIdx = ownerPi >= 0 ? ownerPi : 0;
+  const ownerCol = PLAYER_COLORS[ownerIdx] || '#05d9e8';
+  const multiPad = gamepad.connectedCount() > 1;
+  const ownerBadge = (multiPad && game.menu !== 'inventory-menu' && game.menu !== 'vendor-menu')
+    ? `<b style="color:${ownerCol}">[P${ownerIdx + 1} controls]</b> · `
+    : '';
+  const style = opts.padStyle === 'auto' ? ((ownerSlot >= 0 && gamepad.getSlot(ownerSlot).style) || gamepad.getStyle()) : opts.padStyle;
+  const p = padLabels(style, padBinds);
   const extra = game.menu === 'inventory-menu'
     ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${players.length > 1 ? ` · <b>${p.inv}</b> open/close own sheet` : ''}`
     : game.menu === 'vendor-menu'
       ? ` · <b>${p.secondary}</b> equip${players.length > 1 ? ` · <b>${p.confirm}/${p.inv}</b> join shop · <b>${p.cancel}</b> leave` : ''}`
-      : '';
-  el.innerHTML = `<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
+      : game.menu === 'class-menu' && game.coopCount > 1
+        ? ` · <b>${p.tabL}/${p.tabR}</b> switch P1–P${game.coopCount}`
+        : game.menu === 'keys-menu'
+          ? ` · <b>${p.tabL}/${p.tabR}</b> KB / Controller tab`
+          : '';
+  el.innerHTML = `${ownerBadge}<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
   el.classList.remove('hidden');
 }
 function menuFocusables() {
@@ -2078,9 +2874,8 @@ function findListNext(cur, items, dir) {
   }
   return best;
 }
-// True 2D spatial directional navigation across grids (inventory, paper doll, skill trees, class cards)
-function findSpatialNext(cur, items, dir) {
-  if (LIST_MENUS.has(game.menu)) return findListNext(cur, items, dir);
+// True 2D spatial directional navigation across grids (inventory, paper doll, skill trees, class cards, split panes)
+function findSpatialNextIn(cur, items, dir) {
   const cr = cur.getBoundingClientRect();
   const cx = cr.left + cr.width * 0.5, cy = cr.top + cr.height * 0.5;
   let best = null, bestScore = 1e9;
@@ -2113,8 +2908,23 @@ function findSpatialNext(cur, items, dir) {
   }
   return best;
 }
+function findSpatialNext(cur, items, dir) {
+  if (LIST_MENUS.has(game.menu)) return findListNext(cur, items, dir);
+  return findSpatialNextIn(cur, items, dir);
+}
 function handlePadMenuScroll(deltaY, padSlot = 0) {
-  if (!game.menu) return;
+  if (!game.menu) {
+    const pi = playerIdxForPad(padSlot);
+    if (pi >= 0 && personalMenus[pi]) {
+      const layer = $('#splitMenusLayer');
+      const body = layer && layer.querySelector(`.split-menu-pane[data-pidx="${pi}"] .split-pane-body`);
+      if (body) {
+        body.scrollTop += deltaY * 420;
+        personalMenus[pi].scrollTop = body.scrollTop;
+      }
+    }
+    return;
+  }
   if (game.menu === 'inventory-menu') {
     const pi = playerIdxForPad(padSlot);
     const useIdx = pi >= 0 && openChars.has(pi) ? pi : openChars.keys().next().value;
@@ -2237,6 +3047,14 @@ function resolvePadPlayerForWindow(padSlot) {
   return -1;
 }
 function handlePadMenuNav(dir, padSlot = 0) {
+  // Independent non-pausing split-screen personal menu panes: route each controller strictly to its own pane!
+  if (!game.menu) {
+    const pi = playerIdxForPad(padSlot);
+    if (pi >= 0 && personalMenus[pi]) {
+      handlePersonalPaneNav(pi, dir);
+    }
+    return;
+  }
   // Multi-window per-player character & vendor panels: route each controller strictly to its OWN player's window!
   if (game.menu === 'inventory-menu') {
     const pi = resolvePadPlayerForWindow(padSlot);
@@ -2259,6 +3077,16 @@ function handlePadMenuNav(dir, padSlot = 0) {
     if (game.menu === 'join-menu') { cancelHotJoin(); return; }
     if (game.menu === 'pause-menu' || game.menu === 'terminal') showMenu(null);
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
+    return;
+  }
+  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'class-menu' && game.coopCount > 1) {
+    const step = dir === 'tabNext' ? 1 : -1;
+    game.coopEditSlot = (game.coopEditSlot + step + game.coopCount) % game.coopCount;
+    if (game._redrawClassSelect) game._redrawClassSelect();
+    setTimeout(() => {
+      const selCard = $('#classList .ccard.sel') || $('#classList .ccard');
+      if (selCard) setPadFocus(selCard);
+    }, 0);
     return;
   }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'keys-menu') {
@@ -2428,21 +3256,27 @@ function inputLabelForPlayer(pi) {
 const gamepad = createGamepad({
   rumbleEnabled: () => opts.rumble !== false,
   getBinds: () => padBinds,
-  isInMenu: () => !!game.menu,
+  isInMenu: (si) => (typeof si === 'number' ? isPadInMenu(si) : !!game.menu),
   isPadBound: (padSlot) => playerIdxForPad(padSlot) >= 0,
   canControlMenu: (padSlot) => {
-    if (game.menu === 'join-menu' && game.pendingJoin && game.pendingJoin.padSlot >= 0) {
-      return padSlot === game.pendingJoin.padSlot;
+    // Non-pausing split-screen personal panes: each player's pad controls ONLY their own pane!
+    if (!game.menu) {
+      const pi = playerIdxForPad(padSlot);
+      return pi >= 0 && !!personalMenus[pi];
     }
-    return true;
+    // Independent per-player side-by-side windows allow every player to control their own window simultaneously
+    if (game.menu === 'inventory-menu' || game.menu === 'vendor-menu') return true;
+    // Shared menus are strictly owned by P1 or whomever initiated the menu (prevents fighting over buttons!)
+    const owner = resolveMenuOwnerPad();
+    return owner < 0 || padSlot === owner;
   },
   onUnboundMove: (padSlot, info) => {
-    if ((game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') || game.menu || busy) return;
+    if (!isGameplayMode() || game.menu || busy) return;
     // 1. If P1 has no controller yet and isn't locked to KB+M only, moving/pressing claims this pad for P1 first!
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') {
       assignPadToPlayer(0, padSlot);
       document.body.classList.add('pad-active');
-      if (!game.menu) tryLockPointer();
+      if (!game.menu && !personalMenus[0]) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
       return;
@@ -2455,34 +3289,55 @@ const gamepad = createGamepad({
     }
   },
   onUnboundPress: (padSlot, info, btnKind) => {
-    if ((game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') || game.menu || busy) return false;
-    // 1. If P1 has no controller yet, isn't locked to KB+M, AND hasn't been using KB+M just now,
-    //    claim P1 first (pressing Start while P1 is actively on KB+M still hot-joins P2!).
+    if (!isGameplayMode() || game.menu || busy) return false;
     const kbmActive = (performance.now() - lastKbmTime) < 6000;
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && !(btnKind === 'start' && kbmActive)) {
       assignPadToPlayer(0, padSlot);
       document.body.classList.add('pad-active');
-      if (!game.menu) tryLockPointer();
+      if (!game.menu && !personalMenus[0]) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
       return false;
     }
-    // 2. If a co-op teammate slot (P2-P4) exists with no controller bound yet, bind this pad directly to them!
     const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
     if (waiting) {
       assignPadToPlayer(waiting.idx, padSlot);
       toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
       return false;
     }
-    // 3. Otherwise, open Hot-Join Character Select bound directly to THIS exact padSlot!
     if (players.length < 4) {
+      // In Gauntlet Arcade: instant arcade drop-in with pre-built hero (zero roster/gear menus!)
+      if (game.mode === 'arcade') {
+        const usedCls = new Set(game.heroes.map((h) => h.cls));
+        const pickCls = CLASS_IDS.find((c) => !usedCls.has(c)) || CLASS_IDS[players.length % CLASS_IDS.length];
+        const nh = newArcadeHero(pickCls);
+        const idx = game.heroes.length;
+        game.heroes.push(nh);
+        syncRuntimePlayers();
+        assignPadToPlayer(idx, padSlot);
+        const [sx, sz] = spawnOffsetNear(player.x, player.z, idx);
+        players[idx].x = sx; players[idx].z = sz; players[idx].visible = true;
+        players[idx]._camTarget = { x: sx, z: sz };
+        players[idx]._camPos = camPosForTarget(sx, sz, cam.baseDist);
+        if (game.sim) {
+          game.sim.syncParty(game.heroes);
+          game.sim.splitScreen = isSplitActive();
+          const st = game.sim.stateOf(idx);
+          st.hero.hp = st.stats.maxHp; st.hero.en = st.stats.maxEn;
+        }
+        syncSplitUi();
+        layoutPersonalMenuPanes();
+        audio.play('revive');
+        toast(`P${idx + 1} DROPPED IN (${CLASSES[pickCls].name})!`, players[idx].color);
+        return false;
+      }
       return openJoinSelect(padSlot, info, null);
     }
     return false;
   },
   onConnect: (info) => {
     p1PreferKbm = false;
-    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') assignPadToPlayer(0, info.slot);
+    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && playerIdxForPad(info.slot) < 0) assignPadToPlayer(0, info.slot);
     toast(`${info.labels.name} Pad #${info.slot + 1} connected`, '#05d9e8');
     refreshKeyHints();
     if (game.menu === 'coop-menu') openCoopMenu();
@@ -2508,12 +3363,17 @@ const gamepad = createGamepad({
     refreshKeyHints();
   },
   onActiveChange: (on) => {
-    if (on) { audio.unlock(); p1PreferKbm = false; mouse = null; player.target = null; attackHeld.on = false; keys.delete('mouse0'); keys.delete('mouse2'); }
     const p0UsesPad = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
-    document.body.classList.toggle('pad-active', p0UsesPad);
+    if (on) {
+      audio.unlock();
+      if (p0UsesPad && !personalMenus[0]) {
+        p1PreferKbm = false; mouse = null; player.target = null; attackHeld.on = false; keys.delete('mouse0'); keys.delete('mouse2');
+      }
+    }
+    document.body.classList.toggle('pad-active', p0UsesPad && !personalMenus[0]);
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
-      if (!game.menu && p0UsesPad) tryLockPointer();
+      if (!game.menu && p0UsesPad && !personalMenus[0]) tryLockPointer();
       else if (game.menu) focusDefaultMenuEl();
     } else {
       clearPadFocus();
@@ -2527,10 +3387,30 @@ const gamepad = createGamepad({
   onMenuScroll: handlePadMenuScroll,
   onAction: (act, padSlot = 0) => {
     const pi = playerIdxForPad(padSlot);
-    const pl = pi >= 0 ? players[pi] : player;
-    const ps = padStates[padSlot] || padState;
-    if (act === 'pause') { if (!game.menu) openPause(pi >= 0 ? pi : 0); return; }
-    if (act === 'inventory') { toggleChar(null, pi >= 0 ? pi : 0); return; }
+    const pIdx = pi >= 0 ? pi : 0;
+    const pl = players[pIdx] || player;
+    const ps = padStates[padSlot] || IDLE_PAD_STATE;
+    if (act === 'pause') {
+      if (!game.menu) {
+        if (isSplitRendering()) {
+          if (personalMenus[pIdx]) closePersonalMenu(pIdx);
+          else openPersonalMenu(pIdx, 'pause');
+        } else {
+          openPause(pIdx, padSlot);
+        }
+      }
+      return;
+    }
+    if (act === 'inventory') {
+      if (!game.menu && isSplitRendering()) {
+        if (personalMenus[pIdx]) closePersonalMenu(pIdx);
+        else openPersonalMenu(pIdx, 'inventory');
+        return;
+      }
+      toggleChar(null, pIdx);
+      return;
+    }
+    if (personalMenus[pIdx]) return;
     if (act === 'map') { cycleMapMode(); return; }
     if (act === 'rotL') { rotate(-1); return; }
     if (act === 'rotR') { rotate(1); return; }
@@ -2626,12 +3506,13 @@ function updatePadAimFor(pl, ps, dt) {
     aim.z = pl.z + aim.dirZ * aim.dist;
   }
 
-  const sp = project(aim.x, game.world.floorY + (aim.enemy ? 0.9 : 0.05), aim.z);
+  const sp = projectFor(pl.idx, aim.x, game.world.floorY + (aim.enemy ? 0.9 : 0.05), aim.z);
   if (sp) {
-    const W = canvas.clientWidth, H = canvas.clientHeight;
-    const padX = W * 0.1, padY = H * 0.1;
-    aim.sx = Math.max(padX, Math.min(W - padX, sp[0]));
-    aim.sy = Math.max(padY, Math.min(H - padY, sp[1]));
+    const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
+    const vp = isSplitRendering() ? getViewportRect(pl.idx, players.length, W, H) : { x: 0, y: 0, w: W, h: H };
+    const padX = vp.w * 0.06, padY = vp.h * 0.06;
+    aim.sx = Math.max(vp.x + padX, Math.min(vp.x + vp.w - padX, sp[0]));
+    aim.sy = Math.max(vp.y + padY, Math.min(vp.y + vp.h - padY, sp[1]));
   } else {
     aim.sx = -1; aim.sy = -1;
   }
@@ -2648,7 +3529,7 @@ window.addEventListener('keydown', () => {
 function useSkill(id, auto) { useSkillFor(player, id, auto, padStateForPlayer(0)); }
 function useSkillFor(pl, id, auto, ps) {
   const sim = game.sim;
-  if (!sim || game.menu || busy) return;
+  if (!sim || game.menu || busy || personalMenus[pl.idx]) return;
   const st = sim.stateOf(pl);
   if (st.downed || st.hero.hp <= 0) return;
   const isP1 = pl.idx === 0;
@@ -2695,6 +3576,7 @@ function stickWorld() {
 }
 function flashSkill(id) { audio.play('ui_err'); const el = $(`#sk-${id}`); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
 function standAttack() {
+  if (personalMenus[0]) return;
   const c = cursorFloor(hover.x, hover.y);
   if (!c) return;
   player.path = null;
@@ -2704,29 +3586,40 @@ function walkTo(x, z) {
   const path = game.world.nav.path(player.x, player.z, x, z, PLAYER_R);
   if (path && path.length) player.path = path;
 }
-// project a world point to CSS pixels
-function project(x, y, z) {
+// project a world point to CSS pixels for player pIdx's viewport (or shared screen)
+function projectFor(pIdx, x, y, z) {
+  const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
+  const splitNow = isSplitRendering();
+  const vp = splitNow ? getViewportRect(pIdx, players.length, W, H) : { x: 0, y: 0, w: W, h: H, aspect: W / Math.max(1, H) };
+  const pl = players[pIdx] || player;
+  const ro = (splitNow && pl && pl._camPos) ? pl._camPos : camPos();
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const ro = camPos();
   const v = [x - ro[0], y - ro[1], z - ro[2]];
   const d = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
   if (d < 0.1) return null;
-  const tf = Math.tan((cam.fov * Math.PI) / 360), asp = canvas.width / canvas.height;
-  const sx = (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / (d * tf * asp);
+  const tf = Math.tan((cam.fov * Math.PI) / 360);
+  const sx = (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / (d * tf * vp.aspect);
   const sy = (v[0] * up[0] + v[1] * up[1] + v[2] * up[2]) / (d * tf);
-  return [((sx + 1) / 2) * canvas.clientWidth, ((1 - sy) / 2) * canvas.clientHeight];
+  return [vp.x + ((sx + 1) / 2) * vp.w, vp.y + ((1 - sy) / 2) * vp.h];
 }
-// what is under the cursor: a loot label, else the nearest enemy body
+function project(x, y, z) {
+  return projectFor(0, x, y, z);
+}
+// what is under the cursor: a loot label, else the nearest enemy body (within P1's viewport when split)
 function pickHover() {
   hover.loot = null; hover.enemy = null;
   const sim = game.sim;
-  if (!sim || hover.x < 0) return;
+  if (!sim || hover.x < 0 || personalMenus[0]) return;
+  if (isSplitRendering()) {
+    const vp0 = getViewportRect(0, players.length, canvas.clientWidth || 1, canvas.clientHeight || 1);
+    if (hover.x < vp0.x || hover.x > vp0.x + vp0.w || hover.y < vp0.y || hover.y > vp0.y + vp0.h) return;
+  }
   for (const b of labels) if (hover.x >= b.x && hover.x <= b.x + b.w && hover.y >= b.y && hover.y <= b.y + b.h) { hover.loot = b.loot; return; }
   let best = 1e9;
   const fy = game.world.floorY;
   for (const e of sim.enemies) {
     if (e.dying) continue;
-    const top = project(e.x, fy + e.A.by * e.scale * 1.6, e.z), bot = project(e.x, fy + 0.1, e.z);
+    const top = projectFor(0, e.x, fy + e.A.by * e.scale * 1.6, e.z), bot = projectFor(0, e.x, fy + 0.1, e.z);
     if (!top || !bot) continue;
     const h = Math.max(20, bot[1] - top[1]);
     const w = Math.max(18, h * (e.A.type === 0 ? 0.45 : 0.8));
@@ -2749,27 +3642,43 @@ function camBasis(yaw, pitch) {
   const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
   return { fwd, right, up };
 }
-function camPos() {
+function camPosForTarget(tx, tz, dist = cam.baseDist) {
   const { fwd } = camBasis(cam.yaw, cam.pitch);
   const fy = game.world ? game.world.floorY : 0;
-  return [cam.target[0] - fwd[0] * cam.dist, fy + 1 - fwd[1] * cam.dist, cam.target[1] - fwd[2] * cam.dist];
+  return [tx - fwd[0] * dist, fy + 1 - fwd[1] * dist, tz - fwd[2] * dist];
 }
-// where the cursor ray meets the floor
-function cursorFloor(mx, my) {
+function camPos() {
+  return camPosForTarget(cam.target[0], cam.target[1], cam.dist);
+}
+// where the cursor ray meets the floor (inside P1's viewport when split-screen is active)
+function cursorFloor(mx, my, clampToVp = false) {
   const r = canvas.getBoundingClientRect();
-  const nx = ((mx - r.left) / r.width) * 2 - 1, ny = -(((my - r.top) / r.height) * 2 - 1);
+  const splitNow = isSplitRendering();
+  const vp = splitNow ? getViewportRect(0, players.length, r.width, r.height) : { x: 0, y: 0, w: r.width, h: r.height, aspect: r.width / Math.max(1, r.height) };
+  let lx = mx - r.left - vp.x;
+  let ly = my - r.top - vp.y;
+  if (splitNow) {
+    if (clampToVp) {
+      lx = Math.max(0, Math.min(vp.w, lx));
+      ly = Math.max(0, Math.min(vp.h, ly));
+    } else if (lx < 0 || lx > vp.w || ly < 0 || ly > vp.h) {
+      return null;
+    }
+  }
+  const nx = (lx / Math.max(1, vp.w)) * 2 - 1;
+  const ny = -((ly / Math.max(1, vp.h)) * 2 - 1);
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const tf = Math.tan((cam.fov * Math.PI) / 360), asp = canvas.width / canvas.height;
-  const rd = [0, 1, 2].map((i) => fwd[i] + right[i] * nx * tf * asp + up[i] * ny * tf);
-  const ro = camPos();
+  const tf = Math.tan((cam.fov * Math.PI) / 360);
+  const rd = [0, 1, 2].map((i) => fwd[i] + right[i] * nx * tf * vp.aspect + up[i] * ny * tf);
+  const ro = (splitNow && player._camPos) ? player._camPos : camPos();
   const fy = game.world.floorY;
   if (rd[1] >= -1e-4) return null;
   const t = (fy - ro[1]) / rd[1];
   return [ro[0] + rd[0] * t, ro[2] + rd[2] * t];
 }
 function moveToCursor(force) {
-  if (!mouse || !game.world || (game.mode !== 'hub' && game.mode !== 'level')) return;
-  const p = cursorFloor(mouse.x, mouse.y);
+  if (!mouse || !game.world || !isGameplayMode() || personalMenus[0]) return;
+  const p = cursorFloor(mouse.x, mouse.y, !force);
   if (!p) return;
   const last = player.path && player.path[player.path.length - 1];
   if (!force && last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.8) return;
@@ -2781,6 +3690,7 @@ function nearestInteract(who) {
   const list = who ? [who] : players;
   let best = null, bd = 1e9;
   for (const pl of list) {
+    if (personalMenus[pl.idx]) continue;
     if (game.sim && game.sim.stateOf(pl).downed) continue;
     for (const it of game.world.interact) {
       if (!it.label) continue;
@@ -2792,10 +3702,12 @@ function nearestInteract(who) {
 }
 function interact(who) {
   if (game.menu || busy) return;
+  const actor = who || player;
+  if (actor && personalMenus[actor.idx]) return;
   const it = nearestInteract(who);
   if (it) {
-    if (it.act === openVendor) { openVendor(who ? who.idx : 0); return; }
-    it.act();
+    if (it.act === openVendor) { openVendor(actor ? actor.idx : 0); return; }
+    it.act(actor);
   }
 }
 
@@ -2806,8 +3718,8 @@ function updateParty(dt, now) {
   for (let i = 1; i < players.length; i++) {
     updateCoopPlayer(players[i], dt, padStateForPlayer(i));
   }
-  // Soft party tether: keep stragglers from getting stranded far behind a corner
-  if (players.length > 1 && game.sim && game.world && game.world.nav) {
+  // Soft party tether: keep stragglers from getting stranded far behind a corner (shared screen only!)
+  if (players.length > 1 && !isSplitActive() && game.sim && game.world && game.world.nav) {
     const alive = players.filter((p) => !game.sim.stateOf(p).downed);
     if (alive.length > 1) {
       let cx = 0, cz = 0;
@@ -2831,6 +3743,15 @@ function updateCoopPlayer(pl, dt, ps) {
   const nav = game.world.nav;
   const sim = game.sim;
   const st = sim ? sim.stateOf(pl) : null;
+  if (personalMenus[pl.idx]) {
+    pl.path = null; pl.target = null; pl.loot = null;
+    pl.menuOpen = true;
+    pl.input = { mx: 0, mz: 0, attack: false, menuOpen: true };
+    pl.speed *= Math.exp(-dt * 10);
+    return;
+  }
+  pl.menuOpen = false;
+  pl.input = null;
   if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
     pl.speed *= 0.9;
     if (st.dashing) { pl.phase += dt * 20; pl.speed = 1; }
@@ -2869,6 +3790,16 @@ function updatePlayer(dt, now, p0Pad) {
   const nav = game.world.nav;
   const sim = game.sim;
   const st = sim ? sim.stateOf(player) : null;
+  if (personalMenus[0]) {
+    player.path = null; player.target = null; player.loot = null;
+    player.menuOpen = true;
+    player.input = { mx: 0, mz: 0, attack: false, menuOpen: true };
+    mouse = null; attackHeld.on = false;
+    player.speed *= Math.exp(-dt * 10);
+    return;
+  }
+  player.menuOpen = false;
+  player.input = null;
   const lm = (sim && st) ? sim.liveMods(st) : { move: 0, slow: 0 };
   const run = RUN * (1 + ((st ? st.stats.move : 0) + (lm.move || 0)) / 100) * (1 - (lm.slow || 0));
   if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
@@ -2961,7 +3892,7 @@ function updatePlayer(dt, now, p0Pad) {
 }
 // reveal the map around all active players
 function revealAround() {
-  if (game.mode === 'level') {
+  if (game.mode === 'level' || game.mode === 'arcade') {
     const L = game.layout, T = LV.T;
     for (const pl of players) {
       const cx = Math.floor(pl.x / T), cz = Math.floor(pl.z / T);
@@ -3004,16 +3935,27 @@ function updateCamera(dt, now) {
   const k = 1 - Math.exp(-dt * 6);
   cam.target[0] += (cx - cam.target[0]) * k;
   cam.target[1] += (cz - cam.target[1]) * k;
-  if (players.length > 1) {
+  if (players.length > 1 && !isSplitActive()) {
     const wantDist = Math.max(cam.baseDist, Math.min(86, cam.baseDist + Math.max(0, spread - 4.5) * 1.95));
     cam.dist += (wantDist - cam.dist) * (1 - Math.exp(-dt * 4));
+  } else {
+    cam.dist += (cam.baseDist - cam.dist) * (1 - Math.exp(-dt * 6));
+  }
+  const splitDist = Math.max(18, Math.min(110, cam.baseDist));
+  const pk = 1 - Math.exp(-dt * 7.5);
+  for (let i = 0; i < players.length; i++) {
+    const pl = players[i];
+    if (!pl._camTarget) pl._camTarget = { x: pl.x, z: pl.z };
+    pl._camTarget.x += (pl.x - pl._camTarget.x) * pk;
+    pl._camTarget.z += (pl.z - pl._camTarget.z) * pk;
+    pl._camPos = camPosForTarget(pl._camTarget.x, pl._camTarget.z, splitDist);
   }
   void now;
 }
 
 // ------------------------------------------------------------------ minimap
 function drawMinimap() {
-  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale')) return;
+  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale' && game.mode !== 'arcade')) return;
   const c = $('#minimap'), g = c.getContext('2d');
   const overlay = opts.mapMode === 'overlay';
   const wantW = overlay ? Math.max(320, Math.round(c.clientWidth || 960)) : 220;
@@ -3036,14 +3978,17 @@ function drawMinimap() {
     g.setTransform(a, b, cc, d, e, f);
   };
 
-  if (game.mode === 'level') {
+  if (game.mode === 'level' || game.mode === 'arcade') {
     const L = game.layout, T = LV.T;
-    const sc = overlay
-      ? S / (Math.min(Math.max(L.W, L.H) * 1.15, 38) * T)
-      : (S * 0.92) / (Math.hypot(L.W, L.H) * T);
+    const splitOverlay = overlay && isSplitRendering();
+    const sc = splitOverlay
+      ? (S * 0.88) / (Math.hypot(L.W, L.H) * T)
+      : overlay
+        ? S / (Math.min(Math.max(L.W, L.H) * 1.15, 38) * T)
+        : (S * 0.92) / (Math.hypot(L.W, L.H) * T);
     const pf = partyFocus();
-    const midX = overlay ? pf.cx : L.W * T * 0.5;
-    const midZ = overlay ? pf.cz : L.H * T * 0.5;
+    const midX = (overlay && !splitOverlay) ? pf.cx : L.W * T * 0.5;
+    const midZ = (overlay && !splitOverlay) ? pf.cz : L.H * T * 0.5;
     const th = THEME_BY_ID[game.level.theme].look;
 
     applyCamMapTransform(midX, midZ, sc);
@@ -3110,14 +4055,14 @@ function drawMinimap() {
     mark(L.exit, bossAlive() ? '#ff2a6d' : '#ffffff');
     if (game.sim) {
       for (const e of game.sim.enemies) {
-        if (e.dying || e.state === 'idle') continue;
-        g.fillStyle = e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff6070';
-        const sz = ((e.boss ? 5 : 3) * (overlay ? 1.5 : 1)) / sc;
+        if (e.dying || (e.state === 'idle' && !e.A.spawner)) continue;
+        g.fillStyle = e.A.spawner ? '#ff52f0' : e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff6070';
+        const sz = ((e.boss || e.A.spawner ? 5 : 3) * (overlay ? 1.5 : 1)) / sc;
         g.fillRect(e.x - sz / 2, e.z - sz / 2, sz, sz);
       }
-      for (const l of game.sim.loot) if (l.kind === 'item') {
-        g.fillStyle = RARITY[l.item.rarity].color;
-        const sz = (overlay ? 4.5 : 2.5) / sc;
+      for (const l of game.sim.loot) if (l.kind === 'item' || l.kind === 'food' || l.kind === 'overdrive' || l.kind === 'bomb') {
+        g.fillStyle = l.kind === 'item' ? RARITY[l.item.rarity].color : l.kind === 'food' ? '#39ff8a' : l.kind === 'overdrive' ? '#05d9e8' : '#ff2a6d';
+        const sz = (overlay ? 4.5 : 2.8) / sc;
         g.fillRect(l.x - sz / 2, l.z - sz / 2, sz, sz);
       }
     }
@@ -3130,8 +4075,9 @@ function drawMinimap() {
       ? S / (ext * 1.45)
       : (S * 0.92) / (2 * ext * 1.414);
     const pf = partyFocus();
-    const midX = overlay ? pf.cx : 0;
-    const midZ = overlay ? pf.cz : 0;
+    const splitOverlay = overlay && isSplitRendering();
+    const midX = (overlay && !splitOverlay) ? pf.cx : 0;
+    const midZ = (overlay && !splitOverlay) ? pf.cz : 0;
     if (!overlay) {
       g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
     }
@@ -3246,6 +4192,7 @@ function resize() {
   if (renderer) { renderer.setRenderScale(opts.resScale / dpr); renderer.setQuality(opts.lighting); }
   fxCanvas.width = Math.floor(fxCanvas.clientWidth * dpr);
   fxCanvas.height = Math.floor(fxCanvas.clientHeight * dpr);
+  layoutPersonalMenuPanes();
 }
 window.addEventListener('resize', resize);
 const U = new Float32Array(UNIFORM_VEC4S * 4);
@@ -3257,24 +4204,47 @@ function frame(now) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
-  const playing = (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale') && !game.menu && !busy;
-  padStates = gamepad.pollAll(dt, !!game.menu, opts.padStyle);
-  padState = padStateForPlayer(0) || padStates[0] || padState;
+  const playing = isGameplayMode() && !game.menu && !busy;
+  const splitNow = isSplitRendering();
+  document.body.classList.toggle('split-screen', splitNow);
+  document.body.dataset.splitCount = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
+  padStates = gamepad.pollAll(dt, (si) => isPadInMenu(si), opts.padStyle);
+  padState = padStateForPlayer(0) || IDLE_PAD_STATE;
   if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
   syncPadLockHint();
   const sim = game.sim;
+  if (sim) sim.splitScreen = splitNow;
   if (playing && !game.menu) {
     const prevShake = sim ? sim.shake : 0;
     const prevHurts = sim ? players.map((p) => sim.stateOf(p).hurtFlash || 0) : [];
+    for (let i = 0; i < players.length; i++) {
+      const hasPm = !!personalMenus[i];
+      players[i].menuOpen = hasPm;
+      players[i].input = hasPm ? { mx: 0, mz: 0, attack: false, menuOpen: true } : null;
+    }
     updateParty(dt, now);
     if (sim) {
       sim.update(dt, players);
       const shook = sim.shake > prevShake + 0.15;
       for (let i = 0; i < players.length; i++) {
+        const st = sim.stateOf(players[i]);
+        // Live-menu under-attack border pulse & vendor knockback auto-close
+        const pm = personalMenus[i];
+        if (pm) {
+          const pane = $('#splitMenusLayer') && $('#splitMenusLayer').querySelector(`.split-menu-pane[data-pidx="${i}"]`);
+          if (pane) pane.classList.toggle('under-attack', (st.hurtFlash || 0) > 0.25);
+          if (pm.kind === 'vendor' && pm._vendorRef) {
+            const vd = Math.hypot(players[i].x - pm._vendorRef.x, players[i].z - pm._vendorRef.z);
+            if (vd > pm._vendorRef.r + 2.5) {
+              closePersonalMenu(i);
+              toast(`P${i + 1} moved too far from vendor`, '#ffd02a');
+            }
+          }
+        }
         const slot = padSlotForPlayer(i);
         const ps = slot >= 0 ? padStates[slot] : null;
         if (!ps || !ps.active) continue;
-        const hurt = (sim.stateOf(players[i]).hurtFlash || 0) > (prevHurts[i] || 0) + 0.2;
+        const hurt = (st.hurtFlash || 0) > (prevHurts[i] || 0) + 0.2;
         if (shook || hurt) {
           gamepad.rumble(Math.min(1, Math.max(sim.shake * 0.6, hurt ? 0.85 : 0)), 0.45, 130, slot);
         }
@@ -3285,50 +4255,145 @@ function frame(now) {
   updateCamera(dt, now);
   drawMinimap();
   let nActors = 0;
-  if (sim && (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale')) {
+  if (sim && isGameplayMode()) {
     nActors = sim.pack(players);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
     const p0Pad = padStateForPlayer(0);
-    const usePad = !!(p0Pad && p0Pad.active && !game.menu);
+    const usePad = !!(p0Pad && p0Pad.active && !game.menu && !personalMenus[0]);
     const anyLabelsHeld = held('labels') || padStates.some((ps) => ps && ps.labelsHeld);
-    const floorPt = usePad ? [padAim.x, padAim.z] : (!game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
-    const uiHover = usePad ? { x: padAim.sx, y: padAim.sy } : hover;
-    const uiEnemy = usePad ? padAim.enemy : (hover.enemy || player.target);
     const partyUi = players.length > 1 ? players.map((p) => {
       const st = sim.stateOf(p);
       const ps = padStateForPlayer(p.idx);
       return {
         idx: p.idx, x: p.x, z: p.z, visible: p.visible, color: p.color,
         downed: st.downed, reviveProg: st.reviveProg,
-        padActive: !!(ps && ps.active), padAim: p.padAim,
+        padActive: !!(ps && ps.active && !personalMenus[p.idx]), padAim: p.padAim,
         cursor: cursorForPlayer(p.idx),
       };
     }) : null;
-    const p0Cur = cursorForPlayer(0);
-    labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
-      textScale: opts.textScale || 1,
-      cursorStyle: p0Cur.style || 'reticle',
-      cursorViz: p0Cur.viz || 'lock',
-      cursorColor: p0Cur.color || '#05d9e8',
-      cursorSize: p0Cur.size || 32,
-      hover: uiHover,
-      floorPt,
-      playerPt: [player.x, player.z],
-      clicking: !!(mouse && mouse.down) || (usePad && p0Pad.attackHeld),
-      padActive: usePad,
-      padRadius: PAD_AIM_MAX,
-      padAiming: padAim.aiming,
-      party: partyUi,
-    });
+    if (splitNow) {
+      const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
+      const splitCount = players.length === 2 ? 2 : 4;
+      const dpr = fxCanvas.width / Math.max(1, fxCanvas.clientWidth) || 1;
+      fxg.setTransform(1, 0, 0, 1, 0, 0);
+      fxg.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+      fxg.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const padAims = players.map((p) => {
+        const ps = padStateForPlayer(p.idx);
+        return {
+          idx: p.idx,
+          active: !!(ps && ps.active && !personalMenus[p.idx]),
+          aim: p.padAim,
+          cursor: cursorForPlayer(p.idx),
+          downed: sim.stateOf(p).downed,
+        };
+      });
+      let p0Labels = [];
+      for (let vi = 0; vi < players.length; vi++) {
+        const pl = players[vi];
+        const vp = getViewportRect(vi, players.length, W, H);
+        const pPad = padStateForPlayer(vi);
+        const pUsePad = !!(pPad && pPad.active && !game.menu && !personalMenus[vi]);
+        const pCur = cursorForPlayer(vi);
+        const pFloorPt = pUsePad
+          ? [pl.padAim.x, pl.padAim.z]
+          : (vi === 0 && !game.menu && !personalMenus[0] && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
+        const pHover = pUsePad
+          ? { x: pl.padAim.sx, y: pl.padAim.sy }
+          : (vi === 0 && !personalMenus[0] ? hover : { x: -1, y: -1 });
+        const pEnemy = pUsePad ? pl.padAim.enemy : (vi === 0 && !personalMenus[0] ? (hover.enemy || player.target) : null);
+        const pIt = playing && !personalMenus[vi] ? nearestInteract(pl) : null;
+        pl._state = sim.stateOf(pl);
+        const pLabels = drawOverlay(
+          fxg,
+          game.menu ? null : sim,
+          projectFor.bind(null, vi),
+          (vi === 0 && !pUsePad && !personalMenus[0]) ? hover.loot : null,
+          pEnemy,
+          anyLabelsHeld,
+          {
+            textScale: (opts.textScale || 1) * (splitCount === 4 ? 0.88 : 0.94),
+            cursorStyle: pCur.style || 'reticle',
+            cursorViz: pCur.viz || 'lock',
+            cursorColor: pCur.color || pl.color || '#05d9e8',
+            cursorSize: pCur.size || 32,
+            hover: pHover,
+            floorPt: pFloorPt,
+            playerPt: [pl.x, pl.z],
+            clicking: vi === 0 ? (!!(mouse && mouse.down) || (pUsePad && pPad.attackHeld)) : !!(pUsePad && pPad.attackHeld),
+            padActive: pUsePad,
+            padRadius: PAD_AIM_MAX,
+            padAiming: !!(pl.padAim && pl.padAim.aiming),
+            party: partyUi,
+            padAims,
+            viewport: {
+              x: vp.x, y: vp.y, w: vp.w, h: vp.h,
+              pIdx: vi,
+              splitCount,
+              accent: pl.color || PLAYER_COLORS[vi] || '#05d9e8',
+              name: (pl.hero && pl.hero.name) || pl.id,
+              menuOpen: !!personalMenus[vi],
+              noClear: true,
+              interactLabel: pIt ? pIt.label : null,
+            },
+          }
+        );
+        if (vi === 0) p0Labels = pLabels || [];
+      }
+      labels = p0Labels;
+      if (typeof drawSplitChrome === 'function') {
+        fxg.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawSplitChrome(fxg, W, H, splitCount, players, personalMenus);
+      }
+    } else {
+      const floorPt = usePad ? [padAim.x, padAim.z] : (!game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
+      const uiHover = usePad ? { x: padAim.sx, y: padAim.sy } : hover;
+      const uiEnemy = usePad ? padAim.enemy : (hover.enemy || player.target);
+      const p0Cur = cursorForPlayer(0);
+      labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
+        textScale: opts.textScale || 1,
+        cursorStyle: p0Cur.style || 'reticle',
+        cursorViz: p0Cur.viz || 'lock',
+        cursorColor: p0Cur.color || '#05d9e8',
+        cursorSize: p0Cur.size || 32,
+        hover: uiHover,
+        floorPt,
+        playerPt: [player.x, player.z],
+        clicking: !!(mouse && mouse.down) || (usePad && p0Pad.attackHeld),
+        padActive: usePad,
+        padRadius: PAD_AIM_MAX,
+        padAiming: padAim.aiming,
+        party: partyUi,
+      });
+    }
     updateHud(sim, game.hero, {
       players,
       skillKeys: players.map((p) => padLabelsForPlayer(p.idx)),
-      onOpenChar: (idx) => { if (!game.menu) openInventory(game.charTab || 'gear', idx); },
+      onOpenChar: (idx) => { if (!game.menu) { if (isSplitRendering()) openPersonalMenu(idx, 'inventory'); else openInventory(game.charTab || 'gear', idx); } },
     });
+    // Keep split-screen HUD clean without colliding with per-quadrant chrome or split dividers
+    if (splitNow) {
+      for (const hid of ['#loc', '#hint', '#coopBadge', '#partyHud', '#bars', '#xpbar']) {
+        const el = $(hid);
+        if (el) el.classList.add('hidden');
+      }
+    } else {
+      for (const hid of ['#loc', '#hint']) {
+        const el = $(hid);
+        if (el) el.classList.remove('hidden');
+      }
+    }
     const rh = $('#royaleHud');
     if (rh) {
-      if (game.mode === 'royale' && sim.royale) {
+      if (game.mode === 'arcade' && sim.arcade) {
+        const ar = sim.arcade;
+        if (ar.score > arcadeBest) saveArcadeBest(ar.score);
+        const mult = 1 + Math.min(7, Math.floor(ar.combo / 4));
+        const cTag = ar.combo >= 2 ? `<span class="rb">×${mult} (${ar.combo})</span>` : '<span>×1</span>';
+        rh.innerHTML = `<span class="rw">FLOOR ${ar.floor}</span><span>SCORE <b>${ar.score.toLocaleString()}</b></span>${cTag}<span>PODS <b>${ar.spawnersLeft}</b></span><span>BEST <b>${Math.max(arcadeBest, ar.score).toLocaleString()}</b></span>`;
+        rh.classList.remove('hidden');
+      } else if (game.mode === 'royale' && sim.royale) {
         const ry = sim.royale;
         const left = ry.pending.length + sim.enemies.filter((e) => !e.dying).length;
         const tag = ry.state === 'intermission'
@@ -3344,8 +4409,8 @@ function frame(now) {
     }
     canvas.style.cursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
   } else { labels = drawOverlay(fxg, null, project); }
-  // interaction prompt
-  const it = playing ? nearestInteract() : null;
+  // interaction prompt (hidden when split-screen uses per-quadrant chrome)
+  const it = playing && !splitNow ? nearestInteract() : null;
   const pr = $('#prompt');
   if (it) {
     const p1Pad = p1PadInfo();
@@ -3355,10 +4420,23 @@ function frame(now) {
   } else pr.classList.add('hidden');
 
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const pos = camPos();
+  const pos = (splitNow && player._camPos) ? player._camPos.slice() : camPos();
   // explosions shake the camera
   const shk = sim && playing ? sim.shake : 0;
-  if (shk > 0.01) { const tt = now / 1000; pos[0] += Math.sin(tt * 53) * shk * 0.35; pos[1] += Math.sin(tt * 61 + 1) * shk * 0.3; pos[2] += Math.cos(tt * 47) * shk * 0.35; }
+  const shakeOff = shk > 0.01
+    ? [Math.sin((now / 1000) * 53) * shk * 0.35, Math.sin((now / 1000) * 61 + 1) * shk * 0.3, Math.cos((now / 1000) * 47) * shk * 0.35]
+    : null;
+  if (shakeOff) { pos[0] += shakeOff[0]; pos[1] += shakeOff[1]; pos[2] += shakeOff[2]; }
+  if (splitNow) {
+    const splitCount = players.length === 2 ? 2 : 4;
+    const camPositions = players.map((pl) => {
+      const base = pl._camPos || camPosForTarget(pl.x, pl.z, cam.baseDist);
+      return shakeOff ? [base[0] + shakeOff[0], base[1] + shakeOff[1], base[2] + shakeOff[2]] : [base[0], base[1], base[2]];
+    });
+    renderer.setSplitCameras?.(splitCount, camPositions, players.length);
+  } else {
+    renderer.setSplitCameras?.(0, null, 1);
+  }
   const g = game.world.grid.grid;
   const isLevel = game.world.kind === 'level';
   const isRoyale = game.world.kind === 'royale';
@@ -3422,4 +4500,4 @@ main();
 
 const verEl = $('#buildVer');
 if (verEl) verEl.textContent = `BUILD ${BUILD_VERSION}`;
-window.descent = { version: BUILD_VERSION, get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, enterRoyale, startRoyale, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
+window.descent = { version: BUILD_VERSION, get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, enterRoyale, startRoyale, enterArcadeFloor, startArcade, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, projectFor, hover, partyScale, isSplitActive, getViewportRect, personalMenus, openPersonalMenu, closePersonalMenu, closeAllPersonalMenus, setSplitScreen, toggleSplitScreen };

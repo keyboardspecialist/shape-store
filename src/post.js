@@ -37,6 +37,63 @@ fn pow8(x: f32) -> f32 { let a = x * x; let b = a * a; return b * b; }
 fn pow16(x: f32) -> f32 { let a = pow8(x); return a * a; }
 `;
 
+const SPLIT_HELPERS = /* wgsl */ `
+struct SplitView { vp: i32, isActive: bool, ro: vec3f, prevRo: vec3f, ndc: vec2f, asp: f32, uvMin: vec2f, uvMax: vec2f };
+fn splitVpOf(uv: vec2f) -> i32 {
+  let sc = u.splitMeta.x;
+  if (sc < 1.5) { return 0; }
+  if (sc < 3.0) { return select(0, 1, uv.x >= 0.5); }
+  return select(0, 1, uv.x >= 0.5) + select(0, 2, uv.y >= 0.5);
+}
+fn splitCamPos(vp: i32) -> vec3f {
+  if (vp == 1) { return u.splitCam1.xyz; }
+  if (vp == 2) { return u.splitCam2.xyz; }
+  if (vp == 3) { return u.splitCam3.xyz; }
+  return u.splitCam0.xyz;
+}
+fn splitPrevPos(vp: i32) -> vec3f {
+  if (vp == 1) { return u.prevSplit1.xyz; }
+  if (vp == 2) { return u.prevSplit2.xyz; }
+  if (vp == 3) { return u.prevSplit3.xyz; }
+  return u.prevSplit0.xyz;
+}
+fn splitView(uv: vec2f) -> SplitView {
+  let sc = u.splitMeta.x;
+  var sv: SplitView;
+  if (sc < 1.5) {
+    sv.vp = 0;
+    sv.isActive = true;
+    sv.ro = u.camPos.xyz;
+    sv.prevRo = u.prevPos.xyz;
+    sv.asp = u.camRight.w;
+    sv.uvMin = vec2f(0.0, 0.0);
+    sv.uvMax = vec2f(1.0, 1.0);
+  } else if (sc < 3.0) {
+    let right = uv.x >= 0.5;
+    sv.vp = select(0, 1, right);
+    sv.uvMin = vec2f(select(0.0, 0.5, right), 0.0);
+    sv.uvMax = vec2f(select(0.5, 1.0, right), 1.0);
+    sv.asp = u.camRight.w * 0.5;
+    sv.ro = splitCamPos(sv.vp);
+    sv.prevRo = splitPrevPos(sv.vp);
+    sv.isActive = sv.vp < i32(u.splitMeta.y + 0.5);
+  } else {
+    let right = uv.x >= 0.5;
+    let bot = uv.y >= 0.5;
+    sv.vp = select(0, 1, right) + select(0, 2, bot);
+    sv.uvMin = vec2f(select(0.0, 0.5, right), select(0.0, 0.5, bot));
+    sv.uvMax = vec2f(select(0.5, 1.0, right), select(0.5, 1.0, bot));
+    sv.asp = u.camRight.w;
+    sv.ro = splitCamPos(sv.vp);
+    sv.prevRo = splitPrevPos(sv.vp);
+    sv.isActive = sv.vp < i32(u.splitMeta.y + 0.5);
+  }
+  let localUv = (uv - sv.uvMin) / (sv.uvMax - sv.uvMin);
+  sv.ndc = vec2f(localUv.x * 2.0 - 1.0, 1.0 - localUv.y * 2.0);
+  return sv;
+}
+`;
+
 export const TEMPORAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var curDirect: texture_2d<f32>; // .a = rough (+2 if dyn)
@@ -50,14 +107,17 @@ export const TEMPORAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(9) var shadowTex: texture_2d<f32>; // half-res shadow delta (pickE*occ, valid)
 @group(0) @binding(10) var reflTex: texture_2d<f32>;  // half-res reflection (Lr, valid)
 struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
+` + SPLIT_HELPERS + /* wgsl */ `
 
 @fragment fn fs(vin: VOut) -> TOut {
   let px = vec2i(vin.pos.xy);
   let dimi = vec2i(textureDimensions(curDiff));
   let dim = vec2f(dimi);
+  let uv = (vec2f(px) + 0.5) / dim;
+  let sv = splitView(uv);
   let dep = loadDep(curDepth, px);
   var o: TOut;
-  if (dep < 0.0) { o.diff = vec4f(0.0); o.spec = vec4f(0.0); return o; }
+  if (dep < 0.0 || !sv.isActive) { o.diff = vec4f(0.0); o.spec = vec4f(0.0); return o; }
 
   let cd = textureLoad(curDiff, px, 0);
   let csF = textureLoad(curSpecF, px, 0);
@@ -84,6 +144,7 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
       let nb = clamp(hb + vec2i(i, j), vec2i(0), gd - 1);
       let nk = (frameU + u32(nb.x * 3 + nb.y * 5)) & 3u;
       let nfp = min(nb * 2 + vec2i(i32(nk & 1u), i32(nk >> 1u)), dimi - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != sv.vp) { continue; }
       let ndep = loadDep(curDepth, nfp);
       if (ndep < 0.0) { continue; }
       let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
@@ -128,26 +189,28 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   var ok = !dyn && u.frame.w < 0.5;
   var hd = vec4f(0.0); var hs = vec3f(0.0);
   if (ok) {
-    let ndc = vec2f(vin.pos.x / dim.x * 2.0 - 1.0, 1.0 - vin.pos.y / dim.y * 2.0);
-    let tf = u.camFwd.w; let asp = u.camRight.w;
-    let rd = normalize(u.camFwd.xyz + u.camRight.xyz * ndc.x * tf * asp + u.camUp.xyz * ndc.y * tf);
-    let P = u.camPos.xyz + rd * dep;
-    let v = P - u.prevPos.xyz;
+    let tf = u.camFwd.w; let asp = sv.asp;
+    let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * asp + u.camUp.xyz * sv.ndc.y * tf);
+    let P = sv.ro + rd * dep;
+    let v = P - sv.prevRo;
     let z = dot(v, u.prevFwd.xyz);
     if (z > 0.05) {
       let pn = vec2f(dot(v, u.prevRight.xyz) / (z * tf * asp), dot(v, u.prevUp.xyz) / (z * tf));
-      let puv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
-      if (all(puv > vec2f(0.0)) && all(puv < vec2f(1.0))) {
+      let localPuv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
+      if (all(localPuv > vec2f(0.002)) && all(localPuv < vec2f(0.998))) {
+        let puv = mix(sv.uvMin, sv.uvMax, localPuv);
         let expect = length(v);
         let htol = 0.025 * expect + 0.05;
         let fpos = puv * dim - 0.5;
         let base = vec2i(floor(fpos));
         let frac = fract(fpos);
+        let vpMinPx = max(vec2i(ceil(sv.uvMin * dim - 0.5)), vec2i(0));
+        let vpMaxPx = min(vec2i(ceil(sv.uvMax * dim - 0.5)) - vec2i(1), dimi - vec2i(1));
         var hdAcc = vec4f(0.0); var hsAcc = vec3f(0.0); var wSum = 0.0;
         for (var oy = 0; oy <= 1; oy++) {
           let wy = select(1.0 - frac.y, frac.y, oy == 1);
           for (var ox = 0; ox <= 1; ox++) {
-            let q = clamp(base + vec2i(ox, oy), vec2i(0), dimi - 1);
+            let q = clamp(base + vec2i(ox, oy), vpMinPx, vpMaxPx);
             let hdep = loadDep(prevDepth, q);
             if (hdep > 0.0 && abs(hdep - expect) < htol) {
               let bw = select(1.0 - frac.x, frac.x, ox == 1) * wy;
@@ -185,19 +248,23 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
 `;
 
 // Separable 1D horizontal bilateral filter (quality 2)
-export const DENOISE_H = COMMON + /* wgsl */ `
+export const DENOISE_H = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(0) var curDirect: texture_2d<f32>;
 @group(0) @binding(1) var curDiffN: texture_2d<f32>;
 @group(0) @binding(2) var curSpecN: texture_2d<f32>;
 @group(0) @binding(3) var curDepth: texture_depth_2d;
 @group(0) @binding(4) var inDiff: texture_2d<f32>;
 @group(0) @binding(5) var inSpec: texture_2d<f32>;
+@group(0) @binding(6) var<uniform> u: U;
 
 struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
+` + SPLIT_HELPERS + /* wgsl */ `
 
 @fragment fn fsH(vin: VOut) -> HOut {
   let px = vec2i(vin.pos.xy);
   let dimi = vec2i(textureDimensions(curDepth));
+  let dim = vec2f(dimi);
+  let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
   let dep = loadDep(curDepth, px);
   let c = textureLoad(inDiff, px, 0);
   let cs = textureLoad(inSpec, px, 0).rgb;
@@ -216,6 +283,7 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   for (var dx = -2; dx <= 2; dx++) {
     if (dx == 0) { continue; }
     let q = clamp(px + vec2i(dx * stride, 0), vec2i(0), dimi - 1);
+    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
     let dq = loadDep(curDepth, q);
     if (dq < 0.0) { continue; }
     let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
@@ -233,6 +301,7 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
     for (var dx = -2; dx <= 2; dx++) {
       if (dx == 0) { continue; }
       let q = clamp(px + vec2i(i32(round(f32(dx) * sstride)), 0), vec2i(0), dimi - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
       let dq = loadDep(curDepth, q);
       if (dq < 0.0) { continue; }
       let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
@@ -260,6 +329,7 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(7) var shadowTex: texture_2d<f32>;
 @group(0) @binding(8) var reflTex: texture_2d<f32>;
 @group(0) @binding(9) var<uniform> u: U;
+` + SPLIT_HELPERS + /* wgsl */ `
 
 @fragment fn fsFast(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
@@ -274,6 +344,8 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
 @fragment fn fsQ1(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
   let dimi = vec2i(textureDimensions(direct));
+  let dim = vec2f(dimi);
+  let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
   let d4 = textureLoad(direct, px, 0);
   let dep = loadDep(curDepth, px);
   if (dep < 0.0) { return vec4f(d4.rgb, 1.0); }
@@ -296,6 +368,7 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
     for (var i = -1; i <= 1; i++) {
       let nb = clamp(hb + vec2i(i, j), vec2i(0), gd - 1);
       let nfp = min(nb * 2, dimi - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != myVp) { continue; }
       let ndep = loadDep(curDepth, nfp);
       if (ndep < 0.0) { continue; }
       let nn = octDecode(vec2f(textureLoad(curDiffN, nfp, 0).a, textureLoad(curSpecN, nfp, 0).a));
@@ -331,6 +404,8 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
 @fragment fn fsV(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
   let dimi = vec2i(textureDimensions(direct));
+  let dim = vec2f(dimi);
+  let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
   let d4 = textureLoad(direct, px, 0);
   let dep = loadDep(curDepth, px);
   if (dep < 0.0) { return vec4f(d4.rgb, 1.0); }
@@ -348,6 +423,7 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
   for (var dy = -2; dy <= 2; dy++) {
     if (dy == 0) { continue; }
     let q = clamp(px + vec2i(0, dy * stride), vec2i(0), dimi - 1);
+    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
     let dq = loadDep(curDepth, q);
     if (dq < 0.0) { continue; }
     let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
@@ -363,6 +439,7 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
     for (var dy = -2; dy <= 2; dy++) {
       if (dy == 0) { continue; }
       let q = clamp(px + vec2i(0, i32(round(f32(dy) * sstride))), vec2i(0), dimi - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
       let dq = loadDep(curDepth, q);
       if (dq < 0.0) { continue; }
       let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
@@ -423,8 +500,9 @@ export const FINAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(3) var samp: sampler;
 struct Post { bloom: vec4f, out: vec4f };
 @group(0) @binding(4) var<uniform> post: Post;
+` + SPLIT_HELPERS + /* wgsl */ `
 
-fn sampleCR(uv: vec2f, ts: vec2f) -> vec3f {
+fn sampleCR(uv: vec2f, ts: vec2f, uvMin: vec2f, uvMax: vec2f) -> vec3f {
   let sp = uv * ts;
   let tp = floor(sp - 0.5) + 0.5;
   let f = sp - tp;
@@ -433,7 +511,12 @@ fn sampleCR(uv: vec2f, ts: vec2f) -> vec3f {
   let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
   let w3 = f * f * (-0.5 + 0.5 * f);
   let w12 = w1 + w2;
-  let t0 = (tp - 1.0) / ts; let t3 = (tp + 2.0) / ts; let t12 = (tp + w2 / w12) / ts;
+  let halfPx = 0.5 / ts;
+  let lo = uvMin + halfPx;
+  let hi = uvMax - halfPx;
+  let t0 = clamp((tp - 1.0) / ts, lo, hi);
+  let t3 = clamp((tp + 2.0) / ts, lo, hi);
+  let t12 = clamp((tp + w2 / w12) / ts, lo, hi);
   var c = vec3f(0.0);
   c += textureSampleLevel(hdr, samp, vec2f(t0.x, t0.y), 0.0).rgb * w0.x * w0.y;
   c += textureSampleLevel(hdr, samp, vec2f(t12.x, t0.y), 0.0).rgb * w12.x * w0.y;
@@ -453,23 +536,35 @@ fn hash21(p: vec2f) -> f32 { var q = fract(p * vec2f(123.34, 456.21)); q += dot(
 
 @fragment fn fs(vin: VOut) -> @location(0) vec4f {
   let uv = vin.uv;
+  let sv = splitView(uv);
   let ts = vec2f(textureDimensions(hdr));
   var col: vec3f;
   if (abs(ts.x - post.out.x) < 0.5 && abs(ts.y - post.out.y) < 0.5) {
     col = max(textureLoad(hdr, vec2i(vin.pos.xy), 0).rgb, vec3f(0.0));
   } else {
-    col = sampleCR(uv, ts);
+    col = sampleCR(uv, ts, sv.uvMin, sv.uvMax);
   }
-  if (post.bloom.x > 0.0) {
+  if (sv.isActive && post.bloom.x > 0.0) {
     let b = textureSampleLevel(bloom, samp, uv, 0.0).rgb / post.bloom.y;
     col = mix(col, b, post.bloom.x);
   }
   col *= u.misc.x;
   col = aces(col);
-  let ndc = uv * 2.0 - 1.0;
-  col *= 1.0 - 0.25 * dot(ndc * 0.7, ndc * 0.7);
+  col *= 1.0 - 0.25 * dot(sv.ndc * 0.7, sv.ndc * 0.7);
   col = pow(col, vec3f(1.0 / 2.2));
-  col += (hash21(vin.pos.xy + vec2f(u.camPos.w * 60.0, 0.0)) - 0.5) * 0.012;
-  return vec4f(col, 1.0);
+  if (sv.isActive) {
+    col += (hash21(vin.pos.xy + vec2f(u.camPos.w * 60.0, 0.0)) - 0.5) * 0.012;
+  }
+  if (u.splitMeta.x > 1.5) {
+    let dx = abs(vin.pos.x - post.out.x * 0.5);
+    var dLine = dx;
+    if (u.splitMeta.x > 3.0) {
+      let dy = abs(vin.pos.y - post.out.y * 0.5);
+      dLine = min(dLine, dy);
+    }
+    let core = 1.0 - smoothstep(0.6, 1.35, dLine);
+    col = mix(col, vec3f(0.02, 0.04, 0.07), core * 0.88);
+  }
+  return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 `;

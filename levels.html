@@ -34,7 +34,9 @@
   #royaleHud .rw { color: var(--hot); font-weight: bold; font-size: calc(14px * var(--ts)); }
   #royaleHud .rb { color: #ffd02a; }
   #royaleHud b { color: var(--acc); font-weight: normal; }
-  body.royale #bossbar { top: 54px; }
+  body.royale #bossbar, body.arcade #bossbar { top: 54px; }
+  body.arcade #xpbar, body.arcade #credits, body.arcade #skillPts, body.arcade #hud .pt, body.arcade .pcard .pcred, body.arcade .pcard .pxp { display: none; }
+  body.arcade .pcard .plvl.pts { color: var(--acc); }
   .opt { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 8px 0; }
   .opt label { color: var(--dim); }
   .opt-sep { border-top: 1px solid #1a2636; margin: 12px 0 8px; padding-top: 8px; font-size: calc(11px * var(--ts)); letter-spacing: 0.22em; color: var(--acc); text-transform: uppercase; }
@@ -131,6 +133,7 @@
   .coop-inprow select { flex: 1; min-width: 200px; background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; padding: 4px 6px; }
   .coop-inprow button.rm { padding: 3px 9px; font-size: calc(11px * var(--ts)); border-color: #4a2434; color: #ff8aa8; }
   .coop-inprow button.rm:hover { border-color: var(--hot); color: #fff; }
+  #classActiveBanner { padding: 6px 10px; margin-bottom: 8px; background: #0a1220; border: 1px solid #1d2a3a; border-left: 3px solid var(--acc); font-size: calc(12px * var(--ts)); color: var(--dim); letter-spacing: 0.06em; }
   .pswitch { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #1a2636; }
   .pswitch button { --pc: #05d9e8; border-left: 3px solid var(--pc); padding: 4px 10px; font-size: calc(12px * var(--ts)); }
   .pswitch button.on { border-color: var(--pc); background: #122034; color: #fff; }
@@ -407,6 +410,532 @@
     .gright .grid { grid-template-columns: repeat(6, 1fr); }
     .ccard { grid-template-columns: 90px 1fr; } .ccard .cdoll .dollsvg { width: 90px; height: 144px; }
   }
+
+  /* split-screen co-op toggles (#coop-menu & #class-menu) */
+  .coop-screen-bar {
+    background: linear-gradient(90deg, rgba(5, 217, 232, 0.12), rgba(8, 13, 22, 0.94) 68%);
+    border: 1px solid #1e3248;
+    border-left: 3px solid var(--acc);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .coop-screen-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .coop-screen-lbl {
+    color: var(--acc);
+    font-size: calc(11.5px * var(--ts));
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .coop-screen-hint {
+    color: var(--dim);
+    font-size: calc(11px * var(--ts));
+    line-height: 1.35;
+  }
+  .screen-toggle-btn {
+    padding: 6px 14px;
+    font-size: calc(12.5px * var(--ts));
+    letter-spacing: 0.08em;
+    background: #0b1626;
+    color: var(--fg);
+    border: 1px solid #2a425e;
+    border-radius: 5px;
+    transition: border-color 0.14s, background 0.14s, color 0.14s, box-shadow 0.14s;
+  }
+  .screen-toggle-btn:hover:not(:disabled) {
+    border-color: var(--acc);
+    background: #10243c;
+    color: #fff;
+  }
+  .screen-toggle-btn.on,
+  .screen-toggle-btn.is-split,
+  .screen-toggle-btn[aria-pressed="true"] {
+    border-color: #39ff8a;
+    background: rgba(16, 56, 38, 0.9);
+    color: #eafff2;
+    box-shadow: 0 0 14px rgba(57, 255, 138, 0.35);
+  }
+  .class-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .class-head h2 { margin: 0; }
+  .screen-toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: calc(11.5px * var(--ts));
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    background: #0b1626;
+    color: var(--acc);
+    border: 1px solid #284666;
+    box-shadow: 0 0 10px rgba(5, 217, 232, 0.16);
+    white-space: nowrap;
+    transition: border-color 0.14s, background 0.14s, color 0.14s, box-shadow 0.14s;
+  }
+  .screen-toggle-pill:hover:not(:disabled) {
+    border-color: var(--acc);
+    background: #112640;
+    color: #fff;
+  }
+  .screen-toggle-pill.on,
+  .screen-toggle-pill.is-split,
+  .screen-toggle-pill[aria-pressed="true"] {
+    border-color: #39ff8a;
+    background: rgba(14, 52, 34, 0.9);
+    color: #39ff8a;
+    box-shadow: 0 0 12px rgba(57, 255, 138, 0.35);
+  }
+
+  /* independent non-pausing split-screen menu layer & per-player panes */
+  .split-menus-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 8;
+    overflow: hidden;
+  }
+  .split-menu-pane {
+    --pane-accent: #22d3ee;
+    --fc: var(--pane-accent);
+    position: absolute;
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-sizing: border-box;
+    background: rgba(7, 10, 18, 0.92);
+    border: 1.5px solid var(--pane-accent, #22d3ee);
+    border-radius: 10px;
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.78),
+      0 0 20px color-mix(in srgb, var(--pane-accent, #22d3ee) 28%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: var(--fg);
+  }
+  .split-pane-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--pane-accent, #22d3ee) 20%, rgba(8, 12, 22, 0.96)),
+      rgba(8, 12, 22, 0.96) 68%
+    );
+    border-bottom: 1px solid color-mix(in srgb, var(--pane-accent, #22d3ee) 42%, #1d2a3a);
+    font-size: calc(12px * var(--ts));
+    letter-spacing: 0.08em;
+    flex-shrink: 0;
+  }
+  .split-pane-head .split-pane-title,
+  .split-pane-head strong,
+  .split-pane-head b {
+    color: #fff;
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .split-pane-head .split-pane-tag {
+    color: var(--pane-accent, #22d3ee);
+    font-weight: bold;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+  }
+  .split-pane-head .split-pane-close {
+    padding: 2px 8px;
+    font-size: calc(11px * var(--ts));
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .split-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: calc(10px * var(--ts));
+    font-weight: bold;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #39ff8a;
+    background: rgba(10, 44, 30, 0.9);
+    border: 1px solid rgba(57, 255, 138, 0.7);
+    box-shadow: 0 0 10px rgba(57, 255, 138, 0.35);
+    white-space: nowrap;
+    flex-shrink: 0;
+    animation: splitLivePulse 1.6s ease-in-out infinite;
+  }
+  .split-live-pill::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #39ff8a;
+    box-shadow: 0 0 8px #39ff8a;
+    flex-shrink: 0;
+  }
+  @keyframes splitLivePulse {
+    0%, 100% {
+      color: #39ff8a;
+      border-color: rgba(57, 255, 138, 0.78);
+      box-shadow: 0 0 10px rgba(57, 255, 138, 0.45);
+    }
+    50% {
+      color: #22d3ee;
+      border-color: rgba(34, 211, 238, 0.82);
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.55);
+    }
+  }
+  .split-pane-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    background: rgba(5, 8, 15, 0.88);
+    border-bottom: 1px solid #1a2636;
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+  .split-pane-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 5px 8px;
+    font-size: calc(11.5px * var(--ts));
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: #0a111e;
+    color: var(--dim);
+    border: 1px solid #1e2e42;
+    border-radius: 5px;
+    transition: border-color 0.12s, background 0.12s, color 0.12s, box-shadow 0.12s;
+  }
+  .split-pane-tab:hover:not(:disabled) {
+    color: #fff;
+    border-color: color-mix(in srgb, var(--pane-accent, #22d3ee) 70%, #fff);
+  }
+  .split-pane-tab.active,
+  .split-pane-tab.on {
+    color: #fff;
+    background: color-mix(in srgb, var(--pane-accent, #22d3ee) 22%, #0c1728);
+    border-color: var(--pane-accent, #22d3ee);
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--pane-accent, #22d3ee) 36%, transparent),
+      inset 0 -2px 0 var(--pane-accent, #22d3ee);
+  }
+  .split-pane-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--pane-accent, #22d3ee) 55%, #1d2a3a) rgba(4, 7, 13, 0.6);
+  }
+  .split-pane-body::-webkit-scrollbar { width: 6px; height: 6px; }
+  .split-pane-body::-webkit-scrollbar-track { background: rgba(4, 7, 13, 0.6); }
+  .split-pane-body::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--pane-accent, #22d3ee) 55%, #1d2a3a);
+    border-radius: 3px;
+  }
+  .split-pane-body h3,
+  .split-pane-body h4,
+  .split-sec-title {
+    margin: 4px 0 2px;
+    font-size: calc(10.5px * var(--ts));
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--pane-accent, #22d3ee);
+    font-weight: normal;
+  }
+  .split-pane-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 7px;
+  }
+  .split-pane-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split-pane-grid.cols-1 { grid-template-columns: 1fr; }
+  .split-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background: rgba(10, 16, 28, 0.88);
+    border: 1px solid #1d2c40;
+    border-left: 3px solid var(--item-col, var(--pane-accent, #22d3ee));
+    border-radius: 5px;
+    font-size: calc(11.5px * var(--ts));
+    line-height: 1.3;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .split-item-row:hover {
+    background: rgba(16, 26, 44, 0.94);
+    border-color: color-mix(in srgb, var(--pane-accent, #22d3ee) 58%, #24344a);
+  }
+  .split-item-info { min-width: 0; flex: 1; }
+  .split-item-name {
+    color: #fff;
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .split-item-meta { color: var(--dim); font-size: calc(10px * var(--ts)); }
+  .split-item-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; flex-wrap: wrap; }
+  .split-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 10px;
+    background: #0c1526;
+    color: var(--fg);
+    border: 1px solid #263a54;
+    border-radius: 5px;
+    font-size: calc(11.5px * var(--ts));
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.12s, background 0.12s, color 0.12s, box-shadow 0.12s;
+  }
+  .split-btn:hover:not(:disabled) {
+    border-color: var(--pane-accent, #22d3ee);
+    background: color-mix(in srgb, var(--pane-accent, #22d3ee) 16%, #0c1526);
+    color: #fff;
+  }
+  .split-btn.primary,
+  .split-btn.active {
+    border-color: var(--pane-accent, #22d3ee);
+    background: color-mix(in srgb, var(--pane-accent, #22d3ee) 22%, #0c1526);
+    color: #fff;
+  }
+  .split-btn.danger { border-color: #5a2234; color: #ff8aa8; }
+  .split-btn.danger:hover:not(:disabled) {
+    border-color: var(--hot);
+    background: rgba(255, 42, 109, 0.2);
+    color: #fff;
+  }
+  .split-btn.sm { padding: 3px 7px; font-size: calc(10.5px * var(--ts)); }
+  .split-btn.block { width: 100%; justify-content: flex-start; text-align: left; }
+  .split-stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px;
+    border-bottom: 1px solid #152234;
+    font-size: calc(11.5px * var(--ts));
+    color: var(--dim);
+  }
+  .split-stat-row:last-child { border-bottom: none; }
+  .split-stat-row b,
+  .split-stat-row strong { color: #fff; font-weight: normal; }
+  .split-skill-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 9px;
+    background: rgba(9, 15, 26, 0.9);
+    border: 1px solid #1e3046;
+    border-radius: 6px;
+    font-size: calc(11px * var(--ts));
+    line-height: 1.3;
+    text-align: left;
+    transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+  }
+  .split-skill-card:hover:not(:disabled) {
+    border-color: var(--pane-accent, #22d3ee);
+    background: rgba(14, 24, 42, 0.95);
+  }
+  .split-skill-card.equipped,
+  .split-skill-card.active {
+    border-color: var(--pane-accent, #22d3ee);
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--pane-accent, #22d3ee) 30%, transparent),
+      inset 0 0 0 1px color-mix(in srgb, var(--pane-accent, #22d3ee) 45%, transparent);
+  }
+  .split-skill-card.can { border-color: #39ff8a; }
+  .split-skill-card.max { border-color: #ffd02a; }
+  .split-skill-card.locked { opacity: 0.45; }
+  .split-pane-foot {
+    padding: 5px 10px;
+    background: rgba(4, 7, 13, 0.9);
+    border-top: 1px solid #182436;
+    color: var(--dim);
+    font-size: calc(10px * var(--ts));
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .split-menu-pane .pad-focus {
+    outline: 2px solid var(--pane-accent, #22d3ee) !important;
+    outline-offset: 2px;
+    border-color: var(--pane-accent, #22d3ee) !important;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.42),
+      0 0 16px color-mix(in srgb, var(--pane-accent, #22d3ee) 78%, transparent) !important;
+    background: color-mix(in srgb, var(--pane-accent, #22d3ee) 20%, rgba(10, 18, 32, 0.96));
+    color: #fff;
+    position: relative;
+    z-index: 2;
+  }
+
+  /* compact 3P/4P 2x2 quad variant (fits cleanly at 1280x720 and 1920x1080) */
+  .split-menu-pane.quad {
+    border-radius: 8px;
+    font-size: calc(11px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-pane-head {
+    padding: 5px 8px;
+    gap: 6px;
+    font-size: calc(10.5px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-live-pill {
+    padding: 1px 6px;
+    gap: 4px;
+    font-size: calc(9px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-live-pill::before { width: 5px; height: 5px; }
+  .split-menu-pane.quad .split-pane-tabs { padding: 4px 7px; gap: 3px; }
+  .split-menu-pane.quad .split-pane-tab {
+    padding: 3px 5px;
+    font-size: calc(10px * min(1, var(--ts)));
+    letter-spacing: 0.04em;
+  }
+  .split-menu-pane.quad .split-pane-body {
+    padding: 6px 8px;
+    gap: 5px;
+    overflow-y: auto;
+  }
+  .split-menu-pane.quad .split-pane-grid {
+    grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+    gap: 5px;
+  }
+  .split-menu-pane.quad .split-item-row {
+    padding: 4px 6px;
+    gap: 5px;
+    font-size: calc(10.5px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-item-meta { font-size: calc(9.5px * min(1, var(--ts))); }
+  .split-menu-pane.quad .split-btn {
+    padding: 3px 7px;
+    font-size: calc(10px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-stat-row {
+    padding: 2px 4px;
+    font-size: calc(10.5px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-skill-card {
+    padding: 5px 6px;
+    gap: 2px;
+    font-size: calc(10px * min(1, var(--ts)));
+  }
+  .split-menu-pane.quad .split-pane-foot {
+    padding: 3px 8px;
+    font-size: calc(9px * min(1, var(--ts)));
+  }
+  .split-menu-pane.under-attack {
+    border-color: #ff2a6d !important;
+    animation: splitUnderAttack 0.55s ease-in-out infinite;
+  }
+  @keyframes splitUnderAttack {
+    0%, 100% {
+      border-color: #ff2a6d;
+      box-shadow:
+        0 0 0 2px rgba(255, 42, 109, 0.5),
+        0 0 26px rgba(255, 42, 109, 0.72),
+        inset 0 0 22px rgba(255, 42, 109, 0.28);
+    }
+    50% {
+      border-color: #ff7a98;
+      box-shadow:
+        0 0 0 1px rgba(255, 42, 109, 0.25),
+        0 0 12px rgba(255, 42, 109, 0.32),
+        inset 0 0 8px rgba(255, 42, 109, 0.1);
+    }
+  }
+  /* split-screen active HUD adjustments */
+  body.split-screen #loc,
+  body.split-screen #hint,
+  body.split-screen #coopBadge,
+  body.split-screen #partyHud,
+  body.split-screen #bars,
+  body.split-screen #xpbar,
+  body.split-screen #prompt,
+  body.split-screen #vignette { display: none !important; }
+  body.split-screen #royaleHud {
+    top: 6px;
+    padding: 4px 12px;
+    gap: 10px;
+    font-size: calc(11px * var(--ts));
+    z-index: 7;
+  }
+  body.split-screen #royaleHud .rw { font-size: calc(12.5px * var(--ts)); }
+  body.split-screen #bossbar {
+    top: 38px;
+    width: min(380px, 46vw);
+  }
+  body.split-screen #minimap:not(.overlay) {
+    width: 132px;
+    height: 132px;
+    top: 10px;
+    right: 10px;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    z-index: 6;
+    background: rgba(4, 6, 10, 0.78);
+    border-color: #243850;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.72);
+  }
+  .split-menu-pane.quad .split-pane-grid.cols-1 {
+    grid-template-columns: 1fr;
+  }
+  .split-menu-pane.quad .split-item-acts {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  @media (max-width: 1360px), (max-height: 760px) {
+    .split-menu-pane.quad .split-pane-grid {
+      grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+      gap: 4px;
+    }
+    .split-menu-pane.quad .split-pane-grid.cols-1 {
+      grid-template-columns: 1fr;
+    }
+    .split-menu-pane.quad .split-pane-head { padding: 4px 7px; }
+    .split-menu-pane.quad .split-pane-body { padding: 5px 7px; }
+  }
 </style>
 </head>
 <body>
@@ -449,6 +978,7 @@
   <div id="fps"></div>
 </div>
 <div id="card"><div class="act"></div><div class="name"></div><div class="sub"></div></div>
+<div id="splitMenusLayer" class="split-menus-layer"></div>
 
 <div id="title-menu" class="menu">
   <div class="box">
@@ -457,12 +987,13 @@
     <div class="items">
       <button data-act="continue" id="btnContinue">Continue</button>
       <button data-act="new">New descent</button>
+      <button data-act="arcade">Gauntlet Arcade (beat 'em up)</button>
       <button data-act="royale">Street Royale (waves)</button>
       <button data-act="options">Options</button>
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
-    <div class="ver" id="buildVer">BUILD v0.9.9</div>
+    <div class="ver" id="buildVer">BUILD v0.9.12</div>
   </div>
 </div>
 
@@ -502,6 +1033,13 @@
         <input type="range" id="optDiff" min="0.4" max="2.0" step="0.1" value="1.0">
         <span class="rval" id="optDiffVal">1.0× · Standard</span>
       </div>
+    </div>
+    <div class="opt">
+      <label for="optCoopScreen">Co-op Screen</label>
+      <select id="optCoopScreen">
+        <option value="shared">Single Screen (Classic)</option>
+        <option value="split">Split Screen (Independent Menus)</option>
+      </select>
     </div>
     <div class="opt"><label>render scale</label><select id="optRes"><option value="0.5">0.5× (fast)</option><option value="0.75">0.75×</option><option value="1">1× (sharp)</option></select></div>
     <div class="opt"><label>lighting</label><select id="optLight"><option value="2">full (shadows, GI, glossy reflections)</option><option value="1">shadows + reflections</option><option value="0">classic (fastest)</option></select></div>
@@ -589,6 +1127,13 @@
   <div class="box wide">
     <h2>LOCAL CO-OP PARTY (1–4 PLAYERS)</h2>
     <div class="sub">Assign inputs for every player, add/remove teammates mid-run, or press Start/A on an unassigned controller during gameplay to hot-join and pick a class.</div>
+    <div class="coop-screen-bar">
+      <div class="coop-screen-top">
+        <span class="coop-screen-lbl">Co-op Screen Mode</span>
+        <button type="button" id="coopScreenToggleBtn" class="screen-toggle-btn" data-act="toggle-split-screen">Single Screen (Classic)</button>
+      </div>
+      <div class="coop-screen-hint">Single Screen pauses menus; Split Screen gives each player their own camera &amp; live non-pausing menus.</div>
+    </div>
     <div id="coopMenuBody"></div>
     <div class="opt-sep">Per-Player Input Assignment</div>
     <div id="coopInputs" class="coop-inputs"></div>
@@ -603,10 +1148,14 @@
 
 <div id="class-menu" class="menu hidden">
   <div class="box wide classes">
-    <h2>CHOOSE YOUR EDGE</h2>
+    <div class="class-head">
+      <h2>CHOOSE YOUR EDGE</h2>
+      <button type="button" id="classScreenToggleBtn" class="screen-toggle-pill" data-act="toggle-split-screen">Screen: Single</button>
+    </div>
     <div class="sub">Play solo or up to 4-player local co-op. Enemy strength, pack counts, and loot drops scale with your party size.</div>
     <div id="coopSetup"></div>
     <div id="classInputs" class="coop-inputs" style="margin:0 0 10px"></div>
+    <div id="classActiveBanner" class="hidden"></div>
     <div id="classList"></div>
     <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="back">Back</button></div>
   </div>

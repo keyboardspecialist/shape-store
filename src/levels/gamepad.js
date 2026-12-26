@@ -164,6 +164,7 @@ function emptyPadState(slot) {
     rs: [0, 0],
     attackHeld: false,
     labelsHeld: false,
+    inMenu: false,
     anyInput: false,
   };
 }
@@ -190,12 +191,12 @@ export function createGamepad(hooks) {
     axisInit: false,
     lastInputMs: 0,
     menuExitLock: 0,
+    prevInMenu: false,
     navRepeatT: 0,
     lastNavDir: '',
     diag: null,
     state: emptyPadState(slot),
   }));
-  let prevInMenu = false;
   let capture = null; // { cb, armed: false }
 
   function rawPads() {
@@ -355,12 +356,12 @@ export function createGamepad(hooks) {
     }
   }
 
-  function pollAll(dt, inMenu, stylePref) {
+  function pollAll(dt, inMenuOrFn, stylePref) {
     const list = rawPads();
     const wasAnyActive = anyActive();
-    const exitedMenu = prevInMenu && !inMenu;
     const binds = currentBinds();
-    let menuNow = !!inMenu;
+    const isMenuFn = typeof inMenuOrFn === 'function';
+    let globalMenuOpened = false;
 
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
@@ -381,6 +382,9 @@ export function createGamepad(hooks) {
           s.axisPrevAct.fill(0);
           s.lastInputMs = 0;
           s.menuExitLock = 0;
+          s.prevInMenu = false;
+          s.navRepeatT = 0;
+          s.lastNavDir = '';
           s.diag = null;
           s.state = emptyPadState(si);
           if (hooks.onDisconnect) hooks.onDisconnect(si);
@@ -495,8 +499,19 @@ export function createGamepad(hooks) {
         pressedLogical, rawButtons, rawAxes,
       };
 
-      if (exitedMenu) {
+      let slotInMenu = isMenuFn ? (!!inMenuOrFn(si) || globalMenuOpened) : (!!inMenuOrFn || globalMenuOpened);
+      const slotExitedMenu = s.prevInMenu && !slotInMenu;
+      const slotEnteredMenu = !s.prevInMenu && slotInMenu;
+
+      if (slotExitedMenu) {
         s.menuExitLock = 0.22;
+        for (let i = 0; i < 20; i++) {
+          if (cur[i] || s.prev[i]) s.swallow[i] = 1;
+        }
+      }
+      if (slotEnteredMenu) {
+        s.lastNavDir = '';
+        s.navRepeatT = 0;
         for (let i = 0; i < 20; i++) {
           if (cur[i] || s.prev[i]) s.swallow[i] = 1;
         }
@@ -548,23 +563,24 @@ export function createGamepad(hooks) {
         }
         for (let i = 0; i < 20; i++) s.prev[i] = cur[i];
         s.axisPrevAct.set(axisAct);
+        s.prevInMenu = slotInMenu;
         s.state = {
           slot: si, connected: s.connected, active: s.active, id: s.padId, style: s.style,
-          ls, rs, attackHeld: false, labelsHeld: false, anyInput,
+          ls, rs, attackHeld: false, labelsHeld: false, inMenu: slotInMenu, anyInput,
         };
         continue;
       }
 
       const act = (id) => actionState(id, binds, cur, s.prev, s.swallow, axisAct, s.axisPrevAct);
 
-      if (menuNow) {
+      if (slotInMenu) {
         const allowMenu = !hooks.canControlMenu || hooks.canControlMenu(si);
         if (allowMenu) {
           let dir = '';
-          if (cur[12] || ls[1] < -0.55) dir = 'up';
-          else if (cur[13] || ls[1] > 0.55) dir = 'down';
-          else if (cur[14] || ls[0] < -0.55) dir = 'left';
-          else if (cur[15] || ls[0] > 0.55) dir = 'right';
+          if ((cur[12] && !s.swallow[12]) || ls[1] < -0.55) dir = 'up';
+          else if ((cur[13] && !s.swallow[13]) || ls[1] > 0.55) dir = 'down';
+          else if ((cur[14] && !s.swallow[14]) || ls[0] < -0.55) dir = 'left';
+          else if ((cur[15] && !s.swallow[15]) || ls[0] > 0.55) dir = 'right';
 
           if (dir) {
             if (dir !== s.lastNavDir) {
@@ -614,22 +630,43 @@ export function createGamepad(hooks) {
             s.swallow[0] = 1; s.swallow[1] = 1;
             if (hooks.onUnboundPress) {
               const openedMenu = hooks.onUnboundPress(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style, binds) }, act('pause').just ? 'start' : 'face');
-              if (openedMenu) menuNow = true;
+              if (openedMenu) {
+                slotInMenu = true;
+                globalMenuOpened = true;
+                s.lastNavDir = '';
+                s.navRepeatT = 0;
+              }
             }
           } else if (anyInput && hooks.onUnboundMove) {
             hooks.onUnboundMove(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style, binds) });
             isBound = hooks.isPadBound ? hooks.isPadBound(si) : false;
           }
         }
-        if (isBound && !locked && !menuNow) {
+        if (isBound && !locked && !slotInMenu) {
           if (act('pause').just) {
-            swallowActionTokens('pause', binds, s); s.menuExitLock = 0.22;
+            swallowActionTokens('pause', binds, s);
             hooks.onAction && hooks.onAction('pause', si);
-            menuNow = true;
+            const opened = isMenuFn ? !!inMenuOrFn(si) : true;
+            if (opened) {
+              s.menuExitLock = 0.22;
+              s.lastNavDir = '';
+              s.navRepeatT = 0;
+              for (let i = 0; i < 20; i++) if (cur[i]) s.swallow[i] = 1;
+              slotInMenu = true;
+              if (!isMenuFn) globalMenuOpened = true;
+            }
           } else if (act('inventory').just) {
-            swallowActionTokens('inventory', binds, s); s.menuExitLock = 0.22;
+            swallowActionTokens('inventory', binds, s);
             hooks.onAction && hooks.onAction('inventory', si);
-            menuNow = true;
+            const opened = isMenuFn ? !!inMenuOrFn(si) : true;
+            if (opened) {
+              s.menuExitLock = 0.22;
+              s.lastNavDir = '';
+              s.navRepeatT = 0;
+              for (let i = 0; i < 20; i++) if (cur[i]) s.swallow[i] = 1;
+              slotInMenu = true;
+              if (!isMenuFn) globalMenuOpened = true;
+            }
           } else {
             if (act('map').just) hooks.onAction && hooks.onAction('map', si);
             if (act('stim').just) hooks.onAction && hooks.onAction('stim', si);
@@ -641,21 +678,29 @@ export function createGamepad(hooks) {
             if (act('lan').just) hooks.onAction && hooks.onAction('lan', si);
             if (act('interact').just) {
               hooks.onAction && hooks.onAction('south', si);
-              if (hooks.isInMenu && hooks.isInMenu()) {
+              const opened = isMenuFn
+                ? (!!inMenuOrFn(si) || !!(hooks.isInMenu && hooks.isInMenu(si)))
+                : !!(hooks.isInMenu && hooks.isInMenu(si));
+              if (opened) {
                 swallowActionTokens('interact', binds, s);
                 s.menuExitLock = 0.22;
-                menuNow = true;
+                s.lastNavDir = '';
+                s.navRepeatT = 0;
+                for (let i = 0; i < 20; i++) if (cur[i]) s.swallow[i] = 1;
+                slotInMenu = true;
+                if (!isMenuFn) globalMenuOpened = true;
               }
             }
           }
         }
       }
 
-      const atk = !menuNow && s.active && s.menuExitLock <= 0 && act('attack').on;
-      const lblOn = !menuNow && s.active && act('labels').on;
+      const atk = !slotInMenu && s.active && s.menuExitLock <= 0 && act('attack').on;
+      const lblOn = !slotInMenu && s.active && act('labels').on;
 
       for (let i = 0; i < 20; i++) s.prev[i] = cur[i];
       s.axisPrevAct.set(axisAct);
+      s.prevInMenu = slotInMenu;
       s.state = {
         slot: si,
         connected: s.connected,
@@ -666,11 +711,11 @@ export function createGamepad(hooks) {
         rs,
         attackHeld: atk,
         labelsHeld: lblOn,
+        inMenu: slotInMenu,
         anyInput,
       };
     }
 
-    prevInMenu = !!inMenu || menuNow;
     const nowAnyActive = anyActive();
     if (nowAnyActive !== wasAnyActive && hooks.onActiveChange) {
       hooks.onActiveChange(nowAnyActive, primaryStyle());
@@ -678,8 +723,8 @@ export function createGamepad(hooks) {
     return slots.map((s) => s.state);
   }
 
-  function poll(dt, inMenu, stylePref) {
-    const all = pollAll(dt, inMenu, stylePref);
+  function poll(dt, inMenuOrFn, stylePref) {
+    const all = pollAll(dt, inMenuOrFn, stylePref);
     return all.find((x) => x.connected && x.active) || all.find((x) => x.connected) || all[0];
   }
 
@@ -701,6 +746,15 @@ export function createGamepad(hooks) {
     for (let i = 0; i < 20; i++) s.swallow[i] = 1;
   }
 
+  function swallowSlot(si) {
+    const s = slots[si];
+    if (!s) return;
+    s.menuExitLock = Math.max(s.menuExitLock, 0.22);
+    s.lastNavDir = '';
+    s.navRepeatT = 0;
+    for (let i = 0; i < 20; i++) s.swallow[i] = 1;
+  }
+
   function startCapture(cb) {
     capture = { cb, armed: false };
   }
@@ -719,6 +773,7 @@ export function createGamepad(hooks) {
     rumble,
     setInactive,
     swallowPad,
+    swallowSlot,
     recalibrate,
     startCapture,
     cancelCapture,

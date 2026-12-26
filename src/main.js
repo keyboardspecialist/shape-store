@@ -6,6 +6,7 @@ import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
 import { vkey, vunkey, DIRS } from './paint.js';
 import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
 import { LIFE_TOOLS, LIFE_TOOL_IDS, PROP_KINDS, CityLifeSim } from './props.js';
+import { createCityGamepad, cityPadLabels } from './citypad.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gpu');
@@ -658,6 +659,8 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse' && cityPad.isActive() && (performance.now() - cityPad.lastInputTime()) < 1200) return;
+  if (e.pointerType === 'mouse' && cityPad.isActive()) cityPad.setInactive();
   const ray = rayFromScreen(e.clientX, e.clientY);
   state.hover = groundHit(ray);
   state.mouse = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
@@ -937,6 +940,10 @@ function updateModeUI() {
   $('#placeOpts').style.display = state.mode === 'place' ? '' : 'none';
   $('#brushOpts').style.display = isBrush() ? '' : 'none';
   for (const r of brushRows) r.row.style.display = !r.tools || r.tools.indexOf(state.mode) >= 0 ? '' : 'none';
+  const ret = $('#padReticle');
+  if (ret) {
+    ret.style.setProperty('--rc', isWeapon() ? '#ff2a6d' : isLife() ? '#39ff14' : isBrush() ? '#05d9e8' : '#ffd02a');
+  }
   const tool = TOOLS.find((t) => t.id === state.mode);
   const wp = WEAPONS.find((w) => w.id === state.mode);
   const lt = LIFE_TOOLS.find((t) => t.id === state.mode);
@@ -1057,12 +1064,15 @@ function buildUI() {
     dayBtn.textContent = d > 0.65 ? '☀' : d > 0.2 ? '◐' : '☾';
     dayBtn.title = d > 0.5 ? 'switch to night' : 'switch to daytime';
   }
+  function toggleDaytime() {
+    state.view.daytime = state.view.daytime > 0.5 ? 0 : 1;
+    dayCtrl.sync();
+    syncDayBtn();
+    flash(state.view.daytime > 0.5 ? 'daytime' : 'night');
+  }
+  window._toggleDaytime = toggleDaytime;
   if (dayBtn) {
-    dayBtn.addEventListener('click', () => {
-      state.view.daytime = state.view.daytime > 0.5 ? 0 : 1;
-      dayCtrl.sync();
-      syncDayBtn();
-    });
+    dayBtn.addEventListener('click', toggleDaytime);
     syncDayBtn();
   }
   slider(v, 'resolution', 0.25, 2, 0.05, () => state.view.resScale, (x) => { state.view.resScale = x; resize(); });
@@ -1238,6 +1248,240 @@ let lastActors = 0, lastLights = 0;
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
 
+const KBM_HELP = 'drag / right-drag: look · WASD: move · Q/E: down/up · shift: fast · wheel: dolly';
+const ALL_MODES = () => ['select', 'place', ...WEAPON_IDS, ...LIFE_TOOL_IDS, ...TOOLS.map((t) => t.id)];
+const MODE_CATS = () => [
+  { name: 'Tools', ids: ['select', 'place'] },
+  { name: 'Weapons', ids: WEAPON_IDS },
+  { name: 'Living city', ids: LIFE_TOOL_IDS },
+  { name: 'Brushes', ids: TOOLS.map((t) => t.id) },
+];
+let padLifeLast = null;
+const cityPad = createCityGamepad({
+  onConnect: (info) => {
+    flash(`${info.labels.name} controller connected`);
+    updatePadHelp();
+  },
+  onDisconnect: () => {
+    document.body.classList.remove('pad-active');
+    updatePadHelp();
+  },
+  onActiveChange: (on) => {
+    document.body.classList.toggle('pad-active', on);
+    updatePadHelp();
+  },
+});
+function updatePadHelp() {
+  const el = $('#help');
+  if (!el) return;
+  if (cityPad.isActive() || cityPad.isConnected()) {
+    const p = cityPadLabels(cityPad.getStyle());
+    el.textContent = `LS: fly · RS: look · ${p.up}/${p.down}: up/down · ${p.boost}: boost · ${p.fire}: use/fire · ${p.alt}: erase/grab · ${p.prev}/${p.next}: tool · ${p.cat}: category · ${p.undo}: undo · D-pad: size/type · ${p.day}: day/night · ${p.ui}: UI`;
+  } else {
+    el.textContent = KBM_HELP;
+  }
+}
+function modeDisplayName(id) {
+  const wp = WEAPONS.find((w) => w.id === id);
+  if (wp) return `weapon: ${wp.name}`;
+  const lt = LIFE_TOOLS.find((t) => t.id === id);
+  if (lt) return `living city: ${lt.label}`;
+  const bt = TOOLS.find((t) => t.id === id);
+  if (bt) return `brush: ${bt.label}`;
+  return id === 'place' ? 'emplace lot' : id;
+}
+function updateCityGamepad(dt, now) {
+  const pad = cityPad.poll();
+  if (!pad || !pad.active) return;
+
+  // 1) Twin-stick flight + elevation
+  const lookSpeed = 2.25 * dt;
+  if (Math.hypot(pad.rs[0], pad.rs[1]) > 0.01) {
+    cam.yaw -= pad.rs[0] * lookSpeed;
+    cam.pitch = Math.max(-1.48, Math.min(1.48, cam.pitch - pad.rs[1] * lookSpeed * 0.85));
+  }
+  const { fwd, right } = camBasis();
+  const sp = (pad.boost ? 130 : 42) * dt;
+  const mv = [0, 0, 0];
+  const add = (v, s) => { for (let i = 0; i < 3; i++) mv[i] += v[i] * s; };
+  if (Math.abs(pad.ls[1]) > 0.01) add(fwd, -pad.ls[1]);
+  if (Math.abs(pad.ls[0]) > 0.01) add(right, pad.ls[0]);
+  if (pad.up) mv[1] += 1;
+  if (pad.down) mv[1] -= 1;
+  for (let i = 0; i < 3; i++) cam.pos[i] += mv[i] * sp;
+  cam.pos[1] = Math.max(0.5, cam.pos[1]);
+
+  // 2) Aim center reticle (feeds GPU picking, 3D brush preview, weapon radius, emplace ghost)
+  const cx = canvas.clientWidth * 0.5;
+  const cy = canvas.clientHeight * 0.5;
+  const ray = rayFromScreen(cx, cy);
+  state.hover = groundHit(ray);
+  state.mouse = { x: cx, y: cy, shift: pad.alt };
+
+  // Keep grabbed lot synced to center reticle
+  if (state.mode === 'grab' && state.grab && state.hover) {
+    const lot = lotById(state.selected);
+    if (lot) {
+      lot.x = Math.round((state.hover[0] + state.grab.off[0]) * 2) / 2;
+      lot.z = Math.round((state.hover[1] + state.grab.off[1]) * 2) / 2;
+      dirty = true;
+      syncSelectionUI();
+    }
+  }
+
+  // 3) Tool & category cycling + toggles
+  if (pad.toggleUI) document.body.classList.toggle('noui');
+  if (pad.toggleDay && window._toggleDaytime) window._toggleDaytime();
+  if (pad.prevTool || pad.nextTool) {
+    const all = ALL_MODES();
+    const idx = Math.max(0, all.indexOf(state.mode));
+    const next = all[(idx + (pad.nextTool ? 1 : -1) + all.length) % all.length];
+    setMode(next);
+    flash(modeDisplayName(next));
+  }
+  if (pad.nextCat) {
+    const cats = MODE_CATS();
+    let ci = cats.findIndex((c) => c.ids.includes(state.mode));
+    const nxt = cats[(ci + 1) % cats.length];
+    setMode(nxt.ids[0]);
+    flash(`${nxt.name} · ${modeDisplayName(nxt.ids[0])}`);
+  }
+  if (pad.undo) {
+    const lot = lotById(state.selected);
+    if (state.mode === 'select' && lot) {
+      lot.seed = Math.floor(Math.random() * 1e9);
+      dirty = true;
+      syncSelectionUI();
+      flash('reseeded building');
+    } else {
+      undo();
+    }
+  }
+
+  // 4) Context-sensitive D-pad adjustments
+  if (pad.dLeft || pad.dRight) {
+    const step = pad.dRight ? 1 : -1;
+    if (isBrush()) {
+      state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + step));
+      syncBrushUI();
+      flash(`brush size: ${state.brush.radius}`);
+    } else if (isWeapon()) {
+      weapons.power = Math.max(0.5, Math.min(2.0, +(weapons.power + step * 0.2).toFixed(1)));
+      flash(`blast power: ${weapons.power.toFixed(1)}×`);
+    } else if (state.mode === 'place') {
+      const types = scene.grammar.types || ['Tower'];
+      const ti = (types.indexOf(state.place.type) + step + types.length) % types.length;
+      state.place.type = types[ti];
+      for (const s of typeSelects) s.sync();
+      flash(`emplace: ${state.place.type}`);
+    } else if (isLife()) {
+      const ki = (PROP_KINDS.indexOf(cityLife.propKind) + step + PROP_KINDS.length) % PROP_KINDS.length;
+      cityLife.propKind = PROP_KINDS[ki];
+      flash(`prop: ${cityLife.propKind}`);
+    } else if (state.selected >= 0) {
+      const lot = lotById(state.selected);
+      if (lot) {
+        lot.rot = ((lot.rot + step * 15 + 540) % 360) - 180;
+        dirty = true;
+        syncSelectionUI();
+        flash(`rot: ${lot.rot}°`);
+      }
+    }
+  }
+  if (pad.dUp || pad.dDown) {
+    const step = pad.dUp ? 1 : -1;
+    if (isBrush()) {
+      const G = scene.grammar;
+      if (state.mode === 'sign' && G.signs && G.signs.length) {
+        state.brush.sign = G.signs[(G.signs.indexOf(state.brush.sign) + step + G.signs.length) % G.signs.length];
+        syncBrushUI();
+        flash(`sign: ${state.brush.sign}`);
+      } else if (state.mode === 'roof' && G.roofs && G.roofs.length) {
+        state.brush.roof = G.roofs[(G.roofs.indexOf(state.brush.roof) + step + G.roofs.length) % G.roofs.length];
+        syncBrushUI();
+        flash(`roof: ${state.brush.roof}`);
+      } else {
+        state.brush.hue = (state.brush.hue + step + 8) % 8;
+        syncBrushUI();
+        flash(`neon hue: ${state.brush.hue}`);
+      }
+    } else if (state.mode === 'place') {
+      state.place.height = Math.max(4, Math.min(250, state.place.height + step * 10));
+      flash(`height: ${state.place.height} m`);
+    } else if (state.selected >= 0) {
+      const lot = lotById(state.selected);
+      if (lot) {
+        lot.height = Math.max(4, Math.min(300, lot.height + step * 8));
+        dirty = true;
+        syncSelectionUI();
+        flash(`height: ${lot.height} m`);
+      }
+    }
+  }
+
+  // 5) Primary (RT) & Secondary (LT) trigger actions at center reticle
+  const fakeEv = { clientX: cx, clientY: cy, shiftKey: pad.alt };
+  if (isBrush()) {
+    if (pad.fireJust || pad.altJust) startStroke({ clientX: cx, clientY: cy, shiftKey: pad.altJust || pad.alt });
+    else if ((pad.fire || pad.alt) && state.stroke) continueStroke(fakeEv);
+    if ((pad.fireRel || pad.altRel) && !pad.fire && !pad.alt) endStroke();
+  } else if (isWeapon()) {
+    if (pad.fireJust) {
+      state.firing = true;
+      const w = WEAPONS.find((x) => x.id === state.mode);
+      if (w && w.hold && !scene.paint.stroke) scene.paint.begin();
+      const t = weaponTarget(ray);
+      if (t) {
+        fireWeaponAt(t);
+        cityPad.rumble(state.mode === 'nuke' ? 0.95 : 0.6, 0.45, state.mode === 'nuke' ? 350 : 140);
+      }
+    } else if (pad.fireRel) {
+      state.firing = false;
+      if (scene.paint.stroke && !state.stroke) scene.paint.end();
+    }
+  } else if (isLife()) {
+    if (pad.fireJust) {
+      const t = weaponTarget(ray);
+      if (t) { spawnLifeAt(t); padLifeLast = t.slice(); cityPad.rumble(0.2, 0.25, 60); }
+    } else if (pad.fire && padLifeLast && (state.mode === 'people' || state.mode === 'props')) {
+      const t = weaponTarget(ray);
+      const minD = state.mode === 'people' ? 2.4 : 3.2;
+      if (t && Math.hypot(t[0] - padLifeLast[0], t[1] - padLifeLast[1], t[2] - padLifeLast[2]) >= minD) {
+        spawnLifeAt(t); padLifeLast = t.slice();
+      }
+    } else if (pad.fireRel) {
+      padLifeLast = null;
+    }
+  } else if (state.mode === 'grab') {
+    if (pad.fireJust) endGrab(true);
+    else if (pad.altJust) endGrab(false);
+  } else if (state.mode === 'place') {
+    if (pad.fireJust && state.hover) {
+      const lot = {
+        id: nextId++, x: Math.round(state.hover[0] * 2) / 2, z: Math.round(state.hover[1] * 2) / 2,
+        w: state.place.w, d: state.place.d, rot: 0, type: state.place.type,
+        seed: Math.floor(Math.random() * 1e9), height: state.place.height,
+        hue: -1, detail: 1, lit: 0.4,
+      };
+      scene.lots.push(lot);
+      select(lot.id);
+      dirty = true;
+      cityPad.rumble(0.35, 0.25, 90);
+      flash(`emplaced ${lot.type}`);
+    }
+  } else {
+    // select mode
+    if (pad.fireJust) {
+      const lot = pickLot(ray);
+      select(lot ? lot.id : -1);
+    } else if (pad.altJust) {
+      const lot = lotById(state.selected);
+      if (lot) startGrab(lot);
+    }
+  }
+  void now;
+}
+
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -1245,6 +1489,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps · ${canvas.width}×${canvas.height}`; fpsAcc = 0; fpsN = 0; }
 
   updateCamera(dt);
+  updateCityGamepad(dt, now);
   autoOrbit(now, dt);
   // holding the raise brush still keeps growing the columns
   const st = state.stroke;
@@ -1407,4 +1652,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

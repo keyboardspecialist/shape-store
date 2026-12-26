@@ -354,6 +354,40 @@ export function newHero(cls = 'ronin') {
   };
 }
 
+// Pre-loaded beat-'em-up hero for Gauntlet Arcade mode (no inventory/gear micromanagement)
+const ARCADE_KIT = {
+  ronin:      { weapon: 'Mono-katana',      offhand: 'Riot buckler',    head: 'Optic visor',   body: 'Mesh jacket',   arms: 'Hydraulic gauntlets', legs: 'Runner greaves', neural: 'Reflex chip',     chassis: 'Synth heart' },
+  gunslinger: { weapon: 'Street shotgun',   offhand: 'Ammo rig',        head: 'Optic visor',   body: 'Kevlar coat',   arms: 'Grip gloves',         legs: 'Runner greaves', neural: 'Optic array',     chassis: 'Battery spine' },
+  netrunner:  { weapon: 'Arc-chain deck',   offhand: 'Holo-emitter',    head: 'Neural crown',  body: 'Stealth suit',  arms: 'Arc wraps',           legs: 'Runner greaves', neural: 'Cortex booster',  chassis: 'Battery spine' },
+  netsec:     { weapon: 'Wideband scanner', offhand: 'Patch projector', head: 'Neural crown',  body: 'Ceramic vest',  arms: 'Arc wraps',           legs: 'Servo legs',     neural: 'LAN transceiver', chassis: 'Aegis capacitor' },
+};
+export function newArcadeHero(cls = 'ronin') {
+  const C = CLASSES[cls] || CLASSES.ronin;
+  const kit = ARCADE_KIT[C.id] || ARCADE_KIT.ronin;
+  const eq = {};
+  for (const s of SLOTS) eq[s] = null;
+  Object.entries(kit).forEach(([slot, kind], i) => {
+    const it = makeItem(4200 + i * 31 + C.id.charCodeAt(0) * 17, 4, { kind, rarity: slot === 'weapon' ? 2 : 1 });
+    // Generous arcade energy regen & speed so skills flow non-stop
+    if (slot === 'neural') it.stats.enRegen = Math.max(it.stats.enRegen || 0, 3.2);
+    if (slot === 'legs') it.stats.move = Math.max(it.stats.move || 0, 10);
+    if (slot === 'weapon') it.stats.haste = Math.max(it.stats.haste || 0, 12);
+    eq[slot] = it;
+  });
+  return {
+    cls: C.id,
+    lvl: 5,
+    xp: 0,
+    credits: 0,
+    stims: 4,
+    hp: null,
+    inv: [],
+    eq,
+    skills: {},
+    loadout: Object.assign({}, C.skills),
+  };
+}
+
 export function migrateHero(h) {
   if (!h) return h;
   const fixItem = (it) => {

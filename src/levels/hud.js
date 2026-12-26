@@ -162,170 +162,215 @@ function drawVirtualReticle(g, x, y, style, col, size) {
 // ---------------------------------------------------------------- world overlay
 // project(x, y, z) -> [sx, sy] in CSS pixels or null
 export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, ui) {
-  const W = g.canvas.width, H = g.canvas.height, dpr = W / g.canvas.clientWidth || 1;
+  const vp = ui && ui.viewport;
+  const W = g.canvas.width, H = g.canvas.height;
+  const dpr = (g.canvas && g.canvas.clientWidth) ? (W / g.canvas.clientWidth) : 1;
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, W, H);
+  if (!vp || (vp.pIdx === 0 && !vp.noClear)) {
+    g.clearRect(0, 0, W, H);
+  }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!sim) return [];
+
   const ts = (ui && ui.textScale) || 1;
   const labels = [];
   const fy = sim.floorY;
+  const inVp = (pt, pad = 90) => {
+    if (!pt) return false;
+    if (!vp) return true;
+    return pt[0] >= vp.x - pad && pt[0] <= vp.x + vp.w + pad && pt[1] >= vp.y - pad && pt[1] <= vp.y + vp.h + pad;
+  };
 
   // cursor visualization (3D floor ring, aim line, target lock-on brackets, screen halo, controller comfort circle)
   const viz = ui && ui.cursorViz;
   const hv = ui && ui.hover;
   const isPad = !!(ui && ui.padActive);
   const now = performance.now() / 1000;
+  const padAims = ui && ui.padAims;
+
+  if (vp) {
+    g.save();
+    g.beginPath();
+    g.rect(vp.x, vp.y, vp.w, vp.h);
+    g.clip();
+  }
+  try {
+
+  // Helper to draw a player's controller reticle / floor ring / lock-on brackets
+  const drawPlayerPadReticle = (p, aim, pCol) => {
+    if (!aim || aim.sx < 0) return;
+    if (vp && !inVp([aim.sx, aim.sy], 70)) return;
+    const pc = (p && p.cursor) || {};
+    const pStyle = pc.style || 'reticle';
+    const pSize = (pc.size || 32) * (vp && vp.splitCount >= 4 ? 0.88 : 1);
+    const pRetCol = pc.color || pCol;
+    const pViz = pc.viz || 'lock';
+    const ax = aim.sx, ay = aim.sy;
+    const locked = aim.enemy && !aim.enemy.dying ? aim.enemy : null;
+    const rCol = locked ? (pRetCol.toLowerCase() === '#ff2a6d' ? '#ffffff' : '#ff2a6d') : pRetCol;
+
+    if (pViz === 'lock' || pViz === 'full') {
+      if (pViz === 'full' && p) {
+        const p0 = project(p.x, fy + 0.14, p.z);
+        const p1 = project(aim.x, fy + 0.05, aim.z);
+        if (p0 && p1) {
+          g.save();
+          g.strokeStyle = rCol;
+          g.globalAlpha = locked ? 0.42 : 0.25;
+          g.lineWidth = 1.4;
+          g.setLineDash([6, 6]);
+          g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.stroke();
+          g.restore();
+        }
+      }
+      const fr = (locked ? 0.68 : 0.45) + 0.04 * Math.sin(now * 6 + (p ? p.idx : 0));
+      let fStart = false;
+      g.save();
+      g.beginPath();
+      for (let i = 0; i <= 20; i++) {
+        const a = (i / 20) * Math.PI * 2;
+        const pt = project(aim.x + Math.cos(a) * fr, fy + 0.05, aim.z + Math.sin(a) * fr);
+        if (!pt) continue;
+        if (!fStart) { g.moveTo(pt[0], pt[1]); fStart = true; } else g.lineTo(pt[0], pt[1]);
+      }
+      if (fStart) {
+        g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 3.5; g.stroke();
+        g.strokeStyle = rCol; g.globalAlpha = 0.8; g.lineWidth = 1.6; g.stroke();
+      }
+      g.restore();
+    }
+    if ((pViz === 'lock' || pViz === 'full') && locked) {
+      const top = project(locked.x, fy + locked.A.by * locked.scale * 1.7, locked.z);
+      const bot = project(locked.x, fy + 0.05, locked.z);
+      if (top && bot && inVp(top, 80)) {
+        const h = Math.max(22, bot[1] - top[1]) + 8;
+        const w = Math.max(20, h * (locked.A.type === 0 ? 0.55 : 0.85)) + 8;
+        const cx = (top[0] + bot[0]) * 0.5, cy = (top[1] + bot[1]) * 0.5;
+        const hw = w * 0.5, hh = h * 0.5, br = Math.min(9, hw * 0.42);
+        g.save();
+        g.strokeStyle = pRetCol;
+        g.lineWidth = 2.2;
+        g.beginPath();
+        g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
+        g.moveTo(cx + hw - br, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy - hh + br);
+        g.moveTo(cx - hw, cy + hh - br); g.lineTo(cx - hw, cy + hh); g.lineTo(cx - hw + br, cy + hh);
+        g.moveTo(cx + hw - br, cy + hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx + hw, cy + hh - br);
+        g.stroke();
+        g.restore();
+      }
+    }
+    if (pViz === 'ring' || pViz === 'full') {
+      const hr = pSize * 0.68;
+      g.save();
+      const grad = g.createRadialGradient(ax, ay, hr * 0.15, ax, ay, hr * 1.4);
+      grad.addColorStop(0, rCol + '40'); grad.addColorStop(1, rCol + '00');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(ax, ay, hr * 1.4, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+    drawVirtualReticle(g, ax, ay, pStyle, rCol, pSize);
+  };
 
   // Co-op player rings, P1..P4 tags, downed revive rings, and extra-player controller reticles
   const party = ui && ui.party;
+  let vpPadReticleDrawn = false;
   if (party && party.length > 1) {
     for (const p of party) {
       if (!p.visible) continue;
       const pCol = p.downed ? '#ff2a6d' : (p.color || PLAYER_COLORS[p.idx] || '#05d9e8');
-      // 3D floor ring around each player
-      const r = p.downed ? (0.95 + 0.12 * Math.sin(now * 9)) : 0.62;
-      const segs = 24;
-      let started = false;
-      g.save();
-      g.beginPath();
-      for (let i = 0; i <= segs; i++) {
-        const a = (i / segs) * Math.PI * 2;
-        const pt = project(p.x + Math.cos(a) * r, fy + 0.05, p.z + Math.sin(a) * r);
-        if (!pt) continue;
-        if (!started) { g.moveTo(pt[0], pt[1]); started = true; } else g.lineTo(pt[0], pt[1]);
-      }
-      if (started) {
-        g.strokeStyle = 'rgba(0,0,0,0.65)';
-        g.lineWidth = 4;
-        g.stroke();
-        g.strokeStyle = pCol;
-        g.globalAlpha = p.downed ? 0.95 : 0.78;
-        g.lineWidth = p.downed ? 2.4 : 1.7;
-        g.stroke();
-      }
-      // Revive progress arc around downed player
-      if (p.downed && p.reviveProg > 0.01) {
-        const rr = 1.25;
-        let rs = false;
+      const pCenter = project(p.x, fy + 0.05, p.z);
+      if (!vp || inVp(pCenter, 130)) {
+        // 3D floor ring around each player
+        const r = p.downed ? (0.95 + 0.12 * Math.sin(now * 9)) : 0.62;
+        const segs = 24;
+        let started = false;
+        g.save();
         g.beginPath();
-        const steps = Math.max(4, Math.ceil(segs * p.reviveProg));
-        for (let i = 0; i <= steps; i++) {
-          const a = -Math.PI * 0.5 + (i / segs) * Math.PI * 2;
-          const pt = project(p.x + Math.cos(a) * rr, fy + 0.08, p.z + Math.sin(a) * rr);
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const pt = project(p.x + Math.cos(a) * r, fy + 0.05, p.z + Math.sin(a) * r);
           if (!pt) continue;
-          if (!rs) { g.moveTo(pt[0], pt[1]); rs = true; } else g.lineTo(pt[0], pt[1]);
+          if (!started) { g.moveTo(pt[0], pt[1]); started = true; } else g.lineTo(pt[0], pt[1]);
         }
-        if (rs) {
-          g.strokeStyle = '#39ff8a';
-          g.globalAlpha = 1;
-          g.lineWidth = 3.2;
+        if (started) {
+          g.strokeStyle = 'rgba(0,0,0,0.65)';
+          g.lineWidth = 4;
+          g.stroke();
+          g.strokeStyle = pCol;
+          g.globalAlpha = p.downed ? 0.95 : 0.78;
+          g.lineWidth = p.downed ? 2.4 : 1.7;
           g.stroke();
         }
-      }
-      g.restore();
-
-      // Floating P1..P4 badge above head
-      const hp = project(p.x, fy + (p.downed ? 1.3 : 2.15), p.z);
-      if (hp) {
-        const tag = p.downed
-          ? (p.reviveProg > 0.01 ? `P${p.idx + 1} REVIVING ${Math.round(p.reviveProg * 100)}%` : `P${p.idx + 1} DOWN · REVIVE`)
-          : `P${p.idx + 1}`;
-        const px = Math.round(10.5 * ts);
-        g.save();
-        g.font = `bold ${px}px ui-monospace, Menlo, monospace`;
-        g.textAlign = 'center';
-        const tw = g.measureText(tag).width + 10;
-        const th = Math.round(15 * ts);
-        g.fillStyle = p.downed ? 'rgba(42,6,16,0.9)' : 'rgba(6,10,18,0.82)';
-        g.fillRect(hp[0] - tw / 2, hp[1] - th, tw, th);
-        g.strokeStyle = pCol;
-        g.lineWidth = 1.2;
-        g.strokeRect(hp[0] - tw / 2 + 0.5, hp[1] - th + 0.5, tw - 1, th - 1);
-        g.fillStyle = pCol;
-        g.fillText(tag, hp[0], hp[1] - Math.round(th * 0.24));
-        g.restore();
-      }
-
-      // Per-player controller reticle, floor ring, aim line & target lock for P2..P4 (using each player's own reticle prefs!)
-      if (p.idx > 0 && p.padActive && !p.downed && p.padAim && p.padAim.sx >= 0) {
-        const pc = p.cursor || {};
-        const pStyle = pc.style || 'reticle';
-        const pSize = pc.size || 32;
-        const pRetCol = pc.color || pCol;
-        const pViz = pc.viz || 'lock';
-        const ax = p.padAim.sx, ay = p.padAim.sy;
-        const locked = p.padAim.enemy && !p.padAim.enemy.dying ? p.padAim.enemy : null;
-        const rCol = locked ? (pRetCol.toLowerCase() === '#ff2a6d' ? '#ffffff' : '#ff2a6d') : pRetCol;
-
-        // Optional aim line & projected floor ring
-        if (pViz === 'lock' || pViz === 'full') {
-          if (pViz === 'full') {
-            const p0 = project(p.x, fy + 0.14, p.z);
-            const p1 = project(p.padAim.x, fy + 0.05, p.padAim.z);
-            if (p0 && p1) {
-              g.save();
-              g.strokeStyle = rCol;
-              g.globalAlpha = locked ? 0.42 : 0.25;
-              g.lineWidth = 1.4;
-              g.setLineDash([6, 6]);
-              g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.stroke();
-              g.restore();
-            }
-          }
-          const fr = (locked ? 0.68 : 0.45) + 0.04 * Math.sin(now * 6 + p.idx);
-          let fStart = false;
-          g.save();
+        // Revive progress arc around downed player
+        if (p.downed && p.reviveProg > 0.01) {
+          const rr = 1.25;
+          let rs = false;
           g.beginPath();
-          for (let i = 0; i <= 20; i++) {
-            const a = (i / 20) * Math.PI * 2;
-            const pt = project(p.padAim.x + Math.cos(a) * fr, fy + 0.05, p.padAim.z + Math.sin(a) * fr);
+          const steps = Math.max(4, Math.ceil(segs * p.reviveProg));
+          for (let i = 0; i <= steps; i++) {
+            const a = -Math.PI * 0.5 + (i / segs) * Math.PI * 2;
+            const pt = project(p.x + Math.cos(a) * rr, fy + 0.08, p.z + Math.sin(a) * rr);
             if (!pt) continue;
-            if (!fStart) { g.moveTo(pt[0], pt[1]); fStart = true; } else g.lineTo(pt[0], pt[1]);
+            if (!rs) { g.moveTo(pt[0], pt[1]); rs = true; } else g.lineTo(pt[0], pt[1]);
           }
-          if (fStart) {
-            g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 3.5; g.stroke();
-            g.strokeStyle = rCol; g.globalAlpha = 0.8; g.lineWidth = 1.6; g.stroke();
-          }
-          g.restore();
-        }
-        // Target lock brackets
-        if ((pViz === 'lock' || pViz === 'full') && locked) {
-          const top = project(locked.x, fy + locked.A.by * locked.scale * 1.7, locked.z);
-          const bot = project(locked.x, fy + 0.05, locked.z);
-          if (top && bot) {
-            const h = Math.max(22, bot[1] - top[1]) + 8;
-            const w = Math.max(20, h * (locked.A.type === 0 ? 0.55 : 0.85)) + 8;
-            const cx = (top[0] + bot[0]) * 0.5, cy = (top[1] + bot[1]) * 0.5;
-            const hw = w * 0.5, hh = h * 0.5, br = Math.min(9, hw * 0.42);
-            g.save();
-            g.strokeStyle = pRetCol;
-            g.lineWidth = 2.2;
-            g.beginPath();
-            g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
-            g.moveTo(cx + hw - br, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy - hh + br);
-            g.moveTo(cx - hw, cy + hh - br); g.lineTo(cx - hw, cy + hh); g.lineTo(cx - hw + br, cy + hh);
-            g.moveTo(cx + hw - br, cy + hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx + hw, cy + hh - br);
+          if (rs) {
+            g.strokeStyle = '#39ff8a';
+            g.globalAlpha = 1;
+            g.lineWidth = 3.2;
             g.stroke();
-            g.restore();
           }
         }
-        // Screen-space halo
-        if (pViz === 'ring' || pViz === 'full') {
-          const hr = pSize * 0.68;
+        g.restore();
+
+        // Floating P1..P4 badge above head
+        const hp = project(p.x, fy + (p.downed ? 1.3 : 2.15), p.z);
+        if (hp && inVp(hp, 80)) {
+          const tag = p.downed
+            ? (p.reviveProg > 0.01 ? `P${p.idx + 1} REVIVING ${Math.round(p.reviveProg * 100)}%` : `P${p.idx + 1} DOWN · REVIVE`)
+            : `P${p.idx + 1}`;
+          const px = Math.round(10.5 * ts);
           g.save();
-          const grad = g.createRadialGradient(ax, ay, hr * 0.15, ax, ay, hr * 1.4);
-          grad.addColorStop(0, rCol + '40'); grad.addColorStop(1, rCol + '00');
-          g.fillStyle = grad;
-          g.beginPath(); g.arc(ax, ay, hr * 1.4, 0, Math.PI * 2); g.fill();
+          g.font = `bold ${px}px ui-monospace, Menlo, monospace`;
+          g.textAlign = 'center';
+          const tw = g.measureText(tag).width + 10;
+          const th = Math.round(15 * ts);
+          g.fillStyle = p.downed ? 'rgba(42,6,16,0.9)' : 'rgba(6,10,18,0.82)';
+          g.fillRect(hp[0] - tw / 2, hp[1] - th, tw, th);
+          g.strokeStyle = pCol;
+          g.lineWidth = 1.2;
+          g.strokeRect(hp[0] - tw / 2 + 0.5, hp[1] - th + 0.5, tw - 1, th - 1);
+          g.fillStyle = pCol;
+          g.fillText(tag, hp[0], hp[1] - Math.round(th * 0.24));
           g.restore();
         }
-        drawVirtualReticle(g, ax, ay, pStyle, rCol, pSize);
+      }
+
+      // Per-player controller reticle: in split-screen draw ONLY for vp.pIdx (and never while vp.menuOpen)
+      const wantThisReticle = vp ? (p.idx === vp.pIdx && !vp.menuOpen && p.idx > 0) : (p.idx > 0);
+      const rawEntry = padAims && padAims[p.idx];
+      const pAim = (rawEntry && (rawEntry.aim || rawEntry)) || p.padAim;
+      const pActive = rawEntry && typeof rawEntry.active === 'boolean' ? rawEntry.active : p.padActive;
+      const pDowned = rawEntry && typeof rawEntry.downed === 'boolean' ? rawEntry.downed : p.downed;
+      if (wantThisReticle && pActive && !pDowned && pAim && typeof pAim.sx === 'number' && pAim.sx >= 0) {
+        drawPlayerPadReticle(p, pAim, (rawEntry && rawEntry.cursor && rawEntry.cursor.color) || pCol);
+        vpPadReticleDrawn = true;
       }
     }
   }
+  // Fallback if extra.padAims is passed directly for vp.pIdx without ui.party
+  if (vp && !vp.menuOpen && !vpPadReticleDrawn && vp.pIdx > 0 && padAims && padAims[vp.pIdx]) {
+    const rawEntry = padAims[vp.pIdx];
+    const pAim = (rawEntry && (rawEntry.aim || rawEntry)) || null;
+    const pActive = rawEntry && typeof rawEntry.active === 'boolean' ? rawEntry.active : true;
+    const pDowned = !!(rawEntry && rawEntry.downed);
+    if (pActive && !pDowned && pAim && typeof pAim.sx === 'number' && pAim.sx >= 0) {
+      const fallbackP = sim.players && sim.players[vp.pIdx];
+      drawPlayerPadReticle(fallbackP || { idx: vp.pIdx }, pAim, (rawEntry && rawEntry.cursor && rawEntry.cursor.color) || vp.accent || PLAYER_COLORS[vp.pIdx] || '#05d9e8');
+    }
+  }
 
-  if (!touch && (isPad || (viz && viz !== 'off')) && hv && hv.x >= 0 && hv.y >= 0) {
+  const allowP0Cursor = !vp || (vp.pIdx === 0 && !vp.menuOpen);
+  if (allowP0Cursor && !touch && (isPad || (viz && viz !== 'off')) && hv && hv.x >= 0 && hv.y >= 0 && (!vp || inVp([hv.x, hv.y], 64))) {
     const col = (ui && ui.cursorColor) || '#05d9e8';
     const activeCol = hoverEnemy ? '#ff2a6d' : hoverLoot ? '#ffd02a' : col;
 
@@ -453,12 +498,13 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   // enemy bars: damaged, targeted, squad leaders, and elites + debuff tags
   const namePx = Math.round(11 * ts);
   const tagPx = Math.round(9.5 * ts);
+  const barScale = vp && vp.splitCount >= 4 ? 0.85 : 1;
   for (const e of sim.enemies) {
     if (e.dying || e.boss) continue;
     if (!(e.hp < e.maxHp || e.elite || e.leader || e === hoverEnemy)) continue;
     const p = project(e.x, fy + (e.A.by + 1.0) * e.scale + 0.35, e.z);
-    if (!p) continue;
-    const w = Math.round((e.elite ? 64 : e.leader ? 56 : 40) * Math.max(1, ts * 0.92));
+    if (!inVp(p, 80)) continue;
+    const w = Math.round((e.elite ? 64 : e.leader ? 56 : 40) * Math.max(1, ts * 0.92) * barScale);
     g.fillStyle = 'rgba(0,0,0,0.68)'; g.fillRect(p[0] - w / 2 - 1, p[1] - 1, w + 2, 6);
     g.fillStyle = e.elite ? '#ffd02a' : e.leader ? '#ff9d2a' : '#ff3048';
     g.fillRect(p[0] - w / 2, p[1], (w * Math.max(0, e.hp)) / e.maxHp, 4);
@@ -491,23 +537,29 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   const bigPx = Math.round(18 * ts), smPx = Math.round(13 * ts);
   for (const f of sim.floaters) {
     const p = project(f.x, fy + f.y + f.t * 1.6, f.z);
-    if (!p) continue;
+    if (!inVp(p, 60)) continue;
     g.globalAlpha = Math.min(1, (0.9 - f.t) * 3);
     g.font = `bold ${f.big ? bigPx : smPx}px ui-monospace, Menlo, monospace`;
     g.fillStyle = '#000'; g.fillText(f.text, p[0] + 1, p[1] + 1);
     g.fillStyle = f.col; g.fillText(f.text, p[0], p[1]);
   }
   g.globalAlpha = 1;
-  // loot labels (items always, credits / stims only when Alt is held)
+  // loot labels (items always, credits / stims / arcade pickups when Alt is held)
   const lblPx = Math.round(11 * ts);
   const lblH = Math.round(16 * ts);
   g.font = `${lblPx}px ui-monospace, Menlo, monospace`;
   for (const l of sim.loot) {
     if (l.kind !== 'item' && !showLabels) continue;
     const p = project(l.x, fy + 0.8, l.z);
-    if (!p) continue;
-    const text = l.kind === 'item' ? l.item.name : l.kind === 'stim' ? 'Stim' : `${l.amount} ¢`;
-    const col = l.kind === 'item' ? RARITY[l.item.rarity].color : l.kind === 'stim' ? '#39ff8a' : '#ffd02a';
+    if (!inVp(p, 90)) continue;
+    let text, col;
+    if (l.kind === 'item') { text = l.item.name; col = RARITY[l.item.rarity].color; }
+    else if (l.kind === 'stim') { text = 'Stim'; col = '#39ff8a'; }
+    else if (l.kind === 'food') { text = 'RATION +HP'; col = '#39ff8a'; }
+    else if (l.kind === 'overdrive') { text = 'OVERDRIVE'; col = '#05d9e8'; }
+    else if (l.kind === 'bomb') { text = 'SMART BOMB'; col = '#ff2a6d'; }
+    else if (l.kind === 'score') { text = `+${l.amount} PTS`; col = '#ffd02a'; }
+    else { text = `${l.amount} ¢`; col = '#ffd02a'; }
     const w = g.measureText(text).width + Math.round(10 * ts);
     labels.push({ x: p[0] - w / 2, y: p[1] - lblH, w, h: lblH, loot: l, text, col });
   }
@@ -529,6 +581,30 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
     g.fillRect(b.x, b.y, b.w, b.h);
     g.strokeStyle = b.col; g.globalAlpha = hot ? 1 : 0.5; g.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); g.globalAlpha = 1;
     g.fillStyle = b.col; g.fillText(b.text, b.x + b.w / 2, b.y + Math.round(lblH * 0.74));
+  }
+  // Per-viewport interact prompt pill in split-screen
+  if (vp && !vp.menuOpen && vp.interactLabel) {
+    const pFontPx = Math.round((vp.splitCount >= 4 ? 11 : 12) * ts);
+    const keyTag = isPad ? 'A' : 'E';
+    const txt = `[${keyTag}] ${vp.interactLabel}`;
+    g.save();
+    g.font = `bold ${pFontPx}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'center';
+    const tw = Math.min(vp.w - 20, g.measureText(txt).width + 20);
+    const th = Math.round(pFontPx * 1.85);
+    const px = Math.round(vp.x + vp.w * 0.5 - tw * 0.5);
+    const py = Math.round(vp.y + vp.h - th - (vp.splitCount >= 4 ? 10 : 16));
+    g.fillStyle = 'rgba(6, 10, 18, 0.88)';
+    g.fillRect(px, py, tw, th);
+    g.strokeStyle = vp.accent || '#05d9e8';
+    g.lineWidth = 1.25;
+    g.strokeRect(px + 0.5, py + 0.5, tw - 1, th - 1);
+    g.fillStyle = '#e8f7ff';
+    g.fillText(txt, vp.x + vp.w * 0.5, py + Math.round(th * 0.68), tw - 10);
+    g.restore();
+  }
+  } finally {
+    if (vp) g.restore();
   }
   return labels;
 }
@@ -620,7 +696,7 @@ export function updateHud(sim, hero, extra) {
       const card = $(`#pcard-${p.idx}`);
       if (!card) continue;
       card.classList.toggle('downed', !!st.downed);
-      const free = pointsFree(h);
+      const free = sim.arcade ? 0 : pointsFree(h);
       const lvlEl = card.querySelector('.plvl');
       lvlEl.textContent = free ? `LV ${h.lvl} +${free}` : `LV ${h.lvl}`;
       lvlEl.classList.toggle('pts', free > 0);
@@ -703,7 +779,7 @@ export function updateHud(sim, hero, extra) {
       setSkill(id, '', sim.cd[id], sim.ab[id].cd, usable, undefined, true, isResOn);
     }
     setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true, false);
-    const free = pointsFree(hero);
+    const free = sim.arcade ? 0 : pointsFree(hero);
     $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
   }
   // Active LAN Packet Auras banner (shared across the entire squad!)
@@ -1336,4 +1412,522 @@ export function renderRosterPicker(root, roster, selId, onPick, onDelete) {
     grid.appendChild(card);
   }
   root.appendChild(grid);
+}
+
+// ---------------------------------------------------------------- split-screen chrome & independent panes
+function splitViewportRect(idx, splitCount, W, H) {
+  if (splitCount <= 2) {
+    const hw = W * 0.5;
+    return { x: (idx % 2) * hw, y: 0, w: hw, h: H };
+  }
+  const hw = W * 0.5, hh = H * 0.5;
+  return { x: (idx % 2) * hw, y: (idx >> 1) * hh, w: hw, h: hh };
+}
+
+export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
+  if (!g || !splitCount || splitCount < 2) return;
+  const dpr = (g.canvas && g.canvas.clientWidth) ? (g.canvas.width / g.canvas.clientWidth) : 1;
+  const cw = W || (g.canvas ? g.canvas.width / dpr : 1280);
+  const ch = H || (g.canvas ? g.canvas.height / dpr : 720);
+  const list = Array.isArray(players) ? players : [];
+  const menus = Array.isArray(personalMenus) ? personalMenus : [];
+  const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+  const isQuad = splitCount >= 4;
+
+  g.save();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // 1. Subtle per-quadrant hurt / downed border glow
+  for (let i = 0; i < Math.min(splitCount, list.length); i++) {
+    const p = list[i];
+    if (!p) continue;
+    const h = p.hero || p;
+    const st = p._state || p;
+    const hurt = st.hurtFlash || 0;
+    const downed = !!(st.downed || (h && typeof h.hp === 'number' && h.hp <= 0));
+    if (hurt > 0.04 || downed) {
+      const vp = splitViewportRect(i, splitCount, cw, ch);
+      const alpha = downed ? (0.35 + 0.2 * Math.sin(now * 6)) : Math.min(0.65, hurt * 0.65);
+      g.save();
+      g.strokeStyle = `rgba(255, 42, 109, ${alpha.toFixed(3)})`;
+      g.lineWidth = downed ? 6 : 4;
+      g.strokeRect(vp.x + 2, vp.y + 2, vp.w - 4, vp.h - 4);
+      g.restore();
+    }
+  }
+
+  // 2. Crisp glowing cyberpunk divider lines (single source of neon glow in CSS pixels)
+  const vx = Math.round(cw * 0.5) + 0.5;
+  const hy = Math.round(ch * 0.5) + 0.5;
+  const drawBeamLine = (x0, y0, x1, y1) => {
+    g.save();
+    g.strokeStyle = 'rgba(3, 6, 14, 0.94)';
+    g.lineWidth = 4.5;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.shadowColor = '#05d9e8';
+    g.shadowBlur = 10;
+    g.strokeStyle = 'rgba(5, 217, 232, 0.48)';
+    g.lineWidth = 2.4;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.shadowBlur = 0;
+    g.strokeStyle = 'rgba(135, 248, 255, 0.9)';
+    g.lineWidth = 1.1;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.restore();
+  };
+  drawBeamLine(vx, 0, vx, ch);
+  if (isQuad) {
+    drawBeamLine(0, hy, cw, hy);
+    // Glowing diamond node at the 4P center cross
+    g.save();
+    g.translate(vx, hy);
+    g.rotate(Math.PI * 0.25);
+    g.fillStyle = '#07101d';
+    g.fillRect(-5, -5, 10, 10);
+    g.strokeStyle = '#6cf6ff';
+    g.lineWidth = 1.5;
+    g.shadowColor = '#05d9e8';
+    g.shadowBlur = 10;
+    g.strokeRect(-5, -5, 10, 10);
+    g.restore();
+  }
+
+  // 3. Sleek compact per-quadrant HUD strip at the top-left of each active player's viewport
+  for (let i = 0; i < Math.min(splitCount, list.length); i++) {
+    const p = list[i];
+    if (!p) continue;
+    const vp = splitViewportRect(i, splitCount, cw, ch);
+    const h = p.hero || p;
+    const C = (h && h.cls) ? heroClass(h) : CLASSES.ronin;
+    const S = (p._state && p._state.stats) || p.stats || (h && h.cls ? heroStats(h) : { maxHp: 100, maxEn: 50 });
+    const maxHp = Math.max(1, S.maxHp || 100);
+    const maxEn = Math.max(1, S.maxEn || 50);
+    const hp = Math.max(0, h && h.hp != null ? h.hp : maxHp);
+    const en = Math.max(0, h && h.en != null ? h.en : maxEn);
+    const shield = Math.max(0, p.shield || (p._state && p._state.shield) || 0);
+    const revProg = p.reviveProg || (p._state && p._state.reviveProg) || 0;
+    const downed = !!(p.downed || (p._state && p._state.downed) || hp <= 0);
+    const col = p.color || PLAYER_COLORS[i] || '#05d9e8';
+    const hasMenu = !!menus[i];
+
+    const padX = isQuad ? 8 : 12;
+    const padY = isQuad ? 8 : 10;
+    const cardW = Math.min(isQuad ? 214 : 244, Math.max(150, Math.floor(vp.w - padX * 2 - 8)));
+    const cardH = isQuad ? 46 : 52;
+    const x = Math.round(vp.x + padX);
+    const y = Math.round(vp.y + padY);
+
+    g.save();
+    // Backdrop card
+    g.fillStyle = downed ? 'rgba(38, 6, 16, 0.88)' : 'rgba(6, 10, 18, 0.84)';
+    g.fillRect(x, y, cardW, cardH);
+    g.strokeStyle = downed ? '#ff2a6d' : 'rgba(36, 56, 78, 0.95)';
+    g.lineWidth = 1;
+    g.strokeRect(x + 0.5, y + 0.5, cardW - 1, cardH - 1);
+    // Player accent left rail
+    g.fillStyle = downed ? '#ff2a6d' : col;
+    g.fillRect(x, y, 3, cardH);
+
+    // Top row: P1..P4 badge + class/hero name + level
+    const bx = x + 7, by = y + 5;
+    const bw = 22, bh = isQuad ? 13 : 14;
+    g.fillStyle = col;
+    g.fillRect(bx, by, bw, bh);
+    g.font = `bold ${isQuad ? 9.5 : 10}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#040810';
+    g.fillText(`P${i + 1}`, bx + bw * 0.5, by + bh * 0.5 + 0.5);
+
+    const lvlTxt = h && h.lvl ? `LV ${h.lvl}` : '';
+    g.font = `bold ${isQuad ? 9.5 : 10.5}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'right';
+    g.fillStyle = '#05d9e8';
+    const lvlW = lvlTxt ? g.measureText(lvlTxt).width + 6 : 0;
+    if (lvlTxt) g.fillText(lvlTxt, x + cardW - 7, by + bh * 0.5 + 0.5);
+
+    const rawName = (h && h.name) ? `${h.name} · ${C.name}` : C.name;
+    const maxNameW = Math.max(40, cardW - (bw + 22) - lvlW);
+    g.font = `bold ${isQuad ? 10 : 11}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'left';
+    g.fillStyle = '#e4f8ff';
+    let dispName = rawName;
+    while (dispName.length > 4 && g.measureText(dispName).width > maxNameW) dispName = dispName.slice(0, -1);
+    if (dispName !== rawName) dispName = dispName.slice(0, -1) + '…';
+    g.fillText(dispName, bx + bw + 6, by + bh * 0.5 + 0.5);
+
+    // HP bar
+    const barX = x + 7;
+    const barW = cardW - 14;
+    const hpY = y + (isQuad ? 21 : 23);
+    const hpH = isQuad ? 11 : 12;
+    g.fillStyle = 'rgba(4, 6, 11, 0.94)';
+    g.fillRect(barX, hpY, barW, hpH);
+    const hpFrac = downed ? Math.max(0, Math.min(1, revProg)) : Math.max(0, Math.min(1, hp / maxHp));
+    const hpGrad = g.createLinearGradient(barX, hpY, barX, hpY + hpH);
+    if (downed) { hpGrad.addColorStop(0, '#39ff8a'); hpGrad.addColorStop(1, '#0e8a4a'); }
+    else { hpGrad.addColorStop(0, '#ff4a6a'); hpGrad.addColorStop(1, '#b0103a'); }
+    g.fillStyle = hpGrad;
+    g.fillRect(barX, hpY, Math.round(barW * hpFrac), hpH);
+    if (!downed && shield > 1) {
+      const shW = Math.min(barW, Math.round(barW * (shield / maxHp)));
+      g.fillStyle = 'rgba(64, 232, 255, 0.72)';
+      g.fillRect(barX, hpY, shW, 2.5);
+    }
+    g.strokeStyle = 'rgba(29, 44, 62, 0.95)';
+    g.strokeRect(barX + 0.5, hpY + 0.5, barW - 1, hpH - 1);
+
+    const hpLabel = downed
+      ? (revProg > 0.01 ? `REVIVING ${Math.round(revProg * 100)}%` : 'DOWNED')
+      : (shield > 1 ? `${Math.ceil(hp)}/${Math.round(maxHp)} +${Math.round(shield)}` : `${Math.ceil(hp)} / ${Math.round(maxHp)}`);
+    g.font = `bold ${isQuad ? 9 : 9.5}px ui-monospace, Menlo, monospace`;
+    g.textAlign = 'center';
+    g.fillStyle = 'rgba(0,0,0,0.85)';
+    g.fillText(hpLabel, barX + barW * 0.5 + 1, hpY + hpH * 0.5 + 1);
+    g.fillStyle = '#ffffff';
+    g.fillText(hpLabel, barX + barW * 0.5, hpY + hpH * 0.5 + 0.5);
+
+    // Energy bar
+    const enY = hpY + hpH + 3;
+    const enH = isQuad ? 6 : 7;
+    g.fillStyle = 'rgba(4, 6, 11, 0.94)';
+    g.fillRect(barX, enY, barW, enH);
+    const enFrac = Math.max(0, Math.min(1, en / maxEn));
+    const enGrad = g.createLinearGradient(barX, enY, barX, enY + enH);
+    enGrad.addColorStop(0, '#3af0ff');
+    enGrad.addColorStop(1, '#0a7ab0');
+    g.fillStyle = enGrad;
+    g.fillRect(barX, enY, Math.round(barW * enFrac), enH);
+    g.strokeStyle = 'rgba(29, 44, 62, 0.95)';
+    g.strokeRect(barX + 0.5, enY + 0.5, barW - 1, enH - 1);
+
+    // Bright "MENU OPEN · LIVE" pill when personalMenus[i] is open
+    if (hasMenu) {
+      const pillTxt = 'MENU OPEN · LIVE';
+      g.font = `bold ${isQuad ? 9 : 10}px ui-monospace, Menlo, monospace`;
+      const pillW = Math.ceil(g.measureText(pillTxt).width) + 22;
+      const pillH = isQuad ? 18 : 20;
+      const fitsRight = (x + cardW + 8 + pillW) <= (vp.x + vp.w - 8);
+      const px = fitsRight ? (x + cardW + 8) : x;
+      const py = fitsRight ? y : (y + cardH + 5);
+      const pulse = 0.65 + 0.35 * Math.sin(now * 6);
+      g.fillStyle = 'rgba(6, 28, 22, 0.92)';
+      g.fillRect(px, py, pillW, pillH);
+      g.strokeStyle = `rgba(57, 255, 138, ${pulse.toFixed(2)})`;
+      g.lineWidth = 1.4;
+      g.shadowColor = '#39ff8a';
+      g.shadowBlur = 8 * pulse;
+      g.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
+      g.shadowBlur = 0;
+      g.fillStyle = '#39ff8a';
+      g.beginPath();
+      g.arc(px + 9, py + pillH * 0.5, 3, 0, Math.PI * 2);
+      g.fill();
+      g.textAlign = 'left';
+      g.fillStyle = '#d4ffe8';
+      g.fillText(pillTxt, px + 16, py + pillH * 0.5 + 0.5);
+    }
+    g.restore();
+  }
+
+  // 4. Clean dark-cyber "P4 SLOT — Press START to join" card when 3P in 4-way quad split
+  if (splitCount === 4 && list.length === 3) {
+    const vp3 = splitViewportRect(3, 4, cw, ch);
+    g.save();
+    g.fillStyle = 'rgba(5, 8, 15, 0.62)';
+    g.fillRect(vp3.x + 2, vp3.y + 2, vp3.w - 4, vp3.h - 4);
+
+    // Subtle corner brackets
+    const m = 16, br = 14;
+    g.strokeStyle = 'rgba(255, 208, 42, 0.35)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(vp3.x + m, vp3.y + m + br); g.lineTo(vp3.x + m, vp3.y + m); g.lineTo(vp3.x + m + br, vp3.y + m);
+    g.moveTo(vp3.x + vp3.w - m - br, vp3.y + m); g.lineTo(vp3.x + vp3.w - m, vp3.y + m); g.lineTo(vp3.x + vp3.w - m, vp3.y + m + br);
+    g.moveTo(vp3.x + m, vp3.y + vp3.h - m - br); g.lineTo(vp3.x + m, vp3.y + vp3.h - m); g.lineTo(vp3.x + m + br, vp3.y + vp3.h - m);
+    g.moveTo(vp3.x + vp3.w - m - br, vp3.y + vp3.h - m); g.lineTo(vp3.x + vp3.w - m, vp3.y + vp3.h - m); g.lineTo(vp3.x + vp3.w - m, vp3.y + vp3.h - m - br);
+    g.stroke();
+
+    const boxW = Math.min(310, Math.max(190, vp3.w - 40));
+    const boxH = 84;
+    const bx = Math.round(vp3.x + (vp3.w - boxW) * 0.5);
+    const by = Math.round(vp3.y + (vp3.h - boxH) * 0.5);
+    g.fillStyle = 'rgba(8, 13, 24, 0.92)';
+    g.fillRect(bx, by, boxW, boxH);
+    g.strokeStyle = 'rgba(38, 60, 84, 0.95)';
+    g.lineWidth = 1.2;
+    g.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+    g.fillStyle = PLAYER_COLORS[3] || '#ffd02a';
+    g.fillRect(bx, by, 3, boxH);
+
+    const cx = bx + boxW * 0.5;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 10px ui-monospace, Menlo, monospace';
+    g.fillStyle = '#05d9e8';
+    g.fillText('QUADRANT 4 · DROP-IN READY', cx, by + 20);
+    g.font = 'bold 13px ui-monospace, Menlo, monospace';
+    g.fillStyle = PLAYER_COLORS[3] || '#ffd02a';
+    g.fillText('P4 SLOT — Press START to join', cx, by + 44);
+    g.font = '10.5px ui-monospace, Menlo, monospace';
+    g.fillStyle = '#8fa4be';
+    g.fillText('Connect 4th gamepad or open Co-op Setup', cx, by + 65);
+    g.restore();
+  }
+
+  g.restore();
+}
+
+export function renderSplitPane(paneEl, kind, ctx = {}) {
+  if (!paneEl) return { focusables: [], count: 0 };
+  const pl = ctx.player || null;
+  const hero = (pl && pl.hero) || ctx.hero || pl;
+  const pIdx = typeof ctx.playerIndex === 'number' ? ctx.playerIndex : ((pl && typeof pl.idx === 'number') ? pl.idx : 0);
+  const accent = ctx.accent || ctx.playerColor || (pl && pl.color) || PLAYER_COLORS[pIdx] || '#05d9e8';
+  const sim = ctx.sim || null;
+  const mode = ctx.mode || (sim && sim.arcade ? 'arcade' : 'level');
+  const isArcade = mode === 'arcade' || !!(sim && sim.arcade);
+  const vendorItems = Array.isArray(ctx.vendorItems) ? ctx.vendorItems : null;
+  const hasVendor = !isArcade && (!!ctx.canVendor || !!(vendorItems && vendorItems.length) || kind === 'vendor');
+  const rawKind = kind || ctx.activeTab || 'inventory';
+  const activeKind = isArcade ? 'pause' : rawKind;
+  const focusIdx = typeof ctx.focusIdx === 'number' ? ctx.focusIdx : -1;
+  const lbls = ctx.padLabels || {};
+  const C = hero && hero.cls ? heroClass(hero) : CLASSES.ronin;
+  const S = hero && hero.cls ? heroStats(hero) : null;
+  const freePts = (!isArcade && hero) ? pointsFree(hero) : 0;
+  const heroName = (hero && hero.name) ? `${hero.name} (${C.name})` : C.name;
+  const isSplit = ctx.isSplit !== false;
+
+  if (paneEl.style && paneEl.style.setProperty) {
+    paneEl.style.setProperty('--pane-accent', accent);
+  }
+
+  const headHtml = `<div class="split-pane-head">
+    <div class="split-pane-title">
+      <span class="split-pane-tag" style="background:${accent};color:#040810">P${pIdx + 1}</span>
+      <span>${esc(heroName)}</span>
+      ${hero ? `<span class="dim">LV ${hero.lvl}${!isArcade ? ` · ${hero.credits || 0} ¢` : ''}</span>` : ''}
+    </div>
+    <span class="split-live-pill">LIVE · GAME NOT PAUSED</span>
+    <button type="button" class="split-pane-close" data-pane-act="resume" title="Close menu">×</button>
+  </div>`;
+
+  const tabs = [];
+  if (!isArcade) {
+    tabs.push(['tab-inv', 'Inventory', activeKind === 'inventory']);
+    tabs.push(['tab-char', `Skills${freePts ? ` (+${freePts})` : ''}`, activeKind === 'character']);
+    if (hasVendor) tabs.push(['tab-vendor', 'Vendor', activeKind === 'vendor']);
+  }
+  tabs.push(['tab-pause', 'Menu', activeKind === 'pause']);
+  const tabsHtml = `<div class="split-pane-tabs">${tabs.map(([act, label, on]) =>
+    `<button type="button" class="split-pane-tab${on ? ' active' : ''}" data-pane-act="${act}">${esc(label)}</button>`
+  ).join('')}</div>`;
+
+  let bodyHtml = '';
+
+  if (activeKind === 'inventory' && hero && S) {
+    const stims = hero.stims || 0;
+    const statsHtml = `<div class="split-stat-row">
+      <span>DMG <b>${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}</b></span>
+      <span>HP <b>${Math.ceil(Math.max(0, hero.hp))}/${Math.round(S.maxHp)}</b></span>
+      <span>ARM <b>${Math.round(S.armor)}</b></span>
+      <span>CRIT <b>${Math.round(S.crit)}%</b></span>
+      <span>STIMS <b>×${stims}</b></span>
+      ${stims > 0 ? `<button type="button" class="split-btn sm primary" data-pane-act="use-bag" data-slot="stim">Use Stim</button>` : ''}
+    </div>`;
+
+    const eqCards = SLOTS.map((slot) => {
+      const it = hero.eq && hero.eq[slot];
+      if (!it) {
+        return `<div class="split-item-row" style="opacity:0.55">
+          <div class="split-item-info"><div class="split-item-name">${esc(SLOT_NAMES[slot])}</div><div class="split-item-meta">Empty slot</div></div>
+        </div>`;
+      }
+      const R = RARITY[it.rarity] || RARITY[0];
+      const summary = itemLines(it).slice(0, 1).map(([l]) => l).join(' · ');
+      return `<div class="split-item-row" style="border-left:3px solid ${R.color}">
+        <div class="split-item-info">
+          <div class="split-item-name" style="color:${R.color}">${esc(it.name)}</div>
+          <div class="split-item-meta">${esc(SLOT_NAMES[slot])}${summary ? ` · ${esc(summary)}` : ''}</div>
+        </div>
+        <div class="split-item-acts">
+          <button type="button" class="split-btn sm" data-pane-act="unequip" data-slot="${slot}">Unequip</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    const bag = Array.isArray(hero.inv) ? hero.inv : [];
+    const bagHtml = bag.length
+      ? bag.map((it, i) => {
+        const R = RARITY[it.rarity] || RARITY[0];
+        const summary = itemLines(it).slice(0, 2).map(([l]) => l).join(' · ');
+        const salv = Math.max(5, Math.round((it.value || 10) * 0.6));
+        const isConsumable = it.kind === 'stim' || it.consumable;
+        return `<div class="split-item-row" style="border-left:3px solid ${R.color}">
+          <div class="split-item-info">
+            <div class="split-item-name" style="color:${R.color}">${esc(it.name)}</div>
+            <div class="split-item-meta">${esc(SLOT_NAMES[it.slot] || it.slot || 'Item')} · ${esc(summary || `${it.value || 0} ¢`)}</div>
+          </div>
+          <div class="split-item-acts">
+            ${isConsumable
+              ? `<button type="button" class="split-btn sm primary" data-pane-act="use-bag" data-idx="${i}">Use</button>`
+              : `<button type="button" class="split-btn sm primary" data-pane-act="equip" data-idx="${i}">Equip</button>`}
+            <button type="button" class="split-btn sm" data-pane-act="salvage-bag" data-idx="${i}">Salv ${salv}¢</button>
+            <button type="button" class="split-btn sm danger" data-pane-act="drop-bag" data-idx="${i}">Drop</button>
+          </div>
+        </div>`;
+      }).join('')
+      : '<div class="split-stat-row"><span>Backpack empty — pick up loot on the floor.</span></div>';
+
+    bodyHtml = `${statsHtml}
+      <div class="split-sec-title">EQUIPPED GEAR</div>
+      <div class="split-pane-grid cols-2">${eqCards}</div>
+      <div class="split-sec-title">BACKPACK (${bag.length} / ${INV_SIZE})</div>
+      <div class="split-pane-grid cols-1">${bagHtml}</div>`;
+  } else if (activeKind === 'character' && hero && S) {
+    const headerStats = `<div class="split-stat-row">
+      <span>${esc(C.title)} · LV <b>${hero.lvl}</b></span>
+      <span>XP <b>${hero.xp}/${xpToNext(hero.lvl)}</b></span>
+      <span>Free Pts <b style="color:${freePts ? '#ffd02a' : 'inherit'}">${freePts}</b></span>
+    </div>`;
+
+    const loadoutHtml = SKILL_SLOTS.map((sl) => {
+      const curId = abilityId(hero, sl);
+      const unlocked = Object.entries(ABILITIES)
+        .filter(([id, a]) => a.cls === C.id && a.slot === sl && isAbilityUnlocked(hero, id));
+      const btns = unlocked.map(([aid, ab]) => {
+        const on = aid === curId;
+        return `<button type="button" class="split-btn sm${on ? ' active' : ''}" data-pane-act="skill-slot" data-slot="${sl}" data-skill="${aid}">${SKILL_GLYPH[aid] || '◉'} ${esc(ab.name)}${on ? ' ★' : ''}</button>`;
+      }).join('');
+      return `<div class="split-item-row">
+        <div class="split-item-info"><div class="split-item-name">${esc(SLOT_TITLES[sl] || sl)}</div></div>
+        <div class="split-item-acts">${btns}</div>
+      </div>`;
+    }).join('');
+
+    const treesHtml = C.trees.map((tid) => {
+      const T = TREES[tid];
+      const spent = pointsSpent(hero, tid);
+      const nodesHtml = T.nodes.map((node) => {
+        const r = (hero.skills && hero.skills[node.id]) || 0;
+        const open = spent >= TIER_REQ[node.tier];
+        const can = canLearn(hero, node.id);
+        const actAb = node.active ? ABILITIES[node.active] : null;
+        const isEq = actAb && abilityId(hero, actAb.slot) === node.active;
+        const cls = 'split-skill-card' + (isEq ? ' equipped' : '') + (can ? ' can' : '') + (r >= node.max ? ' max' : '') + (!open ? ' locked' : '');
+        let actBtn = '';
+        if (can) {
+          actBtn = `<button type="button" class="split-btn sm primary" data-pane-act="skill-up" data-skill="${node.id}">Upgrade (${r}/${node.max})</button>`;
+        } else if (actAb && r > 0 && !isEq) {
+          actBtn = `<button type="button" class="split-btn sm" data-pane-act="skill-slot" data-slot="${actAb.slot}" data-skill="${node.active}">Equip Skill</button>`;
+        } else {
+          const status = r >= node.max ? 'MAX' : !open ? `Need ${TIER_REQ[node.tier]} pts` : `${r}/${node.max}`;
+          actBtn = `<button type="button" class="split-btn sm" disabled>${esc(status)}</button>`;
+        }
+        return `<div class="${cls}">
+          <div class="split-item-info">
+            <div class="split-item-name">${esc(node.name)} <span class="dim">${'●'.repeat(r)}${'○'.repeat(node.max - r)}</span>${isEq ? ' ★' : ''}</div>
+            <div class="split-item-meta">${esc(node.desc(Math.max(1, r)))}</div>
+          </div>
+          <div class="split-item-acts">${actBtn}</div>
+        </div>`;
+      }).join('');
+      return `<div class="split-sec-title">${esc(T.name.toUpperCase())} (${spent} PTS)</div><div class="split-pane-grid cols-1">${nodesHtml}</div>`;
+    }).join('');
+
+    const coreStats = `<div class="split-sec-title">CORE STATS</div>
+      <div class="split-pane-grid cols-2">
+        <div class="split-stat-row"><span>Weapon DMG</span><b>${Math.round(S.dmgRange[0])}–${Math.round(S.dmgRange[1])}</b></div>
+        <div class="split-stat-row"><span>Attacks/s</span><b>${(1 / S.attackTime).toFixed(2)}</b></div>
+        <div class="split-stat-row"><span>Integrity</span><b>${Math.round(S.maxHp)}</b></div>
+        <div class="split-stat-row"><span>Energy</span><b>${Math.round(S.maxEn)}</b></div>
+        <div class="split-stat-row"><span>Armor</span><b>${Math.round(S.armor)}</b></div>
+        <div class="split-stat-row"><span>Crit</span><b>${Math.round(S.crit)}% ×${(1 + S.critDmg / 100).toFixed(2)}</b></div>
+        <div class="split-stat-row"><span>Skill DMG</span><b>+${Math.round(S.tech)}%</b></div>
+        <div class="split-stat-row"><span>Move</span><b>${S.move >= 0 ? '+' : ''}${Math.round(S.move)}%</b></div>
+      </div>`;
+
+    bodyHtml = `${headerStats}
+      <div class="split-sec-title">ACTIVE SKILL LOADOUT</div>
+      <div class="split-pane-grid cols-1">${loadoutHtml}</div>
+      ${treesHtml}
+      ${coreStats}`;
+  } else if (activeKind === 'vendor' && hero) {
+    const stock = vendorItems || [];
+    const credits = hero.credits || 0;
+    const stockHtml = stock.length
+      ? stock.map((it, i) => {
+        const R = RARITY[it.rarity] || RARITY[0];
+        const price = it.price != null ? it.price : ((it.value || 1) * 4);
+        const afford = credits >= price;
+        const summary = itemLines(it).slice(0, 2).map(([l]) => l).join(' · ');
+        return `<div class="split-item-row" style="border-left:3px solid ${R.color}">
+          <div class="split-item-info">
+            <div class="split-item-name" style="color:${R.color}">${esc(it.name)}</div>
+            <div class="split-item-meta">${esc(SLOT_NAMES[it.slot] || it.slot || 'Item')}${summary ? ` · ${esc(summary)}` : ''}</div>
+          </div>
+          <div class="split-item-acts">
+            <button type="button" class="split-btn sm${afford ? ' primary' : ''}" data-pane-act="buy-item" data-idx="${i}" ${afford ? '' : 'disabled'}>Buy ${price}¢</button>
+          </div>
+        </div>`;
+      }).join('')
+      : '<div class="split-stat-row"><span>No stock available — move near a Vendor terminal.</span></div>';
+
+    const bag = Array.isArray(hero.inv) ? hero.inv : [];
+    const sellHtml = bag.length
+      ? bag.map((it, i) => {
+        const R = RARITY[it.rarity] || RARITY[0];
+        return `<div class="split-item-row" style="border-left:3px solid ${R.color}">
+          <div class="split-item-info">
+            <div class="split-item-name" style="color:${R.color}">${esc(it.name)}</div>
+            <div class="split-item-meta">${esc(SLOT_NAMES[it.slot] || it.slot || 'Item')} · worth ${it.value || 0} ¢</div>
+          </div>
+          <div class="split-item-acts">
+            <button type="button" class="split-btn sm primary" data-pane-act="sell-item" data-idx="${i}">Sell ${it.value || 0}¢</button>
+            <button type="button" class="split-btn sm" data-pane-act="equip" data-idx="${i}">Equip</button>
+          </div>
+        </div>`;
+      }).join('')
+      : '<div class="split-stat-row"><span>Your backpack is empty.</span></div>';
+
+    bodyHtml = `<div class="split-stat-row"><span>VENDOR TERMINAL</span><span>Credits <b style="color:#ffd02a">${credits} ¢</b></span></div>
+      <div class="split-sec-title">BUY GEAR (${stock.length})</div>
+      <div class="split-pane-grid cols-1">${stockHtml}</div>
+      <div class="split-sec-title">SELL FROM BAG (${bag.length})</div>
+      <div class="split-pane-grid cols-1">${sellHtml}</div>`;
+  } else {
+    // 'pause' (Personal Quick Menu — non-pausing!)
+    const splitToggleLbl = isSplit ? 'Switch to Single Screen (Shared)' : 'Switch to Split Screen';
+    bodyHtml = `<div class="split-stat-row"><span>Personal menu for <b>P${pIdx + 1}</b> — action stays LIVE for everyone!</span></div>
+      <div class="split-pane-grid cols-1">
+        <button type="button" class="split-btn block primary" data-pane-act="resume">Resume Playing</button>
+        ${!isArcade ? `<button type="button" class="split-btn block" data-pane-act="tab-inv">Inventory &amp; Gear</button>` : ''}
+        ${!isArcade ? `<button type="button" class="split-btn block" data-pane-act="tab-char">Skills &amp; Stats${freePts ? ` (+${freePts} pts)` : ''}</button>` : ''}
+        ${hasVendor ? `<button type="button" class="split-btn block" data-pane-act="tab-vendor">Vendor Terminal</button>` : ''}
+        <button type="button" class="split-btn block" data-pane-act="toggle-split">${esc(splitToggleLbl)}</button>
+        <button type="button" class="split-btn block" data-pane-act="open-global-options">Global Options (Pauses Game)</button>
+        <button type="button" class="split-btn block" data-pane-act="open-coop">Co-op Party Setup (Pauses Game)</button>
+        ${mode === 'level' ? `<button type="button" class="split-btn block" data-pane-act="to-hub">Return to Hub</button>` : ''}
+        <button type="button" class="split-btn block danger" data-pane-act="to-title">Return to Title</button>
+      </div>`;
+  }
+
+  const confirmLbl = lbls.confirm || 'A';
+  const cancelLbl = lbls.cancel || 'B';
+  const tabLbl = (lbls.tabL && lbls.tabR) ? `${lbls.tabL}/${lbls.tabR}` : 'LB/RB';
+  const footHtml = `<div class="split-pane-foot">Click or D-Pad · <b>${esc(confirmLbl)}</b> Select · <b>${esc(cancelLbl)}</b> Close${!isArcade ? ` · <b>${esc(tabLbl)}</b> Tabs` : ''}</div>`;
+
+  paneEl.innerHTML = `${headHtml}${tabsHtml}<div class="split-pane-body">${bodyHtml}</div>${footHtml}`;
+
+  const focusables = paneEl.querySelectorAll ? Array.from(paneEl.querySelectorAll('[data-pane-act]:not(:disabled)')) : [];
+  if (focusIdx >= 0 && focusables.length) {
+    const fi = Math.max(0, Math.min(focusables.length - 1, focusIdx));
+    const el = focusables[fi];
+    if (el && el.classList) el.classList.add('pad-focus');
+    if (el && typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ block: 'nearest' }); } catch (_) { /* ignore */ }
+    }
+  }
+  return { focusables, count: focusables.length };
 }

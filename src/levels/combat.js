@@ -33,29 +33,30 @@ export function partyScale(n) {
     players: k + 1,
     countMult: +(1 + k * 0.34).toFixed(2),
     capMult: +(1 + k * 0.38).toFixed(2),
-    eliteBonus: +(k * 0.05).toFixed(2),
-    bossEscorts: 3 + k * 2,
-    hpMult: +(1 + k * 0.52).toFixed(2),
-    bossHpMult: +(1 + k * 0.62).toFixed(2),
-    dmgMult: +(1 + k * 0.14).toFixed(2),
+    eliteBonus: +(k * 0.04).toFixed(2),
+    bossEscorts: 2 + k * 2,
+    hpMult: +(1 + k * 0.38).toFixed(2),
+    bossHpMult: +(1 + k * 0.48).toFixed(2),
+    dmgMult: +(1 + k * 0.08).toFixed(2),
     lootMult: +(1 + k * 0.52).toFixed(2),
     luckBonus: +(k * 0.20).toFixed(2),
     creditMult: +(1 + k * 0.40).toFixed(2),
   };
 }
 
-// 10 distinct enemy archetypes (tuned for tense, fair ARPG pacing)
+// 10 distinct enemy archetypes + Gauntlet Arcade spawner pod (backed down for snappy, heroic 1.0x pacing)
 const ARCH = {
-  thug:      { type: A_HUMAN,   bulk: 1.0,  hp: 46,  dmg: 8,   speed: 3.8, r: 0.42, reach: 1.6,  cd: 1.1,  wind: 0.32, xp: 10, armor: 2,  by: 0.95, br: 1.1 },
-  gunner:    { type: A_HUMAN,   bulk: 0.88, hp: 36,  dmg: 6.5, speed: 3.2, r: 0.38, range: 11.5, cd: 1.7,  wind: 0.45, xp: 11, armor: 2,  by: 0.95, br: 1.1, burst: 2 },
-  drone:     { type: A_DRONE,   bulk: 1.0,  hp: 28,  dmg: 6.5, speed: 4.4, r: 0.5,  range: 10,   cd: 1.4,  wind: 0.36, xp: 10, armor: 1,  by: 1.5,  br: 0.85 },
-  crawler:   { type: A_CRAWLER, bulk: 1.0,  hp: 22,  dmg: 5.5, speed: 5.9, r: 0.48, reach: 1.35, cd: 0.8,  wind: 0.20, xp: 7,  armor: 0,  by: 0.4,  br: 1.0 },
-  brute:     { type: A_BRUTE,   bulk: 1.75, hp: 130, dmg: 16,  speed: 2.7, r: 0.68, reach: 2.2,  cd: 1.9,  wind: 0.55, xp: 28, armor: 10, by: 1.05, br: 1.4, slam: true },
-  sniper:    { type: A_HUMAN,   bulk: 0.78, hp: 34,  dmg: 16,  speed: 3.0, r: 0.36, range: 16.0, cd: 2.7,  wind: 0.90, xp: 15, armor: 1,  by: 0.95, br: 1.1, sniper: true },
-  hacker:    { type: A_HUMAN,   bulk: 0.82, hp: 42,  dmg: 8,   speed: 3.1, r: 0.38, range: 11.5, cd: 2.3,  wind: 0.58, xp: 16, armor: 2,  by: 0.95, br: 1.1, hacker: true },
-  riot:      { type: A_BRUTE,   bulk: 1.45, hp: 105, dmg: 11,  speed: 2.8, r: 0.58, reach: 1.85, cd: 1.5,  wind: 0.45, xp: 20, armor: 14, by: 1.0,  br: 1.25, frontShield: true },
-  bomber:    { type: A_DRONE,   bulk: 1.1,  hp: 24,  dmg: 18,  speed: 5.3, r: 0.48, reach: 1.7,  cd: 0.65, wind: 0.42, xp: 13, armor: 0,  by: 1.35, br: 0.9, bomber: true },
-  commander: { type: A_BRUTE,   bulk: 1.55, hp: 145, dmg: 12,  speed: 3.1, r: 0.60, range: 11.0, reach: 1.9, cd: 1.6, wind: 0.48, xp: 34, armor: 12, by: 1.1, br: 1.35, leader: true },
+  thug:      { type: A_HUMAN,   bulk: 1.0,  hp: 34,  dmg: 6.0,  speed: 3.8, r: 0.42, reach: 1.6,  cd: 1.15, wind: 0.34, xp: 10, armor: 1,  by: 0.95, br: 1.1 },
+  gunner:    { type: A_HUMAN,   bulk: 0.88, hp: 26,  dmg: 4.8,  speed: 3.2, r: 0.38, range: 11.5, cd: 1.8,  wind: 0.48, xp: 11, armor: 1,  by: 0.95, br: 1.1, burst: 2 },
+  drone:     { type: A_DRONE,   bulk: 1.0,  hp: 21,  dmg: 4.8,  speed: 4.4, r: 0.5,  range: 10,   cd: 1.45, wind: 0.38, xp: 10, armor: 0,  by: 1.5,  br: 0.85 },
+  crawler:   { type: A_CRAWLER, bulk: 1.0,  hp: 16,  dmg: 4.2,  speed: 5.7, r: 0.48, reach: 1.35, cd: 0.85, wind: 0.22, xp: 7,  armor: 0,  by: 0.4,  br: 1.0 },
+  brute:     { type: A_BRUTE,   bulk: 1.75, hp: 92,  dmg: 11.5, speed: 2.7, r: 0.68, reach: 2.2,  cd: 1.95, wind: 0.58, xp: 28, armor: 7,  by: 1.05, br: 1.4, slam: true },
+  sniper:    { type: A_HUMAN,   bulk: 0.78, hp: 24,  dmg: 11.5, speed: 3.0, r: 0.36, range: 16.0, cd: 2.8,  wind: 0.95, xp: 15, armor: 1,  by: 0.95, br: 1.1, sniper: true },
+  hacker:    { type: A_HUMAN,   bulk: 0.82, hp: 30,  dmg: 6.0,  speed: 3.1, r: 0.38, range: 11.5, cd: 2.4,  wind: 0.60, xp: 16, armor: 1,  by: 0.95, br: 1.1, hacker: true },
+  riot:      { type: A_BRUTE,   bulk: 1.45, hp: 76,  dmg: 8.0,  speed: 2.8, r: 0.58, reach: 1.85, cd: 1.55, wind: 0.46, xp: 20, armor: 10, by: 1.0,  br: 1.25, frontShield: true },
+  bomber:    { type: A_DRONE,   bulk: 1.1,  hp: 18,  dmg: 13.0, speed: 5.1, r: 0.48, reach: 1.7,  cd: 0.70, wind: 0.45, xp: 13, armor: 0,  by: 1.35, br: 0.9, bomber: true },
+  commander: { type: A_BRUTE,   bulk: 1.55, hp: 102, dmg: 9.0,  speed: 3.1, r: 0.60, range: 11.0, reach: 1.9, cd: 1.65, wind: 0.50, xp: 34, armor: 8, by: 1.1, br: 1.35, leader: true },
+  spawner:   { type: A_DRONE,   bulk: 1.6,  hp: 68,  dmg: 0,    speed: 0,   r: 0.72, reach: 0,    cd: 3.8,  wind: 0,    xp: 0,  armor: 2,  by: 1.2,  br: 1.35, spawner: true },
 };
 
 // Squad compositions per theme: { name, leader: [arch, title], minions: [[arch, title, min, max], ...] }
@@ -146,6 +147,7 @@ export class Sim {
     this.beams = [];   // short-lived 3D laser/arc/LAN connector beams
     this.lanAuras = []; // squad-wide active LAN packet buffs [{ id, name, ownerIdx, left, maxLeft, col, mult, buff }]
     this.time = 0;
+    this.splitScreen = !!(ctx && ctx.splitScreen);
     this.depth = ctx.level ? ctx.level.depth : 0;
     this.difficulty = Math.max(0.4, Math.min(2.0, Number(ctx.difficulty) || 1.0));
     this.boss = null;
@@ -188,7 +190,19 @@ export class Sim {
       spawns: ctx.royale.spawns || [[0, 22], [22, 0], [0, -22], [-22, 0]],
       supplyPos: ctx.royale.supplyPos || [0, -1.6],
     } : null;
-    if (ctx.layout) this.populate();
+    this.arcade = ctx.arcade ? {
+      floor: ctx.arcade.floor || 1,
+      score: ctx.arcade.score || 0,
+      combo: 0,
+      comboT: 0,
+      bestCombo: ctx.arcade.bestCombo || 0,
+      kills: ctx.arcade.kills || 0,
+      spawnersLeft: 0,
+    } : null;
+    if (ctx.layout) {
+      if (this.arcade) this.populateArcade();
+      else this.populate();
+    }
   }
 
   get hero() { return this.pStates[0].hero; }
@@ -252,6 +266,8 @@ export class Sim {
       if (b.left <= 0) continue;
       if (b.dr) m.dr += b.dr;
       if (b.haste) m.haste += b.haste;
+      if (b.move) m.move += b.move;
+      if (b.dmgBoost) m.dmg += b.dmgBoost;
       if (b.crit) m.crit += b.crit;
       if (b.thorns) m.thorns += b.thorns;
       if (b.slow) m.slow = Math.max(m.slow, b.slow);
@@ -426,38 +442,93 @@ export class Sim {
     }
   }
 
+  populateArcade() {
+    const L = this.layout, T = LV.T, R = this.R, sc = this.scale;
+    const free = (r) => r.tiles.filter(([x, z]) => !L.blocked[z * L.W + x]);
+    const pool = ROSTER[this.level.theme] || ROSTER.drains;
+    const pick = () => {
+      const tot = pool.reduce((a, p) => a + p[2], 0);
+      let x = R() * tot;
+      for (const p of pool) { x -= p[2]; if (x <= 0) return p; }
+      return pool[0];
+    };
+    const fl = this.arcade.floor;
+    const bossFloor = fl % 3 === 0;
+    let pods = 0;
+
+    for (const r of L.live) {
+      if (r.role === 'entrance') continue;
+      const tiles = free(r);
+      if (tiles.length < 2) continue;
+      // Place 1-2 destructible Gauntlet Spawner Pods in non-entrance rooms!
+      const nPods = r.role === 'hall' || tiles.length > 26 ? 2 : 1;
+      for (let k = 0; k < nPods && pods < Math.round((8 + fl * 1.2) * sc.capMult); k++) {
+        const [tx, tz] = tiles[Math.floor(((k + 0.5) / nPods) * tiles.length)];
+        const pod = this.spawn('spawner', 'NEXUS POD', (tx + 0.5) * T, (tz + 0.5) * T, { pack: -1 });
+        if (pod) {
+          pod.cd = 1.6 + R() * 2.2;
+          pods++;
+        }
+      }
+      // Initial beat-'em-up fodder swarm in each room
+      const nMob = Math.min(tiles.length, Math.round((3 + R() * 3) * sc.countMult));
+      for (let i = 0; i < nMob; i++) {
+        const [tx, tz] = tiles[Math.floor(R() * tiles.length)];
+        const e = pick();
+        const elite = fl >= 2 && R() < 0.08 + sc.eliteBonus;
+        this.spawn(e[0], e[1], (tx + 0.5) * T, (tz + 0.5) * T, { elite, pack: r.id });
+      }
+      // Scatter walk-over Food / Score pickups in rooms!
+      if (R() < 0.55) {
+        const [tx, tz] = tiles[Math.floor(R() * tiles.length)];
+        this.drop((tx + 0.5) * T, (tz + 0.5) * T, R() < 0.5 ? 'food' : 'score', 150);
+      }
+    }
+    this.arcade.spawnersLeft = pods;
+
+    if (bossFloor) {
+      const ex = L.exit.tile;
+      const [base, name] = BOSS[this.level.theme] || BOSS.drains;
+      const room = L.rooms[L.exit.room];
+      const tiles = free(room).filter(([x, z]) => Math.hypot(x - ex[0], z - ex[1]) > 2.5);
+      const [bx, bz] = tiles.length ? tiles[Math.floor(tiles.length / 2)] : [ex[0], ex[1] + 2];
+      this.boss = this.spawn(base, name, (bx + 0.5) * T, (bz + 0.5) * T, { boss: true, leader: true, pack: -1 });
+    }
+  }
+
   spawn(arch, name, x, z, o = {}) {
     const A = ARCH[arch] || ARCH.thug, d = this.depth, sc = this.scale;
     const th = this.theme.look;
     const lvl = d + 1;
-    // Balanced depth curve: meaningful challenge without bullet-sponge early floors
-    const depthHp = 1 + d * 0.34 + d * d * 0.008;
-    const depthDmg = 1 + d * 0.17;
-    let hp = A.hp * depthHp * (o.boss ? sc.bossHpMult : sc.hpMult);
-    let dmg = A.dmg * depthDmg * sc.dmgMult;
-    let armor = (A.armor || 0) + d * 2.2;
-    let scale = 1, xp = A.xp * (1 + d * 0.55), label = name;
+    // Snappy, heroic base curve (backed down from punishing early floors; Difficulty slider scales up to 2.0x)
+    const depthHp = 1 + d * 0.28 + d * d * 0.006;
+    const depthDmg = 1 + d * 0.13;
+    const arcMult = this.arcade && !o.boss && !A.spawner ? 0.76 : 1.0;
+    let hp = A.hp * depthHp * arcMult * (o.boss ? sc.bossHpMult : sc.hpMult);
+    let dmg = A.dmg * depthDmg * (this.arcade ? 0.85 : 1.0) * sc.dmgMult;
+    let armor = (A.armor || 0) + d * 1.6;
+    let scale = A.spawner ? 1.35 : 1, xp = A.xp * (1 + d * 0.55), label = name;
 
     // Distinct archetype base colors
     let col = [1, 0.16, 0.24];
-    if (A.sniper) col = [1, 0.08, 0.12];
+    if (A.spawner) col = [0.95, 0.18, 0.95];
+    else if (A.sniper) col = [1, 0.08, 0.12];
     else if (A.hacker) col = [0.68, 0.25, 1.0];
     else if (A.frontShield) col = [0.25, 0.65, 1.0];
     else if (A.bomber) col = [1.0, 0.42, 0.08];
     else if (A.leader) col = [1.0, 0.72, 0.12];
 
     const isLeader = !!(o.leader || A.leader);
-    // Do NOT stack full leader × elite multipliers on top of each other!
     if (o.boss) {
-      hp *= 9.5; dmg *= 1.55; armor += 16;
+      hp *= 7.2; dmg *= 1.35; armor += 12;
       scale = arch === 'drone' ? 2.6 : 1.72; xp *= 10;
       col = hex(th.accent === '#ffffff' ? th.neon[0] : th.accent);
     } else if (o.elite) {
-      hp *= 2.15; dmg *= 1.24; armor += 8; scale = Math.max(scale, 1.26); xp *= 3.0;
+      hp *= 1.85; dmg *= 1.16; armor += 5; scale = Math.max(scale, 1.26); xp *= 3.0;
       col = [1.0, 0.85, 0.2];
       label = `${ELITE_WORDS[Math.floor(this.R() * ELITE_WORDS.length)]} ${name}`;
     } else if (isLeader) {
-      hp *= 1.55; dmg *= 1.15; armor += 5; scale = Math.max(scale, 1.16); xp *= 2.1;
+      hp *= 1.38; dmg *= 1.10; armor += 3; scale = Math.max(scale, 1.16); xp *= 2.1;
       col = [1.0, 0.68, 0.14];
     }
     const baseMaxHp = Math.max(5, Math.round(hp));
@@ -556,8 +627,25 @@ export class Sim {
   }
   abDamage(ab, k = 1, st = this.pStates[0]) { return this.rollDamage((ab.mult || 0) * k, false, st); }
 
+  shouldTether() { return !this.splitScreen; }
+
+  inputMenuOpen(player, inputObj) {
+    if (inputObj && typeof inputObj.menuOpen === 'boolean') return inputObj.menuOpen;
+    if (player && typeof player.menuOpen === 'boolean') return player.menuOpen;
+    if (player && player.input && typeof player.input.menuOpen === 'boolean') return player.input.menuOpen;
+    return null;
+  }
+
+  isMenuOpen(player, inputObj) {
+    const explicit = this.inputMenuOpen(player, inputObj);
+    if (explicit !== null) return explicit;
+    const st = player ? this.stateOf(player) : null;
+    return !!(st && st.menuOpen);
+  }
+
   canUse(slot, p) {
     const st = this.stateOf(p);
+    if (this.isMenuOpen(p)) return false;
     const ab = slot === 'stim' ? { cost: 0 } : st.ab[slot];
     if (!ab) return false;
     if (ab.reservePct) return !st.downed && st.cd[slot] <= 0 && st.hero.hp > 0;
@@ -637,7 +725,7 @@ export class Sim {
   // ------------------------------------------------------------ basic attack
   attack(player, yaw, target) {
     const st = this.stateOf(player);
-    if (st.downed || st.cd.attack > 0 || st.hero.hp <= 0) return false;
+    if (st.downed || st.cd.attack > 0 || st.hero.hp <= 0 || this.isMenuOpen(player)) return false;
     const S = st.stats, W = S.weapon;
     const lm = this.liveMods(st);
     const hasteFactor = 1 + (lm.haste || 0) / 100;
@@ -782,7 +870,7 @@ export class Sim {
         this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.5, t: 0, life: 0.75, col: ab.col, emit: 7, max: 11 });
         for (const p of this.players) {
           const pst = this.stateOf(p);
-          if (p !== player) this.addBeam(player.x, this.floorY + 1.35, player.z, p.x, this.floorY + 1.35, p.z, ab.col, 0.055, 0.45, 7);
+          if (p !== player && Math.hypot(p.x - player.x, p.z - player.z) < 26) this.addBeam(player.x, this.floorY + 1.35, player.z, p.x, this.floorY + 1.35, p.z, ab.col, 0.055, 0.45, 7);
           if (ab.shieldPct && !pst.downed) this.grantShield(pst, Math.round(pst.stats.maxHp * ab.shieldPct * mult));
         }
         this.floaters.push({ x: player.x, y: 2.55, z: player.z, text: `LAN ON: ${ab.name.toUpperCase()} (−${Math.round(ab.reservePct * 100)}% EN)`, col: colHex, big: true, t: 0 });
@@ -802,7 +890,7 @@ export class Sim {
       this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.5, t: 0, life: 0.75, col: ab.col, emit: 7, max: 11 });
       for (const p of this.players) {
         const pst = this.stateOf(p);
-        if (p !== player) {
+        if (p !== player && Math.hypot(p.x - player.x, p.z - player.z) < 26) {
           this.addBeam(player.x, this.floorY + 1.35, player.z, p.x, this.floorY + 1.35, p.z, ab.col, 0.055, 0.45, 7);
         }
         if (ab.shieldPct && !pst.downed) this.grantShield(pst, Math.round(pst.stats.maxHp * ab.shieldPct * mult));
@@ -1191,7 +1279,47 @@ export class Sim {
     e.dying = 0.001; e.state = 'dead';
     const st = this.stateOf(killerSt);
     this.events('kill', { e, idx: st.idx });
-    this.gainXp(e.xp);
+    if (!this.arcade) this.gainXp(e.xp);
+
+    // Gauntlet Arcade: combo multiplier, score pops, spawner explosion & walk-over beat-'em-up pickups (zero gear clutter!)
+    if (this.arcade) {
+      const ar = this.arcade;
+      ar.kills++;
+      ar.combo++;
+      ar.comboT = 4.6;
+      if (ar.combo > ar.bestCombo) ar.bestCombo = ar.combo;
+      const mult = 1 + Math.min(7, Math.floor(ar.combo / 4));
+      const basePts = e.boss ? 2500 : e.A.spawner ? 500 : e.elite ? 250 : e.leader ? 200 : 100;
+      const pts = basePts * mult;
+      ar.score += pts;
+      if (e.A.spawner) {
+        ar.spawnersLeft = Math.max(0, this.enemies.filter((o) => !o.dying && o.A.spawner).length);
+        this.fx.push({ kind: 'nova', mode: RM_CRASH, x: e.x, z: e.z, yaw: 0, r: 0.4, t: 0, life: 0.48, col: [0.95, 0.2, 1.0], emit: 7, max: 5.5 });
+        this.shake = Math.max(this.shake, 0.45);
+        this.floaters.push({ x: e.x, y: 2.6, z: e.z, text: `POD SMASHED +${pts}`, col: '#ff52f0', big: true, t: 0 });
+        this.events('explode', { x: e.x, z: e.z, idx: st.idx });
+      } else if (e.boss || mult >= 3) {
+        this.floaters.push({ x: e.x, y: 2.3, z: e.z, text: `+${pts} (×${mult})`, col: '#ffd02a', big: e.boss, t: 0 });
+      }
+      const R = this.R;
+      if (e.boss) {
+        this.drop(e.x, e.z, 'food', 1);
+        this.drop(e.x + 0.9, e.z, 'overdrive', 1);
+        this.drop(e.x - 0.9, e.z, 'score', 500);
+        this.events('boss', { e });
+      } else if (e.A.spawner) {
+        const roll = R();
+        this.drop(e.x, e.z, roll < 0.48 ? 'food' : roll < 0.78 ? 'overdrive' : 'bomb', 1);
+        this.drop(e.x + 0.6, e.z, 'score', 250);
+      } else {
+        const roll = R();
+        if (roll < 0.14) this.drop(e.x, e.z, 'food', 1);
+        else if (roll < 0.20) this.drop(e.x, e.z, 'overdrive', 1);
+        else if (roll < 0.23) this.drop(e.x, e.z, 'bomb', 1);
+        else if (roll < 0.52) this.drop(e.x, e.z, 'score', 100);
+      }
+      return;
+    }
 
     // Volatile bomber explodes on death!
     if (e.A.bomber) {
@@ -1255,7 +1383,7 @@ export class Sim {
         cls: this.pickDropClass(),
         rarity: i < guaranteedRare ? 2 + (R() < 0.22 ? 1 : 0) : undefined,
       });
-      this.drop(e.x, e.z, 'item', 1, it);
+      this.drop(e.x, e.z, 'item', 1, it, { dropGrace: 0 });
     }
     if (this.royale) this.royale.kills++;
     if (e === this.boss) {
@@ -1269,7 +1397,7 @@ export class Sim {
     this.drop(x, z, 'credits', Math.round((15 + R() * 18) * (1 + this.depth * 0.28) * sc.creditMult));
     const count = 1 + sc.players;
     for (let i = 0; i < count; i++) {
-      this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: this.partyLuck(i === 0 ? 1.2 : 0.6), cls: this.pickDropClass() }));
+      this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: this.partyLuck(i === 0 ? 1.2 : 0.6), cls: this.pickDropClass() }), { dropGrace: 0 });
     }
     const stims = Math.max(1, Math.ceil(sc.players * 0.5));
     for (let i = 0; i < stims; i++) if (i === 0 ? R() < 0.65 : R() < 0.45) this.drop(x, z, 'stim', 1);
@@ -1277,20 +1405,21 @@ export class Sim {
   spill(x, z, luck, item) {
     const R = this.R, sc = this.scale;
     if (item || (sc.players > 1 && R() < 0.03 * (sc.players - 1))) {
-      this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: this.partyLuck(luck), cls: this.pickDropClass() }));
+      this.drop(x, z, 'item', 1, makeItem((R() * 4294967296) >>> 0, this.depth, { luck: this.partyLuck(luck), cls: this.pickDropClass() }), { dropGrace: 0 });
     } else if (R() < Math.min(0.4, 0.13 * sc.lootMult)) {
       this.drop(x, z, 'stim', 1);
     } else {
       this.drop(x, z, 'credits', Math.round((2 + R() * 5) * (1 + this.depth * 0.28) * sc.creditMult));
     }
   }
-  drop(x, z, kind, amount, item) {
+  drop(x, z, kind, amount, item, opts) {
     for (let k = 0; k < 12; k++) {
       const a = this.R() * 6.28, r = 0.6 + this.R() * 1.8;
       const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
       if (this.nav.fits(px, pz, 0.2)) { x = px; z = pz; break; }
     }
-    this.loot.push({ kind, amount, item, x, z, phase: this.R() * 6, t: 0 });
+    const dropGrace = (opts && typeof opts.dropGrace === 'number') ? opts.dropGrace : (kind === 'item' ? 1.5 : 0);
+    this.loot.push({ kind, amount, item, x, z, phase: this.R() * 6, t: 0, dropGrace });
   }
   gainXp(v) {
     const add = Math.round(v);
@@ -1367,8 +1496,13 @@ export class Sim {
     const st = this.stateOf(player);
     if (st.downed || st.hero.hp <= 0) return;
     const h = st.hero;
+    const inMenu = this.isMenuOpen(player);
     for (let i = this.loot.length - 1; i >= 0; i--) {
       const l = this.loot[i];
+      if (!force && l.kind === 'item') {
+        if (inMenu) continue;
+        if (l.dropGrace > 0 && l.t < l.dropGrace) continue;
+      }
       const d = Math.hypot(l.x - player.x, l.z - player.z);
       const reach = l.kind === 'item' ? (force === l ? 1.6 : 0.9) : 1.5;
       if (d > reach) continue;
@@ -1378,6 +1512,39 @@ export class Sim {
         for (const o of this.pStates) o.hero.credits += l.amount;
         this.floaters.push({ x: l.x, y: 1.0, z: l.z, text: `+${l.amount} ¢`, col: '#ffd02a', t: 0 });
         this.events('credits', { amount: l.amount, x: l.x, z: l.z, idx: st.idx });
+      } else if (l.kind === 'score') {
+        const ar = this.arcade;
+        const mult = ar ? 1 + Math.min(7, Math.floor(ar.combo / 4)) : 1;
+        const pts = (l.amount || 100) * mult;
+        if (ar) ar.score += pts;
+        this.floaters.push({ x: l.x, y: 1.3, z: l.z, text: `+${pts} PTS`, col: '#ffd02a', t: 0 });
+        this.events('credits', { amount: pts, x: l.x, z: l.z, idx: st.idx });
+      } else if (l.kind === 'food') {
+        const healAmt = Math.round(st.stats.maxHp * 0.36);
+        this.heal(healAmt, st);
+        st.hero.en = Math.min(this.usableMaxEn(st), st.hero.en + Math.round(st.stats.maxEn * 0.45));
+        this.floaters.push({ x: l.x, y: 1.8, z: l.z, text: `FOOD +${healAmt} HP`, col: '#39ff8a', big: true, t: 0 });
+        this.events('stim', { x: l.x, z: l.z, idx: st.idx });
+      } else if (l.kind === 'overdrive') {
+        this.addBuff(st, { id: 'overdrive', name: 'OVERDRIVE', left: 10, col: [0.1, 0.95, 1.0], haste: 45, move: 25, dmgBoost: 40 });
+        this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.4, t: 0, life: 0.4, col: [0.1, 0.95, 1.0], emit: 6, max: 3.5 });
+        this.floaters.push({ x: l.x, y: 2.1, z: l.z, text: 'OVERDRIVE!', col: '#05d9e8', big: true, t: 0 });
+        this.events('levelup', { lvl: st.hero.lvl, x: l.x, z: l.z, idx: st.idx });
+      } else if (l.kind === 'bomb') {
+        const R = 15;
+        this.fx.push({ kind: 'nova', mode: RM_CRASH, x: player.x, z: player.z, yaw: 0, r: 0.6, t: 0, life: 0.55, col: [1, 0.18, 0.65], emit: 8, max: R });
+        this.shake = Math.max(this.shake, 0.9);
+        this.floaters.push({ x: player.x, y: 2.5, z: player.z, text: 'SMART BOMB!', col: '#ff2a6d', big: true, t: 0 });
+        this.events('explode', { x: player.x, z: player.z, idx: st.idx });
+        const bDmg = Math.round((st.stats.dmgRange[1] * 4.5) * (1 + this.depth * 0.2));
+        for (const e of this.enemies) {
+          if (e.dying) continue;
+          const dx = e.x - player.x, dz = e.z - player.z, dist = Math.hypot(dx, dz);
+          if (dist <= R) {
+            this.damage(e, e.boss ? Math.round(bDmg * 0.4) : bDmg, true, dx / (dist || 1), dz / (dist || 1), 6, false, st);
+            e.stun = Math.max(e.stun || 0, 1.6);
+          }
+        }
       } else if (l.kind === 'stim') {
         h.stims++;
         this.floaters.push({ x: l.x, y: 1.0, z: l.z, text: this.pStates.length > 1 ? `P${st.idx + 1} +1 stim` : '+1 stim', col: '#39ff8a', t: 0 });
@@ -1398,8 +1565,25 @@ export class Sim {
     return best;
   }
 
+  targetPlayerFor(e, alivePlayers, nav, dt) {
+    if (!alivePlayers.length) return this.player;
+    if (alivePlayers.length === 1) return alivePlayers[0];
+    e.tgtT = (e.tgtT || 0) - dt;
+    if (e._tgtP && e.tgtT > 0 && alivePlayers.includes(e._tgtP)) return e._tgtP;
+    e.tgtT = 0.2;
+    let best = alivePlayers[0], bestScore = 1e9;
+    for (const p of alivePlayers) {
+      const d = Math.hypot(p.x - e.x, p.z - e.z);
+      const visible = d < 18 && nav.los(e.x, e.z, p.x, p.z, 0.05);
+      const score = visible ? d : d + 9;
+      if (score < bestScore) { bestScore = score; best = p; }
+    }
+    e._tgtP = best;
+    return best;
+  }
+
   // ------------------------------------------------------------ simulation step
-  update(dt, playersInput) {
+  update(dt, playersInput, inputs) {
     this.time += dt;
     this.shake = Math.max(0, this.shake - dt * 1.5);
     const players = Array.isArray(playersInput) ? playersInput : [playersInput];
@@ -1438,6 +1622,15 @@ export class Sim {
       const p = players[i];
       const st = this.stateOf(p);
       const h = st.hero, S = st.stats;
+      const inp = Array.isArray(inputs) ? inputs[i] : null;
+      const menuOpen = !!this.inputMenuOpen(p, inp);
+      st.menuOpen = menuOpen;
+      if (menuOpen) {
+        st.dashing = null;
+        p.path = null;
+        p.target = null;
+        p.speed = 0;
+      }
       for (const k in st.cd) st.cd[k] = Math.max(0, st.cd[k] - dt);
       st.invuln = Math.max(0, st.invuln - dt);
       st.swing = Math.max(0, st.swing - dt * 5);
@@ -1594,6 +1787,13 @@ export class Sim {
 
     this.updateFlow(alivePlayers);
     if (this.royale) this.updateRoyale(dt, alivePlayers);
+    if (this.arcade) {
+      if (this.arcade.comboT > 0) {
+        this.arcade.comboT -= dt;
+        if (this.arcade.comboT <= 0) this.arcade.combo = 0;
+      }
+      this.arcade.spawnersLeft = this.enemies.filter((o) => !o.dying && o.A.spawner).length;
+    }
     const nav = this.nav;
     const anyAlive = alivePlayers.length > 0;
 
@@ -1644,7 +1844,37 @@ export class Sim {
       if (tickDot('bleed', 'bleedDps', 'bleedAcc', 'bleedOwner', '#ff3060')) continue;
 
       const A = e.A;
-      const targetP = this.nearestLivingPlayer(e.x, e.z, alivePlayers) || this.player;
+      // Gauntlet Arcade destructible Spawner Pod: hovers, pulses, and warps in swarm minions until smashed!
+      if (A.spawner) {
+        e.phase += dt * 3.5;
+        e.yaw += dt * 1.4;
+        if (anyAlive) {
+          const nearestP = this.nearestLivingPlayer(e.x, e.z, alivePlayers);
+          const pd = nearestP ? Math.hypot(nearestP.x - e.x, nearestP.z - e.z) : 999;
+          if (pd < 24) {
+            e.cd -= dt;
+            if (e.cd <= 0) {
+              e.cd = Math.max(2.4, 4.2 - this.depth * 0.12) + this.R() * 1.1;
+              const liveMobs = this.enemies.filter((o) => !o.dying && !o.A.spawner).length;
+              if (liveMobs < Math.round(30 * this.scale.capMult)) {
+                const pool = ROSTER[this.level.theme] || ROSTER.drains;
+                const nSpawn = this.scale.players >= 3 ? 3 : 2;
+                this.fx.push({ kind: 'nova', mode: RM_LAN, x: e.x, z: e.z, yaw: 0, r: 0.3, t: 0, life: 0.35, col: [0.95, 0.2, 1.0], emit: 6, max: 2.4 });
+                for (let k = 0; k < nSpawn; k++) {
+                  const pick = pool[Math.floor(this.R() * pool.length)];
+                  const ang = this.R() * 6.28;
+                  const mob = this.spawn(pick[0], pick[1], e.x + Math.cos(ang) * 1.35, e.z + Math.sin(ang) * 1.35, { pack: -1 });
+                  if (mob) mob.state = 'chase';
+                }
+              }
+            }
+          }
+        }
+        continue;
+      }
+      const nearP = this.nearestLivingPlayer(e.x, e.z, alivePlayers) || this.player;
+      const nearDist = nearP ? Math.hypot(nearP.x - e.x, nearP.z - e.z) : 999;
+      const targetP = e.state === 'idle' ? nearP : this.targetPlayerFor(e, alivePlayers, nav, dt);
       const dx = targetP.x - e.x, dz = targetP.z - e.z, dist = Math.hypot(dx, dz);
       if (Math.abs(e.kx) + Math.abs(e.kz) > 0.01) {
         [e.x, e.z] = nav.step(e.x, e.z, e.kx * dt, e.kz * dt, e.r);
@@ -1654,13 +1884,22 @@ export class Sim {
         e.aggroT -= dt;
         if (e.aggroT <= 0) {
           e.aggroT = 0.28;
-          if (anyAlive && dist < (e.boss ? 17 : A.sniper ? 16 : 12.5) && nav.los(e.x, e.z, targetP.x, targetP.z, 0.05)) this.aggro(e);
+          if (anyAlive) {
+            const aggroR = e.boss ? 17 : A.sniper ? 16 : 12.5;
+            for (const p of alivePlayers) {
+              if (Math.hypot(p.x - e.x, p.z - e.z) < aggroR && nav.los(e.x, e.z, p.x, p.z, 0.05)) {
+                e._tgtP = p;
+                this.aggro(e);
+                break;
+              }
+            }
+          }
         }
         e.speed01 *= 0.9;
         continue;
       }
       if (!anyAlive) { e.speed01 *= 0.9; continue; }
-      if (dist > 46) { e.state = 'idle'; continue; }
+      if (nearDist > 46) { e.state = 'idle'; e._tgtP = null; continue; }
       e.cd -= dt;
       const face = Math.atan2(dx, dz);
       let mx = 0, mz = 0;
@@ -1773,7 +2012,9 @@ export class Sim {
     // Props
     const P = this.phys;
     if (P.bodies.length) {
-      for (const p of alivePlayers) P.pushCharacter(p, 0.35, 80, dt);
+      for (const p of alivePlayers) {
+        if (!this.stateOf(p).menuOpen) P.pushCharacter(p, 0.35, 80, dt);
+      }
       for (const e of this.enemies) {
         if (e.dying) continue;
         const nearP = players.some((p) => Math.abs(e.x - p.x) < 42 && Math.abs(e.z - p.z) < 42);
@@ -1938,7 +2179,7 @@ export class Sim {
       ['drone', 'Security Drone', 2],
       ['crawler', 'Spider-Bot', 2],
     ];
-    if (w >= 2) { pool.push(['bruiser', 'Chrome Bruiser', 2], ['hacker', 'Net Hacker', 2], ['riot', 'Riot Trooper', 2]); }
+    if (w >= 2) { pool.push(['brute', 'Chrome Brute', 2], ['hacker', 'Net Hacker', 2], ['riot', 'Riot Trooper', 2]); }
     if (w >= 3) { pool.push(['sniper', 'Rooftop Sniper', 2], ['bomber', 'Volatile Bomber', 2]); }
     const pick = () => {
       const tot = pool.reduce((a, p) => a + p[2], 0);
@@ -1949,7 +2190,7 @@ export class Sim {
 
     const nLeaders = w >= 2 ? Math.min(4, Math.floor(w / 2) + (this.scale.players >= 3 ? 1 : 0)) : 0;
     for (let i = 0; i < nLeaders; i++) {
-      ry.pending.push({ arch: 'leader', name: 'Syndicate Captain', leader: true, pack: 500 + w * 10 + i });
+      ry.pending.push({ arch: 'commander', name: 'Syndicate Captain', leader: true, pack: 500 + w * 10 + i });
     }
     for (let i = nLeaders; i < total; i++) {
       const r = pick();
@@ -1958,7 +2199,7 @@ export class Sim {
     }
     if (ry.bossWave) {
       const BOSS_NAMES = ['IRON SHOGUN', 'CHROME WARDEN', 'NULL ARCHON', 'APEX ENFORCER', 'SYNDICATE TITAN', 'BLACKWALL REAPER'];
-      const bArch = ['bruiser', 'riot', 'gunner', 'drone'][Math.floor((w / 3 - 1) % 4)];
+      const bArch = ['brute', 'riot', 'gunner', 'drone'][Math.floor((w / 3 - 1) % 4)];
       const bName = BOSS_NAMES[Math.floor((w / 3 - 1) % BOSS_NAMES.length)];
       ry.pending.unshift({ arch: bArch, name: bName, boss: true, pack: -1 });
     }
@@ -2018,9 +2259,9 @@ export class Sim {
       const [sx, sz] = ry.supplyPos;
       const cls = this.heroes[Math.floor(this.R() * this.heroes.length)].cls;
       const rar = ry.bossWave ? Math.min(3, 2 + (this.R() < 0.4 ? 1 : 0)) : Math.min(3, 1 + (this.R() < 0.3 ? 1 : 0));
-      this.drop(sx, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }));
+      this.drop(sx, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }), { dropGrace: 0 });
       this.drop(sx + 1.1, sz, 'stim', 1);
-      if (this.scale.players >= 2) this.drop(sx - 1.1, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }));
+      if (this.scale.players >= 2) this.drop(sx - 1.1, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }), { dropGrace: 0 });
       this.fx.push({ kind: 'nova', mode: RM_LAN, x: sx, z: sz, yaw: 0, r: 0.4, t: 0, life: 0.6, col: [1, 0.82, 0.16], emit: 7, max: 5.5 });
       ry.state = 'intermission';
       ry.timer = 5.5;
@@ -2051,6 +2292,14 @@ export class Sim {
     };
     const fy = this.floorY;
     const near = (x, z, r) => players.some((p) => Math.abs(x - p.x) < r && Math.abs(z - p.z) < r);
+    const minDist = (x, z) => {
+      let m = 1e9;
+      for (const p of players) {
+        const d = Math.hypot(x - p.x, z - p.z);
+        if (d < m) m = d;
+      }
+      return m;
+    };
 
     // Dynamic lights
     const lights = [];
@@ -2085,7 +2334,7 @@ export class Sim {
     const deferred = [];
     this.phys.pack((...a) => deferred.push(a), light, near, center);
     for (const g of this.grenades) light(g.x1, fy + 0.4, g.z1, 4, [1, 0.5, 0.15], 0.12 + 0.2 * (g.t / g.fuse));
-    lights.sort((a, b) => (Math.hypot(a[0] - cx, a[2] - cz) - a[3]) - (Math.hypot(b[0] - cx, b[2] - cz) - b[3]));
+    lights.sort((a, b) => (minDist(a[0], a[2]) - a[3]) - (minDist(b[0], b[2]) - b[3]));
     this.nLights = Math.min(lights.length, MAX_DLIGHTS);
     for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
 
@@ -2161,7 +2410,7 @@ export class Sim {
     }
 
     // 7. Enemies (with Leader crown rings & status tinting!)
-    const es = this.enemies.filter((e) => near(e.x, e.z, 44)).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
+    const es = this.enemies.filter((e) => near(e.x, e.z, 44)).sort((a, b) => minDist(a.x, a.z) - minDist(b.x, b.z));
     for (const e of es) {
       const A = e.A;
       let sc = e.scale, flash = e.flash * 0.8 + (e.tell ? 0.15 + 0.15 * Math.sin(this.time * 42) : 0), y = fy;
@@ -2174,18 +2423,20 @@ export class Sim {
       // Pack subtype marker in aux1 (speed01 + integer flag for riot shield / leader crown in shader!)
       const flag = e.A.frontShield ? 2.0 : e.leader ? 4.0 : 0.0;
       put(e.x, y, e.z, A.type, e.yaw, e.phase, sc, flash, col, emit, A.bulk || 1, Math.min(0.95, e.speed01) + flag, A.br * sc, A.by * sc);
-      // Leader ground command ring so players immediately spot the Squad Leader!
-      if (e.leader && !e.dying) {
-        put(e.x, fy, e.z, A_RING, this.time * 1.2, RM_LAN, 1, 0, e.boss ? col : [1, 0.75, 0.15], 3.0, e.r + 0.55, 1, e.r + 0.9, 0.18);
+      // Leader or Gauntlet Spawner Pod ground ring!
+      if ((e.leader || A.spawner) && !e.dying) {
+        put(e.x, fy, e.z, A_RING, this.time * (A.spawner ? 2.4 : 1.2), A.spawner ? RM_CRASH : RM_LAN, 1, 0, A.spawner ? [0.95, 0.2, 1.0] : (e.boss ? col : [1, 0.75, 0.15]), A.spawner ? 4.2 : 3.0, e.r + 0.55, 1, e.r + 0.9, 0.22);
       }
     }
 
-    // 8. Loot
+    // 8. Loot & Arcade Pickups
     for (const l of this.loot) {
       if (!near(l.x, l.z, 42)) continue;
       if (l.kind === 'item') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3, 1, 0, hex(RARITY[l.item.rarity].color), 2.5 + l.item.rarity, 0, 0, 0.5, 0.35);
-      else if (l.kind === 'stim') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3, 0.6, 0, [0.22, 1, 0.55], 3, 0, 0, 0.35, 0.2);
-      else put(l.x, fy, l.z, A_CHIP, l.phase + this.time * 2, 0, 1, 0, [1, 0.8, 0.15], 3, 0, 0, 0.3, 0.1);
+      else if (l.kind === 'stim' || l.kind === 'food') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3.5, l.kind === 'food' ? 0.95 : 0.6, 0, [0.22, 1, 0.55], 4.2, 0, 0, 0.45, 0.25);
+      else if (l.kind === 'overdrive') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 5, 1.05, 0, [0.05, 0.95, 1.0], 5.2, 0, 0, 0.5, 0.3);
+      else if (l.kind === 'bomb') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 5, 1.05, 0, [1.0, 0.18, 0.65], 5.4, 0, 0, 0.5, 0.3);
+      else put(l.x, fy, l.z, A_CHIP, l.phase + this.time * 2, 0, 1, 0, [1, 0.8, 0.15], 3.2, 0, 0, 0.3, 0.1);
     }
     for (const a of deferred) put(...a);
     this.count = n;
@@ -2203,5 +2454,6 @@ export class Sim {
   }
 }
 
+export { Sim as CombatSim };
 export const ARCHETYPES = ARCH;
 void VOID;
