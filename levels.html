@@ -64,7 +64,7 @@
   #coopBadge { position: absolute; left: 14px; top: calc(50px + 8px * var(--ts)); padding: 3px 9px; background: rgba(6, 10, 18, 0.84); border: 1px solid #24344a; border-left: 3px solid var(--acc); color: var(--acc); font-size: calc(10.5px * var(--ts)); letter-spacing: 0.08em; text-shadow: 0 0 6px #000; }
   #coopBadge b { color: #ffd02a; font-weight: normal; }
   body.coop #hint { top: calc(78px + 20px * var(--ts)); }
-  body.coop #prompt { bottom: max(16%, 122px); }
+  body.coop #prompt { bottom: max(22%, 158px); }
   #partyHud { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 8px; max-width: 96vw; pointer-events: auto; }
   .pcard { --pc: #05d9e8; width: calc(228px * max(0.88, min(1.15, var(--ts)))); background: rgba(5, 8, 14, 0.86); border: 1px solid #1d2a3a; border-left: 3px solid var(--pc); padding: 6px 8px 5px; box-shadow: 0 4px 16px rgba(0,0,0,0.6); transition: border-color 0.15s, box-shadow 0.15s; }
   .pcard.downed { border-color: #ff2a6d; box-shadow: 0 0 18px rgba(255,42,109,0.55); animation: downedPulse 1s infinite; }
@@ -81,6 +81,7 @@
   .pcard .pbar.hp .fill { background: linear-gradient(#ff4a6a, #b0103a); }
   .pcard.downed .pbar.hp .fill { background: linear-gradient(#39ff8a, #0e8a4a); }
   .pcard .pbar.en .fill { background: linear-gradient(#3af0ff, #0a7ab0); }
+  .pcard .pbar.en .res { position: absolute; inset: 0 0 0 auto; width: 0; background: repeating-linear-gradient(-45deg, rgba(160, 80, 255, 0.72) 0 4px, rgba(5, 217, 232, 0.32) 4px 8px); border-left: 2px solid #c878ff; pointer-events: none; transition: width 0.14s; }
   .pcard .pbar span { position: absolute; inset: 0; text-align: center; font-size: calc(10px * var(--ts)); line-height: calc(13px * max(0.9, var(--ts) * 0.92)); text-shadow: 0 0 4px #000; }
   .pcard .pskills { display: flex; gap: 4px; align-items: center; margin-top: 3px; }
   .pcard .psk { position: relative; flex: 1; height: 22px; background: rgba(10, 18, 30, 0.92); border: 1px solid #386284; font-size: calc(10.5px * var(--ts)); display: flex; align-items: center; justify-content: center; gap: 2px; overflow: hidden; color: #e8fbff; transition: border-color 0.15s; }
@@ -91,6 +92,7 @@
   .pcard .psk.cooling .pg { opacity: 0.25; }
   .pcard .psk.dim:not(.cooling) { opacity: 0.45; border-color: #5e283a; }
   .pcard .psk.ready { animation: skReady 0.38s; }
+  .pcard .psk.aura-on { border-color: #39ff8a; box-shadow: 0 0 10px rgba(57, 255, 138, 0.55), inset 0 0 8px rgba(57, 255, 138, 0.3); color: #39ff8a; }
   .pcard .pxp { height: 2px; background: #141c28; margin-top: 4px; }
   .pcard .pxp .fill { height: 100%; background: #ffd02a; width: 0; }
   /* co-op lobby & party switcher */
@@ -129,7 +131,7 @@
   #padLockHint:hover { background: #102034; color: #fff; }
   #padLegend { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 50; pointer-events: none; padding: 5px 14px; background: rgba(6, 10, 18, 0.92); border: 1px solid #24344a; border-left: 2px solid var(--acc); color: var(--fg); font-size: calc(12px * var(--ts)); letter-spacing: 0.04em; white-space: nowrap; box-shadow: 0 4px 20px rgba(0,0,0,0.7); }
   #padLegend b { color: var(--acc); font-weight: normal; }
-  #prompt { position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: calc(14px * var(--ts)); background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
+  #prompt { position: absolute; left: 50%; bottom: max(18%, 116px); transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: calc(14px * var(--ts)); background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
   #prompt kbd { color: var(--hot); font: inherit; border: 1px solid var(--hot); padding: 0 5px; margin-right: 8px; }
   #hint { position: absolute; left: 14px; top: calc(52px + 12px * var(--ts)); max-width: calc(360px * max(1, var(--ts) * 0.95)); color: var(--dim); font-size: calc(11px * var(--ts)); text-shadow: 0 0 8px #000; }
   #fps { position: absolute; right: 14px; bottom: 12px; color: var(--dim); font-size: calc(11px * var(--ts)); }
@@ -148,6 +150,7 @@
   #hpFill { background: linear-gradient(#ff4a6a, #b0103a); box-shadow: 0 0 10px rgba(255,42,109,0.5); }
   #shFill { position: absolute; left: 0; top: 0; height: 4px; background: #40f2ff; box-shadow: 0 0 8px #40f2ff; width: 0; transition: width 0.12s; pointer-events: none; z-index: 2; }
   #enFill { background: linear-gradient(#3af0ff, #0a7ab0); box-shadow: 0 0 10px rgba(5,217,232,0.4); }
+  #enRes { position: absolute; inset: 0 0 0 auto; width: 0; background: repeating-linear-gradient(-45deg, rgba(160, 80, 255, 0.72) 0 5px, rgba(5, 217, 232, 0.3) 5px 10px); border-left: 2px solid #d084ff; box-shadow: -2px 0 8px rgba(180, 96, 255, 0.65); pointer-events: none; transition: width 0.14s; z-index: 2; }
   #lanBanner { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; pointer-events: none; z-index: 6; }
   body.coop #lanBanner { bottom: 118px; }
   .lan-pill { background: rgba(6, 12, 22, 0.88); border: 1px solid var(--lc, #05d9e8); color: #fff; padding: 2px 9px; font-size: calc(11px * var(--ts)); letter-spacing: 0.08em; box-shadow: 0 0 12px color-mix(in srgb, var(--lc, #05d9e8) 40%, transparent); }
@@ -164,6 +167,8 @@
   .sk.cooling .g, .sk.cooling .n { opacity: 0.24; filter: saturate(0.2); }
   .sk.dim:not(.cooling) { opacity: 0.5; border-color: #6a283c; box-shadow: inset 0 0 10px rgba(255, 42, 109, 0.15); }
   .sk.ready { animation: skReady 0.42s; }
+  .sk.aura-on { border-color: #39ff8a; box-shadow: 0 0 14px rgba(57, 255, 138, 0.65), inset 0 0 12px rgba(57, 255, 138, 0.3); }
+  .sk.aura-on .g, .sk.aura-on .n { color: #39ff8a; }
   @keyframes skReady { 0% { border-color: #fff; box-shadow: 0 0 16px rgba(5, 217, 232, 0.95), inset 0 0 14px rgba(5, 217, 232, 0.55); } 100% { border-color: #3c688c; box-shadow: inset 0 0 12px rgba(5, 217, 232, 0.12); } }
   .sk.nope { animation: nope 0.35s; }
   @keyframes nope { 0%, 100% { border-color: #2a3a50; } 30% { border-color: #ff2a6d; box-shadow: 0 0 12px #ff2a6d; } }
@@ -413,7 +418,7 @@
       <div class="sk" id="sk-lan"><span class="k">3</span><span class="g">◈</span><span class="n">LAN</span><div class="cd zero"></div><span class="cdt"></span></div>
       <div class="sk" id="sk-stim"><span class="k">Q</span><span class="g" style="color:#39ff8a">✚</span><span class="n">×3</span><div class="cd zero"></div><span class="cdt"></span></div>
     </div>
-    <div><div id="credits">0 ¢</div><div class="bar"><div class="fill" id="enFill"></div><span id="enText"></span></div></div>
+    <div><div id="credits">0 ¢</div><div class="bar"><div class="fill" id="enFill"></div><div id="enRes"></div><span id="enText"></span></div></div>
   </div>
   <div id="xpbar"><div id="xpFill"></div></div>
   <div id="stick"><div class="knob"></div></div>
@@ -438,7 +443,7 @@
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
-    <div class="ver" id="buildVer">BUILD v0.9.0</div>
+    <div class="ver" id="buildVer">BUILD v0.9.1</div>
   </div>
 </div>
 
@@ -508,6 +513,7 @@
     <div class="opt"><label>cursor visualization</label><select id="optCurViz"><option value="lock">floor ring + target lock</option><option value="full">floor ring + lock + aim line + halo</option><option value="ring">glow halo around cursor</option><option value="off">cursor only</option></select></div>
     <div class="opt-sep">Audio</div>
     <div class="opt"><label>sound effects</label><select id="optSfx"><option value="0">off (muted)</option><option value="0.4">low (40%)</option><option value="0.75">normal (75%)</option><option value="1">loud (100%)</option></select></div>
+    <div class="opt"><label>music volume</label><select id="optMusic"><option value="0">off</option><option value="0.25">25% (quiet)</option><option value="0.4">40% (subtle)</option><option value="0.55">55% (balanced)</option><option value="0.75">75% (loud)</option><option value="1">100% (max)</option></select></div>
     <div class="opt"><label>ambient synth &amp; rain</label><select id="optAmb"><option value="0">off</option><option value="0.2">subtle</option><option value="0.35">balanced</option><option value="0.6">bold</option></select></div>
     <div class="opt-sep">Controller (Xbox / Nintendo Pro)</div>
     <div class="opt"><label>controller layout</label><select id="optPadStyle"><option value="auto">auto-detect</option><option value="xbox">Xbox (A/B/X/Y · LT/RT)</option><option value="nintendo">Nintendo Pro (B/A/Y/X · ZL/ZR)</option></select></div>

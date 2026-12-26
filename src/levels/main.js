@@ -21,7 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.0';
+const BUILD_VERSION = 'v0.9.1';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -43,9 +43,10 @@ const opts = load(OPT_KEY, {
   p1PadMode: 'auto',
   sfxVol: 0.75,
   ambVol: 0.35,
+  musicVol: 0.55,
 });
 const audio = createAudio();
-audio.setVolumes(opts.sfxVol, opts.ambVol);
+audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol);
 const unlockAudio = () => audio.unlock();
 window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
 window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
@@ -148,6 +149,7 @@ function enterHub(spawn) {
   if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, game.hero.cls); }
   placeParty(spawn || h.spawn, Math.PI);
   audio.setAmbience('hub', opts.rain);
+  audio.setMusic('hub');
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
 }
@@ -181,6 +183,7 @@ function enterLevel(i, savedPartySize) {
   // spawn on the lift, facing into the room
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
   audio.setAmbience('level', false);
+  audio.setMusic(game.level.theme);
   audio.play('descend');
   persist();
   const th = THEME_BY_ID[game.level.theme];
@@ -1254,7 +1257,8 @@ function syncOptions() {
   $('#optRumble').checked = opts.rumble !== false;
   $('#optSfx').value = String(opts.sfxVol ?? 0.75);
   $('#optAmb').value = String(opts.ambVol ?? 0.35);
-  audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35);
+  if ($('#optMusic')) $('#optMusic').value = String(opts.musicVol ?? 0.55);
+  audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35, opts.musicVol ?? 0.55);
   for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === edit.color);
   const mm = $('#minimap');
   mm.classList.toggle('hidden', opts.mapMode === 'off');
@@ -1301,8 +1305,9 @@ function bindMenus() {
   $('#optMap').onchange = (e) => { opts.mapMode = e.target.value; opts.minimap = opts.mapMode !== 'off'; store(OPT_KEY, opts); syncOptions(); };
   $('#optMapAlpha').onchange = (e) => { opts.mapAlpha = +e.target.value; store(OPT_KEY, opts); };
   $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'hub' || game.mode === 'title') audio.setAmbience('hub', opts.rain); };
-  $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); audio.play('ui_equip'); };
-  $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); };
+  $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); audio.play('ui_equip'); };
+  $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); };
+  if ($('#optMusic')) $('#optMusic').onchange = (e) => { opts.musicVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); };
   for (const b of $$('#optCurPlayer button')) {
     b.onclick = () => { curOptPlayer = +b.dataset.p; audio.play('ui_click'); syncOptions(); };
   }
@@ -1456,6 +1461,7 @@ function enterHubBackdrop() {
   game.sim = null;
   for (const p of players) p.visible = false;
   audio.setAmbience('hub', opts.rain);
+  audio.setMusic('hub');
 }
 
 // ------------------------------------------------------------------ input

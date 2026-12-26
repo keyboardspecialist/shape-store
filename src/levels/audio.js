@@ -3,6 +3,16 @@
 // co-op downed/revive cues, UI clicks, and atmospheric hub rain / subterranean hum.
 // Zero external audio files; voice-throttled and dynamics-compressed for 4P co-op.
 
+export const MUSIC_TRACKS = {
+  hub:      'assets/music/Neon Hub.mp3',
+  drains:   'assets/music/Drowned Undercity.mp3',
+  market:   'assets/music/Lantern Bazaar.mp3',
+  vault:    'assets/music/The Data Crypt.mp3',
+  foundry:  'assets/music/Chrome Foundry.mp3',
+  arcology: 'assets/music/Arcology Atrium.mp3',
+  chapel:   'assets/music/Chapel of the Signal.mp3',
+};
+
 export function createAudio() {
   let ctx = null;
   let master = null;
@@ -11,10 +21,100 @@ export function createAudio() {
   let noiseBuf = null;
   let sfxVol = 0.75;
   let ambVol = 0.35;
+  let musicVol = 0.55;
   let ambMode = 'off'; // off | hub | level
   let ambRain = true;
   let ambNodes = null;
   const lastAt = new Map();
+
+  // Crossfading HTML5 Audio music player (one active + one fading out)
+  let wantedTrack = null;
+  let activeMusic = null; // { id, el, level }
+  let fadingMusic = [];   // [{ el, level }]
+  let fadeRaf = 0;
+  let fadeLast = 0;
+
+  function effectiveAmbVol() {
+    const musicActive = !!(activeMusic && !activeMusic.el.paused && musicVol > 0.001);
+    return musicActive ? ambVol * 0.32 : ambVol;
+  }
+
+  function applyMusicVolumes() {
+    if (activeMusic) activeMusic.el.volume = Math.max(0, Math.min(1, activeMusic.level * musicVol));
+    for (const f of fadingMusic) f.el.volume = Math.max(0, Math.min(1, f.level * musicVol));
+    if (ctx && ambBus) ambBus.gain.setTargetAtTime(effectiveAmbVol(), ctx.currentTime, 0.12);
+  }
+
+  function tickFade(now) {
+    fadeRaf = 0;
+    const dt = fadeLast ? Math.min(0.1, (now - fadeLast) / 1000) : 0.016;
+    fadeLast = now;
+    let more = false;
+    if (activeMusic && activeMusic.level < 1) {
+      activeMusic.level = Math.min(1, activeMusic.level + dt / 1.2);
+      if (activeMusic.level < 1) more = true;
+    }
+    for (let i = fadingMusic.length - 1; i >= 0; i--) {
+      const f = fadingMusic[i];
+      f.level = Math.max(0, f.level - dt / 1.1);
+      if (f.level <= 0.001) {
+        try { f.el.pause(); f.el.src = ''; } catch (_) { /* */ }
+        fadingMusic.splice(i, 1);
+      } else {
+        more = true;
+      }
+    }
+    applyMusicVolumes();
+    if (more && typeof requestAnimationFrame !== 'undefined') {
+      fadeRaf = requestAnimationFrame(tickFade);
+    } else {
+      fadeLast = 0;
+    }
+  }
+
+  function startFadeLoop() {
+    if (!fadeRaf && typeof requestAnimationFrame !== 'undefined') {
+      fadeLast = performance.now();
+      fadeRaf = requestAnimationFrame(tickFade);
+    }
+  }
+
+  function tryPlayMusic() {
+    if (!activeMusic || musicVol <= 0.001) return;
+    if (activeMusic.el.paused) {
+      const p = activeMusic.el.play();
+      if (p && p.then) {
+        p.then(() => { applyMusicVolumes(); startFadeLoop(); }).catch(() => { /* waiting for user gesture */ });
+      }
+    }
+  }
+
+  function setMusic(trackId) {
+    if (typeof Audio === 'undefined') return;
+    wantedTrack = trackId || null;
+    if (!wantedTrack || !MUSIC_TRACKS[wantedTrack]) {
+      if (activeMusic) { fadingMusic.push({ el: activeMusic.el, level: activeMusic.level }); activeMusic = null; startFadeLoop(); }
+      return;
+    }
+    // Keep playing seamlessly if already on the same zone theme!
+    if (activeMusic && activeMusic.id === wantedTrack) {
+      if (musicVol > 0.001) tryPlayMusic();
+      return;
+    }
+    if (activeMusic) {
+      fadingMusic.push({ el: activeMusic.el, level: activeMusic.level });
+      activeMusic = null;
+    }
+    const el = new Audio(encodeURI(MUSIC_TRACKS[wantedTrack]));
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 0;
+    activeMusic = { id: wantedTrack, el, level: 0 };
+    if (musicVol > 0.001) {
+      tryPlayMusic();
+      startFadeLoop();
+    }
+  }
 
   function ensure() {
     if (ctx) {
@@ -62,13 +162,28 @@ export function createAudio() {
   function unlock() {
     const c = ensure();
     if (c && c.state === 'suspended') c.resume().catch(() => {});
+    if (wantedTrack && (!activeMusic || activeMusic.id !== wantedTrack)) setMusic(wantedTrack);
+    else tryPlayMusic();
   }
 
-  function setVolumes(sfx, amb) {
+  function setVolumes(sfx, amb, music) {
     if (typeof sfx === 'number') sfxVol = Math.max(0, Math.min(1.2, sfx));
     if (typeof amb === 'number') ambVol = Math.max(0, Math.min(1.2, amb));
+    if (typeof music === 'number') {
+      musicVol = Math.max(0, Math.min(1.0, music));
+      if (activeMusic) {
+        if (musicVol <= 0.001) {
+          try { activeMusic.el.pause(); } catch (_) { /* */ }
+        } else {
+          tryPlayMusic();
+        }
+      } else if (wantedTrack && musicVol > 0.001) {
+        setMusic(wantedTrack);
+      }
+      applyMusicVolumes();
+    }
     if (ctx && sfxBus) sfxBus.gain.setTargetAtTime(sfxVol, ctx.currentTime, 0.04);
-    if (ctx && ambBus) ambBus.gain.setTargetAtTime(ambVol, ctx.currentTime, 0.08);
+    if (ctx && ambBus) ambBus.gain.setTargetAtTime(effectiveAmbVol(), ctx.currentTime, 0.08);
   }
 
   function stopAmbience() {
@@ -448,6 +563,9 @@ export function createAudio() {
     play,
     setVolumes,
     setAmbience,
+    setMusic,
+    currentTrack: () => (activeMusic ? activeMusic.id : wantedTrack),
+    isMusicPlaying: () => !!(activeMusic && !activeMusic.el.paused && musicVol > 0.001),
     isRunning: () => !!(ctx && ctx.state === 'running'),
   };
 }

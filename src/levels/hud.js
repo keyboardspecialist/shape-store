@@ -598,7 +598,7 @@ export function updateHud(sim, hero, extra) {
         const titleTxt = p.hero.name ? `${esc(p.hero.name)} · ${C.name}` : C.name;
         card.innerHTML = `<div class="ptop"><span class="pbadge">P${p.idx + 1}</span><span class="pcls">${titleTxt}</span><span class="plvl">LV 1</span><span class="pcred">0 ¢</span></div>
           <div class="pbar hp"><div class="fill"></div><span></span></div>
-          <div class="pbar en"><div class="fill"></div></div>
+          <div class="pbar en"><div class="fill"></div><div class="res"></div></div>
           <div class="pskills">
             <div class="psk" data-s="pulse"><span class="pg">${gP}</span><div class="cd zero"></div><span class="cdt"></span></div>
             <div class="psk" data-s="nova"><span class="pg">${gN}</span><div class="cd zero"></div><span class="cdt"></span></div>
@@ -631,14 +631,19 @@ export function updateHud(sim, hero, extra) {
       card.querySelector('.pbar.hp span').textContent = st.downed
         ? (st.reviveProg > 0.01 ? `REVIVING ${Math.round(st.reviveProg * 100)}%` : 'DOWNED · REVIVE')
         : `${Math.ceil(Math.max(0, h.hp))}/${Math.round(S.maxHp)}${shTxt}`;
+      const resPct = sim.reservedPctOf ? sim.reservedPctOf(st) : 0;
       card.querySelector('.pbar.en .fill').style.width = `${(100 * Math.max(0, h.en)) / S.maxEn}%`;
+      const resEl = card.querySelector('.pbar.en .res');
+      if (resEl) resEl.style.width = `${resPct * 100}%`;
       card.querySelector('.pxp .fill').style.width = `${(100 * h.xp) / xpToNext(h.lvl)}%`;
       for (const s of SKILL_SLOTS) {
         const el = card.querySelector(`.psk[data-s="${s}"]`);
         if (!el || !st.ab[s]) continue;
         const mx = st.ab[s].cd || 1;
         applyCooldownUI(el, st.cd[s], mx, true);
-        el.classList.toggle('dim', st.downed || h.en < st.ab[s].cost);
+        const isResOn = s === 'lan' && !!st.reservedLan && st.ab.lan && st.ab.lan.id === st.reservedLan;
+        el.classList.toggle('aura-on', isResOn);
+        el.classList.toggle('dim', st.downed || (!st.ab[s].reservePct && h.en < st.ab[s].cost));
       }
       const stEl = card.querySelector('.psk[data-s="stim"]');
       stEl.querySelector('b').textContent = String(h.stims);
@@ -662,21 +667,33 @@ export function updateHud(sim, hero, extra) {
     const shEl = $('#shFill');
     if (shEl) shEl.style.width = `${Math.min(100, (100 * sh) / Math.max(1, S.maxHp))}%`;
     $('#hpText').textContent = sh > 1 ? `${Math.ceil(hp)} / ${Math.round(S.maxHp)} (+${Math.round(sh)} SH)` : `${Math.ceil(hp)} / ${Math.round(S.maxHp)}`;
+    const resPct = (sim.reservedPctOf && st0) ? sim.reservedPctOf(st0) : 0;
+    const usableEn = Math.round(S.maxEn * (1 - resPct));
     $('#enFill').style.width = `${(100 * en) / S.maxEn}%`;
-    $('#enText').textContent = `${Math.floor(en)} / ${Math.round(S.maxEn)}`;
+    const enResEl = $('#enRes');
+    if (enResEl) enResEl.style.width = `${resPct * 100}%`;
+    $('#enText').textContent = resPct > 0
+      ? `${Math.floor(en)} / ${usableEn} (${Math.round(resPct * 100)}% RES)`
+      : `${Math.floor(en)} / ${Math.round(S.maxEn)}`;
     $('#xpFill').style.width = `${(100 * hero.xp) / xpToNext(hero.lvl)}%`;
     $('#credits').textContent = `${hero.credits} ¢`;
     $('#vignette').style.opacity = String(Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
-    const setSkill = (id, key, cd, max, usable, label, showNum) => {
+    const setSkill = (id, key, cd, max, usable, label, showNum, auraOn) => {
       const el = $(`#sk-${id}`);
       if (!el) return;
       applyCooldownUI(el, cd, max, showNum);
       el.classList.toggle('dim', !usable);
+      el.classList.toggle('aura-on', !!auraOn);
       if (label !== undefined) el.querySelector('.n').textContent = label;
     };
-    setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true, undefined, false);
-    for (const id of SKILL_SLOTS) if (sim.ab[id]) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost, undefined, true);
-    setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true);
+    setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true, undefined, false, false);
+    for (const id of SKILL_SLOTS) {
+      if (!sim.ab[id]) continue;
+      const isResOn = id === 'lan' && !!(st0 && st0.reservedLan && sim.ab.lan && sim.ab.lan.id === st0.reservedLan);
+      const usable = sim.ab[id].reservePct ? true : hero.en >= sim.ab[id].cost;
+      setSkill(id, '', sim.cd[id], sim.ab[id].cd, usable, undefined, true, isResOn);
+    }
+    setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true, false);
     const free = pointsFree(hero);
     $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
   }
@@ -687,7 +704,8 @@ export function updateHud(sim, hero, extra) {
       lb.classList.remove('hidden');
       lb.innerHTML = sim.lanAuras.map((a) => {
         const col = '#' + (a.col || [0.02, 0.85, 0.91]).map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('');
-        return `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${a.left.toFixed(1)}s</b></div>`;
+        const tag = a.reserved ? `RES ${Math.round((a.reservePct || 0.3) * 100)}%` : `${a.left.toFixed(1)}s`;
+        return `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${tag}</b></div>`;
       }).join('');
     } else {
       lb.classList.add('hidden');

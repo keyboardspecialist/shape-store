@@ -29,7 +29,7 @@ export const CLASSES = {
   netrunner: {
     id: 'netrunner', name: 'Netrunner', title: 'Combat hacker', color: '#05d9e8', look: 1,
     blurb: 'Pure cyber-caster and master of the squad LAN. Locks down rooms with AoE daemons, corrosive DoTs, and potent team overclock packets.',
-    base: { maxEn: 50, enRegen: 4.5, tech: 12, lanPower: 25 },
+    base: { maxEn: 45, enRegen: 2.5, tech: 12, lanPower: 25 },
     start: { weapon: 'Cyberdeck', body: 'Mesh jacket', head: 'Neural crown' },
     trees: ['quickhacks', 'daemons', 'netcraft'],
     skills: { pulse: 'circuit', nova: 'crash', dash: 'lockdown', lan: 'overclocklan' },
@@ -59,174 +59,174 @@ export const CLASS_IDS = Object.keys(CLASSES);
 export const ABILITIES = {
   // ================================================================ RONIN (10)
   wave: {
-    slot: 'pulse', cls: 'ronin', name: 'Rending Wave', cost: 10, cd: 0.75, k: 1.25, pierce: 3, speed: 16, col: [1, 0.2, 0.45],
+    slot: 'pulse', cls: 'ronin', name: 'Rending Wave', cost: 16, cd: 0.75, k: 1.25, pierce: 3, speed: 16, col: [1, 0.2, 0.45],
     desc: 'Launch a glowing blade crescent that cuts through a line of enemies.',
   },
   whirlwind: {
-    slot: 'pulse', cls: 'ronin', unlock: 'sk_whirlwind', name: 'Whirlwind Cut', cost: 13, cd: 1.2, k: 1.35, radius: 3.4, bleed: 0.45, bleedDur: 3.0, col: [1, 0.15, 0.4],
+    slot: 'pulse', cls: 'ronin', unlock: 'sk_whirlwind', name: 'Whirlwind Cut', cost: 20, cd: 1.2, k: 1.35, radius: 3.4, bleed: 0.45, bleedDur: 3.0, col: [1, 0.15, 0.4],
     desc: 'Spin 360° with twin arcs, slicing every nearby enemy and inflicting Bleed.',
   },
   shuriken: {
-    slot: 'pulse', cls: 'ronin', unlock: 'sk_shuriken', name: 'Shuriken Fan', cost: 9, cd: 0.65, k: 0.68, pellets: 3, spread: 0.42, bleed: 0.35, bleedDur: 2.5, slow: 0.3, slowDur: 2.0, col: [1, 0.45, 0.65],
+    slot: 'pulse', cls: 'ronin', unlock: 'sk_shuriken', name: 'Shuriken Fan', cost: 15, cd: 0.65, k: 0.68, pellets: 3, spread: 0.42, bleed: 0.35, bleedDur: 2.5, slow: 0.3, slowDur: 2.0, col: [1, 0.45, 0.65],
     desc: 'Hurl a fan of spinning mono-blades that inflict Bleed and slow targets.',
   },
   slam: {
-    slot: 'nova', cls: 'ronin', name: 'Seismic Slam', cost: 26, cd: 4.8, k: 1.85, radius: 5.0, stun: 0.8, crater: 1.6, col: [1, 0.45, 0.3],
+    slot: 'nova', cls: 'ronin', name: 'Seismic Slam', cost: 38, cd: 4.8, k: 1.85, radius: 5.0, stun: 0.8, crater: 1.6, col: [1, 0.45, 0.3],
     desc: 'Drive your blade into the floor: shocks, knocks back, stuns, and cracks the ground.',
   },
   execute: {
-    slot: 'nova', cls: 'ronin', unlock: 'sk_execute', name: 'Execution Slash', cost: 24, cd: 4.0, k: 2.35, radius: 4.2, shred: 30, shredDur: 5.0, execBonus: 0.6, col: [1, 0.12, 0.25],
+    slot: 'nova', cls: 'ronin', unlock: 'sk_execute', name: 'Execution Slash', cost: 36, cd: 4.0, k: 2.35, radius: 4.2, shred: 30, shredDur: 5.0, execBonus: 0.6, col: [1, 0.12, 0.25],
     desc: 'Heavy forward cleave that shreds armor and deals +60% damage to bleeding or wounded foes.',
   },
   tempest: {
-    slot: 'nova', cls: 'ronin', unlock: 'sk_tempest', name: 'Tempest Pull', cost: 28, cd: 5.5, k: 1.6, radius: 6.2, pull: 1, stun: 0.7, crater: 1.4, col: [1, 0.3, 0.65],
+    slot: 'nova', cls: 'ronin', unlock: 'sk_tempest', name: 'Tempest Pull', cost: 40, cd: 5.5, k: 1.6, radius: 6.2, pull: 1, stun: 0.7, crater: 1.4, col: [1, 0.3, 0.65],
     desc: 'Vacuum-slash shockwave that yanks nearby enemies inward and slams them down.',
   },
   blink: {
-    slot: 'dash', cls: 'ronin', isDash: true, name: 'Blink Step', cost: 13, cd: 2.6, k: 0.95, dist: 8, speed: 30, invuln: 0.35, col: [1, 0.3, 0.55],
+    slot: 'dash', cls: 'ronin', isDash: true, name: 'Blink Step', cost: 22, cd: 2.6, k: 0.95, dist: 8, speed: 30, invuln: 0.35, col: [1, 0.3, 0.55],
     desc: 'The sole phase dash: burst through enemies in a streak, slicing everything in your path.',
   },
   deflect: {
-    slot: 'dash', cls: 'ronin', name: 'Deflect Stance', unlock: 'sk_deflect', cost: 16, cd: 6.5, k: 0.8, buffDur: 3.8, dr: 38, thornsBonus: 18, col: [1, 0.65, 0.75],
+    slot: 'dash', cls: 'ronin', name: 'Deflect Stance', unlock: 'sk_deflect', cost: 24, cd: 6.5, k: 0.8, buffDur: 3.8, dr: 38, thornsBonus: 18, col: [1, 0.65, 0.75],
     desc: 'Enter a chromed parry stance: -38% damage taken and counter-shock attackers for 3.8 s.',
   },
   adrenlink: {
-    slot: 'lan', cls: 'ronin', isLan: true, name: 'Adrenaline Link', cost: 18, cd: 12, k: 0, lanDur: 10, lanBuff: { haste: 18, move: 14 }, col: [1, 0.28, 0.52],
-    desc: 'LAN Packet: broadcast combat reflex sync to the squad (+18% attack speed, +14% move speed).',
+    slot: 'lan', cls: 'ronin', isLan: true, reserve: 0.28, name: 'Adrenaline Link', cost: 0, cd: 0.6, k: 0, lanBuff: { haste: 18, move: 14 }, col: [1, 0.28, 0.52],
+    desc: 'Sustained LAN Aura (reserves 28% max energy): broadcasts reflex sync to the squad (+18% attack speed, +14% move speed).',
   },
   aegismesh: {
-    slot: 'lan', cls: 'ronin', isLan: true, unlock: 'sk_aegismesh', name: 'Aegis Mesh', cost: 22, cd: 14, k: 0, lanDur: 12, lanBuff: { armorPct: 30, thorns: 14, dr: 10 }, col: [1, 0.52, 0.38],
-    desc: 'LAN Packet: sync subdermal plating across the team (+30% armor, +10% damage reduction, thorns).',
+    slot: 'lan', cls: 'ronin', isLan: true, reserve: 0.34, unlock: 'sk_aegismesh', name: 'Aegis Mesh', cost: 0, cd: 0.6, k: 0, lanBuff: { armorPct: 30, thorns: 14, dr: 10 }, col: [1, 0.52, 0.38],
+    desc: 'Sustained LAN Aura (reserves 34% max energy): syncs subdermal plating across the team (+30% armor, +10% DR, thorns).',
   },
 
   // ================================================================ NETRUNNER (10)
   circuit: {
-    slot: 'pulse', cls: 'netrunner', name: 'Short Circuit', cost: 9, cd: 0.42, k: 0.92, chain: 2, jump: 6.0, vuln: 12, vulnDur: 3.5, col: [0.25, 0.95, 1],
+    slot: 'pulse', cls: 'netrunner', name: 'Short Circuit', cost: 14, cd: 0.42, k: 0.92, chain: 2, jump: 6.0, vuln: 12, vulnDur: 3.5, col: [0.25, 0.95, 1],
     desc: 'Jagged bolt of hostile code that arcs between targets and shocks them (+12% damage taken).',
   },
   malware: {
-    slot: 'pulse', cls: 'netrunner', unlock: 'sk_malware', name: 'Malware Swarm', cost: 13, cd: 1.0, k: 0.55, pellets: 3, spread: 0.55, corrupt: 0.75, corruptDur: 4.0, col: [0.35, 1, 0.75],
+    slot: 'pulse', cls: 'netrunner', unlock: 'sk_malware', name: 'Malware Swarm', cost: 20, cd: 1.0, k: 0.55, pellets: 3, spread: 0.55, corrupt: 0.75, corruptDur: 4.0, col: [0.35, 1, 0.75],
     desc: 'Release 3 homing data-packets that infect targets with heavy Corrupt DoT (spreads on kill).',
   },
   crash: {
-    slot: 'nova', cls: 'netrunner', name: 'System Crash', cost: 28, cd: 5.5, k: 1.25, radius: 7.5, stun: 1.6, corrupt: 0.5, corruptDur: 3.5, vuln: 22, vulnDur: 5.0, col: [0.45, 0.78, 1],
+    slot: 'nova', cls: 'netrunner', name: 'System Crash', cost: 42, cd: 5.5, k: 1.25, radius: 7.5, stun: 1.6, corrupt: 0.5, corruptDur: 3.5, vuln: 22, vulnDur: 5.0, col: [0.45, 0.78, 1],
     desc: 'Multi-ring EMP hack dome: locks down enemies, fries circuits with Corrupt DoT, and amplifies damage taken.',
   },
   orbital: {
-    slot: 'nova', cls: 'netrunner', unlock: 'sk_orbital', name: 'Orbital Ping', cost: 32, cd: 6.5, k: 2.5, radius: 4.6, delay: 0.45, shred: 35, shredDur: 6.0, crater: 1.3, col: [0.2, 0.9, 1],
+    slot: 'nova', cls: 'netrunner', unlock: 'sk_orbital', name: 'Orbital Ping', cost: 46, cd: 6.5, k: 2.5, radius: 4.6, delay: 0.45, shred: 35, shredDur: 6.0, crater: 1.3, col: [0.2, 0.9, 1],
     desc: 'Designate a target zone for a sky-to-floor laser lance: massive burst damage and -35% armor shred.',
   },
   blackwall: {
-    slot: 'nova', cls: 'netrunner', unlock: 'sk_blackwall', name: 'Blackwall Vortex', cost: 34, cd: 8.5, k: 0.55, radius: 5.8, zoneDur: 4.5, zoneKind: 'vortex', stun: 1.0, col: [0.68, 0.35, 1],
+    slot: 'nova', cls: 'netrunner', unlock: 'sk_blackwall', name: 'Blackwall Vortex', cost: 48, cd: 8.5, k: 0.55, radius: 5.8, zoneDur: 4.5, zoneKind: 'vortex', stun: 1.0, col: [0.68, 0.35, 1],
     desc: 'Tear open a data singularity for 4.5 s that drags enemies inward, pulses damage, and ends in a Crash.',
   },
   lockdown: {
-    slot: 'dash', cls: 'netrunner', name: 'Cryo Lockdown', cost: 18, cd: 5.5, k: 0.75, radius: 4.8, root: 2.4, slow: 0.45, slowDur: 4.0, col: [0.5, 0.92, 1],
+    slot: 'dash', cls: 'netrunner', name: 'Cryo Lockdown', cost: 28, cd: 5.5, k: 0.75, radius: 4.8, root: 2.4, slow: 0.45, slowDur: 4.0, col: [0.5, 0.92, 1],
     desc: 'Target an area with ICE protocols: freezes enemies in place for 2.4 s and chills them afterward.',
   },
   staticcloud: {
-    slot: 'dash', cls: 'netrunner', unlock: 'sk_staticcloud', name: 'Neuro-Static Cloud', cost: 20, cd: 7.0, k: 0.42, radius: 5.2, zoneDur: 6.0, zoneKind: 'static', slow: 0.4, weaken: 25, col: [0.2, 0.85, 0.9],
+    slot: 'dash', cls: 'netrunner', unlock: 'sk_staticcloud', name: 'Neuro-Static Cloud', cost: 30, cd: 7.0, k: 0.42, radius: 5.2, zoneDur: 6.0, zoneKind: 'static', slow: 0.4, weaken: 25, col: [0.2, 0.85, 0.9],
     desc: 'Deploy a 6 s toxic static field that continuously damages, slows (-40%), and weakens (-25% dmg) enemies.',
   },
   overclocklan: {
-    slot: 'lan', cls: 'netrunner', isLan: true, name: 'Overclock LAN', cost: 18, cd: 12, k: 0, lanDur: 14, lanBuff: { dmg: 22, enRegen: 5, cdr: 15 }, col: [0.15, 0.92, 1],
-    desc: 'Master LAN Packet: overclock every squad member (+22% damage, +5 energy/s, +15% CDR).',
+    slot: 'lan', cls: 'netrunner', isLan: true, reserve: 0.30, name: 'Overclock LAN', cost: 0, cd: 0.6, k: 0, lanBuff: { dmg: 22, enRegen: 3.5, cdr: 15 }, col: [0.15, 0.92, 1],
+    desc: 'Sustained LAN Aura (reserves 30% max energy): overclocks the squad (+22% damage, +3.5 energy/s, +15% CDR).',
   },
   syncproto: {
-    slot: 'lan', cls: 'netrunner', isLan: true, unlock: 'sk_syncproto', name: 'Sync Protocol', cost: 20, cd: 13, k: 0, lanDur: 14, lanBuff: { crit: 16, critDmg: 35, leech: 4 }, col: [0.55, 0.65, 1],
-    desc: 'Master LAN Packet: neural target-sync across the party (+16% crit, +35% crit dmg, +4% leech).',
+    slot: 'lan', cls: 'netrunner', isLan: true, reserve: 0.34, unlock: 'sk_syncproto', name: 'Sync Protocol', cost: 0, cd: 0.6, k: 0, lanBuff: { crit: 16, critDmg: 35, leech: 4 }, col: [0.55, 0.65, 1],
+    desc: 'Sustained LAN Aura (reserves 34% max energy): neural target-sync across the party (+16% crit, +35% crit dmg, +4% leech).',
   },
   rootaccess: {
-    slot: 'lan', cls: 'netrunner', isLan: true, unlock: 'sk_rootaccess', name: 'Root Access', cost: 30, cd: 18, k: 0.8, radius: 9.0, lanDur: 12, lanBuff: { dmg: 30, haste: 20, enRegen: 6, cdr: 20 }, vuln: 25, vulnDur: 6.0, col: [0.72, 0.45, 1],
-    desc: 'Ultimate LAN Override: broadcasts full overclock to allies while pulsing Vulnerability onto all nearby foes.',
+    slot: 'lan', cls: 'netrunner', isLan: true, unlock: 'sk_rootaccess', name: 'Root Access', cost: 50, cd: 18, k: 0.8, radius: 9.0, lanDur: 12, lanBuff: { dmg: 30, haste: 20, enRegen: 4.5, cdr: 20 }, vuln: 25, vulnDur: 6.0, col: [0.72, 0.45, 1],
+    desc: 'Burst LAN Override (timed): broadcasts full overclock to allies for 12 s while pulsing Vulnerability onto all nearby foes.',
   },
 
   // ================================================================ GUNSLINGER (10)
   scatter: {
-    slot: 'pulse', cls: 'gunslinger', name: 'Scattershot', cost: 10, cd: 0.65, k: 0.48, pellets: 5, spread: 0.5, col: [1, 0.8, 0.3],
+    slot: 'pulse', cls: 'gunslinger', name: 'Scattershot', cost: 16, cd: 0.65, k: 0.48, pellets: 5, spread: 0.5, col: [1, 0.8, 0.3],
     desc: 'Unload a close-range fan of heavy tracer buckshot with knockback.',
   },
   railslug: {
-    slot: 'pulse', cls: 'gunslinger', unlock: 'sk_railslug', name: 'Rail Slug', cost: 14, cd: 1.15, k: 1.85, pierce: 5, shred: 20, shredDur: 4.0, col: [1, 0.92, 0.55],
+    slot: 'pulse', cls: 'gunslinger', unlock: 'sk_railslug', name: 'Rail Slug', cost: 22, cd: 1.15, k: 1.85, pierce: 5, shred: 20, shredDur: 4.0, col: [1, 0.92, 0.55],
     desc: 'Fire a hyper-velocity piercing tungsten beam-slug that punches through armor and squads.',
   },
   missiles: {
-    slot: 'pulse', cls: 'gunslinger', unlock: 'sk_missiles', name: 'Micro-Missiles', cost: 16, cd: 1.6, k: 0.72, pellets: 4, spread: 0.7, blastR: 2.3, col: [1, 0.55, 0.2],
+    slot: 'pulse', cls: 'gunslinger', unlock: 'sk_missiles', name: 'Micro-Missiles', cost: 24, cd: 1.6, k: 0.72, pellets: 4, spread: 0.7, blastR: 2.3, col: [1, 0.55, 0.2],
     desc: 'Launch a salvo of 4 homing micro-rockets that detonate in radial blasts.',
   },
   frag: {
-    slot: 'nova', cls: 'gunslinger', name: 'Frag Grenade', cost: 24, cd: 4.0, k: 2.1, radius: 4.2, fuse: 0.6, count: 1, crater: 1.9, col: [1, 0.55, 0.2],
+    slot: 'nova', cls: 'gunslinger', name: 'Frag Grenade', cost: 36, cd: 4.0, k: 2.1, radius: 4.2, fuse: 0.6, count: 1, crater: 1.9, col: [1, 0.55, 0.2],
     desc: 'Lob an explosive canister at the cursor. Shatters enemies, cover, and the floor.',
   },
   napalm: {
-    slot: 'nova', cls: 'gunslinger', unlock: 'sk_napalm', name: 'Napalm Canister', cost: 26, cd: 6.0, k: 0.52, radius: 4.8, fuse: 0.55, zoneDur: 6.0, zoneKind: 'napalm', crater: 1.2, col: [1, 0.35, 0.1],
+    slot: 'nova', cls: 'gunslinger', unlock: 'sk_napalm', name: 'Napalm Canister', cost: 38, cd: 6.0, k: 0.52, radius: 4.8, fuse: 0.55, zoneDur: 6.0, zoneKind: 'napalm', crater: 1.2, col: [1, 0.35, 0.1],
     desc: 'Throw an incendiary canister that blankets the floor in burning napalm for 6 s.',
   },
   painter: {
-    slot: 'dash', cls: 'gunslinger', name: 'Target Painter', cost: 14, cd: 5.0, k: 0.85, pierce: 4, vuln: 28, vulnDur: 6.0, buffDur: 4.5, hasteBonus: 25, col: [1, 0.25, 0.18],
+    slot: 'dash', cls: 'gunslinger', name: 'Target Painter', cost: 22, cd: 5.0, k: 0.85, pierce: 4, vuln: 28, vulnDur: 6.0, buffDur: 4.5, hasteBonus: 25, col: [1, 0.25, 0.18],
     desc: 'Sweep a laser designator beam that Marks targets (+28% damage taken) and boosts your fire rate (+25%).',
   },
   bullettime: {
-    slot: 'dash', cls: 'gunslinger', unlock: 'sk_bullettime', name: 'Bullet Time', cost: 20, cd: 8.5, k: 0, buffDur: 4.5, hasteBonus: 45, critBonus: 25, col: [1, 0.9, 0.35],
+    slot: 'dash', cls: 'gunslinger', unlock: 'sk_bullettime', name: 'Bullet Time', cost: 30, cd: 8.5, k: 0, buffDur: 4.5, hasteBonus: 45, critBonus: 25, col: [1, 0.9, 0.35],
     desc: 'Trigger reflex boosters for 4.5 s: +45% attack speed, +25% crit chance, and instant weapon ready.',
   },
   turret: {
-    slot: 'dash', cls: 'gunslinger', unlock: 'sk_turret', name: 'Auto-Turret', cost: 24, cd: 10.0, k: 0.55, radius: 10.5, zoneDur: 11.0, zoneKind: 'turret', col: [1, 0.72, 0.25],
+    slot: 'dash', cls: 'gunslinger', unlock: 'sk_turret', name: 'Auto-Turret', cost: 34, cd: 10.0, k: 0.55, radius: 10.5, zoneDur: 11.0, zoneKind: 'turret', col: [1, 0.72, 0.25],
     desc: 'Deploy a stationary gun turret for 11 s that fires weapon-scaled tracer bursts at nearby enemies.',
   },
   fireteam: {
-    slot: 'lan', cls: 'gunslinger', isLan: true, name: 'Fireteam Uplink', cost: 18, cd: 12, k: 0, lanDur: 11, lanBuff: { dmg: 18, crit: 12 }, col: [1, 0.82, 0.25],
-    desc: 'LAN Packet: share ballistic telemetry across the squad (+18% weapon damage, +12% crit chance).',
+    slot: 'lan', cls: 'gunslinger', isLan: true, reserve: 0.28, name: 'Fireteam Uplink', cost: 0, cd: 0.6, k: 0, lanBuff: { dmg: 18, crit: 12 }, col: [1, 0.82, 0.25],
+    desc: 'Sustained LAN Aura (reserves 28% max energy): shares ballistic telemetry (+18% weapon damage, +12% crit chance).',
   },
   suppressnet: {
-    slot: 'lan', cls: 'gunslinger', isLan: true, unlock: 'sk_suppressnet', name: 'Suppressive Net', cost: 22, cd: 14, k: 0, lanDur: 12, lanBuff: { haste: 22, dodge: 18, move: 10 }, col: [1, 0.65, 0.2],
-    desc: 'LAN Packet: broadcast evasion & reload cadence (+22% attack speed, +18% dodge, +10% move speed).',
+    slot: 'lan', cls: 'gunslinger', isLan: true, reserve: 0.32, unlock: 'sk_suppressnet', name: 'Suppressive Net', cost: 0, cd: 0.6, k: 0, lanBuff: { haste: 22, dodge: 18, move: 10 }, col: [1, 0.65, 0.2],
+    desc: 'Sustained LAN Aura (reserves 32% max energy): broadcasts evasion & reload cadence (+22% haste, +18% dodge, +10% move).',
   },
 
   // ================================================================ NETSEC (10)
   virusscan: {
-    slot: 'pulse', cls: 'netsec', name: 'Virus Scan', cost: 11, cd: 0.95, k: 1.05, pierce: 6, speed: 17, shred: 28, shredDur: 5.5, vuln: 16, vulnDur: 5.5, healAlly: 0.08, col: [0.22, 1, 0.55],
+    slot: 'pulse', cls: 'netsec', name: 'Virus Scan', cost: 17, cd: 0.95, k: 1.05, pierce: 6, speed: 17, shred: 28, shredDur: 5.5, vuln: 16, vulnDur: 5.5, healAlly: 0.08, col: [0.22, 1, 0.55],
     desc: 'Sweep a wide diagnostic scan wave: damages & exposes foes (-28% armor, +16% dmg taken) while healing allies.',
   },
   packettrace: {
-    slot: 'pulse', cls: 'netsec', unlock: 'sk_packettrace', name: 'Packet Trace', cost: 12, cd: 0.85, k: 1.1, chain: 2, jump: 6.5, vuln: 30, vulnDur: 6.0, healAlly: 0.1, col: [0.3, 1, 0.8],
+    slot: 'pulse', cls: 'netsec', unlock: 'sk_packettrace', name: 'Packet Trace', cost: 18, cd: 0.85, k: 1.1, chain: 2, jump: 6.5, vuln: 30, vulnDur: 6.0, healAlly: 0.1, col: [0.3, 1, 0.8],
     desc: 'Fire a diagnostic arc bolt that marks enemies (+30% dmg taken) and bounces healing nanites to wounded allies.',
   },
   quarantine: {
-    slot: 'nova', cls: 'netsec', name: 'Quarantine Field', cost: 26, cd: 7.5, k: 0.35, radius: 5.5, zoneDur: 6.0, zoneKind: 'quarantine', slow: 0.35, weaken: 30, dr: 25, healPct: 0.055, col: [0.22, 1, 0.6],
+    slot: 'nova', cls: 'netsec', name: 'Quarantine Field', cost: 38, cd: 7.5, k: 0.35, radius: 5.5, zoneDur: 6.0, zoneKind: 'quarantine', slow: 0.35, weaken: 30, dr: 25, healPct: 0.055, col: [0.22, 1, 0.6],
     desc: 'Project a 6 s security dome: heals allies inside (+25% DR) while slowing and weakening (-30% dmg) enemies.',
   },
   emppurge: {
-    slot: 'nova', cls: 'netsec', unlock: 'sk_emppurge', name: 'EMP Purge', cost: 26, cd: 6.0, k: 1.45, radius: 7.0, stun: 1.5, shred: 35, shredDur: 6.0, purge: 1, col: [0.4, 1, 0.85],
+    slot: 'nova', cls: 'netsec', unlock: 'sk_emppurge', name: 'EMP Purge', cost: 40, cd: 6.0, k: 1.45, radius: 7.0, stun: 1.5, shred: 35, shredDur: 6.0, purge: 1, col: [0.4, 1, 0.85],
     desc: 'Security purge blast: interrupts attacks, strips enemy shields/leader buffs, shreds armor, and stuns.',
   },
   nanitepatch: {
-    slot: 'dash', cls: 'netsec', name: 'Nanite Patch', cost: 20, cd: 6.5, k: 0, radius: 11.0, healPct: 0.24, shieldPct: 0.22, cleanse: 1, col: [0.3, 1, 0.55],
+    slot: 'dash', cls: 'netsec', name: 'Nanite Patch', cost: 32, cd: 6.5, k: 0, radius: 11.0, healPct: 0.24, shieldPct: 0.22, cleanse: 1, col: [0.3, 1, 0.55],
     desc: 'Instant squad patch: heals all nearby teammates, grants an Energy Shield, and cleanses debuffs.',
   },
   stasis: {
-    slot: 'dash', cls: 'netsec', unlock: 'sk_stasis', name: 'Threat Quarantine', cost: 22, cd: 7.5, k: 0.85, radius: 5.0, root: 2.8, weaken: 40, vuln: 22, vulnDur: 5.5, col: [0.2, 0.95, 0.72],
+    slot: 'dash', cls: 'netsec', unlock: 'sk_stasis', name: 'Threat Quarantine', cost: 32, cd: 7.5, k: 0.85, radius: 5.0, root: 2.8, weaken: 40, vuln: 22, vulnDur: 5.5, col: [0.2, 0.95, 0.72],
     desc: 'Lock an enemy squad in a stasis cage for 2.8 s, slashing their damage (-40%) and exposing weak points.',
   },
   meddrone: {
-    slot: 'dash', cls: 'netsec', unlock: 'sk_meddrone', name: 'Med-Beacon', cost: 24, cd: 10.0, k: 0, radius: 6.2, zoneDur: 9.0, zoneKind: 'medzone', healPct: 0.075, enPct: 4, col: [0.35, 1, 0.65],
+    slot: 'dash', cls: 'netsec', unlock: 'sk_meddrone', name: 'Med-Beacon', cost: 34, cd: 10.0, k: 0, radius: 6.2, zoneDur: 9.0, zoneKind: 'medzone', healPct: 0.075, enPct: 3.5, col: [0.35, 1, 0.65],
     desc: 'Deploy a repair beacon for 9 s that pulses steady integrity heals and energy recovery to nearby teammates.',
   },
   firewalllan: {
-    slot: 'lan', cls: 'netsec', isLan: true, name: 'Firewall Protocol', cost: 18, cd: 12, k: 0, lanDur: 14, lanBuff: { armorPct: 25, dr: 16, regen: 3.5 }, col: [0.2, 1, 0.58],
-    desc: 'LAN Packet: broadcast encrypted defense barriers (+25% armor, +16% damage reduction, +3.5 HP/s regen).',
+    slot: 'lan', cls: 'netsec', isLan: true, reserve: 0.30, name: 'Firewall Protocol', cost: 0, cd: 0.6, k: 0, lanBuff: { armorPct: 25, dr: 16, regen: 3.5 }, col: [0.2, 1, 0.58],
+    desc: 'Sustained LAN Aura (reserves 30% max energy): encrypted defense barriers (+25% armor, +16% DR, +3.5 HP/s regen).',
   },
   zerotrust: {
-    slot: 'lan', cls: 'netsec', isLan: true, unlock: 'sk_zerotrust', name: 'Zero-Trust Mesh', cost: 24, cd: 15, k: 0, lanDur: 14, shieldPct: 0.28, lanBuff: { dr: 20, thorns: 20, armorPct: 20 }, col: [0.4, 1, 0.9],
-    desc: 'LAN Packet: wrap every teammate in a fresh Energy Shield (+20% DR, +20% armor, counter-thorns).',
+    slot: 'lan', cls: 'netsec', isLan: true, reserve: 0.36, unlock: 'sk_zerotrust', name: 'Zero-Trust Mesh', cost: 0, cd: 0.6, k: 0, shieldPct: 0.22, lanBuff: { dr: 20, thorns: 20, armorPct: 20 }, col: [0.4, 1, 0.9],
+    desc: 'Sustained LAN Aura (reserves 36% max energy): refreshes squad Energy Shields (+20% DR, +20% armor, counter-thorns).',
   },
   hotfix: {
-    slot: 'lan', cls: 'netsec', isLan: true, unlock: 'sk_hotfix', name: 'Hotfix Broadcast', cost: 30, cd: 18, k: 0, radius: 12.0, healPct: 0.32, revivePulse: 1, lanDur: 12, lanBuff: { dmg: 18, move: 18, regen: 4 }, col: [0.45, 1, 0.45],
-    desc: 'Ultimate LAN Patch: burst-heals the party, revives downed teammates within 12 m, and buffs speed & damage.',
+    slot: 'lan', cls: 'netsec', isLan: true, unlock: 'sk_hotfix', name: 'Hotfix Broadcast', cost: 50, cd: 18, k: 0, radius: 12.0, healPct: 0.32, revivePulse: 1, lanDur: 12, lanBuff: { dmg: 18, move: 18, regen: 4 }, col: [0.45, 1, 0.45],
+    desc: 'Burst LAN Patch (timed): burst-heals the party, revives downed teammates within 12 m, and buffs speed & damage for 12 s.',
   },
 };
 
-export const STIM = { name: 'Stim', cd: 1.5, heal: 0.42, desc: 'Inject a stim: restores 42% of your integrity over 1.8 s.' };
+export const STIM = { name: 'Stim', cd: 1.2, heal: 0.48, desc: 'Inject a stim: restores 48% of your integrity over 1.5 s.' };
 
 const P = (v) => `${v > 0 ? '+' : ''}${v}`;
 
@@ -500,12 +500,18 @@ export function abilityStats(id, S) {
   if ('pellets' in A) o.pellets = A.pellets + m('pellets');
   if ('count' in A) o.count = A.count + m('count');
   if ('lanDur' in A) o.lanDur = A.lanDur * (1 + (S.lanPower || 0) / 200);
+  if (A.reserve) {
+    // Higher LAN power makes sustained LAN reservations leaner (never below 14% max energy)
+    o.reservePct = Math.max(0.14, A.reserve / (1 + (S.lanPower || 0) / 250));
+  }
   if ('healPct' in A) o.healPct = A.healPct * healMult;
   if ('healAlly' in A) o.healAlly = A.healAlly * healMult;
   if ('shieldPct' in A) o.shieldPct = A.shieldPct * healMult;
 
   const f1 = (v) => (Math.round(v * 10) / 10).toString();
-  const lines = [['Energy', f1(o.cost)], ['Cooldown', `${o.cd.toFixed(2)} s`]];
+  const lines = o.reservePct
+    ? [['Reserves', `${Math.round(o.reservePct * 100)}% max EN (${Math.round(S.maxEn * o.reservePct)})`, 'sustained toggle aura'], ['Toggle CD', `${o.cd.toFixed(2)} s`]]
+    : [['Energy', f1(o.cost)], ['Cooldown', `${o.cd.toFixed(2)} s`]];
   if (A.k) {
     const lbl = A.pellets ? 'Damage / hit' : A.zoneDur ? 'Damage / tick' : 'Damage';
     lines.push([lbl, `${Math.round(o.dmg[0])}–${Math.round(o.dmg[1])}`, `${Math.round(o.mult * 100)}% weapon dmg`]);
@@ -521,6 +527,7 @@ export function abilityStats(id, S) {
   if (o.healPct) lines.push(['Heal', `${Math.round(o.healPct * 100)}% max HP${A.zoneDur ? ' / s' : ''}`]);
   if (o.shieldPct) lines.push(['Shield', `${Math.round(o.shieldPct * 100)}% max HP`]);
   if (o.lanDur) lines.push(['LAN Aura', `${o.lanDur.toFixed(1)} s · ${Math.round(lanMult * 100)}% potency`]);
+  if (o.reservePct) lines.push(['LAN Potency', `${Math.round(lanMult * 100)}% while active`]);
   if (o.pellets !== undefined) lines.push(['Projectiles', String(o.pellets)]);
   if (o.count !== undefined && o.count > 1) lines.push(['Canisters', String(o.count)]);
   if (A.dist) lines.push(['Distance', `${A.dist} m`]);

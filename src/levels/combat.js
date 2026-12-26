@@ -31,31 +31,31 @@ export function partyScale(n) {
   const k = Math.max(1, Math.min(4, n | 0)) - 1;
   return {
     players: k + 1,
-    countMult: +(1 + k * 0.36).toFixed(2),
-    capMult: +(1 + k * 0.40).toFixed(2),
-    eliteBonus: +(k * 0.06).toFixed(2),
-    bossEscorts: 4 + k * 2,
-    hpMult: +(1 + k * 0.62).toFixed(2),
-    bossHpMult: +(1 + k * 0.72).toFixed(2),
-    dmgMult: +(1 + k * 0.18).toFixed(2),
-    lootMult: +(1 + k * 0.50).toFixed(2),
-    luckBonus: +(k * 0.18).toFixed(2),
-    creditMult: +(1 + k * 0.38).toFixed(2),
+    countMult: +(1 + k * 0.34).toFixed(2),
+    capMult: +(1 + k * 0.38).toFixed(2),
+    eliteBonus: +(k * 0.05).toFixed(2),
+    bossEscorts: 3 + k * 2,
+    hpMult: +(1 + k * 0.52).toFixed(2),
+    bossHpMult: +(1 + k * 0.62).toFixed(2),
+    dmgMult: +(1 + k * 0.14).toFixed(2),
+    lootMult: +(1 + k * 0.52).toFixed(2),
+    luckBonus: +(k * 0.20).toFixed(2),
+    creditMult: +(1 + k * 0.40).toFixed(2),
   };
 }
 
-// 10 distinct enemy archetypes (tougher HP & damage for genuine ARPG tension!)
+// 10 distinct enemy archetypes (tuned for tense, fair ARPG pacing)
 const ARCH = {
-  thug:      { type: A_HUMAN,   bulk: 1.0,  hp: 64,  dmg: 10, speed: 3.9, r: 0.42, reach: 1.6,  cd: 1.05, wind: 0.30, xp: 10, armor: 4,  by: 0.95, br: 1.1 },
-  gunner:    { type: A_HUMAN,   bulk: 0.88, hp: 48,  dmg: 8,  speed: 3.3, r: 0.38, range: 11.5, cd: 1.65, wind: 0.42, xp: 11, armor: 3,  by: 0.95, br: 1.1, burst: 2 },
-  drone:     { type: A_DRONE,   bulk: 1.0,  hp: 38,  dmg: 8,  speed: 4.5, r: 0.5,  range: 10,   cd: 1.35, wind: 0.34, xp: 10, armor: 2,  by: 1.5,  br: 0.85 },
-  crawler:   { type: A_CRAWLER, bulk: 1.0,  hp: 30,  dmg: 7,  speed: 6.1, r: 0.48, reach: 1.35, cd: 0.75, wind: 0.18, xp: 7,  armor: 1,  by: 0.4,  br: 1.0 },
-  brute:     { type: A_BRUTE,   bulk: 1.75, hp: 185, dmg: 20, speed: 2.8, r: 0.68, reach: 2.2,  cd: 1.85, wind: 0.52, xp: 28, armor: 16, by: 1.05, br: 1.4, slam: true },
-  sniper:    { type: A_HUMAN,   bulk: 0.78, hp: 44,  dmg: 22, speed: 3.1, r: 0.36, range: 16.5, cd: 2.6,  wind: 0.85, xp: 15, armor: 2,  by: 0.95, br: 1.1, sniper: true },
-  hacker:    { type: A_HUMAN,   bulk: 0.82, hp: 56,  dmg: 10, speed: 3.2, r: 0.38, range: 11.5, cd: 2.2,  wind: 0.55, xp: 16, armor: 4,  by: 0.95, br: 1.1, hacker: true },
-  riot:      { type: A_BRUTE,   bulk: 1.45, hp: 145, dmg: 14, speed: 2.9, r: 0.58, reach: 1.85, cd: 1.45, wind: 0.42, xp: 20, armor: 22, by: 1.0,  br: 1.25, frontShield: true },
-  bomber:    { type: A_DRONE,   bulk: 1.1,  hp: 34,  dmg: 26, speed: 5.7, r: 0.48, reach: 1.7,  cd: 0.6,  wind: 0.38, xp: 13, armor: 0,  by: 1.35, br: 0.9, bomber: true },
-  commander: { type: A_BRUTE,   bulk: 1.55, hp: 220, dmg: 16, speed: 3.2, r: 0.60, range: 11.0, reach: 1.9, cd: 1.5, wind: 0.44, xp: 34, armor: 18, by: 1.1, br: 1.35, leader: true },
+  thug:      { type: A_HUMAN,   bulk: 1.0,  hp: 46,  dmg: 8,   speed: 3.8, r: 0.42, reach: 1.6,  cd: 1.1,  wind: 0.32, xp: 10, armor: 2,  by: 0.95, br: 1.1 },
+  gunner:    { type: A_HUMAN,   bulk: 0.88, hp: 36,  dmg: 6.5, speed: 3.2, r: 0.38, range: 11.5, cd: 1.7,  wind: 0.45, xp: 11, armor: 2,  by: 0.95, br: 1.1, burst: 2 },
+  drone:     { type: A_DRONE,   bulk: 1.0,  hp: 28,  dmg: 6.5, speed: 4.4, r: 0.5,  range: 10,   cd: 1.4,  wind: 0.36, xp: 10, armor: 1,  by: 1.5,  br: 0.85 },
+  crawler:   { type: A_CRAWLER, bulk: 1.0,  hp: 22,  dmg: 5.5, speed: 5.9, r: 0.48, reach: 1.35, cd: 0.8,  wind: 0.20, xp: 7,  armor: 0,  by: 0.4,  br: 1.0 },
+  brute:     { type: A_BRUTE,   bulk: 1.75, hp: 130, dmg: 16,  speed: 2.7, r: 0.68, reach: 2.2,  cd: 1.9,  wind: 0.55, xp: 28, armor: 10, by: 1.05, br: 1.4, slam: true },
+  sniper:    { type: A_HUMAN,   bulk: 0.78, hp: 34,  dmg: 16,  speed: 3.0, r: 0.36, range: 16.0, cd: 2.7,  wind: 0.90, xp: 15, armor: 1,  by: 0.95, br: 1.1, sniper: true },
+  hacker:    { type: A_HUMAN,   bulk: 0.82, hp: 42,  dmg: 8,   speed: 3.1, r: 0.38, range: 11.5, cd: 2.3,  wind: 0.58, xp: 16, armor: 2,  by: 0.95, br: 1.1, hacker: true },
+  riot:      { type: A_BRUTE,   bulk: 1.45, hp: 105, dmg: 11,  speed: 2.8, r: 0.58, reach: 1.85, cd: 1.5,  wind: 0.45, xp: 20, armor: 14, by: 1.0,  br: 1.25, frontShield: true },
+  bomber:    { type: A_DRONE,   bulk: 1.1,  hp: 24,  dmg: 18,  speed: 5.3, r: 0.48, reach: 1.7,  cd: 0.65, wind: 0.42, xp: 13, armor: 0,  by: 1.35, br: 0.9, bomber: true },
+  commander: { type: A_BRUTE,   bulk: 1.55, hp: 145, dmg: 12,  speed: 3.1, r: 0.60, range: 11.0, reach: 1.9, cd: 1.6, wind: 0.48, xp: 34, armor: 12, by: 1.1, br: 1.35, leader: true },
 };
 
 // Squad compositions per theme: { name, leader: [arch, title], minions: [[arch, title, min, max], ...] }
@@ -129,6 +129,7 @@ function makePlayerState(hero, idx) {
     healOver: null,
     shield: 0,
     shieldDelay: 0,
+    reservedLan: null, // active sustained LAN aura ID reserving a % of maxEn
     buffs: [],     // [{ id, name, left, col, dr, haste, crit, thorns, slow, weaken }]
     downed: false,
     reviveProg: 0,
@@ -275,14 +276,30 @@ export class Sim {
     this.events('nova', { n: 1, id: 'barrel', x: b.x, z: b.z });
   }
 
+  reservedPctOf(st) {
+    if (!st || st.downed || !st.reservedLan) return 0;
+    const ab = st.ab && st.ab.lan;
+    if (!ab || ab.id !== st.reservedLan || !ab.reservePct) return 0;
+    return Math.min(0.75, ab.reservePct);
+  }
+  usableMaxEn(st) {
+    if (!st || !st.stats) return 1;
+    return Math.max(1, st.stats.maxEn * (1 - this.reservedPctOf(st)));
+  }
+
   refreshState(st) {
     const S = heroStats(st.hero);
     st.stats = S;
     st.ab = {};
     for (const s of SKILL_SLOTS) st.ab[s] = abilityStats(abilityId(st.hero, s), S);
     st.atk = attackStats(S);
+    // If player swapped away from a reserved LAN skill, release its reservation cleanly
+    if (st.reservedLan && (!st.ab.lan || st.ab.lan.id !== st.reservedLan || !st.ab.lan.reservePct)) {
+      st.reservedLan = null;
+      this.lanAuras = this.lanAuras.filter((a) => !(a.reserved && a.ownerIdx === st.idx));
+    }
     if (st.hero.hp !== null && st.hero.hp !== undefined) st.hero.hp = Math.min(st.hero.hp, S.maxHp);
-    if (st.hero.en !== undefined) st.hero.en = Math.min(st.hero.en, S.maxEn);
+    if (st.hero.en !== undefined) st.hero.en = Math.min(st.hero.en, this.usableMaxEn(st));
     if (st.shield > (S.shieldMax || 0) * 1.6 + S.maxHp * 0.5) st.shield = Math.max(S.shieldMax || 0, S.maxHp * 0.5);
   }
   refreshStats(idx) {
@@ -332,7 +349,7 @@ export class Sim {
         const pool = near.length >= 3 ? near : tiles;
         const tpl = squads[Math.floor(R() * squads.length)];
         const sid = squadId++;
-        const isEliteLeader = (room.role === 'vault' && k === 0) || R() < 0.22 + d * 0.008 + sc.eliteBonus;
+        const isEliteLeader = (room.role === 'vault' && k === 0) || R() < 0.16 + d * 0.006 + sc.eliteBonus;
 
         // Spawn the Squad Leader!
         const [lx, lz] = pool[Math.floor(R() * pool.length)];
@@ -343,10 +360,10 @@ export class Sim {
           pack: sid,
         });
 
-        // Spawn the Leader's minion pack (scales cleanly with depth & party size!)
+        // Spawn the Leader's minion pack (balanced density & party scaling)
         for (const [mArch, mName, lo, hi] of tpl.minions) {
-          const baseN = lo + Math.floor(R() * (hi - lo + 1)) + (d >= 8 && R() < 0.35 ? 1 : 0);
-          const count = Math.max(lo, Math.round(baseN * sc.countMult));
+          const baseN = Math.max(1, lo - 1 + Math.floor(R() * Math.max(1, hi - lo + 1)) + (d >= 10 && R() < 0.3 ? 1 : 0));
+          const count = Math.max(1, Math.round(baseN * sc.countMult));
           for (let m = 0; m < count; m++) {
             const [tx, tz] = pool[Math.floor(R() * pool.length)];
             this.spawn(mArch, mName, (tx + 0.2 + R() * 0.6) * T, (tz + 0.2 + R() * 0.6) * T, {
@@ -357,8 +374,8 @@ export class Sim {
       }
     }
 
-    // Higher enemy population cap (~1.55x denser than before, staying well inside MAX_ACTORS=256)
-    const cap = Math.min(115, Math.round((44 + d * 3) * sc.capMult));
+    // Denser than original (26+2d) without turning corridors into walls
+    const cap = Math.min(105, Math.round((36 + d * 2.5) * sc.capMult));
     if (this.enemies.length > cap) {
       for (let i = this.enemies.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [this.enemies[i], this.enemies[j]] = [this.enemies[j], this.enemies[i]]; }
       this.enemies.sort((a, b) => ((b.elite ? 2 : 0) + (b.leader ? 1 : 0)) - ((a.elite ? 2 : 0) + (a.leader ? 1 : 0)));
@@ -384,12 +401,12 @@ export class Sim {
     const A = ARCH[arch] || ARCH.thug, d = this.depth, sc = this.scale;
     const th = this.theme.look;
     const lvl = d + 1;
-    // Much stronger HP & depth scaling so combat requires real builds, kiting, CC, and squad play
-    const depthHp = 1 + d * 0.42 + d * d * 0.014;
-    const depthDmg = 1 + d * 0.22;
+    // Balanced depth curve: meaningful challenge without bullet-sponge early floors
+    const depthHp = 1 + d * 0.34 + d * d * 0.008;
+    const depthDmg = 1 + d * 0.17;
     let hp = A.hp * depthHp * (o.boss ? sc.bossHpMult : sc.hpMult);
     let dmg = A.dmg * depthDmg * sc.dmgMult;
-    let armor = (A.armor || 0) + d * 3.5;
+    let armor = (A.armor || 0) + d * 2.2;
     let scale = 1, xp = A.xp * (1 + d * 0.55), label = name;
 
     // Distinct archetype base colors
@@ -401,19 +418,18 @@ export class Sim {
     else if (A.leader) col = [1.0, 0.72, 0.12];
 
     const isLeader = !!(o.leader || A.leader);
-    if (isLeader && !o.boss) {
-      hp *= 1.85; dmg *= 1.2; armor += 8; scale = Math.max(scale, 1.18); xp *= 2.2;
-      col = [1.0, 0.68, 0.14];
-    }
-    if (o.elite) {
-      hp *= 2.35; dmg *= 1.32; armor += 12; scale = Math.max(scale, 1.28); xp *= 3.0;
-      col = [1.0, 0.85, 0.2];
-      label = `${ELITE_WORDS[Math.floor(this.R() * ELITE_WORDS.length)]} ${name}`;
-    }
+    // Do NOT stack full leader × elite multipliers on top of each other!
     if (o.boss) {
-      hp *= 12.5; dmg *= 1.75; armor += 24;
+      hp *= 9.5; dmg *= 1.55; armor += 16;
       scale = arch === 'drone' ? 2.6 : 1.72; xp *= 10;
       col = hex(th.accent === '#ffffff' ? th.neon[0] : th.accent);
+    } else if (o.elite) {
+      hp *= 2.15; dmg *= 1.24; armor += 8; scale = Math.max(scale, 1.26); xp *= 3.0;
+      col = [1.0, 0.85, 0.2];
+      label = `${ELITE_WORDS[Math.floor(this.R() * ELITE_WORDS.length)]} ${name}`;
+    } else if (isLeader) {
+      hp *= 1.55; dmg *= 1.15; armor += 5; scale = Math.max(scale, 1.16); xp *= 2.1;
+      col = [1.0, 0.68, 0.14];
     }
     hp = Math.round(hp);
     if (!this.nav.fits(x, z, A.r * scale)) {
@@ -507,6 +523,7 @@ export class Sim {
     const st = this.stateOf(p);
     const ab = slot === 'stim' ? { cost: 0 } : st.ab[slot];
     if (!ab) return false;
+    if (ab.reservePct) return !st.downed && st.cd[slot] <= 0 && st.hero.hp > 0;
     return !st.downed && st.cd[slot] <= 0 && st.hero.en >= (ab.cost || 0) && st.hero.hp > 0;
   }
   spend(slot, st) {
@@ -681,18 +698,47 @@ export class Sim {
     st.swing = ab.isLan ? 0.45 : 0.7;
     const ox = player.x + (dx / l) * 0.6, oz = player.z + (dz / l) * 0.6;
 
-    // 1. LAN AURA / PACKET BROADCAST SKILLS (all 4 classes!)
+    // 1. LAN AURA / PACKET BROADCAST SKILLS (sustained Energy Reservation toggles + timed burst ultimates!)
     if (ab.isLan) {
       const mult = ab.lanMult || 1;
+      const colHex = '#' + ab.col.map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('');
+      // Toggleable Energy-Reserved LAN Protocol
+      if (ab.reservePct) {
+        if (st.reservedLan === ab.id) {
+          st.reservedLan = null;
+          this.lanAuras = this.lanAuras.filter((a) => !(a.reserved && a.ownerIdx === st.idx));
+          this.floaters.push({ x: player.x, y: 2.45, z: player.z, text: `LAN OFF: ${ab.name.toUpperCase()}`, col: '#8aa0b8', t: 0 });
+          this.events('skill', { id: ab.id, lan: true, x: player.x, z: player.z, idx: st.idx });
+          return true;
+        }
+        st.reservedLan = ab.id;
+        st.hero.en = Math.min(st.hero.en, this.usableMaxEn(st));
+        this.lanAuras = this.lanAuras.filter((a) => !(a.reserved && a.ownerIdx === st.idx));
+        this.lanAuras.push({
+          id: ab.id, name: ab.name, ownerIdx: st.idx, reserved: true, reservePct: ab.reservePct,
+          left: 1, maxLeft: 1, shieldTick: 2.5, shieldPct: ab.shieldPct || 0,
+          col: ab.col, mult, buff: ab.lanBuff || {},
+        });
+        this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.5, t: 0, life: 0.75, col: ab.col, emit: 7, max: 11 });
+        for (const p of this.players) {
+          const pst = this.stateOf(p);
+          if (p !== player) this.addBeam(player.x, this.floorY + 1.35, player.z, p.x, this.floorY + 1.35, p.z, ab.col, 0.055, 0.45, 7);
+          if (ab.shieldPct && !pst.downed) this.grantShield(pst, Math.round(pst.stats.maxHp * ab.shieldPct * mult));
+        }
+        this.floaters.push({ x: player.x, y: 2.55, z: player.z, text: `LAN ON: ${ab.name.toUpperCase()} (−${Math.round(ab.reservePct * 100)}% EN)`, col: colHex, big: true, t: 0 });
+        this.events('skill', { id: ab.id, lan: true, x: player.x, z: player.z, idx: st.idx });
+        return true;
+      }
+
+      // Timed Burst Ultimate LAN Broadcast (Root Access, Hotfix Broadcast)
       const aura = {
-        id: ab.id, name: ab.name, ownerIdx: st.idx, left: ab.lanDur || 12, maxLeft: ab.lanDur || 12,
+        id: ab.id, name: ab.name, ownerIdx: st.idx, reserved: false, left: ab.lanDur || 12, maxLeft: ab.lanDur || 12,
         col: ab.col, mult, buff: ab.lanBuff || {},
       };
-      const existing = this.lanAuras.findIndex((a) => a.id === ab.id);
+      const existing = this.lanAuras.findIndex((a) => a.id === ab.id && !a.reserved);
       if (existing >= 0) this.lanAuras[existing] = aura;
       else this.lanAuras.push(aura);
 
-      // Visual LAN telemetry wave + data-link beams to every teammate!
       this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.5, t: 0, life: 0.75, col: ab.col, emit: 7, max: 11 });
       for (const p of this.players) {
         const pst = this.stateOf(p);
@@ -713,8 +759,7 @@ export class Sim {
           this.events('revive', { idx: pst.idx, player: p, hero: pst.hero });
         }
       }
-      this.floaters.push({ x: player.x, y: 2.55, z: player.z, text: `LAN: ${ab.name.toUpperCase()}`, col: '#' + ab.col.map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join(''), big: true, t: 0 });
-      // Root Access also pulses Vulnerability onto nearby foes!
+      this.floaters.push({ x: player.x, y: 2.55, z: player.z, text: `LAN: ${ab.name.toUpperCase()}`, col: colHex, big: true, t: 0 });
       if (ab.vuln && ab.radius) {
         for (const e of this.enemies) {
           if (e.dying || Math.hypot(e.x - player.x, e.z - player.z) > ab.radius + e.r) continue;
@@ -1027,13 +1072,13 @@ export class Sim {
     if ((e.elite || e.leader || e.boss) && S.bossDmg) v *= (1 + S.bossDmg / 100);
     // Vulnerability debuff (+% damage taken)
     if (e.vuln > 0 && e.vulnAmt) v *= (1 + e.vulnAmt / 100);
-    // Squad leader aura grants minions -20% damage taken until leader dies!
-    if (e.leaderBuffed) v *= 0.8;
-    // Riot shield blocks 50% of frontal hits unless stunned, frozen, or shredded!
+    // Squad leader LAN aura grants minions -12% damage taken until leader dies!
+    if (e.leaderBuffed) v *= 0.88;
+    // Riot shield blocks 40% of frontal hits unless stunned, frozen, or shredded!
     if (!dot && e.A.frontShield && e.stun <= 0 && e.root <= 0 && (e.shred <= 0)) {
       const hitDot = Math.sin(e.yaw) * nx + Math.cos(e.yaw) * nz;
       if (hitDot < -0.35) {
-        v *= 0.5;
+        v *= 0.6;
         if (this.R() < 0.4) this.floaters.push({ x: e.x, y: (e.A.by + 1.0) * e.scale, z: e.z, text: 'SHIELD', col: '#5ac8ff', t: 0.2 });
       }
     }
@@ -1188,7 +1233,7 @@ export class Sim {
       while (h.xp >= xpToNext(h.lvl)) {
         h.xp -= xpToNext(h.lvl); h.lvl++;
         this.refreshState(st);
-        if (!st.downed) { h.hp = st.stats.maxHp; h.en = st.stats.maxEn; }
+        if (!st.downed) { h.hp = st.stats.maxHp; h.en = this.usableMaxEn(st); }
         leveled = h.lvl;
       }
     }
@@ -1293,8 +1338,30 @@ export class Sim {
     this.players = players;
     this.player = players[0] || null;
 
-    // Tick squad LAN auras
-    for (const a of this.lanAuras) a.left -= dt;
+    // Tick squad LAN auras (sustained reserved auras stay live while owner is up; timed bursts count down)
+    for (const a of this.lanAuras) {
+      if (a.reserved) {
+        const own = this.pStates[a.ownerIdx];
+        if (!own || own.downed || own.reservedLan !== a.id) {
+          a.left = 0;
+          if (own && own.downed && own.reservedLan === a.id) own.reservedLan = null;
+        } else {
+          a.left = 1;
+          a.reservePct = this.reservedPctOf(own);
+          a.mult = (own.ab && own.ab.lan && own.ab.lan.lanMult) || a.mult;
+          // Zero-Trust Mesh periodically tops up squad Energy Shields while reserved!
+          if (a.shieldPct) {
+            a.shieldTick = (a.shieldTick || 2.5) - dt;
+            if (a.shieldTick <= 0) {
+              a.shieldTick = 3.0;
+              for (const pst of this.pStates) if (!pst.downed) this.grantShield(pst, Math.round(pst.stats.maxHp * a.shieldPct * 0.35 * a.mult));
+            }
+          }
+        }
+      } else {
+        a.left -= dt;
+      }
+    }
     this.lanAuras = this.lanAuras.filter((a) => a.left > 0);
 
     // Per-player timers, buffs, shield recharge, regen, dashes, revives
@@ -1313,7 +1380,8 @@ export class Sim {
       if (!st.downed && h.hp > 0) {
         alivePlayers.push(p);
         const lm = this.liveMods(st);
-        h.en = Math.min(S.maxEn, h.en + dt * (S.enRegen + (lm.enRegen || 0)));
+        const capEn = this.usableMaxEn(st);
+        h.en = Math.min(capEn, h.en + dt * (S.enRegen + (lm.enRegen || 0)));
         this.heal((S.regen + (lm.regen || 0)) * dt, st);
         if (st.healOver) {
           this.heal(st.healOver.rate * dt, st);
@@ -1460,13 +1528,19 @@ export class Sim {
     const nav = this.nav;
     const anyAlive = alivePlayers.length > 0;
 
-    // Update squad leader aura flags (minions within 11m of a living leader get buffed!)
+    // Update squad leader LAN aura flags + occasional glowing enemy LAN link beams!
     const activeLeaders = this.enemies.filter((e) => !e.dying && e.leader);
     for (const e of this.enemies) {
       e.leaderBuffed = false;
       if (e.dying || e.leader || e.boss) continue;
       for (const ld of activeLeaders) {
-        if (ld.pack === e.pack && Math.hypot(ld.x - e.x, ld.z - e.z) < 11) { e.leaderBuffed = true; break; }
+        if (ld.pack === e.pack && Math.hypot(ld.x - e.x, ld.z - e.z) < 11) {
+          e.leaderBuffed = true;
+          if (ld.state !== 'idle' && this.R() < dt * 0.45 && this.beams.length < 18) {
+            this.addBeam(ld.x, this.floorY + 1.45 * ld.scale, ld.z, e.x, this.floorY + e.A.by * e.scale, e.z, [1, 0.72, 0.16], 0.03, 0.24, 6);
+          }
+          break;
+        }
       }
     }
 
@@ -1521,11 +1595,11 @@ export class Sim {
       e.cd -= dt;
       const face = Math.atan2(dx, dz);
       let mx = 0, mz = 0;
-      let spd = A.speed * (e.boss ? 0.92 : 1) * (e.leaderBuffed ? 1.2 : 1) * (1 - (e.slowAmt || 0));
+      let spd = A.speed * (e.boss ? 0.92 : 1) * (e.leaderBuffed ? 1.15 : 1) * (1 - (e.slowAmt || 0));
       if (e.stun > 0 || e.root > 0) spd = 0;
       const ranged = !!A.range && !(e.boss && dist < 3.5) && !(A.leader && dist < 2.4);
       const reach = (A.reach || 1.5) * e.scale * (e.boss ? 0.8 : 1) + 0.35;
-      const effDmg = e.dmg * (e.leaderBuffed ? 1.25 : 1) * (1 - (e.weakenAmt || 0) / 100);
+      const effDmg = e.dmg * (e.leaderBuffed ? 1.18 : 1) * (1 - (e.weakenAmt || 0) / 100);
 
       if (e.state === 'wind') {
         if (e.stun > 0) { e.state = 'chase'; e.tell = 0; e.cd = 0.5; continue; }

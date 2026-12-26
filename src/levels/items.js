@@ -260,8 +260,8 @@ export function heroStats(hero) {
     if (mode === 'inc') inc[k] += v; else flat[k] += v;
     src[k].push({ from, v, mode });
   };
-  // base
-  add('maxHp', 85, 'Base'); add('maxEn', 55, 'Base'); add('enRegen', 9.5, 'Base'); add('regen', 0.4, 'Base');
+  // base (balanced sustain + meaningful energy pressure with LAN reservations)
+  add('maxHp', 95, 'Base'); add('maxEn', 60, 'Base'); add('enRegen', 6.2, 'Base'); add('regen', 0.5, 'Base');
   add('crit', 5, 'Base'); add('critDmg', 65, 'Base');
   // class
   for (const [k, v] of Object.entries(C.base)) add(k, v, `${C.name} class`);
@@ -313,7 +313,7 @@ export function heroStats(hero) {
   return S;
 }
 
-export const armorReduction = (armor, depth) => armor / (armor + 52 + depth * 11);
+export const armorReduction = (armor, depth) => armor / (armor + 46 + depth * 9);
 
 // ------------------------------------------------------------------ hero
 const STARTER = (kind, i) => makeItem(11 + i, 0, { kind, rarity: 0, starter: true });
@@ -373,6 +373,6 @@ export function migrateHero(h) {
   return h;
 }
 
-// Slower, deeper progression curve: hitting level 20 takes real dungeon crawling across acts!
-export const xpToNext = (lvl) => Math.round(125 * Math.pow(lvl, 1.82));
+// Steady, deep progression curve: meaningful leveling well past level 20 without stalling
+export const xpToNext = (lvl) => Math.round(105 * Math.pow(lvl, 1.72));
 export const INV_SIZE = 30;
