@@ -405,17 +405,24 @@ function persist() {
 }
 
 // ------------------------------------------------------------------ menus / HUD
+// Per-player independent character windows (supports 1-4 side-by-side windows in co-op!)
+const openChars = new Map(); // playerIdx -> { tab, focusEl, focusKey }
+
 function showMenu(id) {
+  const same = id && game.menu === id;
   game.capture = null; // a controls slot waiting for a key
+  if (id !== 'inventory-menu') openChars.clear();
   for (const m of $$('.menu')) m.classList.add('hidden');
   $('#itemPop').classList.add('hidden');
   attackHeld.on = false;
   if (id) $('#' + id).classList.remove('hidden');
   game.menu = id;
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
-  clearPadFocus();
+  if (!same) {
+    clearPadFocus();
+    if (id && id !== 'inventory-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
+  }
   syncPadMenuLegend();
-  if (id && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
 }
 function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
 function popMenu() { showMenu(game.menuStack.pop() || null); }
@@ -461,6 +468,7 @@ function renderPlayerInputRows(root, count, classes, allowRemove, onUpdate) {
     row.appendChild(clsName);
 
     const sel = document.createElement('select');
+    sel.dataset.focusKey = `inp:${i}`;
     const curVal = currentInputValue(i);
     const addOpt = (v, t) => {
       const o = document.createElement('option');
@@ -492,6 +500,7 @@ function renderPlayerInputRows(root, count, classes, allowRemove, onUpdate) {
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'rm';
+      rm.dataset.focusKey = `rm:${i}`;
       rm.textContent = 'Remove';
       rm.onclick = () => { removeCoopPlayer(i); onUpdate(); };
       row.appendChild(rm);
@@ -708,36 +717,184 @@ function openTerminal() {
   game.menuStack = [];
   showMenu('terminal');
 }
-function openInventory(tab, pIdx) {
-  if (!game.sim) return;
-  if (typeof pIdx === 'number') game.charIdx = Math.max(0, Math.min(game.heroes.length - 1, pIdx));
-  if (game.charIdx >= game.heroes.length) game.charIdx = 0;
-  const idx = game.charIdx;
-  game.charTab = tab || game.charTab || 'gear';
-  const redraw = () => openInventory(game.charTab, idx);
-  const h = game.heroes[idx] || game.hero;
-  renderPartySwitcher($('#charPartyBar'), game.heroes, idx, (ni) => openInventory(game.charTab, ni));
-  const on = Object.assign(invActions(redraw, idx), {
-    tab: (t) => openInventory(t, idx),
-    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(); if (idx === 0) setSkillBar(); } },
+function charWinEl(idx) { return $(`#charWin-${idx}`); }
+function charWinFocusables(idx) {
+  const root = charWinEl(idx);
+  if (!root) return [];
+  return Array.from(root.querySelectorAll('button:not(:disabled), select, .cell, .node, summary'))
+    .filter((el) => {
+      if (el.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 4 && r.height > 4;
+    });
+}
+function setCharWinFocus(idx, el) {
+  const st = openChars.get(idx);
+  if (!st) return;
+  if (st.focusEl) st.focusEl.classList.remove('pad-focus');
+  st.focusEl = el || null;
+  st.focusKey = (el && el.dataset && el.dataset.focusKey) || null;
+  const win = charWinEl(idx);
+  const inlineTip = openChars.size > 1 && win ? win.querySelector('.cw-tip') : null;
+  if (openChars.size > 1) hideTip();
+  if (!el) {
+    if (inlineTip) { inlineTip.classList.add('hidden'); inlineTip.innerHTML = ''; }
+    else hideTip();
+    return;
+  }
+  el.classList.add('pad-focus');
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  showTipForEl(el, inlineTip);
+}
+function focusCharWinDefault(idx, keepKey, keepPt) {
+  const st = openChars.get(idx);
+  if (!st) return;
+  const items = charWinFocusables(idx);
+  if (!items.length) { setCharWinFocus(idx, null); return; }
+  if (keepKey) {
+    const exact = items.find((el) => el.dataset && el.dataset.focusKey === keepKey);
+    if (exact) { setCharWinFocus(idx, exact); return; }
+  }
+  if (keepPt) {
+    let best = items[0], bd = 1e9;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(r.left + r.width * 0.5 - keepPt[0], r.top + r.height * 0.5 - keepPt[1]);
+      if (d < bd) { bd = d; best = el; }
+    }
+    setCharWinFocus(idx, best);
+    return;
+  }
+  let pref = null;
+  if (st.tab === 'gear') {
+    pref = items.find((el) => el.classList.contains('cell') && !el.classList.contains('eq') && el._tipHtml)
+      || items.find((el) => el.classList.contains('cell') && el._tipHtml)
+      || items.find((el) => el.classList.contains('cell'));
+  } else if (st.tab === 'skills') {
+    pref = items.find((el) => el.classList.contains('node') && el.classList.contains('can'))
+      || items.find((el) => el.classList.contains('node'));
+  } else {
+    pref = items.find((el) => el.tagName === 'SUMMARY');
+  }
+  setCharWinFocus(idx, pref || items[0]);
+}
+function renderCharWindow(idx, preserveFocus = true) {
+  const st = openChars.get(idx);
+  if (!st || !game.sim) return;
+  const h = game.heroes[idx];
+  if (!h) { closeCharWindow(idx); return; }
+  const keepKey = preserveFocus ? st.focusKey : null;
+  let keepPt = null;
+  if (preserveFocus && st.focusEl && st.focusEl.isConnected) {
+    const r = st.focusEl.getBoundingClientRect();
+    keepPt = [r.left + r.width * 0.5, r.top + r.height * 0.5];
+  }
+
+  const host = $('#charWindows');
+  host.dataset.count = String(openChars.size);
+  let win = charWinEl(idx);
+  if (!win) {
+    win = document.createElement('div');
+    win.className = 'char-win';
+    win.id = `charWin-${idx}`;
+    win.style.setProperty('--pc', PLAYER_COLORS[idx] || '#05d9e8');
+    host.appendChild(win);
+  }
+  win.innerHTML = '';
+
+  const bar = document.createElement('div');
+  bar.className = 'cw-bar';
+  const padLbl = inputLabelForPlayer(idx);
+  bar.innerHTML = `<span class="cw-tag">P${idx + 1} · ${h.name || 'RUNNER'}</span><span class="cw-hint">${padLbl}</span>`;
+  const clsBtn = document.createElement('button');
+  clsBtn.type = 'button';
+  clsBtn.className = 'cw-close';
+  clsBtn.dataset.focusKey = 'cw:close';
+  clsBtn.textContent = 'Close';
+  clsBtn.onclick = () => closeCharWindow(idx);
+  bar.appendChild(clsBtn);
+  win.appendChild(bar);
+
+  const body = document.createElement('div');
+  win.appendChild(body);
+  const tipBox = document.createElement('div');
+  tipBox.className = 'cw-tip hidden';
+  win.appendChild(tipBox);
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = st.tab === 'gear' ? `${h.inv.length} / ${INV_SIZE} · click: equip · shift-click / right-click: drop · click a worn slot to take it off`
+    : st.tab === 'stats' ? 'click a stat to fold its breakdown · every number shows where it comes from'
+      : 'click a node to spend a point · hover or focus for the next rank';
+  win.appendChild(note);
+
+  const redraw = (keep = true) => renderCharWindow(idx, keep);
+  const on = Object.assign(invActions(() => redraw(true), idx), {
+    tab: (t) => { st.tab = t; game.charTab = t; redraw(false); },
+    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
     respec: () => {
       const cost = respecCost(h);
       if (!pointsSpent(h)) return;
       if (h.credits < cost) { audio.play('ui_err'); toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
-      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(true); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
     },
   });
-  renderCharacter($('#charBody'), h, game.charTab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
-  $('#invNote').textContent = game.charTab === 'gear' ? `${h.inv.length} / ${INV_SIZE} · click: equip · shift-click / right-click: drop · click a worn slot to take it off`
-    : game.charTab === 'stats' ? 'click a stat to fold its breakdown · every number shows where it comes from'
-      : 'click a node to spend a point · hover for the next rank';
-  showMenu('inventory-menu');
+  renderCharacter(body, h, st.tab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
+
+  const ps = padStateForPlayer(idx);
+  if (gamepad && (gamepad.isActive() || (ps && ps.connected))) {
+    focusCharWinDefault(idx, keepKey, keepPt);
+  }
 }
-// toggle a character tab from a key / button
+function syncAllCharWindowTips() {
+  const host = $('#charWindows');
+  if (host) host.dataset.count = String(Math.max(1, openChars.size));
+  for (const [pi, st] of openChars.entries()) {
+    if (st.focusEl && st.focusEl.isConnected) setCharWinFocus(pi, st.focusEl);
+  }
+}
+function openInventory(tab, pIdx) {
+  if (!game.sim) return;
+  const idx = Math.max(0, Math.min(game.heroes.length - 1, typeof pIdx === 'number' ? pIdx : (game.charIdx || 0)));
+  game.charIdx = idx;
+  const wantTab = tab || (openChars.has(idx) ? openChars.get(idx).tab : null) || game.charTab || 'gear';
+  game.charTab = wantTab;
+  if (!openChars.has(idx)) {
+    openChars.set(idx, { tab: wantTab, focusEl: null, focusKey: null });
+  } else {
+    openChars.get(idx).tab = wantTab;
+  }
+  const wasOpen = game.menu === 'inventory-menu';
+  if (!wasOpen) {
+    $('#charWindows').innerHTML = '';
+    showMenu('inventory-menu');
+  }
+  renderCharWindow(idx, false);
+  syncAllCharWindowTips();
+  syncPadMenuLegend();
+}
+function closeCharWindow(idx) {
+  openChars.delete(idx);
+  const el = charWinEl(idx);
+  if (el) el.remove();
+  if (openChars.size === 0) {
+    showMenu(null);
+  } else {
+    syncAllCharWindowTips();
+    syncPadMenuLegend();
+  }
+}
+// toggle a player's personal character window (Select / View / - or I / P / K)
 function toggleChar(tab, pIdx) {
-  const wantIdx = typeof pIdx === 'number' ? pIdx : game.charIdx;
-  if (game.menu === 'inventory-menu' && game.charTab === tab && game.charIdx === wantIdx) showMenu(null);
-  else if ((!game.menu || game.menu === 'inventory-menu') && game.sim && game.heroes.some((h) => h.hp > 0)) openInventory(tab, wantIdx);
+  const wantIdx = Math.max(0, Math.min(game.heroes.length - 1, typeof pIdx === 'number' ? pIdx : 0));
+  if (game.menu === 'inventory-menu' && openChars.has(wantIdx)) {
+    const cur = openChars.get(wantIdx);
+    if (!tab || cur.tab === tab) closeCharWindow(wantIdx);
+    else openInventory(tab, wantIdx);
+    return;
+  }
+  if ((!game.menu || game.menu === 'inventory-menu') && game.sim && game.heroes.some((h) => h.hp > 0)) {
+    openInventory(tab || 'gear', wantIdx);
+  }
 }
 // the skill bar shows this class's abilities
 const GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
@@ -1329,10 +1486,10 @@ function syncPadMenuLegend() {
   if (!el) return;
   if (!game.menu || !gamepad || !gamepad.isActive()) { el.classList.add('hidden'); return; }
   const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
-  const pSw = players.length > 1 && (game.menu === 'inventory-menu' || game.menu === 'vendor-menu')
+  const pSw = players.length > 1 && game.menu === 'vendor-menu'
     ? ` · <b>${p.playerPrev}/${p.playerNext}</b> player` : '';
   const extra = game.menu === 'inventory-menu'
-    ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${pSw}`
+    ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${players.length > 1 ? ` · <b>${p.inv}</b> open/close own sheet` : ''}`
     : game.menu === 'vendor-menu'
       ? ` · <b>${p.secondary}</b> equip${pSw}`
       : '';
@@ -1466,38 +1623,89 @@ function findSpatialNext(cur, items, dir) {
   }
   return best;
 }
-function handlePadMenuScroll(deltaY) {
+function handlePadMenuScroll(deltaY, padSlot = 0) {
   if (!game.menu) return;
+  if (game.menu === 'inventory-menu') {
+    const pi = playerIdxForPad(padSlot);
+    const useIdx = pi >= 0 && openChars.has(pi) ? pi : openChars.keys().next().value;
+    if (useIdx !== undefined) {
+      const win = charWinEl(useIdx);
+      if (win) win.scrollTop += deltaY * 420;
+      const st = openChars.get(useIdx);
+      if (st && st.focusEl && st.focusEl.isConnected) setCharWinFocus(useIdx, st.focusEl);
+    }
+    return;
+  }
   const box = $(`#${game.menu} .box`);
   if (box) box.scrollTop += deltaY * 420;
   if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
 }
+function restoreMenuFocusAfterUpdate(focusKey, px, py) {
+  if (!game.menu || game.menu === 'inventory-menu') return;
+  const items = menuFocusables();
+  if (focusKey) {
+    const match = items.find((el) => el.dataset && el.dataset.focusKey === focusKey);
+    if (match) { setPadFocus(match); return; }
+  }
+  if (!padFocusEl || !padFocusEl.isConnected) focusNearestToPoint(px, py);
+  else showTipForEl(padFocusEl);
+}
+function handleCharWinNav(pi, dir) {
+  if (!openChars.has(pi)) {
+    // Player without an open window pressing Select/View/- pops open THEIR OWN window side-by-side!
+    if (dir === 'toggleInv') openInventory('gear', pi);
+    return;
+  }
+  const st = openChars.get(pi);
+  if (dir === 'cancel' || dir === 'toggleInv') {
+    closeCharWindow(pi);
+    return;
+  }
+  if (dir === 'tabPrev' || dir === 'tabNext') {
+    const order = ['gear', 'stats', 'skills'];
+    const i = order.indexOf(st.tab || 'gear');
+    st.tab = order[(i + (dir === 'tabNext' ? 1 : 2)) % order.length];
+    game.charTab = st.tab;
+    renderCharWindow(pi, false);
+    return;
+  }
+  const items = charWinFocusables(pi);
+  if (!items.length) return;
+  if (!st.focusEl || !st.focusEl.isConnected || items.indexOf(st.focusEl) < 0) {
+    focusCharWinDefault(pi, st.focusKey, null);
+    return;
+  }
+  const cur = st.focusEl;
+  if (dir === 'left' || dir === 'right' || dir === 'up' || dir === 'down') {
+    const next = findSpatialNext(cur, items, dir);
+    if (next) setCharWinFocus(pi, next);
+    return;
+  }
+  if (dir === 'secondary') {
+    if (cur._padSecondary) cur._padSecondary();
+    return;
+  }
+  if (dir === 'confirm') {
+    cur.click();
+  }
+}
 function handlePadMenuNav(dir, padSlot = 0) {
+  // Multi-window per-player character panel: route each controller strictly to its OWN player's window!
+  if (game.menu === 'inventory-menu') {
+    let pi = playerIdxForPad(padSlot);
+    if (pi < 0) pi = openChars.keys().next().value ?? 0;
+    handleCharWinNav(pi, dir);
+    return;
+  }
   if (dir === 'cancel') {
     clearPadFocus();
     if (game.menu === 'join-menu') { cancelHotJoin(); return; }
-    if (game.menu === 'pause-menu' || game.menu === 'inventory-menu' || game.menu === 'vendor-menu' || game.menu === 'terminal') showMenu(null);
+    if (game.menu === 'pause-menu' || game.menu === 'vendor-menu' || game.menu === 'terminal') showMenu(null);
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
     return;
   }
-  if (dir === 'toggleInv' && game.menu === 'inventory-menu') {
-    const pi = playerIdxForPad(padSlot);
-    if (pi >= 0 && pi !== game.charIdx) {
-      clearPadFocus();
-      openInventory(game.charTab, pi);
-      setTimeout(() => focusDefaultMenuEl(), 0);
-      return;
-    }
-    clearPadFocus(); showMenu(null); return;
-  }
   if ((dir === 'playerPrev' || dir === 'playerNext') && players.length > 1) {
     const step = dir === 'playerNext' ? 1 : -1;
-    if (game.menu === 'inventory-menu') {
-      clearPadFocus();
-      openInventory(game.charTab, (game.charIdx + step + players.length) % players.length);
-      setTimeout(() => focusDefaultMenuEl(), 0);
-      return;
-    }
     if (game.menu === 'vendor-menu') {
       clearPadFocus();
       openVendor((game.vendIdx + step + players.length) % players.length);
@@ -1514,15 +1722,6 @@ function handlePadMenuNav(dir, padSlot = 0) {
     }
     return;
   }
-  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'inventory-menu') {
-    const order = ['gear', 'stats', 'skills'];
-    const i = order.indexOf(game.charTab || 'gear');
-    const next = order[(i + (dir === 'tabNext' ? 1 : 2)) % order.length];
-    clearPadFocus();
-    openInventory(next);
-    setTimeout(() => focusDefaultMenuEl(), 0);
-    return;
-  }
   const items = menuFocusables();
   if (!items.length) return;
   if (!padFocusEl || !padFocusEl.isConnected || items.indexOf(padFocusEl) < 0) {
@@ -1530,11 +1729,16 @@ function handlePadMenuNav(dir, padSlot = 0) {
     return;
   }
   const cur = padFocusEl;
+  const cr = cur.getBoundingClientRect();
+  const px = cr.left + cr.width * 0.5, py = cr.top + cr.height * 0.5;
+  const fk = (cur.dataset && cur.dataset.focusKey) || null;
   if (dir === 'left' || dir === 'right') {
     const step = dir === 'right' ? 1 : -1;
     if (cur.tagName === 'SELECT') {
       cur.selectedIndex = (cur.selectedIndex + step + cur.options.length) % cur.options.length;
       cur.dispatchEvent(new Event('change'));
+      // Preserve focus on this exact dropdown even if onchange rebuilt the DOM (e.g. Co-op input list!)
+      restoreMenuFocusAfterUpdate(fk, px, py);
       return;
     }
     if (cur.tagName === 'INPUT' && cur.type === 'number') {
@@ -1557,22 +1761,20 @@ function handlePadMenuNav(dir, padSlot = 0) {
   }
   if (dir === 'secondary') {
     if (cur._padSecondary) {
-      const r = cur.getBoundingClientRect();
-      const px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
       cur._padSecondary();
-      setTimeout(() => { if (game.menu) focusNearestToPoint(px, py); }, 0);
+      setTimeout(() => restoreMenuFocusAfterUpdate(fk, px, py), 0);
     }
     return;
   }
   if (dir === 'confirm') {
-    const r = cur.getBoundingClientRect();
-    const px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
     if (cur.tagName === 'INPUT' && cur.type === 'checkbox') {
       cur.checked = !cur.checked;
       cur.dispatchEvent(new Event('change'));
+      restoreMenuFocusAfterUpdate(fk, px, py);
     } else if (cur.tagName === 'SELECT') {
       cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;
       cur.dispatchEvent(new Event('change'));
+      restoreMenuFocusAfterUpdate(fk, px, py);
     } else if (game.menu === 'join-menu' && (cur.classList.contains('ccard') || cur.classList.contains('rcard'))) {
       // In Hot-Join: pressing confirm on the highlighted roster or class card joins immediately!
       if (cur.classList.contains('sel')) {
@@ -1587,10 +1789,7 @@ function handlePadMenuNav(dir, padSlot = 0) {
     } else {
       cur.click();
       // Preserve focus position & refresh tooltip if the menu re-rendered (e.g. equip/unequip/buy/sell/learn)
-      setTimeout(() => {
-        if (game.menu && (!padFocusEl || !padFocusEl.isConnected)) focusNearestToPoint(px, py);
-        else if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
-      }, 0);
+      setTimeout(() => restoreMenuFocusAfterUpdate(fk, px, py), 0);
     }
   }
 }
@@ -1753,7 +1952,7 @@ const gamepad = createGamepad({
     const pl = pi >= 0 ? players[pi] : player;
     const ps = padStates[padSlot] || padState;
     if (act === 'pause') { if (!game.menu) openPause(pi >= 0 ? pi : 0); return; }
-    if (act === 'inventory') { toggleChar(game.charTab || 'gear', pi >= 0 ? pi : 0); return; }
+    if (act === 'inventory') { toggleChar(null, pi >= 0 ? pi : 0); return; }
     if (act === 'map') { cycleMapMode(); return; }
     if (act === 'rotL') { rotate(-1); return; }
     if (act === 'rotR') { rotate(1); return; }

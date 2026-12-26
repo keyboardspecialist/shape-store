@@ -691,7 +691,14 @@ function bindTipHtml(el, html) {
 function bindTip(el, it, cmp) { bindTipHtml(el, () => tooltip(it, cmp)); }
 
 // Anchor tooltip directly beside a controller-focused element (auto-flips to stay on screen)
-export function showTipForEl(el) {
+// If inlineTipEl is passed (multi-player side-by-side windows), render inside that window's own tooltip box.
+export function showTipForEl(el, inlineTipEl) {
+  if (inlineTipEl) {
+    if (!el || !el._tipHtml) { inlineTipEl.classList.add('hidden'); inlineTipEl.innerHTML = ''; return; }
+    inlineTipEl.innerHTML = typeof el._tipHtml === 'function' ? el._tipHtml() : el._tipHtml;
+    inlineTipEl.classList.remove('hidden');
+    return;
+  }
   const tip = $('#tip');
   if (!el || !el._tipHtml) { tip.classList.add('hidden'); return; }
   tip.innerHTML = typeof el._tipHtml === 'function' ? el._tipHtml() : el._tipHtml;
@@ -813,6 +820,7 @@ function dollPanel(hero, on, cmpFor) {
       const it = hero.eq[slot];
       const c = cell(it, 'eq');
       c.dataset.slot = slot;
+      c.dataset.focusKey = `eq:${slot}`;
       if (!it) c.innerHTML = `<span class="ic ${slot} ghost"></span><span class="empty">${SLOT_NAMES[slot]}</span>`;
       else wire(c, it, cmpFor ? cmpFor(slot) : null, () => on.unequip(slot), [{ label: 'Unequip', fn: () => on.unequip(slot) }]);
       d.appendChild(c);
@@ -831,6 +839,7 @@ function invGrid(hero, mode, on) {
   for (let i = 0; i < INV_SIZE; i++) {
     const it = hero.inv[i];
     const c = cell(it);
+    c.dataset.focusKey = `inv:${i}`;
     if (it) {
       wire(c, it, hero.eq[it.slot], (e) => (mode === 'vendor' ? on.sell(i) : e.shiftKey ? on.drop(i) : on.equip(i)),
         mode === 'vendor' ? [{ label: `Sell · ${it.value} ¢`, fn: () => on.sell(i) }, { label: 'Equip', fn: () => on.equip(i) }]
@@ -857,6 +866,7 @@ export function renderCharacter(root, hero, tab, on, ctx = {}) {
   for (const [id, label] of [['gear', 'Gear'], ['stats', 'Stat sheet'], ['skills', `Skills${free ? ` · ${free} pt${free > 1 ? 's' : ''}` : ''}`]]) {
     const b = document.createElement('button');
     b.textContent = label; b.className = (tab === id ? 'on' : '') + (id === 'skills' && free ? ' pts' : '');
+    b.dataset.focusKey = `tab:${id}`;
     b.onclick = () => on.tab(id);
     tabs.appendChild(b);
   }
@@ -992,6 +1002,7 @@ function skillTrees(hero, on) {
         const r = hero.skills[node.id] || 0;
         const b = document.createElement('button');
         const can = canLearn(hero, node.id);
+        b.dataset.focusKey = `node:${node.id}`;
         b.className = 'node' + (r ? ' has' : '') + (r >= node.max ? ' max' : '') + (can ? ' can' : '');
         b.innerHTML = `<div class="nn">${esc(node.name)}</div><div class="pips">${'●'.repeat(r)}${'○'.repeat(node.max - r)}</div><div class="nd">${esc(node.desc(Math.max(1, r)))}</div>`;
         bindTipHtml(b, () => `<div class="tt-name">${esc(node.name)} <span class="dim">${r}/${node.max}</span></div>` +
