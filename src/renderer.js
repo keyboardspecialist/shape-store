@@ -20,8 +20,10 @@ export const ACTOR_FLOATS = 24;
 export const MAX_DLIGHTS = 48;
 export const DLIGHT_FLOATS = 8;
 export const MAX_CRATERS = 48;
+export const MAX_COOP_EXTRA = 3; // P2..P4 full SDF characters (6 vec4f each)
 const GRID_V4 = 32; // 64 cells x 2 u32 = 32 vec4f
-const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2;
+const COOP_V4 = MAX_COOP_EXTRA * 6;
+const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4;
 const BLOOM_LEVELS = 6;
 
 const NO_SHADOW_TYPE = new Set([4, 5, 6, 7, 9, 11, 12, 14]);
@@ -158,6 +160,7 @@ export async function createRenderer(canvas) {
   const BOUNDS_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2) * 16;
   const DLGRID_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS) * 16;
   const CRGRID_OFF = DLGRID_OFF + GRID_V4 * 16;
+  const COOP_OFF = CRGRID_OFF + GRID_V4 * 16;
   const actorBuf = device.createBuffer({ size: TOTAL_V4 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
   const boundsStaging = new Float32Array(MAX_ACTORS * 4);
@@ -235,6 +238,13 @@ export async function createRenderer(canvas) {
       device.queue.writeBuffer(actorBuf, CRGRID_OFF, crMask.buffer, 0, crMask.byteLength);
     } else {
       crGridMeta.fill(0);
+    }
+  }
+
+  function setCoopPlayers(f32, n) {
+    const nc = Math.max(0, Math.min(MAX_COOP_EXTRA, n | 0));
+    if (nc > 0 && f32) {
+      device.queue.writeBuffer(actorBuf, COOP_OFF, f32.buffer, f32.byteOffset, nc * 24 * 4);
     }
   }
 
@@ -407,7 +417,7 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, setScene, setActors, setCraters, render,
+    device, setScene, setActors, setCraters, setCoopPlayers, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(2, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },

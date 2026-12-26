@@ -131,7 +131,7 @@ export function generateLayout(seed, P) {
 
   if (arch === 'open_atrium') {
     // Grand central octagonal/cross atrium hall + sparse spacious outer pavilions
-    const cw = Math.min(13, Math.max(9, Math.round(W * 0.28)));
+    const cw = Math.min(14, Math.max(9, Math.round(Math.min(W, H) * 0.27)));
     const cx = Math.floor((W - cw) / 2), cz = Math.floor((H - cw) / 2);
     tryPlaceRoom(cx, cz, cw, cw, R() < 0.65 ? 'oct' : 'cross', 2);
     const target = Math.max(5, Math.round(P.rooms * 0.72));

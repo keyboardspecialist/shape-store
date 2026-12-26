@@ -1,10 +1,11 @@
 // Web Gamepad API driver for SHAPE//DESCENT (Xbox & Nintendo Switch Pro styles).
-// Supports 1 to 4 simultaneous local controllers for couch co-op, with per-pad
-// twin-stick movement/aiming, ARPG combat buttons, menu navigation,
-// automatic Xbox/Nintendo glyph labeling, hot-join detection, and dual-motor rumble.
+// Supports up to 8 raw browser gamepad indices (important on SteamOS / Linux where
+// virtual controllers may occupy earlier indices) and up to 4 simultaneous co-op players,
+// with per-pad twin-stick movement/aiming, ARPG combat buttons, menu navigation,
+// menu-exit button swallowing, hot-join detection, and dual-motor rumble.
 
 const DEAD = 0.17;
-const MAX_PADS = 4;
+const MAX_RAW_PADS = 8;
 const NINTENDO_RE = /nintendo|switch|pro controller|joy-?con|057e/i;
 
 export function detectStyle(id, pref = 'auto') {
@@ -62,13 +63,13 @@ function emptyPadState(slot) {
 }
 
 export function createGamepad(hooks) {
-  // Per-slot state for up to 4 connected gamepads (packed in connection order 0..3)
-  const slots = Array.from({ length: MAX_PADS }, (_, slot) => ({
+  // Indexed directly by browser Gamepad.index (0..7) so hardware indices NEVER shift
+  // when virtual or physical controllers connect/disconnect.
+  const slots = Array.from({ length: MAX_RAW_PADS }, (_, slot) => ({
     slot,
     connected: false,
     active: false,
     padId: '',
-    rawIndex: -1,
     style: 'xbox',
     prev: new Uint8Array(20),
     swallow: new Uint8Array(20),
@@ -79,22 +80,16 @@ export function createGamepad(hooks) {
   }));
   let prevInMenu = false;
 
-  function listConnectedPads() {
+  function rawPads() {
     if (!navigator.getGamepads) return [];
-    const list = navigator.getGamepads();
-    if (!list) return [];
-    const out = [];
-    for (let i = 0; i < list.length && out.length < MAX_PADS; i++) {
-      if (list[i] && list[i].connected) out.push(list[i]);
-    }
-    return out;
+    return navigator.getGamepads() || [];
   }
 
   function rumble(strong = 0.4, weak = 0.3, duration = 120, padSlot = 0) {
     const s = slots[padSlot];
     if (!s || !s.connected || !s.active || (hooks.rumbleEnabled && !hooks.rumbleEnabled())) return;
-    const pads = listConnectedPads();
-    const gp = pads[padSlot];
+    const list = rawPads();
+    const gp = list[padSlot];
     const act = gp && gp.vibrationActuator;
     if (!act || !act.playEffect) return;
     try {
@@ -121,19 +116,20 @@ export function createGamepad(hooks) {
   }
 
   function pollAll(dt, inMenu, stylePref) {
-    const pads = listConnectedPads();
+    const list = rawPads();
     const wasAnyActive = anyActive();
     const exitedMenu = prevInMenu && !inMenu;
+    // Track if a menu opened during this poll tick so subsequent pads don't fire gameplay actions
+    let menuNow = !!inMenu;
 
-    for (let si = 0; si < MAX_PADS; si++) {
+    for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
-      const gp = pads[si] || null;
+      const gp = (list[si] && list[si].connected) ? list[si] : null;
       if (!gp) {
         if (s.connected) {
           s.connected = false;
           s.active = false;
           s.padId = '';
-          s.rawIndex = -1;
           s.prev.fill(0);
           s.swallow.fill(0);
           s.menuExitLock = 0;
@@ -148,7 +144,6 @@ export function createGamepad(hooks) {
         const wasConn = s.connected;
         s.connected = true;
         s.padId = gp.id;
-        s.rawIndex = gp.index;
         s.style = nextStyle;
         if (!wasConn && hooks.onConnect) {
           hooks.onConnect({ slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
@@ -168,8 +163,6 @@ export function createGamepad(hooks) {
         s.active = true;
       }
 
-      // When transitioning out of a menu, swallow any held buttons until physically released
-      // and apply a brief grace window so B/A/Start cannot accidentally fire skills or attacks.
       if (exitedMenu) {
         s.menuExitLock = 0.22;
         for (let i = 0; i < 16; i++) {
@@ -184,57 +177,67 @@ export function createGamepad(hooks) {
       const just = (i) => cur[i] === 1 && s.prev[i] === 0 && !s.swallow[i];
       const liveCur = (i) => (cur[i] === 1 && !s.swallow[i] ? 1 : 0);
 
-      if (inMenu) {
-        // Any connected controller can navigate menus (for couch co-op ease)
-        let dir = '';
-        if (cur[12] || ls[1] < -0.55) dir = 'up';
-        else if (cur[13] || ls[1] > 0.55) dir = 'down';
-        else if (cur[14] || ls[0] < -0.55) dir = 'left';
-        else if (cur[15] || ls[0] > 0.55) dir = 'right';
+      if (menuNow) {
+        const allowMenu = !hooks.canControlMenu || hooks.canControlMenu(si);
+        if (allowMenu) {
+          let dir = '';
+          if (cur[12] || ls[1] < -0.55) dir = 'up';
+          else if (cur[13] || ls[1] > 0.55) dir = 'down';
+          else if (cur[14] || ls[0] < -0.55) dir = 'left';
+          else if (cur[15] || ls[0] > 0.55) dir = 'right';
 
-        if (dir) {
-          if (dir !== s.lastNavDir) {
-            s.lastNavDir = dir;
-            s.navRepeatT = 0.32;
-            if (hooks.onMenuNav) hooks.onMenuNav(dir, si);
-          } else {
-            s.navRepeatT -= dt;
-            if (s.navRepeatT <= 0) {
-              s.navRepeatT = 0.13;
+          if (dir) {
+            if (dir !== s.lastNavDir) {
+              s.lastNavDir = dir;
+              s.navRepeatT = 0.32;
               if (hooks.onMenuNav) hooks.onMenuNav(dir, si);
+            } else {
+              s.navRepeatT -= dt;
+              if (s.navRepeatT <= 0) {
+                s.navRepeatT = 0.13;
+                if (hooks.onMenuNav) hooks.onMenuNav(dir, si);
+              }
             }
+          } else {
+            s.lastNavDir = '';
+            s.navRepeatT = 0;
           }
-        } else {
-          s.lastNavDir = '';
-          s.navRepeatT = 0;
-        }
 
-        const confirmBtn = s.style === 'nintendo' ? 1 : 0;
-        const cancelBtn = s.style === 'nintendo' ? 0 : 1;
-        if (just(confirmBtn)) hooks.onMenuNav && hooks.onMenuNav('confirm', si);
-        else if (just(cancelBtn) || just(9)) {
-          s.swallow[cancelBtn] = 1;
-          s.swallow[9] = 1;
-          s.menuExitLock = 0.22;
-          hooks.onMenuNav && hooks.onMenuNav('cancel', si);
-        } else if (just(2)) hooks.onMenuNav && hooks.onMenuNav('secondary', si);
-        else if (just(8)) {
-          s.swallow[8] = 1;
-          s.menuExitLock = 0.22;
-          hooks.onMenuNav && hooks.onMenuNav('toggleInv', si);
+          const confirmBtn = s.style === 'nintendo' ? 1 : 0;
+          const cancelBtn = s.style === 'nintendo' ? 0 : 1;
+          if (just(confirmBtn)) {
+            s.swallow[confirmBtn] = 1;
+            hooks.onMenuNav && hooks.onMenuNav('confirm', si);
+          } else if (just(cancelBtn) || just(9)) {
+            s.swallow[cancelBtn] = 1;
+            s.swallow[9] = 1;
+            s.menuExitLock = 0.22;
+            hooks.onMenuNav && hooks.onMenuNav('cancel', si);
+          } else if (just(2)) hooks.onMenuNav && hooks.onMenuNav('secondary', si);
+          else if (just(8)) {
+            s.swallow[8] = 1;
+            s.menuExitLock = 0.22;
+            hooks.onMenuNav && hooks.onMenuNav('toggleInv', si);
+          }
+          if (just(4)) hooks.onMenuNav && hooks.onMenuNav('tabPrev', si);
+          if (just(5)) hooks.onMenuNav && hooks.onMenuNav('tabNext', si);
+          if (just(6)) hooks.onMenuNav && hooks.onMenuNav('playerPrev', si);
+          if (just(7)) hooks.onMenuNav && hooks.onMenuNav('playerNext', si);
+          if (Math.abs(rs[1]) > 0.15 && hooks.onMenuScroll) hooks.onMenuScroll(rs[1] * dt, si);
         }
-        if (just(4)) hooks.onMenuNav && hooks.onMenuNav('tabPrev', si);
-        if (just(5)) hooks.onMenuNav && hooks.onMenuNav('tabNext', si);
-        if (just(6)) hooks.onMenuNav && hooks.onMenuNav('playerPrev', si);
-        if (just(7)) hooks.onMenuNav && hooks.onMenuNav('playerNext', si);
-        if (Math.abs(rs[1]) > 0.15 && hooks.onMenuScroll) hooks.onMenuScroll(rs[1] * dt, si);
       } else if (s.active) {
-        // Check if this pad is currently assigned to a player; if not, Start or A requests hot-join
         const isBound = hooks.isPadBound ? hooks.isPadBound(si) : (si === 0);
         const locked = s.menuExitLock > 0;
         if (!isBound) {
+          // If an unbound pad presses Start or A/B, let host either auto-claim P1 (if P1 has no pad) or open hot-join!
           if (!locked && (just(9) || just(0) || just(1))) {
-            if (hooks.onJoinRequest) hooks.onJoinRequest(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
+            s.swallow[9] = 1; s.swallow[0] = 1; s.swallow[1] = 1;
+            if (hooks.onUnboundPress) {
+              const openedMenu = hooks.onUnboundPress(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) }, just(9) ? 'start' : 'face');
+              if (openedMenu) menuNow = true;
+            }
+          } else if (anyInput && hooks.onUnboundMove) {
+            hooks.onUnboundMove(si, { slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
           }
         } else if (!locked) {
           if (just(9)) hooks.onAction && hooks.onAction('pause', si);
@@ -260,13 +263,13 @@ export function createGamepad(hooks) {
         style: s.style,
         ls,
         rs,
-        attackHeld: !inMenu && s.active && s.menuExitLock <= 0 && (liveCur(7) === 1 || liveCur(0) === 1),
-        labelsHeld: !inMenu && s.active && liveCur(10) === 1,
+        attackHeld: !menuNow && s.active && s.menuExitLock <= 0 && (liveCur(7) === 1 || liveCur(0) === 1),
+        labelsHeld: !menuNow && s.active && liveCur(10) === 1,
         anyInput,
       };
     }
 
-    prevInMenu = !!inMenu;
+    prevInMenu = !!inMenu || menuNow;
     const nowAnyActive = anyActive();
     if (nowAnyActive !== wasAnyActive && hooks.onActiveChange) {
       hooks.onActiveChange(nowAnyActive, primaryStyle());
@@ -276,18 +279,25 @@ export function createGamepad(hooks) {
 
   function poll(dt, inMenu, stylePref) {
     const all = pollAll(dt, inMenu, stylePref);
-    return all[0];
+    return all.find((x) => x.connected && x.active) || all.find((x) => x.connected) || all[0];
   }
 
   function setInactive(onlySlot) {
     const wasAny = anyActive();
-    if (onlySlot !== undefined) {
+    if (onlySlot !== undefined && onlySlot >= 0) {
       if (slots[onlySlot]) { slots[onlySlot].active = false; slots[onlySlot].state.active = false; }
-    } else {
+    } else if (onlySlot === undefined) {
       for (const s of slots) { s.active = false; s.state.active = false; }
     }
     const nowAny = anyActive();
     if (wasAny && !nowAny && hooks.onActiveChange) hooks.onActiveChange(false, primaryStyle());
+  }
+
+  function swallowPad(padSlot) {
+    const s = slots[padSlot];
+    if (!s) return;
+    s.menuExitLock = 0.24;
+    for (let i = 0; i < 16; i++) s.swallow[i] = 1;
   }
 
   return {
@@ -295,8 +305,10 @@ export function createGamepad(hooks) {
     pollAll,
     rumble,
     setInactive,
+    swallowPad,
     isActive: anyActive,
     isConnected: anyConnected,
+    connectedSlots: () => slots.filter((s) => s.connected).map((s) => s.slot),
     connectedCount: () => slots.filter((s) => s.connected).length,
     getSlot: (i) => (slots[i] ? slots[i].state : emptyPadState(i)),
     getStyle: primaryStyle,

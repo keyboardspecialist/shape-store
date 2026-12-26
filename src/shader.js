@@ -26,7 +26,7 @@ struct U {
   gear2: vec4f,    // weapon look, off-hand look, swing 0..1, class
   gearR: vec4f,    // rarity of head, body, arms, legs (-1 = empty)
   gearR2: vec4f,   // rarity of weapon, off-hand, neural, chassis
-  deform: vec4f,   // crater count, simTime, floorY, -
+  deform: vec4f,   // crater count, simTime, floorY, extraCoopPlayers (0..3)
   // appended by the renderer
   prevPos: vec4f,  // previous frame camera (for reprojection)
   prevFwd: vec4f,
@@ -61,12 +61,34 @@ struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 //   1728..1983 : 256 compact SoA actor bounds (1 vec4f each: xyz=center, w=signed radius; 0=smoke, <0=non-shadow FX)
 //   1984..2015 : 8x8 dynamic light 48-bit mask grid (32 vec4f = 64 x vec2u)
 //   2016..2047 : 8x8 crater 48-bit mask grid (32 vec4f = 64 x vec2u)
+//   2048..2065 : 3 extra co-op players P2..P4 (6 vec4f each: p, p2, gear, gear2, gearR, gearR2)
 @group(0) @binding(8) var<storage, read> dynBuf: array<vec4f>;
 const DLIGHT_V4 = 1536u;
 const CRATER_V4 = 1632u;
 const BOUNDS_V4 = 1728u;
 const DLGRID_V4 = 1984u;
 const CRGRID_V4 = 2016u;
+const COOP_V4   = 2048u;
+
+struct PlayerData { p: vec4f, p2: vec4f, g: vec4f, g2: vec4f, r: vec4f, r2: vec4f };
+fn coopPlayerCount() -> i32 { return 1 + clamp(i32(u.deform.w + 0.5), 0, 3); }
+fn loadPlayer(pi: i32) -> PlayerData {
+  if (pi == 0) { return PlayerData(u.player, u.player2, u.gear, u.gear2, u.gearR, u.gearR2); }
+  let b = COOP_V4 + u32(pi - 1) * 6u;
+  return PlayerData(dynBuf[b], dynBuf[b + 1u], dynBuf[b + 2u], dynBuf[b + 3u], dynBuf[b + 4u], dynBuf[b + 5u]);
+}
+fn playerIdFromIdx(pi: i32) -> f32 { return select(-4.0 - f32(pi), -3.0, pi == 0); }
+fn playerIdxFromId(id: i32) -> i32 {
+  if (id == -3) { return 0; }
+  if (id <= -5 && id >= -7) { return -4 - id; }
+  return -1;
+}
+fn playerAccentCol(pi: i32) -> vec3f {
+  if (pi == 1) { return vec3f(1.0, 0.16, 0.43); }
+  if (pi == 2) { return vec3f(0.22, 1.0, 0.12); }
+  if (pi == 3) { return vec3f(1.0, 0.82, 0.16); }
+  return vec3f(0.2, 0.9, 1.0);
+}
 
 fn loadActor(i: u32) -> Actor {
   let b = i * 6u;
@@ -187,32 +209,31 @@ fn dirToLocal(n: vec3f, pr: Prim) -> vec3f {
   return vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
 }
 
-// ---- player
+// ---- players (P1..P4 full 8-slot SDF character rigs)
 struct PRig { sR: vec3f, hR: vec3f, sL: vec3f, hL: vec3f, w: vec3f, side: vec3f, hipL: vec3f, ftL: vec3f, hipR: vec3f, ftR: vec3f, bulk: f32 };
-var<private> pRayHit: bool = false;
+var<private> pRayMask: u32 = 0u;
 
-fn playerLocal(p: vec3f) -> vec3f {
-  let q = p - u.player.xyz;
-  let c = cos(u.player2.x); let s = sin(u.player2.x);
+fn playerLocal(p: vec3f, D: PlayerData) -> vec3f {
+  let q = p - D.p.xyz;
+  let c = cos(D.p2.x); let s = sin(D.p2.x);
   return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c); // +z = facing
 }
-fn playerDist(p: vec3f) -> f32 {
-  if (!pRayHit) { return 1e9; }
-  let bound = length(p - (u.player.xyz + vec3f(0.0, 0.95, 0.0))) - 1.6;
+fn playerDistOne(p: vec3f, D: PlayerData) -> f32 {
+  let bound = length(p - (D.p.xyz + vec3f(0.0, 0.95, 0.0))) - 1.6;
   if (bound > 0.3) { return bound; }
-  return playerParts(playerLocal(p)).x;
+  return playerParts(playerLocal(p, D), D).x;
 }
-fn buildPlayerRig() -> PRig {
-  let sp = u.player2.z;
-  let sw = sin(u.player2.y) * 0.32 * sp;
-  let gb = i32(u.gear.y + 0.5);
+fn buildPlayerRig(D: PlayerData) -> PRig {
+  let sp = D.p2.z;
+  let sw = sin(D.p2.y) * 0.32 * sp;
+  let gb = i32(D.g.y + 0.5);
   var r: PRig;
   r.bulk = select(select(1.0, 0.95, gb == 5), 1.1, gb == 4);
   let ax = 0.27 * r.bulk; let lx = 0.1 * r.bulk;
   r.sR = vec3f(ax, 1.36, 0.0); r.sL = vec3f(-ax, 1.36, 0.0);
   r.hL = vec3f(-ax - 0.04, 0.86, -sw * 0.7);
-  let wl = i32(u.gear2.x + 0.5);
-  let k = clamp(u.gear2.z, 0.0, 1.0);
+  let wl = i32(D.g2.x + 0.5);
+  let k = clamp(D.g2.z, 0.0, 1.0);
   var hR = vec3f(ax + 0.04, 0.86, sw * 0.7);
   var w = normalize(vec3f(0.05, -0.55, 0.85));
   if (wl >= 6 && wl <= 8) {
@@ -236,10 +257,10 @@ fn buildPlayerRig() -> PRig {
   return r;
 }
 fn pmin(a: vec2f, d: f32, id: f32) -> vec2f { return select(a, vec2f(d, id), d < a.x); }
-fn playerParts(q: vec3f) -> vec2f {
-  let R = buildPlayerRig();
-  let gh = i32(u.gear.x + 0.5); let gb = i32(u.gear.y + 0.5); let ga = i32(u.gear.z + 0.5); let gl = i32(u.gear.w + 0.5);
-  let gw = i32(u.gear2.x + 0.5); let go = i32(u.gear2.y + 0.5);
+fn playerParts(q: vec3f, D: PlayerData) -> vec2f {
+  let R = buildPlayerRig(D);
+  let gh = i32(D.g.x + 0.5); let gb = i32(D.g.y + 0.5); let ga = i32(D.g.z + 0.5); let gl = i32(D.g.w + 0.5);
+  let gw = i32(D.g2.x + 0.5); let go = i32(D.g2.y + 0.5);
   var r = vec2f(sdSeg(q, vec3f(0.0, 1.0, 0.0), vec3f(0.0, 1.38, 0.0), 0.2 * R.bulk), 0.0);
   r = pmin(r, length(q - vec3f(0.0, 1.66, 0.02)) - 0.15, 0.0);
   let legGear = gl == 1 || gl == 3;
@@ -558,14 +579,18 @@ fn carve(p: vec3f, d: f32) -> f32 {
 
 fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32, shadowOnly: bool) {
   candN = 0u;
-  pRayHit = false;
-  if (u.player.w > 0.5) {
-    let oc = ro - (u.player.xyz + vec3f(0.0, 0.95, 0.0));
-    let b = dot(oc, rd);
-    let disc = b * b - (dot(oc, oc) - 1.6 * 1.6);
-    if (disc > 0.0) {
-      let sq = sqrt(disc);
-      pRayHit = (-b + sq >= 0.0 && -b - sq <= tmax);
+  pRayMask = 0u;
+  let np = coopPlayerCount();
+  for (var pi = 0; pi < np; pi++) {
+    let D = loadPlayer(pi);
+    if (D.p.w > 0.5) {
+      let oc = ro - (D.p.xyz + vec3f(0.0, 0.95, 0.0));
+      let b = dot(oc, rd);
+      let disc = b * b - (dot(oc, oc) - 1.6 * 1.6);
+      if (disc > 0.0) {
+        let sq = sqrt(disc);
+        if (-b + sq >= 0.0 && -b - sq <= tmax) { pRayMask |= (1u << u32(pi)); }
+      }
     }
   }
   let n = actorCount();
@@ -586,7 +611,15 @@ fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32, shadowOnly: bool) {
 }
 
 fn dynDist(p: vec3f) -> vec2f {
-  var best = vec2f(playerDist(p), -3.0);
+  var best = vec2f(1e9, -3.0);
+  if (pRayMask != 0u) {
+    let np = coopPlayerCount();
+    for (var pi = 0; pi < np; pi++) {
+      if ((pRayMask & (1u << u32(pi))) == 0u) { continue; }
+      let d = playerDistOne(p, loadPlayer(pi));
+      if (d < best.x) { best = vec2f(d, playerIdFromIdx(pi)); }
+    }
+  }
   for (var k = 0u; k < candN; k++) {
     let i = cand[k];
     let bnd = actorBound(i);
@@ -743,8 +776,8 @@ fn rarCol(r: f32) -> vec3f {
   if (i == 3) { return vec3f(1.0, 0.48, 0.1); }
   return vec3f(0.72, 0.77, 0.82);
 }
-fn classCol() -> vec3f {
-  let c = i32(u.gear2.w + 0.5);
+fn classColFor(clsF: f32) -> vec3f {
+  let c = i32(clsF + 0.5);
   if (c == 1) { return vec3f(0.02, 0.85, 0.91); }
   if (c == 2) { return vec3f(1.0, 0.82, 0.16); }
   return vec3f(1.0, 0.16, 0.43);
@@ -1013,28 +1046,29 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
   return s;
 }
 
-fn playerSurf(p: vec3f, n: vec3f) -> Surf {
-  let q = playerLocal(p);
-  let part = i32(playerParts(q).y + 0.5);
-  let cc = classCol();
+fn playerSurf(p: vec3f, n: vec3f, pi: i32) -> Surf {
+  let D = loadPlayer(pi);
+  let q = playerLocal(p, D);
+  let part = i32(playerParts(q, D).y + 0.5);
+  let cc = classColFor(D.g2.w);
   var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35, 0.3);
-  let R = buildPlayerRig();
+  let R = buildPlayerRig(D);
   if (part == 0) {
-    if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04 && i32(u.gear.x + 0.5) == 0) { s.emit = cc * 1.8; s.alb = vec3f(0.0); }
+    if (q.y > 1.6 && q.y < 1.7 && q.z > 0.04 && i32(D.g.x + 0.5) == 0) { s.emit = cc * 1.8; s.alb = vec3f(0.0); }
     if (abs(q.x) > 0.06 && abs(q.x) < 0.09 && q.z > 0.1 && q.y > 0.95 && q.y < 1.4) { s.emit = cc * 1.4; }
     return s;
   }
   if (part == 7) {
-    if (q.z < -0.27 && abs(q.y - 1.22) < 0.03) { s.emit = cc * 1.6; }
+    if (q.z < -0.27 && abs(q.y - 1.22) < 0.03) { s.emit = select(playerAccentCol(pi) * 1.8, cc * 1.6, pi == 0); }
     return s;
   }
   var rr = -1.0; var look = 0;
-  if (part == 1) { rr = u.gearR.x; look = i32(u.gear.x + 0.5); }
-  else if (part == 2) { rr = u.gearR.y; look = i32(u.gear.y + 0.5); }
-  else if (part == 3) { rr = u.gearR.z; look = i32(u.gear.z + 0.5); }
-  else if (part == 4) { rr = u.gearR.w; look = i32(u.gear.w + 0.5); }
-  else if (part == 5) { rr = u.gearR2.x; look = i32(u.gear2.x + 0.5); }
-  else { rr = u.gearR2.y; look = i32(u.gear2.y + 0.5); }
+  if (part == 1) { rr = D.r.x; look = i32(D.g.x + 0.5); }
+  else if (part == 2) { rr = D.r.y; look = i32(D.g.y + 0.5); }
+  else if (part == 3) { rr = D.r.z; look = i32(D.g.z + 0.5); }
+  else if (part == 4) { rr = D.r.w; look = i32(D.g.w + 0.5); }
+  else if (part == 5) { rr = D.r2.x; look = i32(D.g2.x + 0.5); }
+  else { rr = D.r2.y; look = i32(D.g2.y + 0.5); }
   let rc = rarCol(rr);
   let glow = 0.6 + rr * 0.45;
   s = Surf(mix(vec3f(0.07, 0.075, 0.09), rc * 0.22, 0.35), vec3f(0.0), 0.0, 0.65, 0.4, 0.25);
@@ -1065,12 +1099,12 @@ fn playerSurf(p: vec3f, n: vec3f) -> Surf {
       s = Surf(vec3f(0.62, 0.64, 0.68), vec3f(0.0), 0.15, 1.0, 0.16, 0.9);
       if (along < 0.08) { s = Surf(vec3f(0.05, 0.04, 0.04), vec3f(0.0), 0.0, 0.5, 0.6, 0.0); }
       else if (look == 1 || look == 5) { s.emit = rc * (0.35 + 0.5 * glow) * smoothstep(0.1, 1.0, along); }
-      if (look == 3 && along > 0.45) { s.emit = vec3f(0.4, 0.8, 1.6) * (1.0 + 2.0 * clamp(u.gear2.z, 0.0, 1.0)); }
+      if (look == 3 && along > 0.45) { s.emit = vec3f(0.4, 0.8, 1.6) * (1.0 + 2.0 * clamp(D.g2.z, 0.0, 1.0)); }
       if (look == 4 && along > 0.5) { s.emit = vec3f(1.6, 0.45, 0.1) * glow; s.alb = vec3f(0.3, 0.1, 0.05); }
     } else if (look <= 8) {
       s = Surf(vec3f(0.07, 0.07, 0.08), vec3f(0.0), 0.0, 0.8, 0.3, 0.8);
       if (along > 0.05 && along < 0.6 && q.y > R.hR.y + 0.025 + along * R.w.y) { s.emit = rc * 1.2 * glow; }
-      if ((along > 0.25 && look == 6) || (along > 0.37 && look == 7) || (along > 0.74 && look == 8)) { s.emit = vec3f(1.6, 1.1, 0.5) * clamp(u.gear2.z * 2.0, 0.0, 2.0); }
+      if ((along > 0.25 && look == 6) || (along > 0.37 && look == 7) || (along > 0.74 && look == 8)) { s.emit = vec3f(1.6, 1.1, 0.5) * clamp(D.g2.z * 2.0, 0.0, 2.0); }
     } else {
       s = Surf(vec3f(0.06, 0.06, 0.07), rc * 1.4 * glow, 0.0, 0.6, 0.3, 0.4);
       if (look == 9) { s.emit = select(vec3f(0.0), vec3f(0.2, 1.4, 1.2) * glow, abs(q.x - R.hR.x - 0.08) < 0.02); }
@@ -1600,17 +1634,21 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool) -> Lit {
       }
     }
   }
-  if (u.player.w > 0.5 && u.player2.w > 0.5) {
-    let lv = u.player.xyz + vec3f(0.0, 2.6, 0.0) - p;
-    let d2 = dot(lv, lv);
-    let ndlv = dot(n, lv);
-    if (d2 < 100.0 && ndlv > 0.0) {
-      let invD = inverseSqrt(max(d2, 1e-4));
-      let l = lv * invD;
-      let win = 1.0 - d2 / 100.0;
-      let lc = vec3f(0.55, 0.8, 1.0) * win * win * 9.0 / (d2 + 4.0);
-      r.e += lc * (ndlv * invD);
-      if (wantSpec) { r.spec += ggxSphere(n, v, l, P, d2 * invD, 1.5) * lc; }
+  let np = coopPlayerCount();
+  for (var pi = 0; pi < np; pi++) {
+    let D = loadPlayer(pi);
+    if (D.p.w > 0.5 && D.p2.w > 0.5) {
+      let lv = D.p.xyz + vec3f(0.0, 2.6, 0.0) - p;
+      let d2 = dot(lv, lv);
+      let ndlv = dot(n, lv);
+      if (d2 < 100.0 && ndlv > 0.0) {
+        let invD = inverseSqrt(max(d2, 1e-4));
+        let l = lv * invD;
+        let win = 1.0 - d2 / 100.0;
+        let lc = mix(vec3f(0.55, 0.8, 1.0), playerAccentCol(pi), select(0.35, 0.0, pi == 0)) * win * win * 9.0 / (d2 + 4.0);
+        r.e += lc * (ndlv * invD);
+        if (wantSpec) { r.spec += ggxSphere(n, v, l, P, d2 * invD, 1.5) * lc; }
+      }
     }
   }
   return r;
@@ -1706,7 +1744,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
   let tEnd = min(tmax, tFloor);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
-  let hasDyn = pRayHit || candN > 0u;
+  let hasDyn = (pRayMask != 0u) || candN > 0u;
   let ceilY = max(topY, select(-1e9, select(u.player.y + 4.0, 280.0, u.city.x >= 0.0), hasDyn));
   var t = select(t0, min(t0, max(tG - 0.25, 0.0)), gCrater);
   var lastId = -2;
@@ -1826,7 +1864,8 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
     return s;
   }
   *n = calcNormalFor(p, t, id);
-  if (id == -3) { return playerSurf(p, *n); }
+  let pIdx = playerIdxFromId(id);
+  if (pIdx >= 0) { return playerSurf(p, *n, pIdx); }
   if (id <= -100) { return actorSurf(p, u32(-100 - id)); }
   var s = primSurf(p, *n, id);
   if (u.deform.x > 0.5) { craterShade(p, &s); }
@@ -1962,23 +2001,27 @@ struct GOut {
     T *= 1.0 - a;
   }
 
-  // player x-ray silhouette when occluded
-  if (u.player.w > 0.5 && hit.id != -3) {
-    let oc = ro - (u.player.xyz + vec3f(0.0, 0.95, 0.0));
-    let b = dot(oc, rd);
-    let cc = dot(oc, oc) - 1.6 * 1.6;
-    let disc = b * b - cc;
-    if (disc > 0.0) {
-      var tp = max(-b - sqrt(disc), 0.0);
-      let tEndP = -b + sqrt(disc);
-      var hitP = false;
-      for (var k = 0; k < 24; k++) {
-        let d = playerParts(playerLocal(ro + rd * tp)).x;
-        if (d < 0.004) { hitP = true; break; }
-        tp += d;
-        if (tp > tEndP) { break; }
+  // player x-ray silhouettes when occluded behind walls (P1..P4 in their signature colors)
+  let npX = coopPlayerCount();
+  for (var pi = 0; pi < npX; pi++) {
+    let D = loadPlayer(pi);
+    if (D.p.w > 0.5 && playerIdxFromId(hit.id) != pi) {
+      let oc = ro - (D.p.xyz + vec3f(0.0, 0.95, 0.0));
+      let b = dot(oc, rd);
+      let cc = dot(oc, oc) - 1.6 * 1.6;
+      let disc = b * b - cc;
+      if (disc > 0.0) {
+        var tp = max(-b - sqrt(disc), 0.0);
+        let tEndP = -b + sqrt(disc);
+        var hitP = false;
+        for (var k = 0; k < 24; k++) {
+          let d = playerParts(playerLocal(ro + rd * tp, D), D).x;
+          if (d < 0.004) { hitP = true; break; }
+          tp += d;
+          if (tp > tEndP) { break; }
+        }
+        if (hitP && tp > hit.t) { col = mix(col, playerAccentCol(pi), 0.45); T *= 0.55; }
       }
-      if (hitP && tp > hit.t) { col = mix(col, vec3f(0.2, 0.9, 1.0), 0.45); T *= 0.55; }
     }
   }
 
@@ -2063,7 +2106,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
   let tEnd = min(tmax, tG);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
-  let hasDyn = pRayHit || candN > 0u;
+  let hasDyn = (pRayMask != 0u) || candN > 0u;
   var t = 0.0;
   for (var i = 0; i < maxSteps; i++) {
     if (t >= tEnd) { break; }
@@ -2257,7 +2300,7 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> vec2f {
   let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
   let tEnd = min(tmax, tFloor);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
-  let hasDyn = pRayHit || candN > 0u;
+  let hasDyn = (pRayMask != 0u) || candN > 0u;
   var t = 0.0;
   for (var i = 0; i < maxSteps; i++) {
     if (t >= tEnd) { break; }
@@ -2369,7 +2412,8 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
     if (u.deform.x > 0.5) { craterShade(p2, &s2); }
   } else {
     n2 = calcNormalFor(p2, h.x + tAcc, hid);
-    if (hid == -3) { s2 = playerSurf(p2, n2); }
+    let pIdx2 = playerIdxFromId(hid);
+    if (pIdx2 >= 0) { s2 = playerSurf(p2, n2, pIdx2); }
     else { s2 = actorSurf(p2, u32(-100 - hid)); }
     if (!isRefl) { s2.emit = vec3f(0.0); }
   }

@@ -1095,18 +1095,7 @@ export class Sim {
     this.nLights = Math.min(lights.length, MAX_DLIGHTS);
     for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
 
-    // Pack Co-op teammates P2..P4 first so they never get culled even in hectic 4P firefights
-    for (let i = 1; i < players.length; i++) {
-      const p = players[i];
-      if (!p.visible) continue;
-      const st = this.stateOf(p);
-      const col = PLAYER_RGB[st.idx] || PLAYER_RGB[1];
-      const sc = st.downed ? 0.58 : 1.04;
-      const bulk = CLASS_BULK[st.hero.cls] || 1.0;
-      const flash = Math.min(1, st.hurtFlash * 0.85 + st.swing * 0.4 + (st.downed ? 0.25 * (0.5 + 0.5 * Math.sin(this.time * 9)) : 0));
-      const emit = st.downed ? 1.8 : 5.5;
-      put(p.x, fy, p.z, A_HUMAN, p.yaw, p.phase, sc, flash, col, emit, bulk, st.downed ? 0 : p.speed, 1.15 * sc, 0.95 * sc);
-    }
+    // Note: P2..P4 now render as full 8-slot SDF player characters via renderer.setCoopPlayers()!
 
     for (const f of this.fx) {
       const k = f.t / f.life;

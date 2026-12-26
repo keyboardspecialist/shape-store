@@ -99,6 +99,66 @@ export function cursorCss(style, color, size, fallback = 'crosshair') {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hx} ${hy}, ${fallback}`;
 }
 
+// Draw a crisp styled virtual reticle on the 2D overlay canvas for controller aiming (P1-P4)
+function drawVirtualReticle(g, x, y, style, col, size) {
+  const sz = Math.max(8, (size || 32) * 0.44);
+  g.save();
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  const strokeDual = (pathFn) => {
+    g.strokeStyle = 'rgba(0,0,0,0.82)';
+    g.lineWidth = 4.4;
+    g.beginPath(); pathFn(); g.stroke();
+    g.strokeStyle = col;
+    g.lineWidth = 2.0;
+    g.beginPath(); pathFn(); g.stroke();
+  };
+  if (style === 'chevron') {
+    const s = sz * 1.35;
+    strokeDual(() => {
+      g.moveTo(x, y);
+      g.lineTo(x + s * 0.95, y + s * 0.42);
+      g.lineTo(x + s * 0.55, y + s * 0.58);
+      g.lineTo(x + s * 0.38, y + s * 0.98);
+      g.closePath();
+    });
+    g.fillStyle = col;
+    g.globalAlpha = 0.85;
+    g.fill();
+  } else if (style === 'ring') {
+    strokeDual(() => {
+      g.arc(x, y, sz * 0.78, 0, Math.PI * 2);
+      g.moveTo(x - sz * 1.1, y); g.lineTo(x - sz * 0.78, y);
+      g.moveTo(x + sz * 0.78, y); g.lineTo(x + sz * 1.1, y);
+      g.moveTo(x, y - sz * 1.1); g.lineTo(x, y - sz * 0.78);
+      g.moveTo(x, y + sz * 0.78); g.lineTo(x, y + sz * 1.1);
+    });
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
+  } else if (style === 'cross') {
+    strokeDual(() => {
+      g.moveTo(x - sz * 1.05, y); g.lineTo(x - sz * 0.3, y);
+      g.moveTo(x + sz * 0.3, y); g.lineTo(x + sz * 1.05, y);
+      g.moveTo(x, y - sz * 1.05); g.lineTo(x, y - sz * 0.3);
+      g.moveTo(x, y + sz * 0.3); g.lineTo(x, y + sz * 1.05);
+    });
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
+  } else {
+    // tactical reticle (default)
+    strokeDual(() => {
+      g.arc(x, y, sz * 0.64, 0, Math.PI * 2);
+      g.moveTo(x - sz, y); g.lineTo(x - sz * 0.36, y);
+      g.moveTo(x + sz * 0.36, y); g.lineTo(x + sz, y);
+      g.moveTo(x, y - sz); g.lineTo(x, y - sz * 0.36);
+      g.moveTo(x, y + sz * 0.36); g.lineTo(x, y + sz);
+    });
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+}
+
 // ---------------------------------------------------------------- world overlay
 // project(x, y, z) -> [sx, sy] in CSS pixels or null
 export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, ui) {
@@ -187,14 +247,50 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
         g.restore();
       }
 
-      // Per-player controller reticle & target lock for P2..P4 (and P1 handled below)
+      // Per-player controller reticle, floor ring, aim line & target lock for P2..P4 (using each player's own reticle prefs!)
       if (p.idx > 0 && p.padActive && !p.downed && p.padAim && p.padAim.sx >= 0) {
+        const pc = p.cursor || {};
+        const pStyle = pc.style || 'reticle';
+        const pSize = pc.size || 32;
+        const pRetCol = pc.color || pCol;
+        const pViz = pc.viz || 'lock';
         const ax = p.padAim.sx, ay = p.padAim.sy;
         const locked = p.padAim.enemy && !p.padAim.enemy.dying ? p.padAim.enemy : null;
-        const rCol = locked ? '#ff2a6d' : pCol;
-        const sz = ((ui && ui.cursorSize) || 32) * 0.36;
-        g.save();
-        if (locked) {
+        const rCol = locked ? (pRetCol.toLowerCase() === '#ff2a6d' ? '#ffffff' : '#ff2a6d') : pRetCol;
+
+        // Optional aim line & projected floor ring
+        if (pViz === 'lock' || pViz === 'full') {
+          if (pViz === 'full') {
+            const p0 = project(p.x, fy + 0.14, p.z);
+            const p1 = project(p.padAim.x, fy + 0.05, p.padAim.z);
+            if (p0 && p1) {
+              g.save();
+              g.strokeStyle = rCol;
+              g.globalAlpha = locked ? 0.42 : 0.25;
+              g.lineWidth = 1.4;
+              g.setLineDash([6, 6]);
+              g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.stroke();
+              g.restore();
+            }
+          }
+          const fr = (locked ? 0.68 : 0.45) + 0.04 * Math.sin(now * 6 + p.idx);
+          let fStart = false;
+          g.save();
+          g.beginPath();
+          for (let i = 0; i <= 20; i++) {
+            const a = (i / 20) * Math.PI * 2;
+            const pt = project(p.padAim.x + Math.cos(a) * fr, fy + 0.05, p.padAim.z + Math.sin(a) * fr);
+            if (!pt) continue;
+            if (!fStart) { g.moveTo(pt[0], pt[1]); fStart = true; } else g.lineTo(pt[0], pt[1]);
+          }
+          if (fStart) {
+            g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 3.5; g.stroke();
+            g.strokeStyle = rCol; g.globalAlpha = 0.8; g.lineWidth = 1.6; g.stroke();
+          }
+          g.restore();
+        }
+        // Target lock brackets
+        if ((pViz === 'lock' || pViz === 'full') && locked) {
           const top = project(locked.x, fy + locked.A.by * locked.scale * 1.7, locked.z);
           const bot = project(locked.x, fy + 0.05, locked.z);
           if (top && bot) {
@@ -202,7 +298,8 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
             const w = Math.max(20, h * (locked.A.type === 0 ? 0.55 : 0.85)) + 8;
             const cx = (top[0] + bot[0]) * 0.5, cy = (top[1] + bot[1]) * 0.5;
             const hw = w * 0.5, hh = h * 0.5, br = Math.min(9, hw * 0.42);
-            g.strokeStyle = pCol;
+            g.save();
+            g.strokeStyle = pRetCol;
             g.lineWidth = 2.2;
             g.beginPath();
             g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
@@ -210,21 +307,20 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
             g.moveTo(cx - hw, cy + hh - br); g.lineTo(cx - hw, cy + hh); g.lineTo(cx - hw + br, cy + hh);
             g.moveTo(cx + hw - br, cy + hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx + hw, cy + hh - br);
             g.stroke();
+            g.restore();
           }
         }
-        g.strokeStyle = 'rgba(0,0,0,0.75)';
-        g.lineWidth = 3.5;
-        g.beginPath();
-        g.arc(ax, ay, sz * 0.65, 0, Math.PI * 2);
-        g.moveTo(ax - sz, ay); g.lineTo(ax - sz * 0.38, ay);
-        g.moveTo(ax + sz * 0.38, ay); g.lineTo(ax + sz, ay);
-        g.moveTo(ax, ay - sz); g.lineTo(ax, ay - sz * 0.38);
-        g.moveTo(ax, ay + sz * 0.38); g.lineTo(ax, ay + sz);
-        g.stroke();
-        g.strokeStyle = rCol;
-        g.lineWidth = 1.8;
-        g.stroke();
-        g.restore();
+        // Screen-space halo
+        if (pViz === 'ring' || pViz === 'full') {
+          const hr = pSize * 0.68;
+          g.save();
+          const grad = g.createRadialGradient(ax, ay, hr * 0.15, ax, ay, hr * 1.4);
+          grad.addColorStop(0, rCol + '40'); grad.addColorStop(1, rCol + '00');
+          g.fillStyle = grad;
+          g.beginPath(); g.arc(ax, ay, hr * 1.4, 0, Math.PI * 2); g.fill();
+          g.restore();
+        }
+        drawVirtualReticle(g, ax, ay, pStyle, rCol, pSize);
       }
     }
   }
@@ -324,27 +420,9 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
       }
     }
 
-    // 3. Crisp virtual reticle drawn directly on canvas in controller mode (replaces hidden OS cursor)
+    // 3. Crisp virtual reticle drawn directly on canvas in controller mode (matches P1's chosen style!)
     if (isPad) {
-      const sz = ((ui && ui.cursorSize) || 32) * 0.42;
-      g.save();
-      g.strokeStyle = 'rgba(0,0,0,0.8)';
-      g.lineWidth = 4.2;
-      g.beginPath();
-      g.arc(hv.x, hv.y, sz * 0.65, 0, Math.PI * 2);
-      g.moveTo(hv.x - sz, hv.y); g.lineTo(hv.x - sz * 0.38, hv.y);
-      g.moveTo(hv.x + sz * 0.38, hv.y); g.lineTo(hv.x + sz, hv.y);
-      g.moveTo(hv.x, hv.y - sz); g.lineTo(hv.x, hv.y - sz * 0.38);
-      g.moveTo(hv.x, hv.y + sz * 0.38); g.lineTo(hv.x, hv.y + sz);
-      g.stroke();
-      g.strokeStyle = activeCol;
-      g.lineWidth = 2.0;
-      g.stroke();
-      g.fillStyle = '#ffffff';
-      g.beginPath();
-      g.arc(hv.x, hv.y, 2.2, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
+      drawVirtualReticle(g, hv.x, hv.y, (ui && ui.cursorStyle) || 'reticle', activeCol, (ui && ui.cursorSize) || 32);
     }
 
     // 4. Screen-space visibility glow halo around the pointer
@@ -438,6 +516,25 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
 // ---------------------------------------------------------------- HUD bars
 const SKILL_GLYPH = { wave: '☾', slam: '✺', blink: '»', circuit: 'ϟ', crash: '◎', ghost: '◌', scatter: '⁂', frag: '✹', roll: '↻' };
 let partyHudKey = '';
+const fmtCd = (cd) => (cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1));
+function applyCooldownUI(el, cd, max, showNum) {
+  const frac = max > 0 ? Math.min(1, Math.max(0, cd / max)) : 0;
+  const cooling = cd > 0.05 && frac > 0.01;
+  const wasCooling = el.classList.contains('cooling');
+  const cdEl = el.querySelector('.cd');
+  if (cdEl) {
+    cdEl.style.height = `${frac * 100}%`;
+    cdEl.classList.toggle('zero', !cooling);
+  }
+  const tEl = el.querySelector('.cdt');
+  if (tEl) tEl.textContent = (showNum && cooling) ? fmtCd(cd) : '';
+  el.classList.toggle('cooling', cooling);
+  if (wasCooling && !cooling && showNum) {
+    el.classList.remove('ready');
+    void el.offsetWidth;
+    el.classList.add('ready');
+  }
+}
 
 export function updateHud(sim, hero, extra) {
   const party = extra && extra.players && extra.players.length > 1 ? extra.players : null;
@@ -455,7 +552,7 @@ export function updateHud(sim, hero, extra) {
     badgeEl.innerHTML = `${party.length}P CO-OP · ENEMIES <b>${sc.hpMult.toFixed(2)}× HP</b> · <b>${sc.countMult.toFixed(2)}× COUNT</b> · LOOT <b>${sc.lootMult.toFixed(2)}×</b>`;
     badgeEl.classList.remove('hidden');
 
-    const key = party.map((p) => `${p.idx}:${p.hero.cls}`).join('|');
+    const key = party.map((p) => `${p.idx}:${p.hero.id || ''}:${p.hero.name || ''}:${p.hero.cls}`).join('|');
     if (key !== partyHudKey) {
       partyHudKey = key;
       partyEl.innerHTML = '';
@@ -468,14 +565,15 @@ export function updateHud(sim, hero, extra) {
         const gP = SKILL_GLYPH[C.skills.pulse] || '◉';
         const gN = SKILL_GLYPH[C.skills.nova] || '✺';
         const gD = SKILL_GLYPH[C.skills.dash] || '»';
-        card.innerHTML = `<div class="ptop"><span class="pbadge">P${p.idx + 1}</span><span class="pcls">${C.name}</span><span class="plvl">LV 1</span><span class="pcred">0 ¢</span></div>
+        const titleTxt = p.hero.name ? `${esc(p.hero.name)} · ${C.name}` : C.name;
+        card.innerHTML = `<div class="ptop"><span class="pbadge">P${p.idx + 1}</span><span class="pcls">${titleTxt}</span><span class="plvl">LV 1</span><span class="pcred">0 ¢</span></div>
           <div class="pbar hp"><div class="fill"></div><span></span></div>
           <div class="pbar en"><div class="fill"></div></div>
           <div class="pskills">
-            <div class="psk" data-s="pulse">${gP}<div class="cd"></div></div>
-            <div class="psk" data-s="nova">${gN}<div class="cd"></div></div>
-            <div class="psk" data-s="dash">${gD}<div class="cd"></div></div>
-            <div class="psk" data-s="stim" style="color:#39ff8a">✚<b>3</b><div class="cd"></div></div>
+            <div class="psk" data-s="pulse"><span class="pg">${gP}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="nova"><span class="pg">${gN}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="dash"><span class="pg">${gD}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="stim" style="color:#39ff8a"><span class="pg">✚<b>3</b></span><div class="cd zero"></div><span class="cdt"></span></div>
           </div>
           <div class="pxp"><div class="fill"></div></div>`;
         card.onclick = () => { if (extra.onOpenChar) extra.onOpenChar(p.idx); };
@@ -506,12 +604,12 @@ export function updateHud(sim, hero, extra) {
       for (const s of ['pulse', 'nova', 'dash']) {
         const el = card.querySelector(`.psk[data-s="${s}"]`);
         const mx = st.ab[s].cd || 1;
-        el.querySelector('.cd').style.height = `${Math.min(1, st.cd[s] / mx) * 100}%`;
+        applyCooldownUI(el, st.cd[s], mx, true);
         el.classList.toggle('dim', st.downed || h.en < st.ab[s].cost);
       }
       const stEl = card.querySelector('.psk[data-s="stim"]');
       stEl.querySelector('b').textContent = String(h.stims);
-      stEl.querySelector('.cd').style.height = `${Math.min(1, st.cd.stim / STIM.cd) * 100}%`;
+      applyCooldownUI(stEl, st.cd.stim, STIM.cd, true);
       stEl.classList.toggle('dim', st.downed || h.stims <= 0);
 
       maxHurt = Math.max(maxHurt, st.hurtFlash || 0);
@@ -533,15 +631,15 @@ export function updateHud(sim, hero, extra) {
     $('#xpFill').style.width = `${(100 * hero.xp) / xpToNext(hero.lvl)}%`;
     $('#credits').textContent = `${hero.credits} ¢`;
     $('#vignette').style.opacity = String(Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
-    const setSkill = (id, key, cd, max, usable, label) => {
+    const setSkill = (id, key, cd, max, usable, label, showNum) => {
       const el = $(`#sk-${id}`);
-      el.querySelector('.cd').style.height = `${max ? Math.min(1, cd / max) * 100 : 0}%`;
+      applyCooldownUI(el, cd, max, showNum);
       el.classList.toggle('dim', !usable);
       if (label !== undefined) el.querySelector('.n').textContent = label;
     };
-    setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true);
-    for (const id of ['pulse', 'nova', 'dash']) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost);
-    setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`);
+    setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true, undefined, false);
+    for (const id of ['pulse', 'nova', 'dash']) setSkill(id, '', sim.cd[id], sim.ab[id].cd, hero.en >= sim.ab[id].cost, undefined, true);
+    setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true);
     const free = pointsFree(hero);
     $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
   }
@@ -753,7 +851,8 @@ export function renderCharacter(root, hero, tab, on, ctx = {}) {
   const C = heroClass(hero);
   const head = document.createElement('div'); head.className = 'chead';
   const free = pointsFree(hero);
-  head.innerHTML = `<span class="cname" style="color:${C.color}">${C.name.toUpperCase()}</span><span class="dim">${C.title} · level ${hero.lvl} · ${hero.xp} / ${xpToNext(hero.lvl)} xp</span>`;
+  const titleName = hero.name ? `${esc(hero.name)} · ${C.name.toUpperCase()}` : C.name.toUpperCase();
+  head.innerHTML = `<span class="cname" style="color:${C.color}">${titleName}</span><span class="dim">${C.title} · level ${hero.lvl} · ${hero.xp} / ${xpToNext(hero.lvl)} xp</span>`;
   const tabs = document.createElement('div'); tabs.className = 'tabs';
   for (const [id, label] of [['gear', 'Gear'], ['stats', 'Stat sheet'], ['skills', `Skills${free ? ` · ${free} pt${free > 1 ? 's' : ''}` : ''}`]]) {
     const b = document.createElement('button');
@@ -1039,8 +1138,47 @@ export function renderPartySwitcher(root, heroes, activeIdx, onPick) {
     b.type = 'button';
     b.className = i === activeIdx ? 'on' : '';
     b.style.setProperty('--pc', PLAYER_COLORS[i]);
-    b.innerHTML = `<b style="color:${PLAYER_COLORS[i]}">P${i + 1}</b> · ${C.name} · LV ${h.lvl}${free ? `<span class="pts">+${free}</span>` : ''}`;
+    const label = h.name ? `${esc(h.name)} (${C.name})` : C.name;
+    b.innerHTML = `<b style="color:${PLAYER_COLORS[i]}">P${i + 1}</b> · ${label} · LV ${h.lvl}${free ? `<span class="pts">+${free}</span>` : ''}`;
     b.onclick = () => onPick(i);
     root.appendChild(b);
   });
+}
+
+// Persistent roster card picker (for hot-join / loading existing real characters)
+export function renderRosterPicker(root, roster, selId, onPick, onDelete) {
+  root.innerHTML = '';
+  if (!roster.length) {
+    root.innerHTML = '<div class="dim" style="padding:12px 2px">No available saved characters in your roster yet — switch to Create New to make one.</div>';
+    return;
+  }
+  const grid = document.createElement('div');
+  grid.className = 'roster-grid';
+  for (const h of roster) {
+    const C = heroClass(h);
+    const card = document.createElement('div');
+    card.className = 'rcard' + (h.id === selId ? ' sel' : '');
+    card.dataset.heroId = h.id;
+    card.style.setProperty('--cc', C.color);
+    const wName = h.eq && h.eq.weapon ? h.eq.weapon.name : 'Unarmed';
+    const eqCount = h.eq ? Object.values(h.eq).filter(Boolean).length : 0;
+    card.innerHTML = `<div class="rdoll">${paperDoll(h, C.color)}</div>
+      <div>
+        <div class="rname">${esc(h.name || 'RUNNER')}</div>
+        <div class="rsub">${C.name} · LV ${h.lvl}</div>
+        <div class="rmeta">${esc(wName)}<br>${eqCount}/8 gear · ${h.credits || 0} ¢</div>
+      </div>`;
+    if (onDelete) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'rdel';
+      del.title = 'Delete character from roster';
+      del.textContent = '×';
+      del.onclick = (e) => { e.stopPropagation(); onDelete(h.id); };
+      card.appendChild(del);
+    }
+    card.onclick = () => onPick(h.id);
+    grid.appendChild(card);
+  }
+  root.appendChild(grid);
 }

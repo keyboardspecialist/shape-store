@@ -116,18 +116,55 @@ export function planCampaign(seed, count) {
   return levels;
 }
 
-// generator parameters for a level: the theme's style, scaled by depth
-export function layoutParams(level) {
+// Deterministic per-level size/shape variance profiles
+const SIZE_PROFILES = [
+  { tag: 'compact',   w: 0.88, h: 0.88, roomK: 0.90, wt: 16 },
+  { tag: 'standard',  w: 1.04, h: 1.04, roomK: 1.04, wt: 30 },
+  { tag: 'sprawling', w: 1.22, h: 1.20, roomK: 1.24, wt: 24 },
+  { tag: 'wide',      w: 1.24, h: 0.86, roomK: 1.08, wt: 15 },
+  { tag: 'long',      w: 0.86, h: 1.24, roomK: 1.08, wt: 15 },
+];
+const PROFILE_WT = SIZE_PROFILES.reduce((a, p) => a + p.wt, 0);
+
+// Generator parameters for a level: the theme's style, scaled by depth,
+// deterministic per-level size/aspect variance, and co-op party size (1..4).
+export function layoutParams(level, partySize = 1) {
   const T = THEME_BY_ID[level.theme];
   const d = level.depth, k = level.inAct;
-  const size = Math.min(34 + d * 2 + k * 2, 64);
-  const baseRooms = Math.min(6 + Math.floor(d * 0.7) + k, 26);
+  const n = Math.max(1, Math.min(4, partySize | 0));
+
+  // Deterministic variance rolled from the level's own seed
+  const R = mulberry((level.seed || (d * 7919 + 1)) ^ 0x27d4eb2d);
+  let pick = R() * PROFILE_WT;
+  let prof = SIZE_PROFILES[1];
+  for (const p of SIZE_PROFILES) { pick -= p.wt; if (pick <= 0) { prof = p; break; } }
+
+  // Bigger base footprint + organic jitter + co-op expansion (+6 tiles per extra player)
+  const base = Math.min(44 + d * 2 + k * 2, 74);
+  const coopAdd = (n - 1) * 6;
+  const jitW = Math.round((R() - 0.5) * 6);
+  const jitH = Math.round((R() - 0.5) * 6);
+  const W = Math.max(36, Math.min(92, Math.round(base * prof.w) + coopAdd + jitW));
+  const H = Math.max(36, Math.min(92, Math.round(base * prof.h) + coopAdd + jitH));
+
+  // Scale room count with both depth, area variance, and player count
+  const baseRooms = Math.min(8 + Math.floor(d * 0.85) + k, 32);
   const scale = T.layout.roomScale || 1;
+  const roomJit = 0.90 + R() * 0.24;
+  const coopRooms = 1 + (n - 1) * 0.22;
+  const rooms = Math.max(6, Math.min(48, Math.round(baseRooms * scale * prof.roomK * roomJit * coopRooms)));
+
+  // Extra loops in bigger/co-op levels reduce bottlenecks for 3-4 players
+  const loops = Math.min(0.97, T.layout.loops + d * 0.014 + (n - 1) * 0.04 + (prof.tag === 'sprawling' ? 0.06 : 0));
+  const mazeLoops = T.layout.mazeLoops ? Math.round((T.layout.mazeLoops + Math.floor(d * 0.7)) * (1 + (n - 1) * 0.2)) : 0;
+
   return Object.assign({}, T.layout, {
-    W: size, H: size,
-    rooms: Math.max(5, Math.min(38, Math.round(baseRooms * scale))),
-    loops: Math.min(0.96, T.layout.loops + d * 0.015),
-    mazeLoops: T.layout.mazeLoops ? T.layout.mazeLoops + Math.floor(d * 0.6) : 0,
-    hallArea: 70,
+    W, H,
+    rooms,
+    loops,
+    mazeLoops,
+    hallArea: 72,
+    scaleTag: prof.tag,
+    partySize: n,
   });
 }

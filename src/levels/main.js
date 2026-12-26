@@ -4,8 +4,9 @@ import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
 import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
 import { newHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
-import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher } from './hud.js';
+import { drawOverlay, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker } from './hud.js';
 import { CLASSES, CLASS_IDS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor } from './classes.js';
+import { loadRoster, upsertRosterHeroes, deleteRosterHero, ensureHeroMeta, randomHandle } from './roster.js';
 import { generateLayout, VOID } from './layout.js';
 import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
@@ -34,6 +35,7 @@ const opts = load(OPT_KEY, {
   cursorSize: 32,
   cursorColor: '#05d9e8',
   cursorViz: 'lock',
+  playerCursors: null,
   padStyle: 'auto',
   padLock: true,
   rumble: true,
@@ -46,6 +48,25 @@ audio.setVolumes(opts.sfxVol, opts.ambVol);
 const unlockAudio = () => audio.unlock();
 window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
 window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
+const DEFAULT_PCURSORS = [
+  { style: 'reticle', size: 32, color: '#05d9e8', viz: 'lock' },
+  { style: 'ring',    size: 32, color: '#ff2a6d', viz: 'lock' },
+  { style: 'cross',   size: 32, color: '#39ff14', viz: 'lock' },
+  { style: 'chevron', size: 32, color: '#ffe600', viz: 'lock' },
+];
+if (!Array.isArray(opts.playerCursors) || opts.playerCursors.length < 4) {
+  opts.playerCursors = DEFAULT_PCURSORS.map((d, i) => (
+    i === 0
+      ? { style: opts.cursorStyle || d.style, size: opts.cursorSize || d.size, color: opts.cursorColor || d.color, viz: opts.cursorViz || d.viz }
+      : Object.assign({}, d)
+  ));
+} else {
+  opts.playerCursors = DEFAULT_PCURSORS.map((d, i) => Object.assign({}, d, opts.playerCursors[i] || {}));
+}
+let curOptPlayer = 0;
+function cursorForPlayer(idx) {
+  return opts.playerCursors[idx] || opts.playerCursors[0];
+}
 if (!opts.mapMode) opts.mapMode = opts.minimap === false ? 'off' : 'corner';
 const MAP_MODES = ['corner', 'overlay', 'off'];
 const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' };
@@ -66,11 +87,13 @@ function makeRuntimePlayer(idx) {
     idx,
     id: `P${idx + 1}`,
     color: PLAYER_COLORS[idx] || '#05d9e8',
+    padSlot: -1, // -1 = KB+M / unassigned; 0..7 = explicit Gamepad.index
     x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null,
     hero: null,
     padAim: { dirX: 0, dirZ: 1, dist: 4.2, x: 0, z: 0, sx: -1, sy: -1, enemy: null, aiming: false },
   };
 }
+let lastKbmTime = 0;
 
 // ------------------------------------------------------------------ runtime state
 const game = {
@@ -83,6 +106,9 @@ const game = {
   explored: null,
   hero: null, heroes: [], sim: null, opened: new Set(), stock: null, stockSeed: 0,
   coopCount: 1, coopClasses: ['ronin', 'netrunner', 'gunslinger', 'ronin'], coopEditSlot: 0,
+  coopInputs: ['auto', 'auto', 'auto', 'auto'], // 'auto' | 'kbm' | 'none' | 'pad:0'..'pad:7'
+  pendingJoin: null, // { padSlot, info, cls, returnMenu }
+  levelPartySize: 1, levelScaleTag: 'standard',
   charIdx: 0, vendIdx: 0,
 };
 const players = [makeRuntimePlayer(0)];
@@ -124,11 +150,16 @@ function enterHub(spawn) {
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
 }
-function enterLevel(i) {
+function enterLevel(i, savedPartySize) {
   game.levelIndex = Math.max(0, Math.min(CAMPAIGN_LEN - 1, i));
   game.deepest = Math.max(game.deepest, game.levelIndex);
   game.level = game.plan[game.levelIndex];
-  game.layout = generateLayout(game.level.seed, layoutParams(game.level));
+  // Lock the layout's partySize for this floor so save/resume reproduces the exact same geometry
+  const lpSize = Math.max(1, Math.min(4, (savedPartySize || players.length || 1) | 0));
+  game.levelPartySize = lpSize;
+  const lp = layoutParams(game.level, lpSize);
+  game.levelScaleTag = lp.scaleTag || 'standard';
+  game.layout = generateLayout(game.level.seed, lp);
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
   game.mode = 'level';
   game.opened = new Set();
@@ -153,7 +184,8 @@ function enterLevel(i) {
   persist();
   const th = THEME_BY_ID[game.level.theme];
   const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
-  card(`ACT ${game.level.actName}`, th.name.toUpperCase(), `level ${game.level.inAct + 1} of ${game.level.actLength} · depth ${game.level.depth + 1}${coopSub}`, th.look.neon[0]);
+  const sizeSub = lp.scaleTag && lp.scaleTag !== 'standard' ? ` · ${lp.scaleTag}` : '';
+  card(`ACT ${game.level.actName}`, th.name.toUpperCase(), `level ${game.level.inAct + 1} of ${game.level.actLength} · depth ${game.level.depth + 1}${sizeSub}${coopSub}`, th.look.neon[0]);
   void ex;
 }
 function rebuildLevel() {
@@ -279,15 +311,11 @@ function placeParty(p, yaw) {
   cam.dist = 32;
 }
 function placePlayer(p, yaw) { placeParty(p, yaw); }
-function makeCoopHero(cls, refHero) {
+function makeCoopHero(cls, name) {
   const h = newHero(cls || 'ronin');
-  if (refHero) {
-    h.lvl = refHero.lvl || 1;
-    h.xp = refHero.xp || 0;
-    h.credits = refHero.credits || 0;
-    h.stims = Math.max(h.stims, refHero.stims || 3);
-  }
-  return h;
+  const used = game.heroes.map((x) => x && x.name).concat(loadRoster().map((x) => x.name));
+  h.name = (name && String(name).trim().toUpperCase()) || randomHandle(used);
+  return ensureHeroMeta(h, game.heroes.length, used);
 }
 function syncRuntimePlayers() {
   while (players.length < game.heroes.length) {
@@ -299,15 +327,51 @@ function syncRuntimePlayers() {
   }
   if (players.length > game.heroes.length) players.length = game.heroes.length;
   for (let i = 0; i < players.length; i++) {
+    ensureHeroMeta(game.heroes[i], i, game.heroes.slice(0, i).map((x) => x.name));
     players[i].idx = i;
     players[i].id = `P${i + 1}`;
     players[i].color = PLAYER_COLORS[i] || '#05d9e8';
     players[i].hero = game.heroes[i];
+    const pref = game.coopInputs[i];
+    if (pref && pref.startsWith('pad:')) players[i].padSlot = +pref.slice(4);
+    else if (pref === 'kbm' || pref === 'none') players[i].padSlot = -1;
   }
   game.hero = game.heroes[0];
   game.coopCount = game.heroes.length;
   if (game.charIdx >= game.heroes.length) game.charIdx = 0;
   if (game.vendIdx >= game.heroes.length) game.vendIdx = 0;
+}
+function addCoopPlayer(heroOrCls, padSlot = -1, name = '') {
+  if (game.heroes.length >= 4) return -1;
+  const idx = game.heroes.length;
+  const hero = (heroOrCls && typeof heroOrCls === 'object')
+    ? ensureHeroMeta(migrateHero(JSON.parse(JSON.stringify(heroOrCls))), idx)
+    : makeCoopHero(heroOrCls || CLASS_IDS[idx % CLASS_IDS.length], name);
+  game.coopClasses[idx] = hero.cls;
+  game.coopInputs[idx] = padSlot >= 0 ? `pad:${padSlot}` : 'auto';
+  game.heroes.push(hero);
+  syncRuntimePlayers();
+  if (padSlot >= 0) assignPadToPlayer(idx, padSlot);
+  if (game.sim) game.sim.syncParty(game.heroes);
+  persist();
+  const sc = partyScale(game.heroes.length);
+  toast(`P${idx + 1} · ${hero.name} (${CLASSES[hero.cls].name} LV ${hero.lvl}) joined · Enemies ${sc.hpMult.toFixed(2)}× HP · Loot ${sc.lootMult.toFixed(2)}×`, PLAYER_COLORS[idx]);
+  return idx;
+}
+function removeCoopPlayer(idx) {
+  if (idx <= 0 || idx >= game.heroes.length) return;
+  // Save the departing player's real character back to the persistent roster before removing!
+  upsertRosterHeroes([game.heroes[idx]]);
+  const left = game.heroes[idx];
+  game.heroes.splice(idx, 1);
+  players.splice(idx, 1);
+  game.coopInputs.splice(idx, 1);
+  game.coopInputs.push('auto');
+  syncRuntimePlayers();
+  if (game.sim) game.sim.syncParty(game.heroes);
+  persist();
+  const sc = partyScale(game.heroes.length);
+  toast(`${left.name || `P${idx + 1}`} saved to roster · ${game.heroes.length === 1 ? '1P Solo scaling' : `${game.heroes.length}P Co-op (${sc.hpMult.toFixed(2)}× HP)`}`, '#05d9e8');
 }
 function setPartySize(n) {
   n = Math.max(1, Math.min(4, n | 0));
@@ -315,9 +379,12 @@ function setPartySize(n) {
   while (game.heroes.length < n) {
     const i = game.heroes.length;
     const cls = game.coopClasses[i] || CLASS_IDS[i % CLASS_IDS.length];
-    game.heroes.push(makeCoopHero(cls, game.heroes[0]));
+    game.heroes.push(makeCoopHero(cls));
   }
-  if (game.heroes.length > n) game.heroes.length = n;
+  if (game.heroes.length > n) {
+    upsertRosterHeroes(game.heroes.slice(n));
+    game.heroes.length = n;
+  }
   syncRuntimePlayers();
   if (game.sim) game.sim.syncParty(game.heroes);
   persist();
@@ -327,8 +394,10 @@ function setPartySize(n) {
   }
 }
 function persist() {
+  if (game.heroes && game.heroes.length) upsertRosterHeroes(game.heroes);
   save = {
     seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(),
+    levelPartySize: game.mode === 'level' ? game.levelPartySize : players.length,
     hero: game.heroes[0] || game.hero,
     heroes: game.heroes,
   };
@@ -359,17 +428,222 @@ function openTitle() {
   game.menuStack = [];
   showMenu('title-menu');
 }
-function openPause() {
+function openPause(pIdx) {
   if (game.mode !== 'hub' && game.mode !== 'level') return;
+  if (typeof pIdx === 'number' && pIdx >= 0 && pIdx < players.length) game.charIdx = pIdx;
   $('#btnRecall').classList.toggle('hidden', game.mode !== 'level');
+  $('#btnPauseChar').textContent = players.length > 1
+    ? `Character / Gear / Skills (P${game.charIdx + 1} · switch P1–P${players.length})`
+    : 'Character / Gear / Skills';
   $('#btnCoop').textContent = `Local co-op party (${players.length}P active)…`;
   $('#pauseWhere').textContent = whereText();
   game.menuStack = [];
   showMenu('pause-menu');
 }
+function renderPlayerInputRows(root, count, classes, allowRemove, onUpdate) {
+  root.innerHTML = '';
+  const connSlots = gamepad ? gamepad.connectedSlots() : [];
+  const allPadSlots = Array.from(new Set([...connSlots, 0, 1, 2, 3])).sort((a, b) => a - b);
+
+  for (let i = 0; i < count; i++) {
+    const row = document.createElement('div');
+    row.className = 'coop-inprow';
+    row.style.setProperty('--pc', PLAYER_COLORS[i]);
+
+    const tag = document.createElement('span');
+    tag.className = 'ptag';
+    tag.textContent = `P${i + 1}`;
+    row.appendChild(tag);
+
+    const clsName = document.createElement('span');
+    clsName.className = 'pcls';
+    clsName.textContent = CLASSES[classes[i] || 'ronin'].name;
+    row.appendChild(clsName);
+
+    const sel = document.createElement('select');
+    const curVal = currentInputValue(i);
+    const addOpt = (v, t) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = t;
+      if (v === curVal) o.selected = true;
+      sel.appendChild(o);
+    };
+    if (i === 0) {
+      addOpt('auto', 'Auto (KB+M + first pad)');
+      addOpt('kbm', 'Keyboard & Mouse only');
+    } else {
+      addOpt('auto', 'Auto (press Start/stick on any free pad)');
+      addOpt('none', 'Unassigned');
+    }
+    for (const s of allPadSlots) {
+      const st = gamepad.getSlot(s);
+      const shortName = st && st.connected ? `${padLabels(st.style).name} — ${st.id.slice(0, 26)}` : 'not connected';
+      const owner = players.findIndex((p, pi) => pi !== i && pi < count && p.padSlot === s);
+      const taken = owner >= 0 ? ` [currently P${owner + 1}]` : '';
+      addOpt(`pad:${s}`, `Pad #${s + 1} (${shortName})${taken}`);
+    }
+    sel.onchange = () => {
+      setPlayerInputPref(i, sel.value);
+      onUpdate();
+    };
+    row.appendChild(sel);
+
+    if (allowRemove && i > 0) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'rm';
+      rm.textContent = 'Remove';
+      rm.onclick = () => { removeCoopPlayer(i); onUpdate(); };
+      row.appendChild(rm);
+    }
+    root.appendChild(row);
+  }
+}
+
+function availableRoster() {
+  const activeIds = new Set(game.heroes.map((h) => h && h.id).filter(Boolean));
+  return loadRoster().filter((h) => !activeIds.has(h.id));
+}
+function openJoinSelect(padSlot, info, returnMenu = null) {
+  if (players.length >= 4) return false;
+  const nextIdx = players.length;
+  const avail = availableRoster();
+  const defaultCls = CLASS_IDS[nextIdx % CLASS_IDS.length];
+  const usedNames = game.heroes.map((h) => h && h.name).concat(avail.map((h) => h.name));
+  game.pendingJoin = {
+    padSlot,
+    info,
+    mode: avail.length ? 'roster' : 'create',
+    rosterId: avail.length ? avail[0].id : null,
+    cls: defaultCls,
+    name: randomHandle(usedNames),
+    returnMenu,
+  };
+  const col = PLAYER_COLORS[nextIdx] || '#05d9e8';
+  const padDesc = padSlot >= 0 && info
+    ? `${info.labels.name} Pad #${padSlot + 1}`
+    : 'Unassigned (assign in Co-op Party or press a controller)';
+  $('#joinTitle').textContent = `PLAYER ${nextIdx + 1} JOINING`;
+  $('#joinTitle').style.color = col;
+  $('#joinSub').textContent = `${padDesc} — load a saved character from your roster or create a new Level 1 character.`;
+
+  const nameInp = $('#joinNameInput');
+  nameInp.value = game.pendingJoin.name;
+  nameInp.oninput = () => { if (game.pendingJoin) { game.pendingJoin.name = nameInp.value.toUpperCase(); drawBtn(); } };
+  $('#btnJoinRandName').onclick = () => {
+    if (!game.pendingJoin) return;
+    game.pendingJoin.name = randomHandle([game.pendingJoin.name, ...usedNames]);
+    nameInp.value = game.pendingJoin.name;
+    drawBtn();
+  };
+
+  const drawBtn = () => {
+    const pj = game.pendingJoin;
+    if (!pj) return;
+    const btn = $('#btnJoinGo');
+    btn.style.borderColor = col;
+    if (pj.mode === 'roster') {
+      const pick = availableRoster().find((h) => h.id === pj.rosterId);
+      btn.disabled = !pick;
+      btn.textContent = pick ? `Load P${nextIdx + 1} · ${pick.name} (${CLASSES[pick.cls].name} LV ${pick.lvl})` : 'Select a character';
+    } else {
+      btn.disabled = false;
+      const nm = (pj.name || 'RUNNER').trim() || 'RUNNER';
+      btn.textContent = `Create P${nextIdx + 1} · ${nm} (${CLASSES[pj.cls].name} LV 1)`;
+    }
+  };
+
+  const draw = () => {
+    const pj = game.pendingJoin;
+    if (!pj) return;
+    const list = availableRoster();
+    if (pj.mode === 'roster' && !list.length) pj.mode = 'create';
+    if (pj.mode === 'roster' && !list.some((h) => h.id === pj.rosterId)) pj.rosterId = list[0] ? list[0].id : null;
+
+    const tabs = $('#joinTabs');
+    tabs.innerHTML = '';
+    for (const [id, lbl] of [['roster', `Saved Roster (${list.length})`], ['create', '+ Create New Character (LV 1)']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = lbl;
+      b.className = pj.mode === id ? 'on' : '';
+      b.disabled = id === 'roster' && !list.length;
+      b.onclick = () => { pj.mode = id; draw(); focusJoinDefault(); };
+      tabs.appendChild(b);
+    }
+
+    const rBox = $('#joinRosterBox');
+    const cBox = $('#joinCreateBox');
+    if (pj.mode === 'roster') {
+      rBox.classList.remove('hidden');
+      cBox.classList.add('hidden');
+      renderRosterPicker(rBox, list, pj.rosterId, (hid) => {
+        pj.rosterId = hid;
+        draw();
+      }, (hid) => {
+        deleteRosterHero(hid);
+        draw();
+      });
+    } else {
+      rBox.classList.add('hidden');
+      cBox.classList.remove('hidden');
+      nameInp.value = pj.name;
+      renderClassSelect($('#joinClassList'), pj.cls, (id) => {
+        pj.cls = id;
+        draw();
+      });
+      const cards = Array.from($('#joinClassList').querySelectorAll('.ccard'));
+      cards.forEach((c, ci) => { c.dataset.clsId = CLASS_IDS[ci]; });
+    }
+    drawBtn();
+  };
+
+  const focusJoinDefault = () => {
+    if (!gamepad.isActive()) return;
+    setTimeout(() => {
+      const sel = $('#join-menu .rcard.sel') || $('#join-menu .ccard.sel') || $('#join-menu button:not(:disabled)');
+      if (sel) setPadFocus(sel);
+    }, 0);
+  };
+
+  game.pendingJoin._redraw = draw;
+  game.pendingJoin._focus = focusJoinDefault;
+  draw();
+  if (padSlot >= 0) gamepad.swallowPad(padSlot);
+  showMenu('join-menu');
+  focusJoinDefault();
+  return true;
+}
+function confirmHotJoin() {
+  const pj = game.pendingJoin;
+  if (!pj) { showMenu(null); return; }
+  const padSlot = pj.padSlot;
+  if (pj.mode === 'roster') {
+    const pick = availableRoster().find((h) => h.id === pj.rosterId);
+    if (!pick) { audio.play('ui_err'); return; }
+    game.pendingJoin = null;
+    addCoopPlayer(pick, padSlot);
+  } else {
+    const nm = ($('#joinNameInput').value || pj.name || '').trim().toUpperCase();
+    game.pendingJoin = null;
+    addCoopPlayer(pj.cls, padSlot, nm);
+  }
+  if (padSlot >= 0) gamepad.swallowPad(padSlot);
+  audio.play('revive');
+  if (pj.returnMenu === 'coop-menu') openCoopMenu();
+  else showMenu(null);
+}
+function cancelHotJoin() {
+  const pj = game.pendingJoin;
+  game.pendingJoin = null;
+  if (pj && pj.padSlot >= 0) gamepad.swallowPad(pj.padSlot);
+  if (pj && pj.returnMenu === 'coop-menu') openCoopMenu();
+  else showMenu(null);
+}
+
 function openCoopMenu() {
   const redraw = () => {
-    const conn = gamepad.connectedCount();
+    const conn = gamepad.connectedSlots();
     renderCoopSetup($('#coopMenuBody'), {
       count: game.heroes.length,
       classes: game.heroes.map((h, i) => h ? h.cls : game.coopClasses[i]),
@@ -383,9 +657,9 @@ function openCoopMenu() {
         const cur = game.heroes[i];
         const nextCls = CLASS_IDS[(CLASS_IDS.indexOf(cur.cls) + 1) % CLASS_IDS.length];
         game.coopClasses[i] = nextCls;
-        // Only swap class cleanly if still freshly joined / no spent points, else keep & toast
-        if (pointsSpent(cur) === 0) {
-          game.heroes[i] = makeCoopHero(nextCls, game.heroes[0]);
+        if (pointsSpent(cur) === 0 && cur.lvl === 1) {
+          game.heroes[i] = makeCoopHero(nextCls, cur.name);
+          game.heroes[i].id = cur.id;
           syncRuntimePlayers();
           if (game.sim) game.sim.syncParty(game.heroes);
           persist();
@@ -395,13 +669,14 @@ function openCoopMenu() {
         redraw();
       },
     });
-    $('#optP1Pad').value = opts.p1PadMode || 'auto';
-    $('#coopPadNote').textContent = conn
-      ? `${conn} controller${conn === 1 ? '' : 's'} connected. Tip: press Start/A on an unassigned controller during gameplay to hot-join.`
-      : 'No controllers detected yet. Connect 1–4 Xbox or Nintendo Pro controllers (or add P2–P4 here to preview scaling).';
+    renderPlayerInputRows($('#coopInputs'), game.heroes.length, game.heroes.map((h) => h.cls), true, redraw);
+    $('#btnCoopAdd').disabled = game.heroes.length >= 4;
+    $('#coopPadNote').textContent = conn.length
+      ? `Detected controller slots: ${conn.map((s) => `#${s + 1}`).join(', ')}. Press Start/A on any unassigned controller during gameplay to hot-join with character select.`
+      : 'No controllers detected yet. Press any button on a connected Xbox or Nintendo Pro controller for the browser to wake it up.';
   };
   redraw();
-  pushMenu('coop-menu');
+  if (game.menu !== 'coop-menu') pushMenu('coop-menu');
 }
 function openTerminal() {
   const box = $('#termActs');
@@ -531,7 +806,7 @@ function respawn() {
 function openDev() {
   const k = game.world && game.world.checks;
   $('#devChecks').textContent = game.mode === 'level' && k
-    ? `seed ${game.seed} · level seed ${game.level.seed}\n` +
+    ? `seed ${game.seed} · level seed ${game.level.seed} · ${game.layout.W}×${game.layout.H} (${game.levelScaleTag}, ${game.levelPartySize}P layout)\n` +
       `every tile reachable: ${k.reachable === 1 ? 'yes' : 'NO'} (${k.walkable} walkable)\n` +
       `exit reachable: ${k.exitReachable ? 'yes' : 'NO'} · path ${k.pathTiles} tiles\n` +
       `rooms ${k.rooms} · doors ${k.doors} · loops ${k.loops} · vaults ${k.vaults} · rooms without door ${k.roomsWithoutDoor}\n` +
@@ -574,18 +849,21 @@ function transition(fn) {
 }
 function applyDisplayOpts() {
   document.documentElement.style.setProperty('--ts', String(opts.textScale || 1));
-  const st = opts.cursorStyle || 'reticle';
-  const sz = opts.cursorSize || 32;
-  const col = opts.cursorColor || '#05d9e8';
+  const p0 = cursorForPlayer(0);
+  opts.cursorStyle = p0.style; opts.cursorSize = p0.size; opts.cursorColor = p0.color; opts.cursorViz = p0.viz;
+  const st = p0.style || 'reticle';
+  const sz = p0.size || 32;
+  const col = p0.color || '#05d9e8';
   const enemyCol = col.toLowerCase() === '#ff2a6d' ? '#ffffff' : '#ff2a6d';
   const lootCol = col.toLowerCase() === '#ffe600' ? '#39ff14' : '#ffe600';
   curNormal = cursorCss(st, col, sz, 'crosshair');
   curEnemy = cursorCss(st, enemyCol, Math.min(56, sz + 4), 'pointer');
   curLoot = cursorCss(st, lootCol, sz, 'pointer');
   document.body.style.cursor = st === 'system' ? '' : curNormal;
+  const edit = cursorForPlayer(curOptPlayer);
   const prev = $('#curPreview');
   if (prev) {
-    prev.innerHTML = st === 'system' ? '<span style="color:var(--dim);font-size:11px">OS</span>' : buildCursorSvg(st, col, Math.min(40, sz)).svg;
+    prev.innerHTML = edit.style === 'system' ? '<span style="color:var(--dim);font-size:11px">OS</span>' : buildCursorSvg(edit.style, edit.color, Math.min(40, edit.size)).svg;
   }
 }
 function cycleMapMode(silent) {
@@ -629,16 +907,18 @@ function syncOptions() {
   $('#optMap').value = opts.mapMode || 'corner';
   $('#optMapAlpha').value = String(opts.mapAlpha || 0.42);
   $('#optRain').checked = opts.rain;
-  $('#optCurStyle').value = opts.cursorStyle || 'reticle';
-  $('#optCurSize').value = String(opts.cursorSize || 32);
-  $('#optCurViz').value = opts.cursorViz || 'lock';
+  const edit = cursorForPlayer(curOptPlayer);
+  $('#optCurStyle').value = edit.style || 'reticle';
+  $('#optCurSize').value = String(edit.size || 32);
+  $('#optCurViz').value = edit.viz || 'lock';
+  for (const b of $$('#optCurPlayer button')) b.classList.toggle('on', +b.dataset.p === curOptPlayer);
   $('#optPadStyle').value = opts.padStyle || 'auto';
   $('#optPadLock').checked = opts.padLock !== false;
   $('#optRumble').checked = opts.rumble !== false;
   $('#optSfx').value = String(opts.sfxVol ?? 0.75);
   $('#optAmb').value = String(opts.ambVol ?? 0.35);
   audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35);
-  for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === opts.cursorColor);
+  for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === edit.color);
   const mm = $('#minimap');
   mm.classList.toggle('hidden', opts.mapMode === 'off');
   mm.classList.toggle('overlay', opts.mapMode === 'overlay');
@@ -646,7 +926,7 @@ function syncOptions() {
 }
 function bindMenus() {
   const act = {
-    continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
+    continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { openClassSelect(); },
     'class-go': () => {
@@ -655,7 +935,11 @@ function bindMenus() {
       if (gamepad.isConnected()) tryLockPointer();
       startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
     },
+    char: () => { if (game.sim) openInventory(game.charTab || 'gear', game.charIdx); },
     coop: () => openCoopMenu(),
+    'coop-add': () => openJoinSelect(-1, null, 'coop-menu'),
+    'join-go': () => confirmHotJoin(),
+    'join-cancel': () => cancelHotJoin(),
     options: () => { syncOptions(); pushMenu('options-menu'); },
     controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
     'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
@@ -682,13 +966,15 @@ function bindMenus() {
   $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'hub' || game.mode === 'title') audio.setAmbience('hub', opts.rain); };
   $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); audio.play('ui_equip'); };
   $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); };
-  $('#optCurStyle').onchange = (e) => { opts.cursorStyle = e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
-  $('#optCurSize').onchange = (e) => { opts.cursorSize = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
-  $('#optCurViz').onchange = (e) => { opts.cursorViz = e.target.value; store(OPT_KEY, opts); };
+  for (const b of $$('#optCurPlayer button')) {
+    b.onclick = () => { curOptPlayer = +b.dataset.p; audio.play('ui_click'); syncOptions(); };
+  }
+  $('#optCurStyle').onchange = (e) => { cursorForPlayer(curOptPlayer).style = e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
+  $('#optCurSize').onchange = (e) => { cursorForPlayer(curOptPlayer).size = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
+  $('#optCurViz').onchange = (e) => { cursorForPlayer(curOptPlayer).viz = e.target.value; store(OPT_KEY, opts); };
   $('#optPadStyle').onchange = (e) => { opts.padStyle = e.target.value; store(OPT_KEY, opts); refreshKeyHints(); };
   $('#optPadLock').onchange = (e) => { opts.padLock = e.target.checked; store(OPT_KEY, opts); if (!opts.padLock) releasePointerLock(); syncPadLockHint(); };
   $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
-  $('#optP1Pad').onchange = (e) => { opts.p1PadMode = e.target.value; store(OPT_KEY, opts); if (game.menu === 'coop-menu') openCoopMenu(); };
   $('#padLockHint').addEventListener('click', (e) => { e.stopPropagation(); tryLockPointer(); });
   const swBox = $('#optCurColors');
   swBox.innerHTML = '';
@@ -700,7 +986,7 @@ function bindMenus() {
     b.title = c.name;
     b.style.background = c.id;
     b.style.color = c.id;
-    b.onclick = () => { opts.cursorColor = c.id; store(OPT_KEY, opts); syncOptions(); };
+    b.onclick = () => { cursorForPlayer(curOptPlayer).color = c.id; store(OPT_KEY, opts); syncOptions(); };
     swBox.appendChild(b);
   }
   $('#prompt').addEventListener('click', () => interact());
@@ -768,7 +1054,7 @@ function refreshKeyHints() {
   $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
 function openClassSelect() {
-  game.coopCount = Math.max(1, Math.min(4, game.coopCount || Math.max(1, gamepad.connectedCount())));
+  game.coopCount = Math.max(1, Math.min(4, game.coopCount || 1));
   game.coopEditSlot = Math.min(game.coopEditSlot || 0, game.coopCount - 1);
   const draw = () => {
     const slot = game.coopEditSlot;
@@ -783,6 +1069,14 @@ function openClassSelect() {
       setCount: (n) => { game.coopCount = n; if (game.coopEditSlot >= n) game.coopEditSlot = n - 1; draw(); },
       selectSlot: (i) => { game.coopEditSlot = i; draw(); },
     });
+    const ciEl = $('#classInputs');
+    if (game.coopCount > 1) {
+      ciEl.classList.remove('hidden');
+      renderPlayerInputRows(ciEl, game.coopCount, game.coopClasses, false, draw);
+    } else {
+      ciEl.classList.add('hidden');
+      ciEl.innerHTML = '';
+    }
     renderClassSelect($('#classList'), sel, (id) => {
       game.coopClasses[slot] = id;
       game.pickCls = game.coopClasses[0];
@@ -795,7 +1089,7 @@ function openClassSelect() {
   draw();
   pushMenu('class-menu');
 }
-function startGame(seed, deepest, levelIndex, clsOrClasses) {
+function startGame(seed, deepest, levelIndex, clsOrClasses, savedLevelPartySize) {
   game.seed = seed; game.deepest = deepest;
   if (save && save.seed === seed && (save.heroes || save.hero)) {
     const raw = (save.heroes && save.heroes.length) ? save.heroes : [save.hero];
@@ -811,7 +1105,7 @@ function startGame(seed, deepest, levelIndex, clsOrClasses) {
   game.stock = null;
   game.plan = planCampaign(seed, CAMPAIGN_LEN);
   game.menuStack = [];
-  transition(() => { if (levelIndex === null || levelIndex === undefined) enterHub(); else enterLevel(levelIndex); });
+  transition(() => { if (levelIndex === null || levelIndex === undefined) enterHub(); else enterLevel(levelIndex, savedLevelPartySize); });
 }
 // the title screen shows the hub behind the menu
 function enterHubBackdrop() {
@@ -932,29 +1226,33 @@ canvas.addEventListener('pointermove', (e) => {
       return;
     }
   }
-  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) {
+  if (e.pointerType === 'mouse') lastKbmTime = performance.now();
+  if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
     // While pointer-locked in controller mode, ignore OS/Steam desktop-mouse emulation deltas
     if (isPointerLocked()) return;
     if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
     if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 10) return;
-    gamepad.setInactive();
+    // Only deactivate P1's controller; never interrupt P2-P4 controllers!
+    gamepad.setInactive(player.padSlot);
   }
   lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
   hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  if (gamepad.isActive() && opts.padLock !== false && !isPointerLocked() && !game.menu && (e.target === canvas || e.target === $('#padLockHint'))) {
-    // First click while using controller locks the system mouse instead of kicking out of controller mode
+  lastKbmTime = performance.now();
+  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
+  if (p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && (e.target === canvas || e.target === $('#padLockHint'))) {
+    // First click while P1 is using controller locks the system mouse instead of kicking out of controller mode
     e.preventDefault(); e.stopPropagation();
     tryLockPointer();
     return;
   }
-  if (gamepad.isActive()) {
-    if (isPointerLocked() && !game.menu) return; // ignore emulated clicks while locked in gameplay
+  if (p0Active) {
+    if (isPointerLocked() && !game.menu) return;
     releasePointerLock();
     lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
-    gamepad.setInactive();
+    gamepad.setInactive(player.padSlot);
   }
 }, true);
 const endPointer = (e) => {
@@ -1045,7 +1343,7 @@ function menuFocusables() {
   if (!game.menu) return [];
   const root = $(`#${game.menu}`);
   if (!root || root.classList.contains('hidden')) return [];
-  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .cell, .node, summary'))
+  return Array.from(root.querySelectorAll('button:not(:disabled), select, input[type=checkbox], input[type=number], .ccard, .rcard, .cell, .node, summary'))
     .filter((el) => {
       if (el.offsetParent === null) return false;
       const r = el.getBoundingClientRect();
@@ -1059,6 +1357,17 @@ function setPadFocus(el) {
   el.classList.add('pad-focus');
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   showTipForEl(el);
+  if (game.menu === 'join-menu' && game.pendingJoin && el.classList.contains('ccard') && el.dataset.clsId) {
+    game.pendingJoin.cls = el.dataset.clsId;
+    for (const c of $$('#joinClassList .ccard')) c.classList.toggle('sel', c === el);
+    const nm = (game.pendingJoin.name || 'RUNNER').trim() || 'RUNNER';
+    $('#btnJoinGo').textContent = `Create P${players.length + 1} · ${nm} (${CLASSES[game.pendingJoin.cls].name} LV 1)`;
+  } else if (game.menu === 'join-menu' && game.pendingJoin && el.classList.contains('rcard') && el.dataset.heroId) {
+    game.pendingJoin.rosterId = el.dataset.heroId;
+    for (const c of $$('#joinRosterBox .rcard')) c.classList.toggle('sel', c === el);
+    const pick = availableRoster().find((h) => h.id === el.dataset.heroId);
+    if (pick) $('#btnJoinGo').textContent = `Load P${players.length + 1} · ${pick.name} (${CLASSES[pick.cls].name} LV ${pick.lvl})`;
+  }
 }
 function focusDefaultMenuEl() {
   const items = menuFocusables();
@@ -1083,8 +1392,48 @@ function focusNearestToPoint(x, y) {
   }
   setPadFocus(best);
 }
-// True 2D spatial directional navigation across grids (inventory, paper doll, skill trees, swatches, lists)
+const LIST_MENUS = new Set(['title-menu', 'pause-menu', 'options-menu', 'confirm-menu', 'keys-menu', 'coop-menu', 'dev', 'death-menu']);
+function groupVisualRows(items) {
+  const rows = [];
+  for (const el of items) {
+    const r = el.getBoundingClientRect();
+    const cy = r.top + r.height * 0.5;
+    let row = rows.find((rw) => Math.abs(rw.cy - cy) < 16);
+    if (!row) { row = { cy, els: [] }; rows.push(row); }
+    row.els.push({ el, cx: r.left + r.width * 0.5 });
+  }
+  rows.sort((a, b) => a.cy - b.cy);
+  for (const rw of rows) rw.els.sort((a, b) => a.cx - b.cx);
+  return rows;
+}
+function findListNext(cur, items, dir) {
+  const rows = groupVisualRows(items);
+  let ri = -1, ci = -1;
+  for (let r = 0; r < rows.length; r++) {
+    const idx = rows[r].els.findIndex((x) => x.el === cur);
+    if (idx >= 0) { ri = r; ci = idx; break; }
+  }
+  if (ri < 0) return items[0] || null;
+  if (dir === 'left' || dir === 'right') {
+    const row = rows[ri].els;
+    if (row.length <= 1) return null;
+    const ni = (ci + (dir === 'right' ? 1 : -1) + row.length) % row.length;
+    return row[ni].el;
+  }
+  const nri = (ri + (dir === 'down' ? 1 : -1) + rows.length) % rows.length;
+  const nextRow = rows[nri].els;
+  // Pick closest horizontal item on the target row (or first if single control)
+  const curCx = rows[ri].els[ci].cx;
+  let best = nextRow[0].el, bd = 1e9;
+  for (const x of nextRow) {
+    const d = Math.abs(x.cx - curCx);
+    if (d < bd) { bd = d; best = x.el; }
+  }
+  return best;
+}
+// True 2D spatial directional navigation across grids (inventory, paper doll, skill trees, class cards)
 function findSpatialNext(cur, items, dir) {
+  if (LIST_MENUS.has(game.menu)) return findListNext(cur, items, dir);
   const cr = cur.getBoundingClientRect();
   const cx = cr.left + cr.width * 0.5, cy = cr.top + cr.height * 0.5;
   let best = null, bestScore = 1e9;
@@ -1123,14 +1472,24 @@ function handlePadMenuScroll(deltaY) {
   if (box) box.scrollTop += deltaY * 420;
   if (padFocusEl && padFocusEl.isConnected) showTipForEl(padFocusEl);
 }
-function handlePadMenuNav(dir) {
+function handlePadMenuNav(dir, padSlot = 0) {
   if (dir === 'cancel') {
     clearPadFocus();
+    if (game.menu === 'join-menu') { cancelHotJoin(); return; }
     if (game.menu === 'pause-menu' || game.menu === 'inventory-menu' || game.menu === 'vendor-menu' || game.menu === 'terminal') showMenu(null);
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
     return;
   }
-  if (dir === 'toggleInv' && game.menu === 'inventory-menu') { clearPadFocus(); showMenu(null); return; }
+  if (dir === 'toggleInv' && game.menu === 'inventory-menu') {
+    const pi = playerIdxForPad(padSlot);
+    if (pi >= 0 && pi !== game.charIdx) {
+      clearPadFocus();
+      openInventory(game.charTab, pi);
+      setTimeout(() => focusDefaultMenuEl(), 0);
+      return;
+    }
+    clearPadFocus(); showMenu(null); return;
+  }
   if ((dir === 'playerPrev' || dir === 'playerNext') && players.length > 1) {
     const step = dir === 'playerNext' ? 1 : -1;
     if (game.menu === 'inventory-menu') {
@@ -1145,6 +1504,15 @@ function handlePadMenuNav(dir) {
       setTimeout(() => focusDefaultMenuEl(), 0);
       return;
     }
+  }
+  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'join-menu' && game.pendingJoin) {
+    const avail = availableRoster();
+    if (avail.length) {
+      game.pendingJoin.mode = game.pendingJoin.mode === 'roster' ? 'create' : 'roster';
+      game.pendingJoin._redraw && game.pendingJoin._redraw();
+      game.pendingJoin._focus && game.pendingJoin._focus();
+    }
+    return;
   }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'inventory-menu') {
     const order = ['gear', 'stats', 'skills'];
@@ -1205,6 +1573,17 @@ function handlePadMenuNav(dir) {
     } else if (cur.tagName === 'SELECT') {
       cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;
       cur.dispatchEvent(new Event('change'));
+    } else if (game.menu === 'join-menu' && (cur.classList.contains('ccard') || cur.classList.contains('rcard'))) {
+      // In Hot-Join: pressing confirm on the highlighted roster or class card joins immediately!
+      if (cur.classList.contains('sel')) {
+        confirmHotJoin();
+      } else {
+        cur.click();
+        setTimeout(() => {
+          const selCard = $('#join-menu .rcard.sel, #join-menu .ccard.sel');
+          if (selCard) setPadFocus(selCard);
+        }, 0);
+      }
     } else {
       cur.click();
       // Preserve focus position & refresh tooltip if the menu re-rendered (e.g. equip/unequip/buy/sell/learn)
@@ -1216,19 +1595,47 @@ function handlePadMenuNav(dir) {
   }
 }
 
-function padModeIsKbmOnly(partyCount = players.length) {
-  if (opts.p1PadMode === 'kbm') return true;
-  if (opts.p1PadMode === 'pad0') return false;
-  const conn = gamepad ? gamepad.connectedCount() : 0;
-  return partyCount > 1 && conn > 0 && conn < partyCount;
+function currentInputValue(pi) {
+  const pl = players[pi];
+  if (pl && pl.padSlot >= 0) return `pad:${pl.padSlot}`;
+  return game.coopInputs[pi] || 'auto';
 }
-function padSlotForPlayer(pi, partyCount = players.length) {
-  if (padModeIsKbmOnly(partyCount)) return pi === 0 ? -1 : (pi - 1);
-  return pi;
+function assignPadToPlayer(pi, padSlot) {
+  // Steal padSlot cleanly if another player currently owns it
+  for (let i = 0; i < players.length; i++) {
+    if (i !== pi && players[i].padSlot === padSlot) {
+      players[i].padSlot = -1;
+      if (game.coopInputs[i] === `pad:${padSlot}`) game.coopInputs[i] = i === 0 ? 'kbm' : 'auto';
+    }
+  }
+  for (let i = 0; i < game.coopInputs.length; i++) {
+    if (i !== pi && game.coopInputs[i] === `pad:${padSlot}`) game.coopInputs[i] = i === 0 ? 'kbm' : 'auto';
+  }
+  if (players[pi]) players[pi].padSlot = padSlot;
+  game.coopInputs[pi] = padSlot >= 0 ? `pad:${padSlot}` : (pi === 0 ? 'kbm' : 'auto');
+}
+function setPlayerInputPref(pi, val) {
+  game.coopInputs[pi] = val;
+  if (val.startsWith('pad:')) {
+    assignPadToPlayer(pi, +val.slice(4));
+  } else {
+    if (players[pi]) players[pi].padSlot = -1;
+  }
+  syncPadLockHint();
+}
+function padModeIsKbmOnly() {
+  return game.coopInputs[0] === 'kbm' || player.padSlot < 0;
+}
+function padSlotForPlayer(pi) {
+  const pl = players[pi];
+  if (pl) return pl.padSlot;
+  const pref = game.coopInputs[pi];
+  if (pref && pref.startsWith('pad:')) return +pref.slice(4);
+  return -1;
 }
 function playerIdxForPad(padSlot) {
   for (let i = 0; i < players.length; i++) {
-    if (padSlotForPlayer(i) === padSlot) return i;
+    if (players[i].padSlot === padSlot) return i;
   }
   return -1;
 }
@@ -1237,48 +1644,99 @@ function padStateForPlayer(pi) {
   if (slot < 0) return null;
   return padStates[slot] || null;
 }
-function inputLabelForPlayer(pi, partyCount = players.length) {
-  const slot = padSlotForPlayer(pi, partyCount);
-  const conn = gamepad ? gamepad.connectedCount() : 0;
-  if (pi === 0) {
-    if (slot < 0) return 'KB+M';
-    return slot < conn ? 'KB+M / Pad 1' : 'KB+M (or Pad 1)';
+function inputLabelForPlayer(pi) {
+  const slot = padSlotForPlayer(pi);
+  const pref = game.coopInputs[pi] || 'auto';
+  if (slot >= 0) {
+    const st = gamepad ? gamepad.getSlot(slot) : null;
+    const styleName = st && st.connected ? padLabels(st.style).name : 'Pad';
+    return pi === 0 ? `KB+M / Pad #${slot + 1} (${styleName})` : `Pad #${slot + 1} (${styleName})`;
   }
-  return slot < conn ? `Pad ${slot + 1} (ready)` : `Pad ${slot + 1}`;
+  if (pi === 0) return pref === 'kbm' ? 'KB+M only' : 'KB+M (or press any pad)';
+  return pref === 'none' ? 'Unassigned' : 'Press Start/stick on pad';
 }
 
 const gamepad = createGamepad({
   rumbleEnabled: () => opts.rumble !== false,
   isPadBound: (padSlot) => playerIdxForPad(padSlot) >= 0,
-  onJoinRequest: (padSlot, info) => {
+  canControlMenu: (padSlot) => {
+    if (game.menu === 'join-menu' && game.pendingJoin && game.pendingJoin.padSlot >= 0) {
+      return padSlot === game.pendingJoin.padSlot;
+    }
+    return true;
+  },
+  onUnboundMove: (padSlot, info) => {
     if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return;
-    if (players.length >= 4) return;
-    const newIdx = players.length;
-    setPartySize(newIdx + 1);
-    const cls = CLASSES[game.heroes[newIdx].cls].name;
-    toast(`P${newIdx + 1} joined as ${cls} (${info.labels.name} Pad ${padSlot + 1})!`, PLAYER_COLORS[newIdx]);
+    // 1. If there is an already-added co-op player (P2-P4) waiting for a controller, claim this pad for them!
+    const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
+    if (waiting) {
+      assignPadToPlayer(waiting.idx, padSlot);
+      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
+      return;
+    }
+    // 2. If P1 has no controller yet and isn't locked to KB+M only, moving a stick claims this pad for P1!
+    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') {
+      assignPadToPlayer(0, padSlot);
+      document.body.classList.add('pad-active');
+      if (!game.menu) tryLockPointer();
+      syncPadLockHint();
+      refreshKeyHints();
+    }
+  },
+  onUnboundPress: (padSlot, info, btnKind) => {
+    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return false;
+    // 1. If a co-op teammate slot (P2-P4) exists with no controller bound yet, bind this pad directly to them!
+    const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
+    if (waiting) {
+      assignPadToPlayer(waiting.idx, padSlot);
+      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
+      return false;
+    }
+    // 2. If P1 has no controller yet, isn't locked to KB+M, AND hasn't been using KB+M just now,
+    //    pressing a face button in solo claims P1; pressing Start while P1 is on KB+M hot-joins P2!
+    const kbmActive = (performance.now() - lastKbmTime) < 6000;
+    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && !(btnKind === 'start' && kbmActive)) {
+      assignPadToPlayer(0, padSlot);
+      document.body.classList.add('pad-active');
+      if (!game.menu) tryLockPointer();
+      syncPadLockHint();
+      refreshKeyHints();
+      return false;
+    }
+    // 3. Otherwise, open Hot-Join Character Select bound directly to THIS exact padSlot!
+    if (players.length < 4) {
+      return openJoinSelect(padSlot, info, null);
+    }
+    return false;
   },
   onConnect: (info) => {
-    toast(`${info.labels.name} controller #${info.slot + 1} connected`, PLAYER_COLORS[info.slot] || '#05d9e8');
+    toast(`${info.labels.name} Pad #${info.slot + 1} connected`, '#05d9e8');
     refreshKeyHints();
     if (game.menu === 'coop-menu') openCoopMenu();
+    if (game.menu === 'class-menu') openClassSelect();
   },
   onDisconnect: (slot) => {
-    if (!gamepad.isConnected()) {
+    const pi = playerIdxForPad(slot);
+    if (pi >= 0) {
+      players[pi].padSlot = -1;
+      if (game.coopInputs[pi] === `pad:${slot}`) game.coopInputs[pi] = 'auto';
+    }
+    if (player.padSlot < 0) {
       clearPadFocus();
       releasePointerLock();
       document.body.classList.remove('pad-active');
     }
     syncPadLockHint();
-    toast(`Controller #${(slot || 0) + 1} disconnected`, '#7a8aa0');
+    toast(`Pad #${(slot || 0) + 1} disconnected`, '#7a8aa0');
     refreshKeyHints();
   },
   onActiveChange: (on) => {
     if (on) audio.unlock();
-    document.body.classList.toggle('pad-active', on && !padModeIsKbmOnly());
+    const p0UsesPad = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
+    document.body.classList.toggle('pad-active', p0UsesPad);
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
-      if (!game.menu && !padModeIsKbmOnly()) tryLockPointer();
+      if (!game.menu && p0UsesPad) tryLockPointer();
       else if (game.menu) focusDefaultMenuEl();
     } else {
       clearPadFocus();
@@ -1294,7 +1752,7 @@ const gamepad = createGamepad({
     const pi = playerIdxForPad(padSlot);
     const pl = pi >= 0 ? players[pi] : player;
     const ps = padStates[padSlot] || padState;
-    if (act === 'pause') { if (!game.menu) openPause(); return; }
+    if (act === 'pause') { if (!game.menu) openPause(pi >= 0 ? pi : 0); return; }
     if (act === 'inventory') { toggleChar(game.charTab || 'gear', pi >= 0 ? pi : 0); return; }
     if (act === 'map') { cycleMapMode(); return; }
     if (act === 'rotL') { rotate(-1); return; }
@@ -1403,6 +1861,7 @@ function updatePadAimFor(pl, ps, dt) {
 }
 
 window.addEventListener('keydown', () => {
+  lastKbmTime = performance.now();
   const p0Slot = padSlotForPlayer(0);
   if (p0Slot >= 0 && gamepad.getSlot(p0Slot).active) gamepad.setInactive(p0Slot);
 }, true);
@@ -1916,32 +2375,49 @@ function dot(g, x, y, sc = 1, yaw = player.yaw, col = '#ff2a6d') {
 }
 
 // ------------------------------------------------------------------ frame
-// what the player wears, for the shader: looks, rarities, swing, class (written directly into U)
+// what each player wears, for the shader: position/pose + 8-slot gear looks/rarities/swing/class (24 floats = 6 vec4f)
 const CLASS_LOOK = { ronin: 0, netrunner: 1, gunslinger: 2 };
-function writeGearUniforms(U, o, sim) {
-  const h = game.hero;
+const coopPlayerBuf = new Float32Array(3 * 24);
+function writeGearData(arr, o, h, swing) {
   if (!h || !h.eq) {
-    for (let i = 0; i < 8; i++) U[o + i] = 0;
-    for (let i = 8; i < 16; i++) U[o + i] = -1;
+    for (let i = 0; i < 8; i++) arr[o + i] = 0;
+    for (let i = 8; i < 16; i++) arr[o + i] = -1;
     return;
   }
   const e = h.eq;
-  U[o] = e.head ? e.head.look || 1 : 0;
-  U[o + 1] = e.body ? e.body.look || 1 : 0;
-  U[o + 2] = e.arms ? e.arms.look || 1 : 0;
-  U[o + 3] = e.legs ? e.legs.look || 1 : 0;
-  U[o + 4] = e.weapon ? e.weapon.look || 1 : 0;
-  U[o + 5] = e.offhand ? e.offhand.look || 1 : 0;
-  U[o + 6] = sim ? sim.swing : 0;
-  U[o + 7] = CLASS_LOOK[h.cls] || 0;
-  U[o + 8] = e.head ? e.head.rarity : -1;
-  U[o + 9] = e.body ? e.body.rarity : -1;
-  U[o + 10] = e.arms ? e.arms.rarity : -1;
-  U[o + 11] = e.legs ? e.legs.rarity : -1;
-  U[o + 12] = e.weapon ? e.weapon.rarity : -1;
-  U[o + 13] = e.offhand ? e.offhand.rarity : -1;
-  U[o + 14] = e.neural ? e.neural.rarity : -1;
-  U[o + 15] = e.chassis ? e.chassis.rarity : -1;
+  arr[o] = e.head ? e.head.look || 1 : 0;
+  arr[o + 1] = e.body ? e.body.look || 1 : 0;
+  arr[o + 2] = e.arms ? e.arms.look || 1 : 0;
+  arr[o + 3] = e.legs ? e.legs.look || 1 : 0;
+  arr[o + 4] = e.weapon ? e.weapon.look || 1 : 0;
+  arr[o + 5] = e.offhand ? e.offhand.look || 1 : 0;
+  arr[o + 6] = swing || 0;
+  arr[o + 7] = CLASS_LOOK[h.cls] || 0;
+  arr[o + 8] = e.head ? e.head.rarity : -1;
+  arr[o + 9] = e.body ? e.body.rarity : -1;
+  arr[o + 10] = e.arms ? e.arms.rarity : -1;
+  arr[o + 11] = e.legs ? e.legs.rarity : -1;
+  arr[o + 12] = e.weapon ? e.weapon.rarity : -1;
+  arr[o + 13] = e.offhand ? e.offhand.rarity : -1;
+  arr[o + 14] = e.neural ? e.neural.rarity : -1;
+  arr[o + 15] = e.chassis ? e.chassis.rarity : -1;
+}
+function playerFootY(pl, fy, isLevel, downed) {
+  let py = fy;
+  if (isLevel) {
+    const en = game.layout.entrance.tile;
+    if (Math.hypot(pl.x - (en[0] + 0.5) * LV.T, pl.z - (en[1] + 0.5) * LV.T) < 2.3) py += 0.22;
+  }
+  if (downed) py -= 0.48;
+  return py;
+}
+function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {
+  const st = sim ? sim.stateOf(pl) : null;
+  const downed = !!(st && st.downed);
+  const py = playerFootY(pl, fy, isLevel, downed);
+  arr[o] = pl.x; arr[o + 1] = py; arr[o + 2] = pl.z; arr[o + 3] = pl.visible ? 1 : 0;
+  arr[o + 4] = pl.yaw; arr[o + 5] = pl.phase; arr[o + 6] = downed ? 0 : pl.speed; arr[o + 7] = 1;
+  writeGearData(arr, o + 8, h, st ? st.swing : 0);
 }
 function resize() {
   // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
@@ -2006,13 +2482,16 @@ function frame(now) {
         idx: p.idx, x: p.x, z: p.z, visible: p.visible, color: p.color,
         downed: st.downed, reviveProg: st.reviveProg,
         padActive: !!(ps && ps.active), padAim: p.padAim,
+        cursor: cursorForPlayer(p.idx),
       };
     }) : null;
+    const p0Cur = cursorForPlayer(0);
     labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
       textScale: opts.textScale || 1,
-      cursorViz: opts.cursorViz || 'lock',
-      cursorColor: opts.cursorColor || '#05d9e8',
-      cursorSize: opts.cursorSize || 32,
+      cursorStyle: p0Cur.style || 'reticle',
+      cursorViz: p0Cur.viz || 'lock',
+      cursorColor: p0Cur.color || '#05d9e8',
+      cursorSize: p0Cur.size || 32,
       hover: uiHover,
       floorPt,
       playerPt: [player.x, player.z],
@@ -2065,10 +2544,16 @@ function frame(now) {
   U[44] = dest ? dest[0] - 0.35 : 0; U[45] = fy + 0.02; U[46] = dest ? dest[1] - 0.35 : 0; U[47] = dest ? 1 : 0;
   U[48] = dest ? dest[0] + 0.35 : 0; U[49] = fy + 0.08; U[50] = dest ? dest[1] + 0.35 : 0; U[51] = 0;
   U[52] = 0; U[53] = 0; U[54] = nActors; U[55] = 0;
-  U[56] = player.x; U[57] = py; U[58] = player.z; U[59] = player.visible ? 1 : 0;
-  U[60] = player.yaw; U[61] = player.phase; U[62] = player.speed; U[63] = 1;
-  writeGearUniforms(U, 64, sim);
-  U[80] = sim && isLevel ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = 0;
+  // Pack P1 into U[56..79] and P2..P4 into coopPlayerBuf (all 4 rendered as full 8-slot SDF characters!)
+  writePlayerSlot(U, 56, player, game.hero, sim, fy, isLevel);
+  const nCoop = Math.max(0, Math.min(3, players.length - 1));
+  if (nCoop > 0) {
+    for (let i = 0; i < nCoop; i++) {
+      writePlayerSlot(coopPlayerBuf, i * 24, players[i + 1], game.heroes[i + 1], sim, fy, isLevel);
+    }
+    renderer.setCoopPlayers(coopPlayerBuf, nCoop);
+  }
+  U[80] = sim && isLevel ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = nCoop;
   if (sim && isLevel && sim.craterDirty) {
     renderer.setCraters(sim.craterBuf, sim.nCraters);
     sim.craterDirty = false;
@@ -2095,4 +2580,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, openCoopMenu, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
+window.descent = { get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
