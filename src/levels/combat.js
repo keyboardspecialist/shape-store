@@ -391,11 +391,13 @@ export class Sim {
         home: deck ? (target && !target.dying ? target : this.coneTarget(player, yaw, S.reach)) : null, small: !deck,
       });
       this.fx.push({ kind: 'spark', x: player.x + fx * 0.7, z: player.z + fz * 0.7, y: 1.25, r: 0.1, t: 0, life: 0.08, col: shotCol, emit: 5 });
+      this.events('attack', { kind: deck ? 'deck' : 'gun', x: player.x, z: player.z, idx: st.idx });
       return true;
     }
     const reach = S.reach + 0.3, cone = 1.15 * (1 + (S.mods['atk.arc'] || 0) / 100);
     const arcCol = st.idx > 0 ? PLAYER_RGB[st.idx] : [0.6, 0.95, 1];
     this.fx.push({ kind: 'arc', x: player.x, z: player.z, yaw, r: 1.9 * reach / 2.5, arc: 0.36 * cone / 1.15, t: 0, life: 0.16, col: arcCol, emit: 5, y: 0 });
+    this.events('attack', { kind: 'blade', x: player.x, z: player.z, idx: st.idx });
     let hit = 0;
     for (const e of this.enemies) {
       if (e.dying) continue;
@@ -451,6 +453,7 @@ export class Sim {
       this.fx.push({ kind: 'spark', x: ox, z: oz, y: 1.2, r: 0.1, t: 0, life: 0.12, col: ab.col, emit: 8 });
       this.shake = 0.25;
     }
+    this.events('skill', { id: ab.id, x: player.x, z: player.z, idx: st.idx });
     return true;
   }
   // skill slot 2 (nova): Seismic Slam / System Crash / Frag Grenade
@@ -469,6 +472,7 @@ export class Sim {
       }
       player.yaw = Math.atan2(tx - player.x, tz - player.z);
       st.swing = 0.8;
+      this.events('skill', { id: 'frag_throw', x: player.x, z: player.z, idx: st.idx });
       return true;
     }
     this.burst(player.x, player.z, ab, true, 1, st.idx);
@@ -509,7 +513,7 @@ export class Sim {
         if (dist < R * 0.6) this.hurtPlayer(Math.round(st.stats.maxHp * 0.12 * (1 - dist / (R * 0.6))), p);
       }
     }
-    this.events('nova', { n, idx: st.idx });
+    this.events('nova', { n, id: ab.id, x, z, idx: st.idx });
   }
   dash(player, tx, tz) {
     const st = this.stateOf(player);
@@ -524,6 +528,7 @@ export class Sim {
     player.yaw = Math.atan2(dx, dz);
     player.path = null;
     st.invuln = ab.invuln;
+    this.events('skill', { id: ab.id, x: player.x, z: player.z, idx: st.idx });
     return true;
   }
   stim(player) {
@@ -552,6 +557,7 @@ export class Sim {
       e.flash = 1;
       if (!e.boss) { e.kx += nx * push; e.kz += nz * push; }
       this.floaters.push({ x: e.x, y: (e.A.by + 0.9) * e.scale, z: e.z, text: String(v), col: crit ? '#ffd02a' : '#ffffff', big: crit, t: 0 });
+      this.events('dmg', { crit, x: e.x, z: e.z, idx: st.idx });
       const burn = st.stats.mods.burn;
       if (burn) { e.burn = Math.min(4, 2); e.burnDps = Math.max(e.burnDps || 0, (v * burn / 100) / 2); e.burnOwner = st.idx; }
     }
@@ -659,7 +665,7 @@ export class Sim {
     if (st.invuln > 0 || st.downed || st.hero.hp <= 0) return;
     const S = st.stats, M = S.mods, h = st.hero;
     if (src && S.thorns && !src.dying) this.damage(src, Math.round(S.thorns), false, 0, 0, 0, false, st);
-    if (S.dodge && this.R() * 100 < S.dodge) { this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: 'dodge', col: '#9fe8ff', t: 0 }); return; }
+    if (S.dodge && this.R() * 100 < S.dodge) { this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: 'dodge', col: '#9fe8ff', t: 0 }); this.events('dodge', { x: player.x, z: player.z, idx: st.idx }); return; }
     let blocked = false;
     if (S.block && this.R() * 100 < S.block) { v *= 0.5; blocked = true; }
     let dmg = v * (1 - armorReduction(S.armor, this.depth));
@@ -668,6 +674,7 @@ export class Sim {
     dmg = Math.max(1, Math.round(dmg));
     h.hp -= dmg;
     st.hurtFlash = 1;
+    this.events(blocked ? 'block' : 'hurt', { dmg, x: player.x, z: player.z, idx: st.idx });
     this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: blocked ? `${dmg} ▣` : String(dmg), col: '#ff4060', t: 0 });
     if (h.hp <= 0) {
       h.hp = 0;
@@ -700,12 +707,14 @@ export class Sim {
         // Shared party credit pickup so everyone gears up without squabbling over chips
         for (const o of this.pStates) o.hero.credits += l.amount;
         this.floaters.push({ x: l.x, y: 1.0, z: l.z, text: `+${l.amount} ¢`, col: '#ffd02a', t: 0 });
+        this.events('credits', { amount: l.amount, x: l.x, z: l.z, idx: st.idx });
       } else if (l.kind === 'stim') {
         h.stims++;
         this.floaters.push({ x: l.x, y: 1.0, z: l.z, text: this.pStates.length > 1 ? `P${st.idx + 1} +1 stim` : '+1 stim', col: '#39ff8a', t: 0 });
+        this.events('pickup_stim', { x: l.x, z: l.z, idx: st.idx });
       } else {
         h.inv.push(l.item);
-        this.events('loot', { item: l.item, idx: st.idx });
+        this.events('loot', { item: l.item, x: l.x, z: l.z, idx: st.idx });
       }
     }
   }

@@ -14,6 +14,7 @@ import { levelNav } from './nav.js';
 import { buildHub, loadCityGrammar, HUB } from './hub.js';
 import { ACTIONS, loadBinds, saveBinds, defaultBinds, assign, actionsFor, keyName, bindLabel } from './keys.js';
 import { createGamepad, padLabels } from './gamepad.js';
+import { createAudio } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -37,7 +38,14 @@ const opts = load(OPT_KEY, {
   padLock: true,
   rumble: true,
   p1PadMode: 'auto',
+  sfxVol: 0.75,
+  ambVol: 0.35,
 });
+const audio = createAudio();
+audio.setVolumes(opts.sfxVol, opts.ambVol);
+const unlockAudio = () => audio.unlock();
+window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
 if (!opts.mapMode) opts.mapMode = opts.minimap === false ? 'off' : 'corner';
 const MAP_MODES = ['corner', 'overlay', 'off'];
 const MAP_MODE_NAME = { corner: 'corner', overlay: 'center overlay', off: 'off' };
@@ -112,6 +120,7 @@ function enterHub(spawn) {
   }
   if (!game.stock || game.stockSeed !== game.deepest) { game.stockSeed = game.deepest; game.stock = vendorStock((Math.random() * 1e9) >>> 0, game.deepest, game.hero.cls); }
   placeParty(spawn || h.spawn, Math.PI);
+  audio.setAmbience('hub', opts.rain);
   persist();
   card('THE HUB', 'NEON ROW', 'the last lit street above the descent', '#05d9e8');
 }
@@ -139,6 +148,8 @@ function enterLevel(i) {
   const en = L.entrance.tile, ex = L.exit.tile;
   // spawn on the lift, facing into the room
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
+  audio.setAmbience('level', false);
+  audio.play('descend');
   persist();
   const th = THEME_BY_ID[game.level.theme];
   const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
@@ -177,7 +188,7 @@ function caches(L) {
     const key = r.id;
     const x = (slot.x + 0.5) * T, z = (slot.z + 0.5) * T;
     out.push({ x, z, r: 3.0, get label() { return game.opened.has(key) ? null : 'Crack the cache'; },
-      act: () => { if (game.opened.has(key)) return; game.opened.add(key); game.sim.openCache(x, z); toast('Cache cracked', '#ffd02a'); } });
+      act: () => { if (game.opened.has(key)) return; game.opened.add(key); game.sim.openCache(x, z); audio.play('cache', { pan: panAt(x, z) }); toast('Cache cracked', '#ffd02a'); } });
   }
   return out;
 }
@@ -188,26 +199,50 @@ function makeSim(level) {
     hero: game.hero, heroes: game.heroes, seed: level ? level.seed : 7, floorY: game.world.floorY, events: onSimEvent, bodies: game.world.bodies,
   });
 }
+function panAt(x, z) {
+  if (typeof x !== 'number' || typeof z !== 'number') return 0;
+  const { right } = camBasis(cam.yaw, cam.pitch);
+  const dx = x - cam.target[0], dz = z - cam.target[1];
+  return Math.max(-0.8, Math.min(0.8, (dx * right[0] + dz * right[2]) / 16));
+}
 function onSimEvent(type, d) {
-  if (type === 'levelup') { toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
+  const pan = d && typeof d.x === 'number' ? panAt(d.x, d.z) : 0;
+  if (type === 'attack') { audio.play(d.kind || 'blade', { pan }); return; }
+  if (type === 'skill') { audio.play(d.id, { pan }); return; }
+  if (type === 'nova') { audio.play(d.id || 'slam', { pan }); return; }
+  if (type === 'dmg') { audio.play('hit', { crit: d.crit, pan }); return; }
+  if (type === 'kill') { audio.play('kill', { elite: d.e && d.e.elite, boss: d.e && d.e.boss, pan }); return; }
+  if (type === 'hurt') { audio.play('hurt', { pan }); return; }
+  if (type === 'block') { audio.play('block', { pan }); return; }
+  if (type === 'dodge') { audio.play('dodge', { pan }); return; }
+  if (type === 'stim') { audio.play('stim', { pan }); return; }
+  if (type === 'credits') { audio.play('credits', { pan }); return; }
+  if (type === 'pickup_stim') { audio.play('pickup_stim', { pan }); return; }
+  if (type === 'explode') { audio.play('explode', { pan }); return; }
+  if (type === 'prop_break') { audio.play('prop_break', { pan }); return; }
+  if (type === 'levelup') { audio.play('levelup'); toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8'); toast(`skill point ready · ${bindLabel(binds, 'skills')} to open the trees`, '#ffd02a'); persist(); }
   else if (type === 'loot') {
+    audio.play('loot', { rarity: d.item.rarity, pan });
     const pfx = players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : '';
     toast(`${pfx}picked up ${d.item.name}`, RARITY[d.item.rarity].color);
     persist();
   }
-  else if (type === 'full') toast(`${players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : ''}Inventory full (I to manage)`, '#ff2a6d');
+  else if (type === 'full') { audio.play('ui_err'); toast(`${players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : ''}Inventory full (I to manage)`, '#ff2a6d'); }
   else if (type === 'downed') {
+    audio.play('downed');
     const slot = padSlotForPlayer(d.idx);
     if (slot >= 0) gamepad.rumble(0.95, 0.8, 260, slot);
     toast(`P${d.idx + 1} DOWNED — stand near them to revive!`, '#ff2a6d');
   }
   else if (type === 'revive') {
+    audio.play('revive');
     const slot = padSlotForPlayer(d.idx);
     if (slot >= 0) gamepad.rumble(0.4, 0.6, 180, slot);
     toast(`P${d.idx + 1} REVIVED!`, PLAYER_COLORS[d.idx] || '#39ff14');
   }
-  else if (type === 'boss') { card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
+  else if (type === 'boss') { audio.play('boss_kill'); card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
   else if (type === 'death') {
+    audio.play('death');
     for (const p of players) { p.path = null; p.target = null; }
     setTimeout(() => { $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`; showMenu('death-menu'); }, 900);
   }
@@ -409,12 +444,12 @@ function openInventory(tab, pIdx) {
   renderPartySwitcher($('#charPartyBar'), game.heroes, idx, (ni) => openInventory(game.charTab, ni));
   const on = Object.assign(invActions(redraw, idx), {
     tab: (t) => openInventory(t, idx),
-    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); persist(); redraw(); if (idx === 0) setSkillBar(); } },
+    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(); if (idx === 0) setSkillBar(); } },
     respec: () => {
       const cost = respecCost(h);
       if (!pointsSpent(h)) return;
-      if (h.credits < cost) { toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
-      h.credits -= cost; respec(h); game.sim.refreshStats(idx); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+      if (h.credits < cost) { audio.play('ui_err'); toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
+      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
     },
   });
   renderCharacter($('#charBody'), h, game.charTab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
@@ -450,10 +485,10 @@ function invActions(redraw, idx = 0) {
   const pl = players[idx] || player;
   const done = () => { game.sim.refreshStats(idx); persist(); redraw(); if (idx === 0) setSkillBar(); };
   return {
-    equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); done(); },
-    unequip: (slot) => { const it = h.eq[slot]; if (!it) return; if (h.inv.length >= INV_SIZE) { toast('Inventory full', '#ff2a6d'); return; } h.eq[slot] = null; h.inv.push(it); done(); },
-    drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(pl.x, pl.z, 'item', 1, it); done(); },
-    sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
+    equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); audio.play('ui_equip'); done(); },
+    unequip: (slot) => { const it = h.eq[slot]; if (!it) return; if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast('Inventory full', '#ff2a6d'); return; } h.eq[slot] = null; h.inv.push(it); audio.play('ui_equip'); done(); },
+    drop: (i) => { const it = h.inv.splice(i, 1)[0]; if (game.sim) game.sim.drop(pl.x, pl.z, 'item', 1, it); audio.play('ui_click'); done(); },
+    sell: (i) => { const it = h.inv.splice(i, 1)[0]; h.credits += it.value; audio.play('ui_buy'); toast(`sold ${it.name} for ${it.value} ¢`, '#ffd02a'); done(); },
   };
 }
 function openVendor(pIdx) {
@@ -466,9 +501,9 @@ function openVendor(pIdx) {
   const on = invActions(redraw, idx);
   renderVendor($('#vendStock'), game.stock, h, {
     buy: (i, price) => {
-      if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
-      if (h.inv.length >= INV_SIZE) { toast('Inventory full', '#ff2a6d'); return; }
-      h.credits -= price; h.inv.push(game.stock.splice(i, 1)[0]); persist(); redraw();
+      if (h.credits < price) { audio.play('ui_err'); toast('Not enough credits', '#ff2a6d'); return; }
+      if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast('Inventory full', '#ff2a6d'); return; }
+      h.credits -= price; h.inv.push(game.stock.splice(i, 1)[0]); audio.play('ui_buy'); persist(); redraw();
     },
   });
   renderInventory($('#vendInv'), h, 'vendor', on);
@@ -478,15 +513,15 @@ function openVendor(pIdx) {
 }
 function buyStim() {
   const h = game.heroes[game.vendIdx] || game.hero, price = 20 + game.deepest * 3;
-  if (h.credits < price) { toast('Not enough credits', '#ff2a6d'); return; }
-  h.credits -= price; h.stims++; persist(); openVendor(game.vendIdx);
+  if (h.credits < price) { audio.play('ui_err'); toast('Not enough credits', '#ff2a6d'); return; }
+  h.credits -= price; h.stims++; audio.play('ui_buy'); persist(); openVendor(game.vendIdx);
 }
 function sellCommons() {
   const h = game.heroes[game.vendIdx] || game.hero;
   let n = 0, v = 0;
   h.inv = h.inv.filter((it) => { if (it.rarity === 0) { n++; v += it.value; return false; } return true; });
   h.credits += v;
-  if (n) toast(`sold ${n} common items for ${v} ¢`, '#ffd02a');
+  if (n) { audio.play('ui_buy'); toast(`sold ${n} common items for ${v} ¢`, '#ffd02a'); }
   persist(); openVendor(game.vendIdx);
 }
 function respawn() {
@@ -600,6 +635,9 @@ function syncOptions() {
   $('#optPadStyle').value = opts.padStyle || 'auto';
   $('#optPadLock').checked = opts.padLock !== false;
   $('#optRumble').checked = opts.rumble !== false;
+  $('#optSfx').value = String(opts.sfxVol ?? 0.75);
+  $('#optAmb').value = String(opts.ambVol ?? 0.35);
+  audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35);
   for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === opts.cursorColor);
   const mm = $('#minimap');
   mm.classList.toggle('hidden', opts.mapMode === 'off');
@@ -633,7 +671,7 @@ function bindMenus() {
     respawn: () => respawn(),
     'dev-go': () => { const d = Math.max(1, Math.min(CAMPAIGN_LEN, +$('#devDepth').value | 0)); transition(() => enterLevel(d - 1)); },
   };
-  for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => act[b.dataset.act] && act[b.dataset.act]());
+  for (const b of $$('.menu button[data-act]')) b.addEventListener('click', () => { audio.play('ui_click'); act[b.dataset.act] && act[b.dataset.act](); });
   $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optLight').onchange = (e) => { opts.lighting = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optText').onchange = (e) => { opts.textScale = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
@@ -641,7 +679,9 @@ function bindMenus() {
   $('#optPath').onchange = (e) => { opts.showPath = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optMap').onchange = (e) => { opts.mapMode = e.target.value; opts.minimap = opts.mapMode !== 'off'; store(OPT_KEY, opts); syncOptions(); };
   $('#optMapAlpha').onchange = (e) => { opts.mapAlpha = +e.target.value; store(OPT_KEY, opts); };
-  $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); };
+  $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'hub' || game.mode === 'title') audio.setAmbience('hub', opts.rain); };
+  $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); audio.play('ui_equip'); };
+  $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol); };
   $('#optCurStyle').onchange = (e) => { opts.cursorStyle = e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
   $('#optCurSize').onchange = (e) => { opts.cursorSize = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
   $('#optCurViz').onchange = (e) => { opts.cursorViz = e.target.value; store(OPT_KEY, opts); };
@@ -780,6 +820,7 @@ function enterHubBackdrop() {
   game.level = null; game.layout = null;
   game.sim = null;
   for (const p of players) p.visible = false;
+  audio.setAmbience('hub', opts.rain);
 }
 
 // ------------------------------------------------------------------ input
@@ -1233,6 +1274,7 @@ const gamepad = createGamepad({
     refreshKeyHints();
   },
   onActiveChange: (on) => {
+    if (on) audio.unlock();
     document.body.classList.toggle('pad-active', on && !padModeIsKbmOnly());
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
@@ -1409,7 +1451,7 @@ function stickWorld() {
   const fl = Math.hypot(fwd[0], fwd[2]);
   return [(fwd[0] / fl) * -stick.y + right[0] * stick.x, (fwd[2] / fl) * -stick.y + right[2] * stick.x];
 }
-function flashSkill(id) { const el = $(`#sk-${id}`); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
+function flashSkill(id) { audio.play('ui_err'); const el = $(`#sk-${id}`); el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); }
 function standAttack() {
   const c = cursorFloor(hover.x, hover.y);
   if (!c) return;
@@ -1536,6 +1578,7 @@ function updateParty(dt, now) {
           p.x = nx; p.z = nz; p.path = null;
           game.sim.stateOf(p).invuln = Math.max(game.sim.stateOf(p).invuln, 0.8);
           game.sim.floaters.push({ x: nx, y: 2.2, z: nz, text: 'WARP', col: p.color, t: 0 });
+          audio.play('warp', { pan: panAt(nx, nz) });
         }
       }
     }
@@ -2052,4 +2095,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, openCoopMenu, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
+window.descent = { get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, openCoopMenu, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };

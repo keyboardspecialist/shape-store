@@ -277,6 +277,7 @@ export class Physics {
       this.light(c[0], c[1], c[2], 6, [1, 0.6, 0.25], 1.5, 0.2);
     }
     if (K.loot && R() < K.loot) this.sim.spill(c[0], c[2], K.luck || 0.5, R() < (b.shape === 10 ? 0.85 : 0.25));
+    if (this.sim && this.sim.events) this.sim.events('prop_break', { x: c[0], z: c[2], mat: b.mat });
   }
   short(b) {
     const R = this.R;

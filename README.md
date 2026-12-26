@@ -121,8 +121,11 @@ lift takes you back up to the hub, and its exit stairwell takes you one level de
   and Esc opens the menu.
 - **Menus:** title (Continue / New descent / Options), pause (Resume / Return to the hub / Options / Level
   inspector / Save & quit), options (render scale, lighting, text size, cutaway walls, path markers, minimap
-  mode & overlay opacity, rain, cursor style/size/color/visualization, and controller layout/rumble), and the
-  descent terminal. Progress and options are saved in localStorage.
+  mode & overlay opacity, rain, cursor style/size/color/visualization, audio SFX & ambient volume, and
+  controller layout/rumble), and the descent terminal. Progress and options are saved in localStorage.
+- **Audio:** procedural Web Audio SFX (`src/levels/audio.js`) with spatial stereo panning and dynamics
+  compression — blade swings, gunshots, cyberdeck bolts, all 9 class skills, hits/crits, explosions, loot
+  chimes scaled by rarity, downed/revive cues, UI feedback, and subtle hub rain + dark-synth ambience.
 
 ### Gameplay
 An action-RPG loop: fight down through the acts, pick up gear, sell it in the hub, go deeper.
