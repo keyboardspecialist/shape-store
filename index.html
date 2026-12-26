@@ -27,7 +27,7 @@
   #gpu { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; }
   #ui { position: fixed; top: 10px; right: 10px; width: 330px; max-height: calc(100vh - 20px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   body.noui #ui > :not(#topbar) { display: none; }
-  .panel { background: var(--bg); border: 1px solid #1d2a3a; border-left: 2px solid var(--acc); padding: 8px 10px; backdrop-filter: blur(6px); }
+  .panel { background: rgba(8, 10, 18, 0.92); border: 1px solid #1d2a3a; border-left: 2px solid var(--acc); padding: 8px 10px; }
   .panel h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--acc); cursor: pointer; user-select: none; }
   .panel.collapsed > :not(h3) { display: none; }
   .panel.collapsed h3 { margin: 0; }

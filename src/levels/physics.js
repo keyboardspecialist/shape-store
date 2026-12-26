@@ -31,16 +31,47 @@ export const KINDS = {
 };
 const MAT_COLOR = [[0.45, 0.33, 0.2], [0.3, 0.32, 0.35], [0.5, 0.75, 0.8], [0.55, 0.06, 0.04], [0.2, 0.32, 0.15], [0.7, 0.6, 0.5], [0.9, 0.5, 0.3], [0.1, 0.1, 0.12], [0.75, 0.55, 0.25]];
 
-// ---- small vector / quaternion helpers (arrays, no allocation-free heroics)
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-function qrot(q, v) {
-  const t = cross(q, v).map((x) => 2 * x);
-  const u = cross(q, t);
-  return [v[0] + q[3] * t[0] + u[0], v[1] + q[3] * t[1] + u[1], v[2] + q[3] * t[2] + u[2]];
+// ---- scalar vector / quaternion helpers (zero-allocation hot path)
+const _v0 = [0, 0, 0], _v1 = [0, 0, 0];
+const _tmpCol = [0, 0, 0];
+const COL_FUSE = [1, 0.15, 0.05];
+const COL_FIRE_L = [1, 0.5, 0.15];
+const COL_GAS = [0.4, 1, 0.25];
+const COL_FIREBALL_L = [1, 0.5, 0.18];
+const COL_FLAME = [1, 0.28, 0.04];
+const AX_P = ['x', 'y', 'z'];
+const AX_V = ['vx', 'vy', 'vz'];
+const cmpD2 = (a, b) => a._d2 - b._d2;
+
+function qrotInto(q, vx, vy, vz, out) {
+  const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+  const tx = 2 * (qy * vz - qz * vy);
+  const ty = 2 * (qz * vx - qx * vz);
+  const tz = 2 * (qx * vy - qy * vx);
+  out[0] = vx + qw * tx + (qy * tz - qz * ty);
+  out[1] = vy + qw * ty + (qz * tx - qx * tz);
+  out[2] = vz + qw * tz + (qx * ty - qy * tx);
+  return out;
 }
-const qinv = (q) => [-q[0], -q[1], -q[2], q[3]];
-function qnorm(q) { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; q[0] /= l; q[1] /= l; q[2] /= l; q[3] /= l; }
+function qrotInvInto(q, vx, vy, vz, out) {
+  const qx = -q[0], qy = -q[1], qz = -q[2], qw = q[3];
+  const tx = 2 * (qy * vz - qz * vy);
+  const ty = 2 * (qz * vx - qx * vz);
+  const tz = 2 * (qx * vy - qy * vx);
+  out[0] = vx + qw * tx + (qy * tz - qz * ty);
+  out[1] = vy + qw * ty + (qz * tx - qx * tz);
+  out[2] = vz + qw * tz + (qx * ty - qy * tx);
+  return out;
+}
+function qrot(q, v) {
+  return qrotInto(q, v[0], v[1], v[2], [0, 0, 0]);
+}
+function qnorm(q) {
+  const q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+  const l = Math.sqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) || 1;
+  const inv = 1 / l;
+  q[0] = q0 * inv; q[1] = q1 * inv; q[2] = q2 * inv; q[3] = q3 * inv;
+}
 
 // how far a ballistic burst particle (see burstShape in the shader) can get from its
 // origin: launched at elevation 0.15..1.3 rad, it stops where it lands
@@ -89,32 +120,54 @@ class Body {
       const r = Math.min(h[0], h[2]);
       for (const sy of [-1, 1]) for (let k = 0; k < 8; k++) this.pts.push([Math.cos(k * Math.PI / 4) * r, sy * h[1], Math.sin(k * Math.PI / 4) * r]);
     } else for (let k = 0; k < 8; k++) this.pts.push([(k & 1 ? 1 : -1) * h[0], (k & 2 ? 1 : -1) * h[1], (k & 4 ? 1 : -1) * h[2]]);
+    this._wpts = new Float32Array(this.pts.length * 3);
+    this._ext = [0, 0, 0];
+    this._d2 = 0;
+    this.hasGood = false;
+    this.goodX = c[0];
+    this.goodZ = c[2];
   }
   wake() { this.asleep = false; this.still = 0; }
+  // world-space inverse inertia times (vx, vy, vz), written into out
+  iwInto(vx, vy, vz, out) {
+    const q = this.q, invI = this.invI;
+    qrotInvInto(q, vx, vy, vz, _v0);
+    return qrotInto(q, _v0[0] * invI[0], _v0[1] * invI[1], _v0[2] * invI[2], out);
+  }
   // world-space inverse inertia times a vector
   iw(v) {
-    const l = qrot(qinv(this.q), v);
-    return qrot(this.q, [l[0] * this.invI[0], l[1] * this.invI[1], l[2] * this.invI[2]]);
+    return this.iwInto(v[0], v[1], v[2], [0, 0, 0]);
   }
-  impulse(J, r) {
-    this.vx += J[0] / this.m; this.vy += J[1] / this.m; this.vz += J[2] / this.m;
-    if (r) { const dw = this.iw(cross(r, J)); this.w[0] += dw[0]; this.w[1] += dw[1]; this.w[2] += dw[2]; }
+  impulseXYZ(jx, jy, jz, rx, ry, rz, hasR) {
+    const invM = 1 / this.m;
+    this.vx += jx * invM; this.vy += jy * invM; this.vz += jz * invM;
+    if (hasR) {
+      const dw = this.iwInto(ry * jz - rz * jy, rz * jx - rx * jz, rx * jy - ry * jx, _v1);
+      this.w[0] += dw[0]; this.w[1] += dw[1]; this.w[2] += dw[2];
+    }
     this.wake();
   }
-  // world AABB half extents
+  impulse(J, r) {
+    if (r) this.impulseXYZ(J[0], J[1], J[2], r[0], r[1], r[2], true);
+    else this.impulseXYZ(J[0], J[1], J[2], 0, 0, 0, false);
+  }
+  // world AABB half extents (zero-allocation, reuses this._ext)
   ext() {
-    const e = [0, 0, 0];
-    for (let i = 0; i < 3; i++) {
-      const ax = [0, 0, 0]; ax[i] = this.h[i];
-      const v = qrot(this.q, ax);
-      e[0] += Math.abs(v[0]); e[1] += Math.abs(v[1]); e[2] += Math.abs(v[2]);
-    }
+    const q = this.q, h = this.h, e = this._ext;
+    const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+    const xx = qx * qx, yy = qy * qy, zz = qz * qz;
+    const xy = qx * qy, xz = qx * qz, yz = qy * qz;
+    const xw = qx * qw, yw = qy * qw, zw = qz * qw;
+    const hx = h[0], hy = h[1], hz = h[2];
+    e[0] = Math.abs(1 - 2 * (yy + zz)) * hx + Math.abs(2 * (xy - zw)) * hy + Math.abs(2 * (xz + yw)) * hz;
+    e[1] = Math.abs(2 * (xy + zw)) * hx + Math.abs(1 - 2 * (xx + zz)) * hy + Math.abs(2 * (yz - xw)) * hz;
+    e[2] = Math.abs(2 * (xz - yw)) * hx + Math.abs(2 * (yz + xw)) * hy + Math.abs(1 - 2 * (xx + yy)) * hz;
     return e;
   }
   // world point -> inside the box (with margin)?
   contains(px, py, pz, margin) {
-    const l = qrot(qinv(this.q), [px - this.x, py - this.y, pz - this.z]);
-    return Math.abs(l[0]) < this.h[0] + margin && Math.abs(l[1]) < this.h[1] + margin && Math.abs(l[2]) < this.h[2] + margin;
+    qrotInvInto(this.q, px - this.x, py - this.y, pz - this.z, _v0);
+    return Math.abs(_v0[0]) < this.h[0] + margin && Math.abs(_v0[1]) < this.h[1] + margin && Math.abs(_v0[2]) < this.h[2] + margin;
   }
 }
 
@@ -123,6 +176,10 @@ export class Physics {
   constructor(ctx) {
     this.nav = ctx.nav; this.fy = ctx.floorY; this.sim = ctx.sim;
     this.bodies = []; this.fx = []; this.fires = []; this.clouds = [];
+    this._awake = [];
+    this._live = [];
+    this._nearBodies = [];
+    this._singlePlayer = [null];
     this.shake = 0;
     this.time = 0;
     for (const s of ctx.specs || []) {
@@ -189,32 +246,45 @@ export class Physics {
   // a footprint of AABB half extents e fits on walkable ground at (x, z)
   fits(e, x, z) {
     const ex = Math.max(0.05, e[0] - 0.04), ez = Math.max(0.05, e[2] - 0.04);
-    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) if (!this.nav.walkableAt(x + sx * ex, z + sz * ez)) return false;
-    return true;
+    const nav = this.nav;
+    return nav.walkableAt(x - ex, z - ez)
+      && nav.walkableAt(x + ex, z - ez)
+      && nav.walkableAt(x - ex, z + ez)
+      && nav.walkableAt(x + ex, z + ez)
+      && nav.walkableAt(x, z - ez)
+      && nav.walkableAt(x, z + ez)
+      && nav.walkableAt(x - ex, z)
+      && nav.walkableAt(x + ex, z);
   }
   // push a walking character (player / enemy) out of bodies, shoving the bodies
   pushCharacter(c, r, mass, dt) {
     const fy = this.fy;
-    const pvx = c._px === undefined ? 0 : (c.x - c._px) / Math.max(dt, 1e-3);
-    const pvz = c._pz === undefined ? 0 : (c.z - c._pz) / Math.max(dt, 1e-3);
+    const invDt = 1 / Math.max(dt, 1e-3);
+    const pvx = c._px === undefined ? 0 : (c.x - c._px) * invDt;
+    const pvz = c._pz === undefined ? 0 : (c.z - c._pz) * invDt;
     let ox = 0, oz = 0;
-    for (const b of this.bodies) {
+    const bodies = this.bodies;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
       if (b.dead) continue;
       if (Math.abs(b.x - c.x) > b.bound + r || Math.abs(b.z - c.z) > b.bound + r) continue;
       const e = b.ext();
       if (b.y - e[1] > fy + 1.7 || b.y + e[1] < fy + 0.12) continue;
       const cy = Math.max(fy + 0.15, Math.min(fy + 1.6, b.y));
-      const l = qrot(qinv(b.q), [c.x - b.x, cy - b.y, c.z - b.z]);
-      const cl = [Math.max(-b.h[0], Math.min(b.h[0], l[0])), Math.max(-b.h[1], Math.min(b.h[1], l[1])), Math.max(-b.h[2], Math.min(b.h[2], l[2]))];
-      const w = qrot(b.q, cl);
-      let dx = c.x - (b.x + w[0]), dz = c.z - (b.z + w[2]);
+      qrotInvInto(b.q, c.x - b.x, cy - b.y, c.z - b.z, _v0);
+      const bh = b.h;
+      const clx = Math.max(-bh[0], Math.min(bh[0], _v0[0]));
+      const cly = Math.max(-bh[1], Math.min(bh[1], _v0[1]));
+      const clz = Math.max(-bh[2], Math.min(bh[2], _v0[2]));
+      qrotInto(b.q, clx, cly, clz, _v1);
+      let dx = c.x - (b.x + _v1[0]), dz = c.z - (b.z + _v1[2]);
       let d = Math.hypot(dx, dz);
       if (d < 1e-4) { dx = c.x - b.x; dz = c.z - b.z; d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d; d = 0; }
       else { dx /= d; dz /= d; }
       if (d >= r) continue;
       const pen = r - d;
       if (b.K.debris) { // debris gets kicked around, never blocks
-        b.impulse([-dx * b.m * 2.5, b.m * 0.8, -dz * b.m * 2.5], [0, 0.05, 0]);
+        b.impulseXYZ(-dx * b.m * 2.5, b.m * 0.8, -dz * b.m * 2.5, 0, 0.05, 0, true);
         continue;
       }
       // the lighter thing gives way; a body pinned against a wall doesn't
@@ -224,9 +294,13 @@ export class Physics {
       const push = Math.max(0, -(pvx * dx + pvz * dz));
       // bring the body up to the pusher's speed (not beyond); shove a little above the
       // center so tall light things tip over
-      const want = Math.min(6, push * 1.1 + pen * share / Math.max(dt, 1e-3) * 0.3);
+      const want = Math.min(6, push * 1.1 + pen * share * invDt * 0.3);
       const vn = -(b.vx * dx + b.vz * dz);
-      if (share > 0 && vn < want) { const dv = (want - vn) * b.m * 0.7; b.impulse([-dx * dv, 0, -dz * dv], [dx * b.h[0], b.h[1] > 1.4 * Math.max(b.h[0], b.h[2]) ? Math.min(b.h[1] * 0.5, 0.45) : 0, dz * b.h[2]]); }
+      if (share > 0 && vn < want) {
+        const dv = (want - vn) * b.m * 0.7;
+        const ry = bh[1] > 1.4 * Math.max(bh[0], bh[2]) ? Math.min(bh[1] * 0.5, 0.45) : 0;
+        b.impulseXYZ(-dx * dv, 0, -dz * dv, dx * bh[0], ry, dz * bh[2], true);
+      }
       ox += dx * pen * (1 - share); oz += dz * pen * (1 - share);
     }
     if (ox || oz) [c.x, c.z] = this.nav.step(c.x, c.z, ox, oz, r * 0.8);
@@ -331,7 +405,8 @@ export class Physics {
     this.fx.push({ kind: 'bits', x: at[0], y: at[1], z: at[2], seed: this.R() * 100, n: Math.min(n, 8), speed, size, mat, col, emit, t: 0, life: 1.4 + this.R() * 0.4 });
   }
   smoke(x, y, z, r0, r1, rise, life, col, dens, glow) {
-    if (this.fx.filter((f) => f.kind === 'smoke').length > 18) return;
+    let nSmoke = 0;
+    for (let i = 0; i < this.fx.length; i++) if (this.fx[i].kind === 'smoke' && ++nSmoke > 18) return;
     this.fx.push({ kind: 'smoke', x, y, z, r0, r1, rise, t: 0, life, col, dens, glow: glow || 0, seed: this.R() * 10 });
   }
   light(x, y, z, radius, col, inten, life) { this.fx.push({ kind: 'light', x, y, z, radius, col, inten, t: 0, life }); }
@@ -350,8 +425,15 @@ export class Physics {
   // a few loose physical pieces of a broken body
   debris(b, n, mat, kind, speed = 3) {
     const R = this.R;
-    let live = this.bodies.filter((o) => o.K.debris && !o.dead);
-    while (live.length + n > 36) { live[0].dead = true; live.shift(); }
+    let liveCount = 0;
+    for (let i = 0; i < this.bodies.length; i++) if (this.bodies[i].K.debris && !this.bodies[i].dead) liveCount++;
+    if (liveCount + n > 36) {
+      let evict = liveCount + n - 36;
+      for (let i = 0; i < this.bodies.length && evict > 0; i++) {
+        const o = this.bodies[i];
+        if (o.K.debris && !o.dead) { o.dead = true; evict--; }
+      }
+    }
     for (let i = 0; i < n; i++) {
       const s = Math.min(b.h[0], b.h[1], b.h[2]);
       let h;
@@ -374,14 +456,18 @@ export class Physics {
 
   // ------------------------------------------------------------ simulation
   update(dt, players) {
-    const ps = Array.isArray(players) ? players : (players ? [players] : []);
+    let ps;
+    if (Array.isArray(players)) ps = players;
+    else if (players) { this._singlePlayer[0] = players; ps = this._singlePlayer; }
+    else { ps = this._live; ps.length = 0; }
     this.players = ps;
     this.player = ps[0] || null;
     this.time += dt;
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const S = this.sim, R = this.R, d = S.depth || 0;
     // fuses, burning, wrecks
-    for (const b of this.bodies) {
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
       if (b.dead) continue;
       b.flash = Math.max(0, b.flash - dt * 6);
       b.pinned = Math.max(0, b.pinned - dt);
@@ -399,7 +485,8 @@ export class Physics {
           b.tick = 0.5;
           this.hit(b, 3, null, null, 'burn');
           // spread to flammable neighbors
-          for (const o of this.bodies) {
+          for (let j = 0; j < this.bodies.length; j++) {
+            const o = this.bodies[j];
             if (o === b || o.dead || !o.K.flammable || o.burning > 0) continue;
             if (Math.hypot(o.x - b.x, o.z - b.z) < b.bound + o.bound + 0.3 && R() < 0.2) o.burning = 5 + R() * 3;
           }
@@ -424,79 +511,116 @@ export class Physics {
       }
     }
     // floor fires: burn whoever stands in them, ignite what's near
-    for (const f of this.fires) {
+    let w = 0;
+    for (let i = 0; i < this.fires.length; i++) {
+      const f = this.fires[i];
       f.t += dt; f.tick -= dt;
-      if (f.tick > 0) continue;
-      f.tick = 0.45;
-      for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - f.x, e.z - f.z) < f.r + e.r) S.damage(e, 4 + d, false, 0, 0, 0);
-      for (const p of ps) if (Math.hypot(p.x - f.x, p.z - f.z) < f.r + 0.3) S.hurtPlayer(3 + d * 0.6, p);
-      for (const b of this.bodies) if (!b.dead && Math.hypot(b.x - f.x, b.z - f.z) < f.r + b.bound) this.hit(b, 2, null, null, 'fire');
+      if (f.tick <= 0) {
+        f.tick = 0.45;
+        for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - f.x, e.z - f.z) < f.r + e.r) S.damage(e, 4 + d, false, 0, 0, 0);
+        for (const p of ps) if (Math.hypot(p.x - f.x, p.z - f.z) < f.r + 0.3) S.hurtPlayer(3 + d * 0.6, p);
+        for (const b of this.bodies) if (!b.dead && Math.hypot(b.x - f.x, b.z - f.z) < f.r + b.bound) this.hit(b, 2, null, null, 'fire');
+      }
+      if (f.t < f.life) this.fires[w++] = f;
     }
-    this.fires = this.fires.filter((f) => f.t < f.life);
+    this.fires.length = w;
     // toxic gas
-    for (const c of this.clouds) {
+    w = 0;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
       c.t += dt; c.tick -= dt;
-      if (c.tick > 0) continue;
-      c.tick = 0.5;
-      for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - c.x, e.z - c.z) < c.r) S.damage(e, 3 + d, false, 0, 0, 0);
-      for (const p of ps) if (Math.hypot(p.x - c.x, p.z - c.z) < c.r) S.hurtPlayer(3 + d * 0.5, p);
+      if (c.tick <= 0) {
+        c.tick = 0.5;
+        for (const e of S.enemies) if (!e.dying && Math.hypot(e.x - c.x, e.z - c.z) < c.r) S.damage(e, 3 + d, false, 0, 0, 0);
+        for (const p of ps) if (Math.hypot(p.x - c.x, p.z - c.z) < c.r) S.hurtPlayer(3 + d * 0.5, p);
+      }
+      if (c.t < c.life) this.clouds[w++] = c;
     }
-    this.clouds = this.clouds.filter((c) => c.t < c.life);
-    for (const f of this.fx) f.t += dt;
-    this.fx = this.fx.filter((f) => f.t < f.life);
+    this.clouds.length = w;
+    w = 0;
+    for (let i = 0; i < this.fx.length; i++) {
+      const f = this.fx[i];
+      f.t += dt;
+      if (f.t < f.life) this.fx[w++] = f;
+    }
+    this.fx.length = w;
 
     // rigid bodies
     const n = Math.min(4, Math.ceil(dt / (1 / 120)));
     const h = dt / n;
     for (let s = 0; s < n; s++) this.step(h);
-    this.bodies = this.bodies.filter((b) => !b.dead);
+    w = 0;
+    for (let i = 0; i < this.bodies.length; i++) {
+      if (!this.bodies[i].dead) this.bodies[w++] = this.bodies[i];
+    }
+    this.bodies.length = w;
   }
   step(h) {
-    const fy = this.fy, nav = this.nav;
-    const awake = this.bodies.filter((b) => !b.dead && !b.asleep);
-    for (const b of awake) {
+    const fy = this.fy;
+    const bodies = this.bodies;
+    const awake = this._awake;
+    awake.length = 0;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      if (!b.dead && !b.asleep) awake.push(b);
+    }
+    for (let ai = 0; ai < awake.length; ai++) {
+      const b = awake[ai];
       b.vy -= G * h;
       const ox = b.x, oz = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       // orientation: q += 0.5 * (w, 0) * q * h
-      const [wx, wy, wz] = b.w, q = b.q;
-      const dq = [
-        0.5 * h * (wx * q[3] + wy * q[2] - wz * q[1]),
-        0.5 * h * (wy * q[3] + wz * q[0] - wx * q[2]),
-        0.5 * h * (wz * q[3] + wx * q[1] - wy * q[0]),
-        0.5 * h * (-wx * q[0] - wy * q[1] - wz * q[2]),
-      ];
-      q[0] += dq[0]; q[1] += dq[1]; q[2] += dq[2]; q[3] += dq[3];
+      const bw = b.w, wx = bw[0], wy = bw[1], wz = bw[2], q = b.q;
+      const hh = 0.5 * h;
+      const q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+      q[0] = q0 + hh * (wx * q3 + wy * q2 - wz * q1);
+      q[1] = q1 + hh * (wy * q3 + wz * q0 - wx * q2);
+      q[2] = q2 + hh * (wz * q3 + wx * q1 - wy * q0);
+      q[3] = q3 + hh * (-wx * q0 - wy * q1 - wz * q2);
       qnorm(q);
-      // floor contacts: sequential impulses over the contact points
+      // floor contacts: sequential impulses over the contact points (scalar, zero-alloc)
       let pen = 0, touching = false;
-      const pts = b.pts.map((p) => qrot(q, p));
+      const nPts = b.pts.length, wpts = b._wpts, invM = 1 / b.m, invN = 1 / nPts;
+      for (let p = 0; p < nPts; p++) {
+        const lp = b.pts[p];
+        qrotInto(q, lp[0], lp[1], lp[2], _v0);
+        const po = p * 3;
+        wpts[po] = _v0[0]; wpts[po + 1] = _v0[1]; wpts[po + 2] = _v0[2];
+      }
       for (let it = 0; it < 3; it++) {
-        for (const r of pts) {
-          const py = b.y + r[1];
+        const itMult = it === 0 ? 2 : 1;
+        for (let p = 0; p < nPts; p++) {
+          const po = p * 3;
+          const rx = wpts[po], ry = wpts[po + 1], rz = wpts[po + 2];
+          const py = b.y + ry;
           if (py > fy + 0.002) continue;
           touching = true;
-          if (it === 0) pen = Math.max(pen, fy - py);
-          const vp = [b.vx + b.w[1] * r[2] - b.w[2] * r[1], b.vy + b.w[2] * r[0] - b.w[0] * r[2], b.vz + b.w[0] * r[1] - b.w[1] * r[0]];
-          if (vp[1] >= 0) continue;
-          const rn = cross(r, [0, 1, 0]);
-          const k = 1 / b.m + dot(cross(b.iw(rn), r), [0, 1, 0]);
-          const e = vp[1] < -2.5 ? 0.25 : 0;
-          const j = (-(1 + e) * vp[1]) / k / pts.length * (it === 0 ? 2 : 1);
+          if (it === 0 && fy - py > pen) pen = fy - py;
+          const vpx = b.vx + bw[1] * rz - bw[2] * ry;
+          const vpy = b.vy + bw[2] * rx - bw[0] * rz;
+          const vpz = b.vz + bw[0] * ry - bw[1] * rx;
+          if (vpy >= 0) continue;
+          // rn = cross(r, [0, 1, 0]) = [-rz, 0, rx]
+          const iwRn = b.iwInto(-rz, 0, rx, _v1);
+          const k = invM + (iwRn[2] * rx - iwRn[0] * rz);
+          const rest = vpy < -2.5 ? 0.25 : 0;
+          const j = (-(1 + rest) * vpy) / k * invN * itMult;
           // hard landings hurt fragile things
-          if (it === 0 && vp[1] < -3.2 && b.K.fragile && !b.dead) b.hitQueue = Math.max(b.hitQueue || 0, (-vp[1] - 3.2) * 4 * b.K.fragile);
+          if (it === 0 && vpy < -3.2 && b.K.fragile && !b.dead) b.hitQueue = Math.max(b.hitQueue || 0, (-vpy - 3.2) * 4 * b.K.fragile);
           // friction
-          const vt = [vp[0], 0, vp[2]], vtl = Math.hypot(vt[0], vt[2]);
-          let J = [0, j, 0];
+          const vtl = Math.hypot(vpx, vpz);
+          let Jx = 0, Jy = j, Jz = 0;
           if (vtl > 1e-4) {
-            const t = [vt[0] / vtl, 0, vt[2] / vtl];
-            const kt = 1 / b.m + dot(cross(b.iw(cross(r, t)), r), t);
-            const jt = Math.min(vtl / kt / pts.length, 0.85 * j);
-            J = [-t[0] * jt, j, -t[2] * jt];
+            const tx = vpx / vtl, tz = vpz / vtl;
+            // cross(r, [tx, 0, tz]) = [ry * tz, rz * tx - rx * tz, -ry * tx]
+            const iwRt = b.iwInto(ry * tz, rz * tx - rx * tz, -ry * tx, _v1);
+            const kt = invM + (iwRt[1] * rz - iwRt[2] * ry) * tx + (iwRt[0] * ry - iwRt[1] * rx) * tz;
+            const jt = Math.min(vtl / kt * invN, 0.85 * j);
+            Jx = -tx * jt; Jz = -tz * jt;
           }
-          b.vx += J[0] / b.m; b.vy += J[1] / b.m; b.vz += J[2] / b.m;
-          const dw = b.iw(cross(r, J));
-          b.w[0] += dw[0]; b.w[1] += dw[1]; b.w[2] += dw[2];
+          b.vx += Jx * invM; b.vy += Jy * invM; b.vz += Jz * invM;
+          const dw = b.iwInto(ry * Jz - rz * Jy, rz * Jx - rx * Jz, rx * Jy - ry * Jx, _v1);
+          bw[0] += dw[0]; bw[1] += dw[1]; bw[2] += dw[2];
         }
       }
       if (pen > 0) b.y += pen * 0.8;
@@ -504,32 +628,37 @@ export class Physics {
       if (b.y < fy - 1) { b.y = fy + b.h[1]; b.vy = 0; }
       // damping: air, and rolling resistance while on the floor
       const lin = Math.exp(-h * (touching ? 2.5 : 0.05)), ang = Math.exp(-h * (touching ? 4 : 0.3));
-      b.vx *= lin; b.vz *= lin; b.w[0] *= ang; b.w[1] *= ang; b.w[2] *= ang;
+      b.vx *= lin; b.vz *= lin; bw[0] *= ang; bw[1] *= ang; bw[2] *= ang;
       // walls: the footprint must stay on walkable ground
       const e = b.ext();
-      const fits = (x, z) => this.fits(e, x, z);
-      if (!fits(b.x, b.z)) {
-        if (fits(ox, b.z)) { b.x = ox; b.vx *= -0.3; }
-        else if (fits(b.x, oz)) { b.z = oz; b.vz *= -0.3; }
-        else if (fits(ox, oz)) { b.x = ox; b.z = oz; b.vx *= -0.3; b.vz *= -0.3; }
-        else if (b.good) { b.x = b.good[0]; b.z = b.good[1]; b.vx = 0; b.vz = 0; }
+      if (!this.fits(e, b.x, b.z)) {
+        if (this.fits(e, ox, b.z)) { b.x = ox; b.vx *= -0.3; }
+        else if (this.fits(e, b.x, oz)) { b.z = oz; b.vz *= -0.3; }
+        else if (this.fits(e, ox, oz)) { b.x = ox; b.z = oz; b.vx *= -0.3; b.vz *= -0.3; }
+        else if (b.hasGood) { b.x = b.goodX; b.z = b.goodZ; b.vx = 0; b.vz = 0; }
         b.pinned = 0.25;
-        b.w[1] *= 0.5;
+        bw[1] *= 0.5;
       }
-      if (fits(b.x, b.z)) b.good = [b.x, b.z];
+      if (this.fits(e, b.x, b.z)) { b.hasGood = true; b.goodX = b.x; b.goodZ = b.z; }
       if (b.hitQueue) { const v = b.hitQueue; b.hitQueue = 0; this.hit(b, v, null, null, 'impact'); }
       // sleep
-      const en = b.vx * b.vx + b.vz * b.vz + (touching || b.supported ? 0 : b.vy * b.vy) + (b.w[0] * b.w[0] + b.w[1] * b.w[1] + b.w[2] * b.w[2]) * 0.3;
-      if (en < 0.03 && (touching || b.supported)) { b.still += h; if (b.still > 0.5 && !b.burning && b.fuse === undefined) { b.asleep = true; b.vx = b.vy = b.vz = 0; b.w = [0, 0, 0]; } }
+      const en = b.vx * b.vx + b.vz * b.vz + (touching || b.supported ? 0 : b.vy * b.vy) + (bw[0] * bw[0] + bw[1] * bw[1] + bw[2] * bw[2]) * 0.3;
+      if (en < 0.03 && (touching || b.supported)) { b.still += h; if (b.still > 0.5 && !b.burning && b.fuse === undefined) { b.asleep = true; b.vx = b.vy = b.vz = 0; bw[0] = bw[1] = bw[2] = 0; } }
       else b.still = 0;
       b.supported = false;
     }
     // body vs body: AABB separation (debris only collides with the floor and walls)
-    const live = this.bodies.filter((b) => !b.dead && !b.K.debris);
-    for (let i = 0; i < live.length; i++) {
+    const live = this._live;
+    live.length = 0;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      if (!b.dead && !b.K.debris) live.push(b);
+    }
+    const nLive = live.length;
+    for (let i = 0; i < nLive; i++) {
       const a = live[i];
       const ea = a.ext();
-      for (let k = i + 1; k < live.length; k++) {
+      for (let k = i + 1; k < nLive; k++) {
         const b = live[k];
         if (a.asleep && b.asleep) continue;
         const eb = b.ext();
@@ -548,7 +677,7 @@ export class Physics {
         let axis = 0, ov = ox;
         if (oy < ov) { axis = 1; ov = oy; }
         if (oz < ov) { axis = 2; ov = oz; }
-        const P = ['x', 'y', 'z'][axis], V = ['vx', 'vy', 'vz'][axis];
+        const P = AX_P[axis], V = AX_V[axis];
         const sgn = a[P] < b[P] ? -1 : 1; // direction a moves
         a[P] += sgn * ov * (ia / sum) * 0.8; b[P] -= sgn * ov * (ib / sum) * 0.8;
         const rel = (a[V] - b[V]) * sgn; // > 0: separating
@@ -567,12 +696,12 @@ export class Physics {
     }
   }
 
-  // ------------------------------------------------------------ render packing
-  // put(x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by, e4, f4)
-  pack(put, light, near, player) {
+  // ------------------------------------------------------------ render packing (zero-allocation)
+  packLights(light, near) {
     const fy = this.fy, T = this.time;
-    // lights first (the caller sorts them)
-    for (const b of this.bodies) {
+    const bodies = this.bodies;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
       if (b.dead || !near(b.x, b.z, 36)) continue;
       const L = b.K.light;
       if (L && b.emit > 0.05) {
@@ -580,65 +709,118 @@ export class Physics {
         const k = b.wreck > 0 ? (Math.random() < 0.4 ? 1 : 0.1) : 1;
         light(b.x, b.y + b.h[1] + 0.2, b.z, L[1], col, L[2] * k * (b.emit / (b.K.emit || 1)));
       }
-      if (b.fuse !== undefined) light(b.x, b.y + b.h[1], b.z, 5, [1, 0.15, 0.05], Math.sin(T * 30) > 0 ? 0.8 : 0.1);
-      if (b.burning > 0) light(b.x, b.y + b.h[1] + 0.5, b.z, 7, [1, 0.5, 0.15], 0.7 + 0.25 * Math.sin(T * 17 + b.phase));
+      if (b.fuse !== undefined) light(b.x, b.y + b.h[1], b.z, 5, COL_FUSE, Math.sin(T * 30) > 0 ? 0.8 : 0.1);
+      if (b.burning > 0) light(b.x, b.y + b.h[1] + 0.5, b.z, 7, COL_FIRE_L, 0.7 + 0.25 * Math.sin(T * 17 + b.phase));
     }
-    for (const f of this.fires) {
+    const fires = this.fires;
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i];
       const k = Math.min(1, f.t * 4) * Math.min(1, (f.life - f.t) * 1.5);
-      light(f.x, fy + 0.8, f.z, 8, [1, 0.5, 0.15], (0.9 + 0.3 * Math.sin(T * 13 + f.seed)) * k);
+      light(f.x, fy + 0.8, f.z, 8, COL_FIRE_L, (0.9 + 0.3 * Math.sin(T * 13 + f.seed)) * k);
     }
-    for (const c of this.clouds) light(c.x, fy + 0.8, c.z, c.r + 3, [0.4, 1, 0.25], 0.18 * Math.min(1, (c.life - c.t) * 0.5));
-    for (const f of this.fx) {
+    const clouds = this.clouds;
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      light(c.x, fy + 0.8, c.z, c.r + 3, COL_GAS, 0.18 * Math.min(1, (c.life - c.t) * 0.5));
+    }
+    const fx = this.fx;
+    for (let i = 0; i < fx.length; i++) {
+      const f = fx[i];
       const k = f.t / f.life;
       if (f.kind === 'light') light(f.x, f.y, f.z, f.radius, f.col, f.inten * (1 - k) * (1 - k));
-      else if (f.kind === 'fireball') light(f.x, f.y + 0.5, f.z, 14, [1, 0.5, 0.18], 4 * (1 - k));
+      else if (f.kind === 'fireball') light(f.x, f.y + 0.5, f.z, 14, COL_FIREBALL_L, 4 * (1 - k));
       else if (f.kind === 'sparks' && k < 0.5) light(f.x, f.y, f.z, 4, f.col, 0.5 * (1 - k * 2));
     }
+  }
+
+  // put(x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by, e0, e1, e2, e3, f0, f1, f2, f3)
+  packActors(put, near, players, nearBodies) {
+    const fy = this.fy, T = this.time;
+    const fx = this.fx;
     // effects (they live briefly and matter most), then bodies nearest first
-    for (const f of this.fx) {
+    for (let i = 0; i < fx.length; i++) {
+      const f = fx[i];
       if (!near(f.x, f.z, 34)) continue;
       const k = f.t / f.life;
       if (f.kind === 'fireball') {
         const r = f.r * (0.35 + 0.65 * Math.sqrt(Math.min(1, k * 2.2))) * (1 - 0.3 * k);
-        put(f.x, f.y + r * 0.3 * k, f.z, 11, 0, k, 1, 0, [1, 0.35 - 0.2 * k, 0.08], 4 * (1 - k) * (1 - k) + 0.2, r, 0, r * 1.25, 0);
+        _tmpCol[0] = 1; _tmpCol[1] = 0.35 - 0.2 * k; _tmpCol[2] = 0.08;
+        put(f.x, f.y + r * 0.3 * k, f.z, 11, 0, k, 1, 0, _tmpCol, 4 * (1 - k) * (1 - k) + 0.2, r, 0, r * 1.25, 0);
       } else if (f.kind === 'ring') {
         const r = 0.5 + 5 * Math.sqrt(k);
-        put(f.x, fy, f.z, 5, 0, 0, 1, 0, [1, 0.5, 0.15], 6 * (1 - k), r, 1, r + 0.3, 0.2);
+        put(f.x, fy, f.z, 5, 0, 0, 1, 0, COL_FIRE_L, 6 * (1 - k), r, 1, r + 0.3, 0.2);
       } else if (f.kind === 'sparks') {
         const reach = Math.min(f.speed * f.t, burstReach(f.speed, f.y - fy)) + 0.25;
-        put(f.x, f.y, f.z, 12, f.seed, f.t, 1, 0, f.col, f.emit * (1 - k), f.n, f.speed, reach, 0, [f.y - fy, 0.016, 0, 0]);
+        put(f.x, f.y, f.z, 12, f.seed, f.t, 1, 0, f.col, f.emit * (1 - k), f.n, f.speed, reach, 0, f.y - fy, 0.016, 0, 0);
       } else if (f.kind === 'bits') {
         const reach = Math.min(f.speed * f.t, burstReach(f.speed, f.y - fy)) + f.size * 2 + 0.2;
         const fade = Math.min(1, (f.life - f.t) * 2.5);
-        put(f.x, f.y, f.z, 13, f.seed, f.t, 1, 0, f.col, f.emit * Math.max(0, 1 - f.t * 0.7), f.n, f.speed, reach, 0, [f.y - fy, f.size * fade, f.mat, 0]);
+        put(f.x, f.y, f.z, 13, f.seed, f.t, 1, 0, f.col, f.emit * Math.max(0, 1 - f.t * 0.7), f.n, f.speed, reach, 0, f.y - fy, f.size * fade, f.mat, 0);
       }
     }
-    for (const f of this.fires) {
+    const fires = this.fires;
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i];
       if (!near(f.x, f.z, 34)) continue;
       const k = Math.min(1, f.t * 4) * Math.min(1, (f.life - f.t) * 1.2);
       const sc = f.r * (0.9 + 0.15 * Math.sin(T * 9 + f.seed)) * k;
-      put(f.x, fy, f.z, 9, 0, f.seed, sc, 0, [1, 0.28, 0.04], 2.6, 0, 0, 0.9 * sc + 0.1, 0.5 * sc);
-      put(f.x + 0.3 * f.r, fy, f.z - 0.2 * f.r, 9, 0, f.seed + 2, sc * 0.6, 0, [1, 0.28, 0.04], 2.6, 0, 0, 0.9 * sc * 0.6 + 0.1, 0.3 * sc);
+      put(f.x, fy, f.z, 9, 0, f.seed, sc, 0, COL_FLAME, 2.6, 0, 0, 0.9 * sc + 0.1, 0.5 * sc);
+      put(f.x + 0.3 * f.r, fy, f.z - 0.2 * f.r, 9, 0, f.seed + 2, sc * 0.6, 0, COL_FLAME, 2.6, 0, 0, 0.9 * sc * 0.6 + 0.1, 0.3 * sc);
     }
-    const bs = this.bodies.filter((b) => !b.dead && near(b.x, b.z, 34));
-    bs.sort((a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
-    for (const b of bs) {
-      if (b.burning > 0) put(b.x, b.y + b.ext()[1] - 0.15, b.z, 9, 0, b.phase, 0.9, 0, [1, 0.28, 0.04], 2.6, 0, 0, 0.95, 0.45);
+    const bs = nearBodies || this._nearBodies;
+    bs.length = 0;
+    const bodies = this.bodies;
+    const isArr = Array.isArray(players);
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      if (b.dead || !near(b.x, b.z, 34)) continue;
+      if (isArr) {
+        let m = 1e18;
+        for (let j = 0; j < players.length; j++) {
+          const p = players[j];
+          const dx = b.x - p.x, dz = b.z - p.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < m) m = d2;
+        }
+        b._d2 = m;
+      } else {
+        const dx = b.x - players.x, dz = b.z - players.z;
+        b._d2 = dx * dx + dz * dz;
+      }
+      bs.push(b);
+    }
+    if (bs.length > 1) bs.sort(cmpD2);
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
+      if (b.burning > 0) put(b.x, b.y + b.ext()[1] - 0.15, b.z, 9, 0, b.phase, 0.9, 0, COL_FLAME, 2.6, 0, 0, 0.95, 0.45);
       let shrink = 1;
       if (b.K.debris && b.life < 1) shrink = Math.max(0.05, b.life);
       const emit = b.K.debris ? (b.hot || 0) * 3 : b.emit;
-      const col = b.K.debris && b.hot ? [Math.min(1, b.col[0] + b.hot), b.col[1] * (1 - b.hot * 0.5) + b.hot * 0.3, b.col[2]] : b.col;
+      let col = b.col;
+      if (b.K.debris && b.hot) {
+        _tmpCol[0] = Math.min(1, col[0] + b.hot);
+        _tmpCol[1] = col[1] * (1 - b.hot * 0.5) + b.hot * 0.3;
+        _tmpCol[2] = col[2];
+        col = _tmpCol;
+      }
+      const q = b.q, bh = b.h;
       put(b.x, b.y, b.z, 8, 0, b.phase, 1, b.flash, col, emit, b.shape, b.dmg, b.bound * shrink, 0,
-        b.q, [b.h[0] * shrink, b.h[1] * shrink, b.h[2] * shrink, b.K.debris ? b.mat : b.mat]);
+        q[0], q[1], q[2], q[3], bh[0] * shrink, bh[1] * shrink, bh[2] * shrink, b.mat);
     }
     // smoke last: if the budget runs out it's the first thing to go
-    for (const f of this.fx) {
+    for (let i = 0; i < fx.length; i++) {
+      const f = fx[i];
       if (f.kind !== 'smoke' || !near(f.x, f.z, 34)) continue;
       const k = f.t / f.life;
       const r = f.r0 + (f.r1 - f.r0) * Math.sqrt(k);
       const env = Math.min(1, f.t * 3) * (1 - k) * (1 - k);
-      put(f.x, f.y + f.rise * f.t, f.z, 10, 0, f.seed, 1, 0, f.col, f.dens * env, 0, 0, r, 0, [f.glow * env, 0, 0, 0]);
+      put(f.x, f.y + f.rise * f.t, f.z, 10, 0, f.seed, 1, 0, f.col, f.dens * env, 0, 0, r, 0, f.glow * env, 0, 0, 0);
     }
   }
+
+  pack(put, light, near, player) {
+    this.packLights(light, near);
+    this.packActors(put, near, player, this._nearBodies);
+  }
 }
-void MAT_COLOR;
+void MAT_COLOR; void qrot;

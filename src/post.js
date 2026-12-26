@@ -1,11 +1,11 @@
 // Post-processing passes after the deferred SDF raymarch passes (see renderer.js):
-//   temporal    - (q2) single-loop normal+depth-aware upsampling of half-res shadow, GI,
-//                 and reflection buffers, plus 32-bit depth 2x2 temporal reprojection
+//   temporal    - (q2) normal+depth-aware upsampling of half-res shadow/reflection and
+//                 quarter-res GI buffers, plus 32-bit depth 2x2 temporal reprojection
 //   denoiseH/V  - (q2) separable normal+depth-aware bilateral filter -> linear HDR
 //   fsQ1        - (q1) single-pass normal+depth-aware upsample of half-res shadow & reflection -> HDR
 //   fsFast      - (q0) zero-blur 1-tap combine -> HDR
-//   bloom       - UV-exact 13-tap downsample chain + tent upsample
-//   final       - 1-tap native or 9-tap Catmull-Rom upscale, bloom, exposure, tonemap, grain
+//   bloom       - UV-exact 13-tap downsample chain + 4-tap bilinear upsample
+//   final       - 1-tap native or 5-tap normalized Catmull-Rom upscale, bloom, exposure, tonemap, grain
 import { SHADER } from './shader.js';
 
 const U_STRUCT = SHADER.match(/struct U \{[\s\S]*?\n\};/)[0];
@@ -103,7 +103,7 @@ export const TEMPORAL = U_STRUCT + COMMON + /* wgsl */ `
 @group(0) @binding(5) var prevDepth: texture_depth_2d;
 @group(0) @binding(6) var histDiff: texture_2d<f32>;  // .rgb = accDiff, .a = integer history count
 @group(0) @binding(7) var histSpec: texture_2d<f32>;  // .rgb = accSpec
-@group(0) @binding(8) var giTex: texture_2d<f32>;     // half-res bounce (Lb, valid)
+@group(0) @binding(8) var giTex: texture_2d<f32>;     // quarter-res bounce (Lb, valid)
 @group(0) @binding(9) var shadowTex: texture_2d<f32>; // half-res shadow delta (pickE*occ, valid)
 @group(0) @binding(10) var reflTex: texture_2d<f32>;  // half-res reflection (Lr, valid)
 struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
@@ -127,8 +127,8 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   if (!ok3(cd.rgb) || !ok3(csF.rgb)) { o.diff = vec4f(0.0, 0.0, 0.0, 1.0); o.spec = vec4f(0.0, 0.0, 0.0, 1.0); return o; }
   let nrm = octDecode(vec2f(cd.a, csF.a));
 
-  // single 3x3 half-res bilateral loop upsamples shadow, GI, and reflection together
-  let gd = vec2i(textureDimensions(giTex));
+  // 3x3 half-res bilateral loop upsamples shadow & reflection together
+  let hdim = vec2i(textureDimensions(shadowTex));
   let hb = px / 2;
   let frameU = u32(u.frame.x);
   let tol = 0.02 * dep + 0.05;
@@ -136,12 +136,11 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   let sr = smoothstep(0.03, 0.42, rgh);
   let reflInvSig = 1.0 / (1.4 + sr * 10.0);
 
-  var giAcc = vec3f(0.0); var giW = 0.0;
   var shAcc = vec3f(0.0); var shW = 0.0;
   var rfAcc = vec3f(0.0); var rfW = 0.0;
   for (var j = -1; j <= 1; j++) {
     for (var i = -1; i <= 1; i++) {
-      let nb = clamp(hb + vec2i(i, j), vec2i(0), gd - 1);
+      let nb = clamp(hb + vec2i(i, j), vec2i(0), hdim - 1);
       let nk = (frameU + u32(nb.x * 3 + nb.y * 5)) & 3u;
       let nfp = min(nb * 2 + vec2i(i32(nk & 1u), i32(nk >> 1u)), dimi - 1);
       if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != sv.vp) { continue; }
@@ -150,28 +149,42 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
       let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
       let dpx = vec2f(nfp - px);
       let d2 = dot(dpx, dpx);
-      let wDep = exp(-abs(ndep - dep) / tol);
-      let ndot = max(dot(nrm, nn), 0.0);
-      let wN8 = pow8(ndot);
-      let wN16 = wN8 * wN8;
+      let wEdge = exp(-abs(ndep - dep) / tol) * pow16(max(dot(nrm, nn), 0.0));
 
-      let g = textureLoad(giTex, nb, 0);
-      if (g.w > 0.0 && ok3(g.rgb)) {
-        let wg = exp(-d2 * 0.18) * wDep * wN8;
-        giAcc += g.rgb * wg; giW += wg;
-      }
       let sh = textureLoad(shadowTex, nb, 0);
       if (sh.w > 0.0 && ok3(sh.rgb)) {
-        let ws = exp(-d2 * 0.45) * wDep * wN16;
+        let ws = exp(-d2 * 0.45) * wEdge;
         shAcc += sh.rgb * ws; shW += ws;
       }
       if (wantRefl) {
         let rf = textureLoad(reflTex, nb, 0);
         if (rf.w > 0.0 && ok3(rf.rgb)) {
-          let wr = exp(-d2 * reflInvSig) * wDep * wN16;
+          let wr = exp(-d2 * reflInvSig) * wEdge;
           rfAcc += rf.rgb * wr; rfW += wr;
         }
       }
+    }
+  }
+
+  // separate 3x3 quarter-res bilateral loop for GI
+  let qd = vec2i(textureDimensions(giTex));
+  let qb = px / 4;
+  var giAcc = vec3f(0.0); var giW = 0.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let nb = clamp(qb + vec2i(i, j), vec2i(0), qd - 1);
+      let nk = (frameU + u32(nb.x * 7 + nb.y * 13)) & 15u;
+      let nfp = min(nb * 4 + vec2i(i32(nk & 3u), i32(nk >> 2u)), dimi - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != sv.vp) { continue; }
+      let ndep = loadDep(curDepth, nfp);
+      if (ndep < 0.0) { continue; }
+      let g = textureLoad(giTex, nb, 0);
+      if (g.w <= 0.0 || !ok3(g.rgb)) { continue; }
+      let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
+      let dpx = vec2f(nfp - px);
+      let d2 = dot(dpx, dpx);
+      let wg = exp(-d2 * 0.045) * exp(-abs(ndep - dep) / tol) * pow8(max(dot(nrm, nn), 0.0));
+      giAcc += g.rgb * wg; giW += wg;
     }
   }
   var curD = cd.rgb;
@@ -334,7 +347,6 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
 @fragment fn fsFast(vin: VOut) -> @location(0) vec4f {
   let px = vec2i(vin.pos.xy);
   let d = textureLoad(direct, px, 0).rgb;
-  if (loadDep(curDepth, px) < 0.0) { return vec4f(d, 1.0); }
   let e = textureLoad(curDiffN, px, 0).rgb;
   let s = textureLoad(curSpecN, px, 0).rgb;
   let a = textureLoad(alb, px, 0);
@@ -483,13 +495,12 @@ export const BLOOM_UP = COMMON + /* wgsl */ `
 @group(0) @binding(2) var samp: sampler;
 @fragment fn fs(vin: VOut) -> @location(0) vec4f {
   let uv = vin.uv;
-  let t = 1.0 / vec2f(textureDimensions(low));
-  var s = textureSampleLevel(low, samp, uv, 0.0).rgb * 4.0;
-  s += (textureSampleLevel(low, samp, uv + vec2f(-t.x, 0.0), 0.0).rgb + textureSampleLevel(low, samp, uv + vec2f(t.x, 0.0), 0.0).rgb +
-        textureSampleLevel(low, samp, uv + vec2f(0.0, -t.y), 0.0).rgb + textureSampleLevel(low, samp, uv + vec2f(0.0, t.y), 0.0).rgb) * 2.0;
-  s += textureSampleLevel(low, samp, uv - t, 0.0).rgb + textureSampleLevel(low, samp, uv + t, 0.0).rgb +
-       textureSampleLevel(low, samp, uv + vec2f(t.x, -t.y), 0.0).rgb + textureSampleLevel(low, samp, uv + vec2f(-t.x, t.y), 0.0).rgb;
-  return vec4f(textureLoad(cur, vec2i(vin.pos.xy), 0).rgb + s / 16.0, 1.0);
+  let h = 0.5 / vec2f(textureDimensions(low));
+  let s = (textureSampleLevel(low, samp, uv + vec2f(-h.x, -h.y), 0.0).rgb
+         + textureSampleLevel(low, samp, uv + vec2f( h.x, -h.y), 0.0).rgb
+         + textureSampleLevel(low, samp, uv + vec2f(-h.x,  h.y), 0.0).rgb
+         + textureSampleLevel(low, samp, uv + vec2f( h.x,  h.y), 0.0).rgb) * 0.25;
+  return vec4f(textureLoad(cur, vec2i(vin.pos.xy), 0).rgb + s, 1.0);
 }
 `;
 
@@ -518,16 +529,13 @@ fn sampleCR(uv: vec2f, ts: vec2f, uvMin: vec2f, uvMax: vec2f) -> vec3f {
   let t3 = clamp((tp + 2.0) / ts, lo, hi);
   let t12 = clamp((tp + w2 / w12) / ts, lo, hi);
   var c = vec3f(0.0);
-  c += textureSampleLevel(hdr, samp, vec2f(t0.x, t0.y), 0.0).rgb * w0.x * w0.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t0.y), 0.0).rgb * w12.x * w0.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t3.x, t0.y), 0.0).rgb * w3.x * w0.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t0.x, t12.y), 0.0).rgb * w0.x * w12.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t12.y), 0.0).rgb * w12.x * w12.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t3.x, t12.y), 0.0).rgb * w3.x * w12.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t0.x, t3.y), 0.0).rgb * w0.x * w3.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t3.y), 0.0).rgb * w12.x * w3.y;
-  c += textureSampleLevel(hdr, samp, vec2f(t3.x, t3.y), 0.0).rgb * w3.x * w3.y;
-  return max(c, vec3f(0.0));
+  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y);
+  c += textureSampleLevel(hdr, samp, vec2f(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y);
+  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t12.y), 0.0).rgb * (w12.x * w12.y);
+  c += textureSampleLevel(hdr, samp, vec2f(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y);
+  c += textureSampleLevel(hdr, samp, vec2f(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
+  let wSum = 1.0 - (w0.x + w3.x) * (w0.y + w3.y);
+  return max(c / max(wSum, 1e-4), vec3f(0.0));
 }
 fn aces(x: vec3f) -> vec3f {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));

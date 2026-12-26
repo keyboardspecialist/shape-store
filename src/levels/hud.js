@@ -164,7 +164,7 @@ function drawVirtualReticle(g, x, y, style, col, size) {
 export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, ui) {
   const vp = ui && ui.viewport;
   const W = g.canvas.width, H = g.canvas.height;
-  const dpr = (g.canvas && g.canvas.clientWidth) ? (W / g.canvas.clientWidth) : 1;
+  const dpr = (g.canvas && g.canvas._dpr) || ((g.canvas && g.canvas.clientWidth) ? (W / g.canvas.clientWidth) : 1);
   g.setTransform(1, 0, 0, 1, 0, 0);
   if (!vp || (vp.pIdx === 0 && !vp.noClear)) {
     g.clearRect(0, 0, W, H);
@@ -621,46 +621,161 @@ export const SKILL_GLYPH = {
   virusscan: '⟐', packettrace: '⌁', quarantine: '⬡', emppurge: '✺', nanitepatch: '✚', stasis: '⛨', meddrone: '⊕', firewalllan: '⛨', zerotrust: '◈', hotfix: '✚',
 };
 let partyHudKey = '';
-const fmtCd = (cd) => (cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1));
-function applyCooldownUI(el, cd, max, showNum) {
-  const frac = max > 0 ? Math.min(1, Math.max(0, cd / max)) : 0;
-  const cooling = cd > 0.05 && frac > 0.01;
-  const wasCooling = el.classList.contains('cooling');
-  const cdEl = el.querySelector('.cd');
-  if (cdEl) {
-    cdEl.style.height = `${frac * 100}%`;
-    cdEl.classList.toggle('zero', !cooling);
+let partyCardRefs = [];
+let _hudRefs = null;
+const _prev = {};
+
+function getHudRefs() {
+  if (_hudRefs) return _hudRefs;
+  const skIds = ['attack', ...SKILL_SLOTS, 'stim'];
+  const sk = {};
+  for (const id of skIds) {
+    const el = $(`#sk-${id}`);
+    if (!el) continue;
+    sk[id] = {
+      el,
+      cdEl: el.querySelector('.cd'),
+      tEl: el.querySelector('.cdt'),
+      nEl: el.querySelector('.n'),
+      _cdPrev: {},
+    };
   }
-  const tEl = el.querySelector('.cdt');
-  if (tEl) tEl.textContent = (showNum && cooling) ? fmtCd(cd) : '';
-  el.classList.toggle('cooling', cooling);
-  if (wasCooling && !cooling && showNum) {
-    el.classList.remove('ready');
-    void el.offsetWidth;
-    el.classList.add('ready');
+  const bb = $('#bossbar');
+  _hudRefs = {
+    body: document.body,
+    barsEl: $('#bars'),
+    xpEl: $('#xpbar'),
+    partyEl: $('#partyHud'),
+    badgeEl: $('#coopBadge'),
+    hpFill: $('#hpFill'),
+    shFill: $('#shFill'),
+    hpText: $('#hpText'),
+    enFill: $('#enFill'),
+    enRes: $('#enRes'),
+    enText: $('#enText'),
+    xpFill: $('#xpFill'),
+    credits: $('#credits'),
+    vignette: $('#vignette'),
+    lvl: $('#lvl'),
+    lanBanner: $('#lanBanner'),
+    bossbar: bb,
+    bossName: bb ? bb.querySelector('.name') : null,
+    bossFill: bb ? bb.querySelector('.fill') : null,
+    sk,
+  };
+  return _hudRefs;
+}
+
+function setHidden(el, key, hidden) {
+  if (!el || _prev[key] === hidden) return;
+  _prev[key] = hidden;
+  el.classList.toggle('hidden', hidden);
+}
+function setText(el, prev, key, val) {
+  if (!el || prev[key] === val) return;
+  prev[key] = val;
+  el.textContent = val;
+}
+function setWidth(el, prev, key, pct) {
+  if (!el) return;
+  const q = Math.round(pct * 10) / 10;
+  if (prev[key] === q) return;
+  prev[key] = q;
+  el.style.width = `${q}%`;
+}
+function setClass(el, prev, key, cls, on) {
+  if (!el || prev[key] === on) return;
+  prev[key] = on;
+  el.classList.toggle(cls, on);
+}
+function setHtml(el, prev, key, html) {
+  if (!el || prev[key] === html) return;
+  prev[key] = html;
+  el.innerHTML = html;
+}
+function setOpacity(el, prev, key, val) {
+  if (!el) return;
+  const q = Math.round(val * 100) / 100;
+  if (prev[key] === q) return;
+  prev[key] = q;
+  el.style.opacity = String(q);
+}
+
+const fmtCd = (cd) => (cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1));
+function applyCooldownUI(slotRef, cd, max, showNum) {
+  const el = slotRef.el;
+  const p = slotRef._cdPrev;
+  const frac = max > 0 ? Math.min(1, Math.max(0, cd / max)) : 0;
+  const pct = Math.round(frac * 1000) / 10;
+  const cooling = cd > 0.05 && frac > 0.01;
+  const wasCooling = !!p.cooling;
+  if (slotRef.cdEl) {
+    if (p.pct !== pct) {
+      p.pct = pct;
+      slotRef.cdEl.style.height = `${pct}%`;
+    }
+    if (p.cooling !== cooling) {
+      slotRef.cdEl.classList.toggle('zero', !cooling);
+    }
+  }
+  if (slotRef.tEl) {
+    const txt = (showNum && cooling) ? fmtCd(cd) : '';
+    if (p.txt !== txt) {
+      p.txt = txt;
+      slotRef.tEl.textContent = txt;
+    }
+  }
+  if (p.cooling !== cooling) {
+    p.cooling = cooling;
+    el.classList.toggle('cooling', cooling);
+    if (cooling) {
+      // Remove .ready while cooling so re-adding it on completion replays @keyframes skReady with zero forced reflow
+      if (p.ready) {
+        p.ready = false;
+        el.classList.remove('ready');
+      }
+    } else if (wasCooling && showNum) {
+      p.ready = true;
+      el.classList.add('ready');
+    }
   }
 }
 
 export function updateHud(sim, hero, extra) {
+  const refs = getHudRefs();
   const party = extra && extra.players && extra.players.length > 1 ? extra.players : null;
-  document.body.classList.toggle('coop', !!party);
-  const barsEl = $('#bars');
-  const xpEl = $('#xpbar');
-  const partyEl = $('#partyHud');
-  const badgeEl = $('#coopBadge');
+  const isSplit = !!(extra && extra.isSplit);
+  setClass(refs.body, _prev, 'bodyCoop', 'coop', !!party);
 
-  if (party) {
-    barsEl.classList.add('hidden');
-    xpEl.classList.add('hidden');
-    partyEl.classList.remove('hidden');
+  if (isSplit) {
+    setHidden(refs.barsEl, 'barsHidden', true);
+    setHidden(refs.xpEl, 'xpHidden', true);
+    setHidden(refs.partyEl, 'partyHidden', true);
+    setHidden(refs.badgeEl, 'badgeHidden', true);
+    let maxHurt = 0;
+    let allLow = true;
+    const list = party || [sim.pStates[0]];
+    for (let i = 0; i < list.length; i++) {
+      const st = party ? sim.stateOf(list[i]) : list[i];
+      if (!st) continue;
+      maxHurt = Math.max(maxHurt, st.hurtFlash || 0);
+      if (!st.downed && st.hero.hp / st.stats.maxHp >= 0.3) allLow = false;
+    }
+    setOpacity(refs.vignette, _prev, 'vig', Math.max(maxHurt * 0.7, allLow ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
+  } else if (party) {
+    setHidden(refs.barsEl, 'barsHidden', true);
+    setHidden(refs.xpEl, 'xpHidden', true);
+    setHidden(refs.partyEl, 'partyHidden', false);
     const sc = sim.scale || partyScale(party.length);
-    badgeEl.innerHTML = `${party.length}P CO-OP · ENEMIES <b>${sc.hpMult.toFixed(2)}× HP</b> · <b>${sc.countMult.toFixed(2)}× COUNT</b> · LOOT <b>${sc.lootMult.toFixed(2)}×</b>`;
-    badgeEl.classList.remove('hidden');
+    const badgeHtml = `${party.length}P CO-OP · ENEMIES <b>${sc.hpMult.toFixed(2)}× HP</b> · <b>${sc.countMult.toFixed(2)}× COUNT</b> · LOOT <b>${sc.lootMult.toFixed(2)}×</b>`;
+    setHtml(refs.badgeEl, _prev, 'badgeHtml', badgeHtml);
+    setHidden(refs.badgeEl, 'badgeHidden', false);
 
     const key = party.map((p) => `${p.idx}:${p.hero.id || ''}:${p.hero.name || ''}:${p.hero.cls}:${SKILL_SLOTS.map((s) => abilityId(p.hero, s)).join(',')}`).join('|');
     if (key !== partyHudKey) {
       partyHudKey = key;
-      partyEl.innerHTML = '';
+      partyCardRefs = [];
+      refs.partyEl.innerHTML = '';
       for (const p of party) {
         const C = heroClass(p.hero);
         const card = document.createElement('div');
@@ -684,7 +799,27 @@ export function updateHud(sim, hero, extra) {
           </div>
           <div class="pxp"><div class="fill"></div></div>`;
         card.onclick = () => { if (extra.onOpenChar) extra.onOpenChar(p.idx); };
-        partyEl.appendChild(card);
+        refs.partyEl.appendChild(card);
+
+        const skills = {};
+        for (const s of SKILL_SLOTS) {
+          const el = card.querySelector(`.psk[data-s="${s}"]`);
+          if (el) skills[s] = { el, pk: el.querySelector('.pk'), cdEl: el.querySelector('.cd'), tEl: el.querySelector('.cdt'), _cdPrev: {} };
+        }
+        const stEl = card.querySelector('.psk[data-s="stim"]');
+        partyCardRefs[p.idx] = {
+          card,
+          lvlEl: card.querySelector('.plvl'),
+          credEl: card.querySelector('.pcred'),
+          hpFill: card.querySelector('.pbar.hp .fill'),
+          hpText: card.querySelector('.pbar.hp span'),
+          enFill: card.querySelector('.pbar.en .fill'),
+          enRes: card.querySelector('.pbar.en .res'),
+          xpFill: card.querySelector('.pxp .fill'),
+          skills,
+          stim: stEl ? { el: stEl, pk: stEl.querySelector('.pk'), bEl: stEl.querySelector('b'), cdEl: stEl.querySelector('.cd'), tEl: stEl.querySelector('.cdt'), _cdPrev: {} } : null,
+          _prev: {},
+        };
       }
     }
 
@@ -693,117 +828,117 @@ export function updateHud(sim, hero, extra) {
     for (const p of party) {
       const st = sim.stateOf(p);
       const h = st.hero, S = st.stats;
-      const card = $(`#pcard-${p.idx}`);
-      if (!card) continue;
-      card.classList.toggle('downed', !!st.downed);
+      const ref = partyCardRefs[p.idx];
+      if (!ref) continue;
+      const pr = ref._prev;
+      setClass(ref.card, pr, 'downed', 'downed', !!st.downed);
       const free = sim.arcade ? 0 : pointsFree(h);
-      const lvlEl = card.querySelector('.plvl');
-      lvlEl.textContent = free ? `LV ${h.lvl} +${free}` : `LV ${h.lvl}`;
-      lvlEl.classList.toggle('pts', free > 0);
-      card.querySelector('.pcred').textContent = `${h.credits} ¢`;
+      setText(ref.lvlEl, pr, 'lvl', free ? `LV ${h.lvl} +${free}` : `LV ${h.lvl}`);
+      setClass(ref.lvlEl, pr, 'lvlPts', 'pts', free > 0);
+      setText(ref.credEl, pr, 'cred', `${h.credits} ¢`);
       const hpPct = st.downed ? st.reviveProg * 100 : (100 * Math.max(0, h.hp)) / S.maxHp;
-      card.querySelector('.pbar.hp .fill').style.width = `${hpPct}%`;
+      setWidth(ref.hpFill, pr, 'hpW', hpPct);
       const shTxt = st.shield > 1 ? ` +${Math.round(st.shield)}SH` : '';
-      card.querySelector('.pbar.hp span').textContent = st.downed
+      const hpTxt = st.downed
         ? (st.reviveProg > 0.01 ? `REVIVING ${Math.round(st.reviveProg * 100)}%` : 'DOWNED · REVIVE')
         : `${Math.ceil(Math.max(0, h.hp))}/${Math.round(S.maxHp)}${shTxt}`;
+      setText(ref.hpText, pr, 'hpT', hpTxt);
       const resPct = sim.reservedPctOf ? sim.reservedPctOf(st) : 0;
-      card.querySelector('.pbar.en .fill').style.width = `${(100 * Math.max(0, h.en)) / S.maxEn}%`;
-      const resEl = card.querySelector('.pbar.en .res');
-      if (resEl) resEl.style.width = `${resPct * 100}%`;
-      card.querySelector('.pxp .fill').style.width = `${(100 * h.xp) / xpToNext(h.lvl)}%`;
+      setWidth(ref.enFill, pr, 'enW', (100 * Math.max(0, h.en)) / S.maxEn);
+      setWidth(ref.enRes, pr, 'resW', resPct * 100);
+      setWidth(ref.xpFill, pr, 'xpW', (100 * h.xp) / xpToNext(h.lvl));
       const skKeys = extra.skillKeys && extra.skillKeys[p.idx];
       for (const s of SKILL_SLOTS) {
-        const el = card.querySelector(`.psk[data-s="${s}"]`);
-        if (!el || !st.ab[s]) continue;
-        if (skKeys) {
-          const pk = el.querySelector('.pk');
-          if (pk && pk.textContent !== skKeys[s]) pk.textContent = skKeys[s] || '';
-        }
+        const sRef = ref.skills[s];
+        if (!sRef || !st.ab[s]) continue;
+        if (skKeys) setText(sRef.pk, pr, 'pk_' + s, skKeys[s] || '');
         const mx = st.ab[s].cd || 1;
-        applyCooldownUI(el, st.cd[s], mx, true);
+        applyCooldownUI(sRef, st.cd[s], mx, true);
         const isResOn = s === 'lan' && !!st.reservedLan && st.ab.lan && st.ab.lan.id === st.reservedLan;
-        el.classList.toggle('aura-on', isResOn);
-        el.classList.toggle('dim', st.downed || (!st.ab[s].reservePct && h.en < st.ab[s].cost));
+        setClass(sRef.el, pr, 'aura_' + s, 'aura-on', isResOn);
+        setClass(sRef.el, pr, 'dim_' + s, 'dim', st.downed || (!st.ab[s].reservePct && h.en < st.ab[s].cost));
       }
-      const stEl = card.querySelector('.psk[data-s="stim"]');
-      if (skKeys) {
-        const pk = stEl.querySelector('.pk');
-        if (pk && pk.textContent !== skKeys.stim) pk.textContent = skKeys.stim || '';
+      if (ref.stim) {
+        if (skKeys) setText(ref.stim.pk, pr, 'pk_stim', skKeys.stim || '');
+        setText(ref.stim.bEl, pr, 'stims', String(h.stims));
+        applyCooldownUI(ref.stim, st.cd.stim, STIM.cd, true);
+        setClass(ref.stim.el, pr, 'dim_stim', 'dim', st.downed || h.stims <= 0);
       }
-      stEl.querySelector('b').textContent = String(h.stims);
-      applyCooldownUI(stEl, st.cd.stim, STIM.cd, true);
-      stEl.classList.toggle('dim', st.downed || h.stims <= 0);
 
       maxHurt = Math.max(maxHurt, st.hurtFlash || 0);
       if (!st.downed && h.hp / S.maxHp >= 0.3) allLow = false;
     }
-    $('#vignette').style.opacity = String(Math.max(maxHurt * 0.7, allLow ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
+    setOpacity(refs.vignette, _prev, 'vig', Math.max(maxHurt * 0.7, allLow ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
   } else {
-    barsEl.classList.remove('hidden');
-    xpEl.classList.remove('hidden');
-    partyEl.classList.add('hidden');
-    badgeEl.classList.add('hidden');
+    setHidden(refs.barsEl, 'barsHidden', false);
+    setHidden(refs.xpEl, 'xpHidden', false);
+    setHidden(refs.partyEl, 'partyHidden', true);
+    setHidden(refs.badgeEl, 'badgeHidden', true);
 
     const S = sim.stats;
     const st0 = sim.pStates[0];
     const hp = Math.max(0, hero.hp), en = Math.max(0, hero.en), sh = Math.max(0, (st0 && st0.shield) || 0);
-    $('#hpFill').style.width = `${(100 * hp) / S.maxHp}%`;
-    const shEl = $('#shFill');
-    if (shEl) shEl.style.width = `${Math.min(100, (100 * sh) / Math.max(1, S.maxHp))}%`;
-    $('#hpText').textContent = sh > 1 ? `${Math.ceil(hp)} / ${Math.round(S.maxHp)} (+${Math.round(sh)} SH)` : `${Math.ceil(hp)} / ${Math.round(S.maxHp)}`;
+    setWidth(refs.hpFill, _prev, 'hpW', (100 * hp) / S.maxHp);
+    setWidth(refs.shFill, _prev, 'shW', Math.min(100, (100 * sh) / Math.max(1, S.maxHp)));
+    setText(refs.hpText, _prev, 'hpT', sh > 1 ? `${Math.ceil(hp)} / ${Math.round(S.maxHp)} (+${Math.round(sh)} SH)` : `${Math.ceil(hp)} / ${Math.round(S.maxHp)}`);
     const resPct = (sim.reservedPctOf && st0) ? sim.reservedPctOf(st0) : 0;
     const usableEn = Math.round(S.maxEn * (1 - resPct));
-    $('#enFill').style.width = `${(100 * en) / S.maxEn}%`;
-    const enResEl = $('#enRes');
-    if (enResEl) enResEl.style.width = `${resPct * 100}%`;
-    $('#enText').textContent = resPct > 0
+    setWidth(refs.enFill, _prev, 'enW', (100 * en) / S.maxEn);
+    setWidth(refs.enRes, _prev, 'enResW', resPct * 100);
+    setText(refs.enText, _prev, 'enT', resPct > 0
       ? `${Math.floor(en)} / ${usableEn} (${Math.round(resPct * 100)}% RES)`
-      : `${Math.floor(en)} / ${Math.round(S.maxEn)}`;
-    $('#xpFill').style.width = `${(100 * hero.xp) / xpToNext(hero.lvl)}%`;
-    $('#credits').textContent = `${hero.credits} ¢`;
-    $('#vignette').style.opacity = String(Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
-    const setSkill = (id, key, cd, max, usable, label, showNum, auraOn) => {
-      const el = $(`#sk-${id}`);
-      if (!el) return;
-      applyCooldownUI(el, cd, max, showNum);
-      el.classList.toggle('dim', !usable);
-      el.classList.toggle('aura-on', !!auraOn);
-      if (label !== undefined) el.querySelector('.n').textContent = label;
+      : `${Math.floor(en)} / ${Math.round(S.maxEn)}`);
+    setWidth(refs.xpFill, _prev, 'xpW', (100 * hero.xp) / xpToNext(hero.lvl));
+    setText(refs.credits, _prev, 'cred', `${hero.credits} ¢`);
+    setOpacity(refs.vignette, _prev, 'vig', Math.max(sim.hurtFlash * 0.8, hp / S.maxHp < 0.3 ? 0.35 + 0.15 * Math.sin(performance.now() / 180) : 0));
+    const setSkill = (id, cd, max, usable, label, showNum, auraOn) => {
+      const sRef = refs.sk[id];
+      if (!sRef) return;
+      applyCooldownUI(sRef, cd, max, showNum);
+      setClass(sRef.el, _prev, 'sk_dim_' + id, 'dim', !usable);
+      setClass(sRef.el, _prev, 'sk_aura_' + id, 'aura-on', !!auraOn);
+      if (label !== undefined) setText(sRef.nEl, _prev, 'sk_n_' + id, label);
     };
-    setSkill('attack', 'LMB', sim.cd.attack, S.attackTime, true, undefined, false, false);
+    setSkill('attack', sim.cd.attack, S.attackTime, true, undefined, false, false);
     for (const id of SKILL_SLOTS) {
       if (!sim.ab[id]) continue;
       const isResOn = id === 'lan' && !!(st0 && st0.reservedLan && sim.ab.lan && sim.ab.lan.id === st0.reservedLan);
       const usable = sim.ab[id].reservePct ? true : hero.en >= sim.ab[id].cost;
-      setSkill(id, '', sim.cd[id], sim.ab[id].cd, usable, undefined, true, isResOn);
+      setSkill(id, sim.cd[id], sim.ab[id].cd, usable, undefined, true, isResOn);
     }
-    setSkill('stim', 'Q', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true, false);
+    setSkill('stim', sim.cd.stim, STIM.cd, hero.stims > 0, `×${hero.stims}`, true, false);
     const free = sim.arcade ? 0 : pointsFree(hero);
-    $('#lvl').textContent = free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`;
+    setText(refs.lvl, _prev, 'lvl', free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`);
   }
   // Active LAN Packet Auras banner (shared across the entire squad!)
-  const lb = $('#lanBanner');
-  if (lb) {
+  if (refs.lanBanner) {
     if (sim.lanAuras && sim.lanAuras.length) {
-      lb.classList.remove('hidden');
-      lb.innerHTML = sim.lanAuras.map((a) => {
-        const col = '#' + (a.col || [0.02, 0.85, 0.91]).map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('');
+      setHidden(refs.lanBanner, 'lanHidden', false);
+      let lanHtml = '';
+      for (let i = 0; i < sim.lanAuras.length; i++) {
+        const a = sim.lanAuras[i];
+        const colArr = a.col || [0.02, 0.85, 0.91];
+        const col = '#'
+          + Math.round(Math.min(1, Math.max(0, colArr[0])) * 255).toString(16).padStart(2, '0')
+          + Math.round(Math.min(1, Math.max(0, colArr[1])) * 255).toString(16).padStart(2, '0')
+          + Math.round(Math.min(1, Math.max(0, colArr[2])) * 255).toString(16).padStart(2, '0');
         const tag = a.reserved ? `RES ${Math.round((a.reservePct || 0.3) * 100)}%` : `${a.left.toFixed(1)}s`;
-        return `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${tag}</b></div>`;
-      }).join('');
+        lanHtml += `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${tag}</b></div>`;
+      }
+      setHtml(refs.lanBanner, _prev, 'lanHtml', lanHtml);
     } else {
-      lb.classList.add('hidden');
+      setHidden(refs.lanBanner, 'lanHidden', true);
     }
   }
   // boss bar
   const b = sim.boss;
-  const bb = $('#bossbar');
   if (b && !b.dying && b.state !== 'idle') {
-    bb.classList.remove('hidden');
-    bb.querySelector('.name').textContent = b.name;
-    bb.querySelector('.fill').style.width = `${(100 * Math.max(0, b.hp)) / b.maxHp}%`;
-  } else bb.classList.add('hidden');
+    setHidden(refs.bossbar, 'bossHidden', false);
+    setText(refs.bossName, _prev, 'bossName', b.name);
+    setWidth(refs.bossFill, _prev, 'bossHp', (100 * Math.max(0, b.hp)) / b.maxHp);
+  } else {
+    setHidden(refs.bossbar, 'bossHidden', true);
+  }
 }
 
 // ---------------------------------------------------------------- inventory / vendor
@@ -1426,7 +1561,7 @@ function splitViewportRect(idx, splitCount, W, H) {
 
 export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
   if (!g || !splitCount || splitCount < 2) return;
-  const dpr = (g.canvas && g.canvas.clientWidth) ? (g.canvas.width / g.canvas.clientWidth) : 1;
+  const dpr = (g.canvas && g.canvas._dpr) || ((g.canvas && g.canvas.clientWidth) ? (g.canvas.width / g.canvas.clientWidth) : 1);
   const cw = W || (g.canvas ? g.canvas.width / dpr : 1280);
   const ch = H || (g.canvas ? g.canvas.height / dpr : 720);
   const list = Array.isArray(players) ? players : [];

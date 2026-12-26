@@ -6,7 +6,7 @@
 // Static lights are similarly banded vertically (LBAND) so tall towers don't
 // waste per-cell light slots on lights far above or below the shading point.
 //
-// primIdx layout:  [per column: nBands  x (start, count)] [prim refs...]
+// primIdx layout:  [per column: nBands  x (start, count | bandFlags)] [prim refs...]
 // lightIdx layout: [per column: nLBands x (start, count)] [light refs...]
 // cells[ci] = (prim band header offset, nBands, light band header offset, nLBands)
 import { PRIM, EMISSIVE } from './grammar.js';
@@ -14,8 +14,11 @@ import { PRIM, EMISSIVE } from './grammar.js';
 export const PRIM_FLOATS = 12; // geometry: a, b, c (c.z = bounding radius, c.w = flags | mat<<4)
 export const MAT_FLOATS = 8; // material: d, e
 export const MACRO = 8; // must match shader
-export const BAND = 8; // vertical band height for prims in meters; must match shader
+export const BAND = 4; // vertical band height for prims in meters; must match shader
 export const LBAND = 24; // vertical band height for static lights in meters; must match shader
+const BAND_CSG = 0x10000; // any prim in band has op === 1 || op === 2
+const BAND_GLOW = 0x20000; // any prim in band is glowing
+const BAND_HOLO = 0x40000; // any prim in band has mat === 7
 const GLOW_PAD = 1.5; // glowing prims pad vertical bands so their halo isn't cut at band edges
 export const LIGHT_FLOATS = 8;
 export const MAX_LIGHTS_PER_CELL = 12;
@@ -101,16 +104,26 @@ export function buildGrid(prims, lights, cellSize) {
   const bandBase = new Uint32Array(nCells);
   let nb = 0;
   for (let i = 0; i < nCells; i++) { bandBase[i] = nb; nb += nBands[i]; }
-  // pass 2: count refs per band
+  // pass 2: count refs and accumulate per-band metadata flags
   const counts = new Uint32Array(Math.max(1, nb));
+  const bandFlags = new Uint32Array(Math.max(1, nb));
   let refs = 0;
   for (let i = 0; i < N; i++) {
+    const p = prims[i];
     const o = i * 6;
     const x0 = span[o], x1 = span[o + 1], z0 = span[o + 2], z1 = span[o + 3], b0 = span[o + 4], b1 = span[o + 5];
+    let pFlag = 0;
+    if (p.op === 1 || p.op === 2) pFlag |= BAND_CSG;
+    if (EMISSIVE.indexOf(p.mat) >= 0 && p.emit > 0.5 && p.op === 0) pFlag |= BAND_GLOW;
+    if (p.mat === 7) pFlag |= BAND_HOLO;
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) {
         const base = bandBase[z * nx + x];
-        for (let b = b0; b <= b1; b++) counts[base + b]++;
+        for (let b = b0; b <= b1; b++) {
+          const k = base + b;
+          counts[k]++;
+          if (pFlag) bandFlags[k] |= pFlag;
+        }
       }
     }
     refs += (x1 - x0 + 1) * (z1 - z0 + 1) * (b1 - b0 + 1);
@@ -120,7 +133,7 @@ export function buildGrid(prims, lights, cellSize) {
   const fill = new Uint32Array(Math.max(1, nb));
   let acc = head, maxPerCell = 0;
   for (let k = 0; k < nb; k++) {
-    primIdx[k * 2] = acc; primIdx[k * 2 + 1] = counts[k];
+    primIdx[k * 2] = acc; primIdx[k * 2 + 1] = (counts[k] & 0xFFFF) | bandFlags[k];
     fill[k] = acc; acc += counts[k];
     if (counts[k] > maxPerCell) maxPerCell = counts[k];
   }

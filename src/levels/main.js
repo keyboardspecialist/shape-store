@@ -22,7 +22,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.12';
+const BUILD_VERSION = 'v0.9.13';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -102,6 +102,35 @@ function saveArcadeBest(sc) {
   }
 }
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
+const minimapEl = $('#minimap'), minimapG = minimapEl ? minimapEl.getContext('2d') : null;
+const royaleHudEl = $('#royaleHud'), promptEl = $('#prompt'), locEl = $('#loc'), hintEl = $('#hint'), fpsEl = $('#fps'), padLockHintEl = $('#padLockHint');
+let actorsDirty = true, lastPackedActors = 0, fxWasEmpty = true;
+let prevSplitClass = null, prevSplitCount = null, prevCanvasCursor = '';
+let prevRoyaleHtml = '', prevRoyaleHidden = true;
+let prevPromptHtml = '', prevPromptHidden = true;
+let prevLocHintHidden = null, prevPadLockShow = null;
+let minimapCssW = 220, minimapCssH = 220;
+let canvasCssW = 1280, canvasCssH = 720;
+
+function setBodySplitState(splitNow) {
+  const sc = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
+  if (splitNow !== prevSplitClass) {
+    prevSplitClass = splitNow;
+    document.body.classList.toggle('split-screen', splitNow);
+  }
+  if (sc !== prevSplitCount) {
+    prevSplitCount = sc;
+    document.body.dataset.splitCount = sc;
+  }
+}
+function hideRoyaleHud() {
+  if (royaleHudEl && !prevRoyaleHidden) {
+    prevRoyaleHidden = true;
+    royaleHudEl.classList.add('hidden');
+  } else if (royaleHudEl) {
+    royaleHudEl.classList.add('hidden');
+  }
+}
 
 function makeRuntimePlayer(idx) {
   return {
@@ -148,9 +177,18 @@ let renderer = null;
 // ------------------------------------------------------------------ worlds
 function setWorld(w) {
   game.world = w;
-  w.grid = buildGrid(w.prims, w.lights, 4);
+  w.grid = buildGrid(w.prims, w.lights, 3);
   renderer.setScene(w.grid);
   if (game.sim && game.sim.nCraters) game.sim.craterDirty = true;
+  actorsDirty = true;
+  if (w.kind === 'level') {
+    if (mapCacheMeta.layoutRef !== w.layout) invalidateMapCache();
+  } else {
+    invalidateMapCache();
+    if ((w.hub || w.royale) && opts.mapMode !== 'off') {
+      buildHubRoyaleMapCache(w, opts.mapMode === 'overlay', opts.mapAlpha || 0.42);
+    }
+  }
 }
 function enterHub(spawn) {
   closeAllPersonalMenus();
@@ -165,7 +203,7 @@ function enterHub(spawn) {
   });
   game.mode = 'hub';
   document.body.classList.remove('royale', 'arcade');
-  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
+  hideRoyaleHud();
   game.level = null; game.layout = null;
   makeSim(null);
   // the city patches the whole party up
@@ -194,7 +232,7 @@ function enterLevel(i, savedPartySize) {
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
   game.mode = 'level';
   document.body.classList.remove('royale', 'arcade');
-  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
+  hideRoyaleHud();
   game.opened = new Set();
   game.world = null;
   rebuildLevel();
@@ -291,6 +329,7 @@ function makeSim(level, royaleArena, arcadeState) {
     splitScreen: isSplitActive(),
   });
   game.sim.splitScreen = isSplitActive();
+  actorsDirty = true;
 }
 function enterArcadeFloor(i, carry) {
   closeAllPersonalMenus();
@@ -443,6 +482,7 @@ function onSimEvent(type, d) {
   if (type === 'explode') { audio.play('explode', { pan }); return; }
   if (type === 'prop_break') { audio.play('prop_break', { pan }); return; }
   if (type === 'levelup') {
+    actorsDirty = true;
     audio.play('levelup');
     if (game.mode !== 'arcade') {
       toast(`LEVEL ${d.lvl} — party integrity and energy restored`, '#05d9e8');
@@ -452,6 +492,7 @@ function onSimEvent(type, d) {
     }
   }
   else if (type === 'loot') {
+    actorsDirty = true;
     audio.play('loot', { rarity: d.item.rarity, pan });
     const pfx = players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : '';
     toast(`${pfx}picked up ${d.item.name}`, RARITY[d.item.rarity].color);
@@ -461,6 +502,7 @@ function onSimEvent(type, d) {
   }
   else if (type === 'full') { audio.play('ui_err'); toast(`${players.length > 1 && d.idx !== undefined ? `P${d.idx + 1} ` : ''}Inventory full (I to manage)`, '#ff2a6d'); }
   else if (type === 'downed') {
+    actorsDirty = true;
     audio.play('downed');
     if (personalMenus[d.idx]) closePersonalMenu(d.idx);
     const slot = padSlotForPlayer(d.idx);
@@ -468,6 +510,7 @@ function onSimEvent(type, d) {
     toast(`P${d.idx + 1} DOWNED — stand near them to revive!`, '#ff2a6d');
   }
   else if (type === 'revive') {
+    actorsDirty = true;
     audio.play('revive');
     const slot = padSlotForPlayer(d.idx);
     if (slot >= 0) gamepad.rumble(0.4, 0.6, 180, slot);
@@ -484,6 +527,7 @@ function onSimEvent(type, d) {
     game.stock = vendorStock((Math.random() * 1e9) >>> 0, Math.floor(d.wave * 1.4), game.hero.cls);
     toast(`WAVE ${d.wave} CLEARED · +${d.credBonus} ¢ · +${d.xpBonus} XP · Supply Drop at plaza!`, '#ffd02a');
   } else if (type === 'death') {
+    actorsDirty = true;
     audio.play('death');
     closeAllPersonalMenus();
     for (const p of players) { p.path = null; p.target = null; }
@@ -541,6 +585,7 @@ function placeParty(p, yaw) {
     pl._camTarget = { x: sx, z: sz };
     pl._camPos = camPosForTarget(sx, sz, cam.baseDist);
   }
+  actorsDirty = true;
 }
 function placePlayer(p, yaw) { placeParty(p, yaw); }
 function makeCoopHero(cls, name) {
@@ -580,6 +625,7 @@ function syncRuntimePlayers() {
   syncSplitUi();
   if (!isSplitActive()) closeAllPersonalMenus();
   else layoutPersonalMenuPanes();
+  actorsDirty = true;
 }
 function addCoopPlayer(heroOrCls, padSlot = -1, name = '') {
   if (game.heroes.length >= 4) return -1;
@@ -706,9 +752,7 @@ function syncSplitUi() {
     clsBtn.classList.toggle('is-split', isSplitOpt);
     clsBtn.setAttribute('aria-pressed', isSplitOpt ? 'true' : 'false');
   }
-  const splitNow = isSplitRendering();
-  document.body.classList.toggle('split-screen', splitNow);
-  document.body.dataset.splitCount = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
+  setBodySplitState(isSplitRendering());
 }
 function setSplitScreen(mode) {
   const next = (mode === true || mode === 'split') ? 'split' : 'shared';
@@ -929,6 +973,7 @@ function closePersonalMenu(pIdx) {
   }
   swallowSlotCompat(padSlotForPlayer(idx));
   syncPadLockHint();
+  actorsDirty = true;
 }
 function closeAllPersonalMenus() {
   for (let i = 0; i < 4; i++) {
@@ -970,6 +1015,7 @@ function handleSplitPaneAction(pIdx, btn) {
   const idx = ds.idx !== undefined && ds.idx !== '' ? +ds.idx : -1;
   const doneHero = () => {
     game.sim.refreshStats(pIdx);
+    actorsDirty = true;
     persist();
     if (pIdx === 0) setSkillBar();
     renderPersonalMenuPane(pIdx);
@@ -1212,6 +1258,7 @@ function showMenu(id, ownerPad) {
     clearPadFocus();
     if (id && id !== 'inventory-menu' && id !== 'vendor-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
   }
+  actorsDirty = true;
   syncPadMenuLegend();
 }
 function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
@@ -1219,8 +1266,10 @@ function popMenu() { showMenu(game.menuStack.pop() || null); }
 function openTitle() {
   closeAllPersonalMenus();
   game.mode = 'title';
-  document.body.classList.remove('royale', 'arcade', 'split-screen');
-  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
+  document.body.classList.remove('royale', 'arcade');
+  setBodySplitState(false);
+  hideRoyaleHud();
+  actorsDirty = true;
   for (const p of players) p.visible = false;
   $('#btnContinue').disabled = !save;
   const pCount = save && save.heroes && save.heroes.length > 1 ? ` · ${save.heroes.length}P co-op` : '';
@@ -1630,13 +1679,13 @@ function renderCharWindow(idx, preserveFocus = true) {
   const redraw = (keep = true) => renderCharWindow(idx, keep);
   const on = Object.assign(invActions(() => redraw(true), idx), {
     tab: (t) => { st.tab = t; game.charTab = t; redraw(false); },
-    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
-    equipSkill: (abId) => { if (equipAbility(h, abId)) { game.sim.refreshStats(idx); audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
+    learn: (id) => { if (learn(h, id)) { game.sim.refreshStats(idx); actorsDirty = true; audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
+    equipSkill: (abId) => { if (equipAbility(h, abId)) { game.sim.refreshStats(idx); actorsDirty = true; audio.play('ui_equip'); persist(); redraw(true); if (idx === 0) setSkillBar(); } },
     respec: () => {
       const cost = respecCost(h);
       if (!pointsSpent(h)) return;
       if (h.credits < cost) { audio.play('ui_err'); toast(`Resetting skills costs ${cost} ¢`, '#ff2a6d'); return; }
-      h.credits -= cost; respec(h); game.sim.refreshStats(idx); audio.play('ui_buy'); persist(); redraw(true); if (idx === 0) setSkillBar(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
+      h.credits -= cost; respec(h); game.sim.refreshStats(idx); actorsDirty = true; audio.play('ui_buy'); persist(); redraw(true); if (idx === 0) setSkillBar(); toast(`skill points refunded (−${cost} ¢)`, '#ffd02a');
     },
   });
   renderCharacter(body, h, st.tab, on, { depth: game.mode === 'level' ? game.level.depth : 0 });
@@ -1736,7 +1785,7 @@ function setSkillBar() {
 function invActions(redraw, idx = 0) {
   const h = game.heroes[idx] || game.hero;
   const pl = players[idx] || player;
-  const done = () => { game.sim.refreshStats(idx); persist(); redraw(); if (idx === 0) setSkillBar(); };
+  const done = () => { game.sim.refreshStats(idx); actorsDirty = true; persist(); redraw(); if (idx === 0) setSkillBar(); };
   return {
     equip: (i) => { const it = h.inv[i]; const old = h.eq[it.slot]; h.eq[it.slot] = it; h.inv.splice(i, 1); if (old) h.inv.splice(i, 0, old); audio.play('ui_equip'); done(); },
     unequip: (slot) => { const it = h.eq[slot]; if (!it) return; if (h.inv.length >= INV_SIZE) { audio.play('ui_err'); toast('Inventory full', '#ff2a6d'); return; } h.eq[slot] = null; h.inv.push(it); audio.play('ui_equip'); done(); },
@@ -2046,11 +2095,13 @@ function releasePointerLock() {
   }
 }
 function syncPadLockHint() {
-  const el = $('#padLockHint');
-  if (!el) return;
+  if (!padLockHintEl) return;
   const p0Active = player.padSlot >= 0 && padState && padState.active && !personalMenus[0];
   const show = p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && isGameplayMode();
-  el.classList.toggle('hidden', !show);
+  if (show !== prevPadLockShow) {
+    prevPadLockShow = show;
+    padLockHintEl.classList.toggle('hidden', !show);
+  }
 }
 document.addEventListener('pointerlockchange', () => {
   syncPadLockHint();
@@ -2086,9 +2137,11 @@ function syncOptions() {
   if ($('#optMusic')) $('#optMusic').value = String(opts.musicVol ?? 0.55);
   audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35, opts.musicVol ?? 0.55);
   for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === edit.color);
-  const mm = $('#minimap');
+  const mm = minimapEl || $('#minimap');
   mm.classList.toggle('hidden', opts.mapMode === 'off');
   mm.classList.toggle('overlay', opts.mapMode === 'overlay');
+  updateMinimapSize();
+  invalidateMapCache();
   syncSplitUi();
   applyDisplayOpts();
 }
@@ -2200,7 +2253,7 @@ function bindMenus() {
   $('#optCut').onchange = (e) => { opts.cutaway = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optPath').onchange = (e) => { opts.showPath = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
   $('#optMap').onchange = (e) => { opts.mapMode = e.target.value; opts.minimap = opts.mapMode !== 'off'; store(OPT_KEY, opts); syncOptions(); };
-  $('#optMapAlpha').onchange = (e) => { opts.mapAlpha = +e.target.value; store(OPT_KEY, opts); };
+  $('#optMapAlpha').onchange = (e) => { opts.mapAlpha = +e.target.value; store(OPT_KEY, opts); invalidateMapCache(); };
   $('#optRain').onchange = (e) => { opts.rain = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'hub' || game.mode === 'title') audio.setAmbience('hub', opts.rain); };
   $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); audio.play('ui_equip'); };
   $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); };
@@ -3894,12 +3947,23 @@ function updatePlayer(dt, now, p0Pad) {
 function revealAround() {
   if (game.mode === 'level' || game.mode === 'arcade') {
     const L = game.layout, T = LV.T;
+    let revealed = null;
     for (const pl of players) {
       const cx = Math.floor(pl.x / T), cz = Math.floor(pl.z / T);
       for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
         const x = cx + dx, z = cz + dz;
-        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 17) game.explored[z * L.W + x] = 1;
+        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 17) {
+          const idx = z * L.W + x;
+          if (!game.explored[idx]) {
+            game.explored[idx] = 1;
+            if (!revealed) revealed = [];
+            revealed.push(x, z);
+          }
+        }
       }
+    }
+    if (revealed && mapCacheMeta.valid && mapCacheMeta.mode === 'level' && mapCacheMeta.layoutRef === L) {
+      stampLevelMapTiles(L, revealed);
     }
   }
 }
@@ -3953,13 +4017,184 @@ function updateCamera(dt, now) {
   void now;
 }
 
-// ------------------------------------------------------------------ minimap
+// ------------------------------------------------------------------ minimap (offscreen static cache)
+const mapCache = document.createElement('canvas');
+const mapCacheG = mapCache.getContext('2d');
+const mapCacheMeta = {
+  valid: false,
+  mode: '',          // 'level' | 'hub'
+  layoutRef: null,
+  worldRef: null,
+  overlay: false,
+  theme: '',
+  alpha: 0,
+  px: 8,
+  pad: 4,
+  lineW: 1.5,
+  halfW: 0,
+  strokeStyle: '#48c8e8',
+};
+
+function invalidateMapCache() {
+  mapCacheMeta.valid = false;
+}
+
+function updateMinimapSize() {
+  if (opts.mapMode === 'overlay') {
+    const cw = minimapEl && minimapEl.clientWidth ? minimapEl.clientWidth : Math.round(window.innerWidth * 0.92);
+    const ch = minimapEl && minimapEl.clientHeight ? minimapEl.clientHeight : Math.round(window.innerHeight * 0.92);
+    minimapCssW = Math.max(320, Math.round(cw));
+    minimapCssH = Math.max(320, Math.round(ch));
+  } else {
+    minimapCssW = 220;
+    minimapCssH = 220;
+  }
+}
+
+function isTileOpen(L, x, z) {
+  return x >= 0 && z >= 0 && x < L.W && z < L.H && L.tile[z * L.W + x] !== VOID && !L.blocked[z * L.W + x];
+}
+
+function stampLevelMapTiles(L, coords) {
+  const cg = mapCacheG;
+  const px = mapCacheMeta.px, pad = mapCacheMeta.pad;
+  const overlay = mapCacheMeta.overlay;
+  const baseAlpha = mapCacheMeta.alpha;
+  cg.save();
+  cg.setTransform(1, 0, 0, 1, 0, 0);
+  if (overlay) {
+    cg.globalAlpha = baseAlpha * 0.45;
+    for (let k = 0; k < coords.length; k += 2) {
+      const x = coords[k], z = coords[k + 1];
+      const i = z * L.W + x;
+      if (L.tile[i] === VOID || L.blocked[i]) continue;
+      const r = L.rid[i];
+      cg.fillStyle = r >= 0 && L.rooms[r].role === 'vault' ? '#b89438' : '#1c4460';
+      cg.fillRect(pad + x * px, pad + z * px, px, px);
+    }
+    cg.globalAlpha = Math.min(1, baseAlpha * 1.45);
+    cg.strokeStyle = mapCacheMeta.strokeStyle;
+    cg.lineWidth = mapCacheMeta.lineW;
+    cg.beginPath();
+    for (let k = 0; k < coords.length; k += 2) {
+      const x = coords[k], z = coords[k + 1];
+      if (!isTileOpen(L, x, z)) continue;
+      const cx = pad + x * px, cz = pad + z * px;
+      if (!isTileOpen(L, x, z - 1)) { cg.moveTo(cx, cz); cg.lineTo(cx + px, cz); }
+      if (!isTileOpen(L, x, z + 1)) { cg.moveTo(cx, cz + px); cg.lineTo(cx + px, cz + px); }
+      if (!isTileOpen(L, x - 1, z)) { cg.moveTo(cx, cz); cg.lineTo(cx, cz + px); }
+      if (!isTileOpen(L, x + 1, z)) { cg.moveTo(cx + px, cz); cg.lineTo(cx + px, cz + px); }
+    }
+    cg.stroke();
+  } else {
+    cg.globalAlpha = 1;
+    for (let k = 0; k < coords.length; k += 2) {
+      const x = coords[k], z = coords[k + 1];
+      const i = z * L.W + x;
+      if (L.tile[i] === VOID) continue;
+      const r = L.rid[i];
+      cg.fillStyle = L.blocked[i] ? '#3a4458' : r >= 0 && L.rooms[r].role === 'vault' ? '#6a5a2a' : r >= 0 ? '#2a3444' : '#1c2430';
+      cg.fillRect(pad + x * px, pad + z * px, px, px);
+    }
+  }
+  cg.restore();
+}
+
+function ensureLevelMapCache(L, overlay, themeId, th, baseAlpha, sc) {
+  const T = LV.T;
+  const px = overlay ? Math.max(12, Math.min(28, Math.floor(1536 / Math.max(L.W, L.H)))) : 8;
+  const pad = overlay ? 6 : 2;
+  const lineW = overlay ? Math.max((1.6 / sc) * (px / T), px * 0.14) : 1;
+  if (
+    mapCacheMeta.valid &&
+    mapCacheMeta.mode === 'level' &&
+    mapCacheMeta.layoutRef === L &&
+    mapCacheMeta.overlay === overlay &&
+    mapCacheMeta.theme === themeId &&
+    (!overlay || (mapCacheMeta.alpha === baseAlpha && Math.abs(mapCacheMeta.lineW - lineW) < 0.35))
+  ) {
+    return;
+  }
+  const cw = L.W * px + pad * 2;
+  const ch = L.H * px + pad * 2;
+  if (mapCache.width !== cw || mapCache.height !== ch) {
+    mapCache.width = cw;
+    mapCache.height = ch;
+  } else {
+    mapCacheG.setTransform(1, 0, 0, 1, 0, 0);
+    mapCacheG.clearRect(0, 0, cw, ch);
+  }
+  mapCacheMeta.valid = true;
+  mapCacheMeta.mode = 'level';
+  mapCacheMeta.layoutRef = L;
+  mapCacheMeta.worldRef = null;
+  mapCacheMeta.overlay = overlay;
+  mapCacheMeta.theme = themeId;
+  mapCacheMeta.alpha = baseAlpha;
+  mapCacheMeta.px = px;
+  mapCacheMeta.pad = pad;
+  mapCacheMeta.lineW = lineW;
+  mapCacheMeta.strokeStyle = th.neon[0] || '#48c8e8';
+
+  const coords = [];
+  for (let z = 0; z < L.H; z++) {
+    for (let x = 0; x < L.W; x++) {
+      if (game.explored[z * L.W + x]) coords.push(x, z);
+    }
+  }
+  if (coords.length) stampLevelMapTiles(L, coords);
+}
+
+function buildHubRoyaleMapCache(w, overlay, baseAlpha) {
+  const h = w.royale || w.hub;
+  if (!h) return;
+  const ext = h.extent || HUB.extent;
+  const size = overlay ? 1024 : 512;
+  const pad = 8;
+  const scale = (size - pad * 2) / (2 * ext);
+  if (mapCache.width !== size || mapCache.height !== size) {
+    mapCache.width = size;
+    mapCache.height = size;
+  } else {
+    mapCacheG.setTransform(1, 0, 0, 1, 0, 0);
+    mapCacheG.clearRect(0, 0, size, size);
+  }
+  const cg = mapCacheG;
+  cg.save();
+  cg.setTransform(scale, 0, 0, scale, size * 0.5, size * 0.5);
+  if (overlay) {
+    cg.globalAlpha = baseAlpha * 0.55;
+    cg.strokeStyle = '#38a8c8';
+    cg.fillStyle = 'rgba(20, 48, 70, 0.25)';
+    cg.lineWidth = Math.max(0.25, 1.5 / scale);
+    for (const l of h.lots) {
+      cg.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
+      cg.strokeRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
+    }
+  } else {
+    cg.globalAlpha = 1;
+    cg.fillStyle = '#2a3444';
+    for (const l of h.lots) {
+      cg.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
+    }
+  }
+  cg.restore();
+  mapCacheMeta.valid = true;
+  mapCacheMeta.mode = 'hub';
+  mapCacheMeta.layoutRef = null;
+  mapCacheMeta.worldRef = w;
+  mapCacheMeta.overlay = overlay;
+  mapCacheMeta.theme = '';
+  mapCacheMeta.alpha = baseAlpha;
+  mapCacheMeta.halfW = (size * 0.5) / scale;
+}
+
 function drawMinimap() {
-  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale' && game.mode !== 'arcade')) return;
-  const c = $('#minimap'), g = c.getContext('2d');
+  if (opts.mapMode === 'off' || game.menu || !minimapEl || !minimapG || (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale' && game.mode !== 'arcade')) return;
+  const c = minimapEl, g = minimapG;
   const overlay = opts.mapMode === 'overlay';
-  const wantW = overlay ? Math.max(320, Math.round(c.clientWidth || 960)) : 220;
-  const wantH = overlay ? Math.max(320, Math.round(c.clientHeight || 600)) : 220;
+  const wantW = overlay ? minimapCssW : 220;
+  const wantH = overlay ? minimapCssH : 220;
   if (c.width !== wantW || c.height !== wantH) { c.width = wantW; c.height = wantH; }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, c.width, c.height);
@@ -3989,53 +4224,16 @@ function drawMinimap() {
     const pf = partyFocus();
     const midX = (overlay && !splitOverlay) ? pf.cx : L.W * T * 0.5;
     const midZ = (overlay && !splitOverlay) ? pf.cz : L.H * T * 0.5;
-    const th = THEME_BY_ID[game.level.theme].look;
+    const themeId = game.level.theme;
+    const th = THEME_BY_ID[themeId].look;
 
+    ensureLevelMapCache(L, overlay, themeId, th, baseAlpha, sc);
     applyCamMapTransform(midX, midZ, sc);
 
-    if (overlay) {
-      // Translucent architectural wireframe overlay aligned with camera & centered on player
-      g.save();
-      g.globalAlpha = baseAlpha * 0.45;
-      for (let z = 0; z < L.H; z++) {
-        for (let x = 0; x < L.W; x++) {
-          const i = z * L.W + x;
-          if (L.tile[i] === VOID || !game.explored[i] || L.blocked[i]) continue;
-          const r = L.rid[i];
-          g.fillStyle = r >= 0 && L.rooms[r].role === 'vault' ? '#b89438' : '#1c4460';
-          g.fillRect(x * T, z * T, T + 0.08, T + 0.08);
-        }
-      }
-      // Crisp glowing wall outlines along walkable-to-wall edges
-      g.globalAlpha = Math.min(1, baseAlpha * 1.45);
-      g.strokeStyle = th.neon[0] || '#48c8e8';
-      g.lineWidth = Math.max(1.6 / sc, T * 0.14);
-      g.beginPath();
-      const open = (x, z) => x >= 0 && z >= 0 && x < L.W && z < L.H && L.tile[z * L.W + x] !== VOID && !L.blocked[z * L.W + x];
-      for (let z = 0; z < L.H; z++) {
-        for (let x = 0; x < L.W; x++) {
-          const i = z * L.W + x;
-          if (!game.explored[i] || !open(x, z)) continue;
-          const wx = x * T, wz = z * T;
-          if (!open(x, z - 1)) { g.moveTo(wx, wz); g.lineTo(wx + T, wz); }
-          if (!open(x, z + 1)) { g.moveTo(wx, wz + T); g.lineTo(wx + T, wz + T); }
-          if (!open(x - 1, z)) { g.moveTo(wx, wz); g.lineTo(wx, wz + T); }
-          if (!open(x + 1, z)) { g.moveTo(wx + T, wz); g.lineTo(wx + T, wz + T); }
-        }
-      }
-      g.stroke();
-      g.restore();
-    } else {
-      for (let z = 0; z < L.H; z++) {
-        for (let x = 0; x < L.W; x++) {
-          const i = z * L.W + x;
-          if (L.tile[i] === VOID || !game.explored[i]) continue;
-          const r = L.rid[i];
-          g.fillStyle = L.blocked[i] ? '#3a4458' : r >= 0 && L.rooms[r].role === 'vault' ? '#6a5a2a' : r >= 0 ? '#2a3444' : '#1c2430';
-          g.fillRect(x * T, z * T, T + 0.12, T + 0.12);
-        }
-      }
-    }
+    // Blit cached static/explored tiles & wireframe walls in a single drawImage call
+    const invPx = T / mapCacheMeta.px;
+    const x0 = -mapCacheMeta.pad * invPx;
+    g.drawImage(mapCache, x0, x0, mapCache.width * invPx, mapCache.height * invPx);
 
     g.save();
     g.globalAlpha = iconAlpha;
@@ -4078,20 +4276,23 @@ function drawMinimap() {
     const splitOverlay = overlay && isSplitRendering();
     const midX = (overlay && !splitOverlay) ? pf.cx : 0;
     const midZ = (overlay && !splitOverlay) ? pf.cz : 0;
+    if (
+      !mapCacheMeta.valid ||
+      mapCacheMeta.mode !== 'hub' ||
+      mapCacheMeta.worldRef !== game.world ||
+      mapCacheMeta.overlay !== overlay ||
+      (overlay && mapCacheMeta.alpha !== baseAlpha)
+    ) {
+      buildHubRoyaleMapCache(game.world, overlay, baseAlpha);
+    }
     if (!overlay) {
       g.fillStyle = '#141a24'; g.fillRect(0, 0, S, S);
     }
     applyCamMapTransform(midX, midZ, sc);
     g.save();
+    // Blit cached Hub/Royale lot polygons in a single drawImage call
+    g.drawImage(mapCache, -mapCacheMeta.halfW, -mapCacheMeta.halfW, mapCacheMeta.halfW * 2, mapCacheMeta.halfW * 2);
     if (overlay) {
-      g.globalAlpha = baseAlpha * 0.55;
-      g.strokeStyle = '#38a8c8';
-      g.fillStyle = 'rgba(20, 48, 70, 0.25)';
-      g.lineWidth = 1.5 / sc;
-      for (const l of h.lots) {
-        g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
-        g.strokeRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
-      }
       g.globalAlpha = iconAlpha;
       if (game.world.royale) {
         const B = h.arenaR;
@@ -4103,8 +4304,6 @@ function drawMinimap() {
         g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.stroke();
       }
     } else {
-      g.fillStyle = '#2a3444';
-      for (const l of h.lots) g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
       if (game.world.royale) {
         const B = h.arenaR;
         g.strokeStyle = '#ff2a6d'; g.lineWidth = 2 / sc;
@@ -4186,28 +4385,41 @@ function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {
 }
 function resize() {
   // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.max(64, Math.floor(canvas.clientWidth * dpr));
-  canvas.height = Math.max(64, Math.floor(canvas.clientHeight * dpr));
+  const maxDpr = (opts.resScale || 0.75) <= 0.75 ? 1 : 1.5;
+  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+  canvasCssW = canvas.clientWidth || window.innerWidth || 1;
+  canvasCssH = canvas.clientHeight || window.innerHeight || 1;
+  canvas.width = Math.max(64, Math.floor(canvasCssW * dpr));
+  canvas.height = Math.max(64, Math.floor(canvasCssH * dpr));
   if (renderer) { renderer.setRenderScale(opts.resScale / dpr); renderer.setQuality(opts.lighting); }
-  fxCanvas.width = Math.floor(fxCanvas.clientWidth * dpr);
-  fxCanvas.height = Math.floor(fxCanvas.clientHeight * dpr);
+  fxCanvas.width = Math.floor((fxCanvas.clientWidth || canvasCssW) * dpr);
+  fxCanvas.height = Math.floor((fxCanvas.clientHeight || canvasCssH) * dpr);
+  fxCanvas._dpr = dpr;
+  fxWasEmpty = true;
+  updateMinimapSize();
   layoutPersonalMenuPanes();
 }
 window.addEventListener('resize', resize);
 const U = new Float32Array(UNIFORM_VEC4S * 4);
+const _hudSkillKeys = [];
+const _onOpenCharCb = (idx) => {
+  if (!game.menu) {
+    if (isSplitRendering()) openPersonalMenu(idx, 'inventory');
+    else openInventory(game.charTab || 'gear', idx);
+  }
+};
+const _hudExtra = { players, skillKeys: _hudSkillKeys, onOpenChar: _onOpenCharCb, isSplit: false };
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   fpsAcc += dt; fpsN++;
-  if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
+  if (fpsAcc > 0.5) { if (fpsEl) fpsEl.textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = isGameplayMode() && !game.menu && !busy;
   const splitNow = isSplitRendering();
-  document.body.classList.toggle('split-screen', splitNow);
-  document.body.dataset.splitCount = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
+  setBodySplitState(splitNow);
   padStates = gamepad.pollAll(dt, (si) => isPadInMenu(si), opts.padStyle);
   padState = padStateForPlayer(0) || IDLE_PAD_STATE;
   if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
@@ -4255,9 +4467,15 @@ function frame(now) {
   updateCamera(dt, now);
   drawMinimap();
   let nActors = 0;
+  const needActorUpload = playing || actorsDirty;
   if (sim && isGameplayMode()) {
-    nActors = sim.pack(players);
-    renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
+    if (needActorUpload) {
+      nActors = sim.pack(players);
+      lastPackedActors = nActors;
+      renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
+    } else {
+      nActors = lastPackedActors;
+    }
     pickHover();
     const p0Pad = padStateForPlayer(0);
     const usePad = !!(p0Pad && p0Pad.active && !game.menu && !personalMenus[0]);
@@ -4273,12 +4491,13 @@ function frame(now) {
       };
     }) : null;
     if (splitNow) {
-      const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
+      const W = canvasCssW, H = canvasCssH;
       const splitCount = players.length === 2 ? 2 : 4;
-      const dpr = fxCanvas.width / Math.max(1, fxCanvas.clientWidth) || 1;
+      const dpr = fxCanvas._dpr || 1;
       fxg.setTransform(1, 0, 0, 1, 0, 0);
       fxg.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
       fxg.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fxWasEmpty = false;
       const padAims = players.map((p) => {
         const ps = padStateForPlayer(p.idx);
         return {
@@ -4346,12 +4565,12 @@ function frame(now) {
         fxg.setTransform(dpr, 0, 0, dpr, 0, 0);
         drawSplitChrome(fxg, W, H, splitCount, players, personalMenus);
       }
-    } else {
-      const floorPt = usePad ? [padAim.x, padAim.z] : (!game.menu && hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
+    } else if (!game.menu) {
+      const floorPt = usePad ? [padAim.x, padAim.z] : (hover.x >= 0 ? cursorFloor(hover.x, hover.y) : null);
       const uiHover = usePad ? { x: padAim.sx, y: padAim.sy } : hover;
       const uiEnemy = usePad ? padAim.enemy : (hover.enemy || player.target);
       const p0Cur = cursorForPlayer(0);
-      labels = drawOverlay(fxg, game.menu ? null : sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
+      labels = drawOverlay(fxg, sim, project, usePad ? null : hover.loot, uiEnemy, anyLabelsHeld, {
         textScale: opts.textScale || 1,
         cursorStyle: p0Cur.style || 'reticle',
         cursorViz: p0Cur.viz || 'lock',
@@ -4366,58 +4585,81 @@ function frame(now) {
         padAiming: padAim.aiming,
         party: partyUi,
       });
-    }
-    updateHud(sim, game.hero, {
-      players,
-      skillKeys: players.map((p) => padLabelsForPlayer(p.idx)),
-      onOpenChar: (idx) => { if (!game.menu) { if (isSplitRendering()) openPersonalMenu(idx, 'inventory'); else openInventory(game.charTab || 'gear', idx); } },
-    });
-    // Keep split-screen HUD clean without colliding with per-quadrant chrome or split dividers
-    if (splitNow) {
-      for (const hid of ['#loc', '#hint', '#coopBadge', '#partyHud', '#bars', '#xpbar']) {
-        const el = $(hid);
-        if (el) el.classList.add('hidden');
-      }
+      fxWasEmpty = false;
     } else {
-      for (const hid of ['#loc', '#hint']) {
-        const el = $(hid);
-        if (el) el.classList.remove('hidden');
+      if (!fxWasEmpty) {
+        fxg.setTransform(1, 0, 0, 1, 0, 0);
+        fxg.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+        fxWasEmpty = true;
       }
+      labels = [];
     }
-    const rh = $('#royaleHud');
-    if (rh) {
+    _hudSkillKeys.length = players.length;
+    for (let i = 0; i < players.length; i++) _hudSkillKeys[i] = padLabelsForPlayer(players[i].idx);
+    _hudExtra.players = players;
+    _hudExtra.isSplit = splitNow;
+    updateHud(sim, game.hero, _hudExtra);
+    // Keep split-screen HUD clean without colliding with per-quadrant chrome or split dividers
+    if (splitNow !== prevLocHintHidden) {
+      prevLocHintHidden = splitNow;
+      if (locEl) locEl.classList.toggle('hidden', splitNow);
+      if (hintEl) hintEl.classList.toggle('hidden', splitNow);
+    }
+    if (royaleHudEl) {
       if (game.mode === 'arcade' && sim.arcade) {
         const ar = sim.arcade;
         if (ar.score > arcadeBest) saveArcadeBest(ar.score);
         const mult = 1 + Math.min(7, Math.floor(ar.combo / 4));
         const cTag = ar.combo >= 2 ? `<span class="rb">×${mult} (${ar.combo})</span>` : '<span>×1</span>';
-        rh.innerHTML = `<span class="rw">FLOOR ${ar.floor}</span><span>SCORE <b>${ar.score.toLocaleString()}</b></span>${cTag}<span>PODS <b>${ar.spawnersLeft}</b></span><span>BEST <b>${Math.max(arcadeBest, ar.score).toLocaleString()}</b></span>`;
-        rh.classList.remove('hidden');
+        const rhHtml = `<span class="rw">FLOOR ${ar.floor}</span><span>SCORE <b>${ar.score.toLocaleString()}</b></span>${cTag}<span>PODS <b>${ar.spawnersLeft}</b></span><span>BEST <b>${Math.max(arcadeBest, ar.score).toLocaleString()}</b></span>`;
+        if (rhHtml !== prevRoyaleHtml) { prevRoyaleHtml = rhHtml; royaleHudEl.innerHTML = rhHtml; }
+        if (prevRoyaleHidden) { prevRoyaleHidden = false; royaleHudEl.classList.remove('hidden'); }
       } else if (game.mode === 'royale' && sim.royale) {
         const ry = sim.royale;
-        const left = ry.pending.length + sim.enemies.filter((e) => !e.dying).length;
+        let aliveEnemies = 0;
+        for (let i = 0; i < sim.enemies.length; i++) if (!sim.enemies[i].dying) aliveEnemies++;
+        const left = ry.pending.length + aliveEnemies;
         const tag = ry.state === 'intermission'
           ? `NEXT WAVE ${ry.wave + 1} IN <b>${Math.max(0, ry.timer).toFixed(1)}s</b>`
           : `LEFT <b>${left}</b>`;
         const bTag = ry.bossWave && ry.state === 'active' ? ' <span class="rb">· BOSS</span>' : '';
         const bestShow = Math.max(royaleBest, ry.state === 'intermission' ? ry.wave : Math.max(0, ry.wave - 1));
-        rh.innerHTML = `<span class="rw">WAVE ${Math.max(1, ry.wave)}${bTag}</span><span>${tag}</span><span>KILLS <b>${ry.kills}</b></span><span>BEST <b>W${bestShow}</b></span>`;
-        rh.classList.remove('hidden');
-      } else {
-        rh.classList.add('hidden');
+        const rhHtml = `<span class="rw">WAVE ${Math.max(1, ry.wave)}${bTag}</span><span>${tag}</span><span>KILLS <b>${ry.kills}</b></span><span>BEST <b>W${bestShow}</b></span>`;
+        if (rhHtml !== prevRoyaleHtml) { prevRoyaleHtml = rhHtml; royaleHudEl.innerHTML = rhHtml; }
+        if (prevRoyaleHidden) { prevRoyaleHidden = false; royaleHudEl.classList.remove('hidden'); }
+      } else if (!prevRoyaleHidden) {
+        prevRoyaleHidden = true;
+        royaleHudEl.classList.add('hidden');
       }
     }
-    canvas.style.cursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
-  } else { labels = drawOverlay(fxg, null, project); }
+    const nextCursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
+    if (nextCursor !== prevCanvasCursor) {
+      prevCanvasCursor = nextCursor;
+      canvas.style.cursor = nextCursor;
+    }
+  } else {
+    lastPackedActors = 0;
+    if (!fxWasEmpty) {
+      fxg.setTransform(1, 0, 0, 1, 0, 0);
+      fxg.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+      fxWasEmpty = true;
+    }
+    labels = [];
+  }
   // interaction prompt (hidden when split-screen uses per-quadrant chrome)
   const it = playing && !splitNow ? nearestInteract() : null;
-  const pr = $('#prompt');
-  if (it) {
-    const p1Pad = p1PadInfo();
-    const keyLbl = p1Pad ? padLabels(opts.padStyle === 'auto' ? p1Pad.style : opts.padStyle, padBinds).interact : bindLabel(binds, 'interact');
-    pr.innerHTML = `<kbd>${keyLbl}</kbd>${it.label}`;
-    pr.classList.remove('hidden');
-  } else pr.classList.add('hidden');
+  if (promptEl) {
+    if (it) {
+      const p1Pad = p1PadInfo();
+      const keyLbl = p1Pad ? padLabels(opts.padStyle === 'auto' ? p1Pad.style : opts.padStyle, padBinds).interact : bindLabel(binds, 'interact');
+      const pHtml = `<kbd>${keyLbl}</kbd>${it.label}`;
+      if (pHtml !== prevPromptHtml) { prevPromptHtml = pHtml; promptEl.innerHTML = pHtml; }
+      if (prevPromptHidden) { prevPromptHidden = false; promptEl.classList.remove('hidden'); }
+    } else if (!prevPromptHidden) {
+      prevPromptHidden = true;
+      promptEl.classList.add('hidden');
+    }
+  }
 
   const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
   const pos = (splitNow && player._camPos) ? player._camPos.slice() : camPos();
@@ -4465,12 +4707,13 @@ function frame(now) {
   // Pack P1 into U[56..79] and P2..P4 into coopPlayerBuf (all 4 rendered as full 8-slot SDF characters!)
   writePlayerSlot(U, 56, player, game.hero, sim, fy, isLevel);
   const nCoop = Math.max(0, Math.min(3, players.length - 1));
-  if (nCoop > 0) {
+  if (nCoop > 0 && needActorUpload) {
     for (let i = 0; i < nCoop; i++) {
       writePlayerSlot(coopPlayerBuf, i * 24, players[i + 1], game.heroes[i + 1], sim, fy, isLevel);
     }
     renderer.setCoopPlayers(coopPlayerBuf, nCoop);
   }
+  actorsDirty = false;
   U[80] = sim && (isLevel || isRoyale) ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = nCoop;
   if (sim && (isLevel || isRoyale) && sim.craterDirty) {
     renderer.setCraters(sim.craterBuf, sim.nCraters);

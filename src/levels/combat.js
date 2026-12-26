@@ -114,6 +114,60 @@ export const CRATER_FLOATS = 8;
 const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const angDiff = (a, b) => { const d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); };
 
+// Precomputed rarity RGB table & hoisted pack() color constants (zero per-frame allocs)
+const RARITY_RGB = RARITY.map((r) => hex(r.color));
+const COL_FLASH = [1, 0.9, 0.8];
+const COL_GRENADE_L = [1, 0.5, 0.15];
+const COL_NAPALM = [1, 0.3, 0.08];
+const COL_FRAG = [1, 0.55, 0.15];
+const COL_ROOT = [0.45, 0.92, 1.0];
+const COL_CORRUPT = [0.35, 1.0, 0.65];
+const COL_VULN = [1.0, 0.3, 0.9];
+const COL_SPAWNER = [0.95, 0.2, 1.0];
+const COL_LEADER_RING = [1, 0.75, 0.15];
+const COL_STIM = [0.22, 1, 0.55];
+const COL_OVERDRIVE = [0.05, 0.95, 1.0];
+const COL_BOMB = [1.0, 0.18, 0.65];
+const COL_CHIP = [1, 0.8, 0.15];
+const PACK_NEAR_R = 36;
+
+const cmpD2 = (a, b) => a._d2 - b._d2;
+
+function isNearAny(x, z, r, players) {
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    if (Math.abs(x - p.x) < r && Math.abs(z - p.z) < r) return true;
+  }
+  return false;
+}
+
+function minDistSq(x, z, players) {
+  let m = 1e18;
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    const dx = x - p.x, dz = z - p.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < m) m = d2;
+  }
+  return m;
+}
+
+function sortLightIdx(idx, score, n) {
+  let gap = 1;
+  while (gap < n) gap = gap * 3 + 1;
+  for (gap = (gap - 1) / 3; gap >= 1; gap = (gap - 1) / 3) {
+    for (let i = gap; i < n; i++) {
+      const k = idx[i], s = score[k];
+      let j = i;
+      while (j >= gap && score[idx[j - gap]] > s) {
+        idx[j] = idx[j - gap];
+        j -= gap;
+      }
+      idx[j] = k;
+    }
+  }
+}
+
 function makePlayerState(hero, idx) {
   return {
     idx,
@@ -177,6 +231,57 @@ export class Sim {
     this.nLights = 0;
     this.count = 0;
     this.shake = 0;
+
+    // Reusable scratch buffers for zero-allocation pack() & update()
+    this._lightCap = 256;
+    this._lightTmp = new Float32Array(256 * DLIGHT_FLOATS);
+    this._lightScore = new Float32Array(256);
+    this._lightIdx = new Int32Array(256);
+    this._nearEnemies = [];
+    this._nearBodies = [];
+    this._alivePlayers = [];
+    this._activeLeaders = [];
+    this._singlePlayer = [null];
+    this._packPlayers = null;
+    this._packN = 0;
+    this._packNLights = 0;
+    this._nearFn = (x, z, r) => isNearAny(x, z, r, this._packPlayers);
+    this._putFn = (x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by, e0, e1, e2, e3, f0, f1, f2, f3) => {
+      const n = this._packN;
+      if (n >= MAX_ACTORS) return;
+      const B = this.buf, o = n * ACTOR_FLOATS;
+      B[o] = x; B[o + 1] = y; B[o + 2] = z; B[o + 3] = type;
+      B[o + 4] = yaw; B[o + 5] = phase; B[o + 6] = scale; B[o + 7] = flash;
+      B[o + 8] = col[0]; B[o + 9] = col[1]; B[o + 10] = col[2]; B[o + 11] = emit;
+      B[o + 12] = aux0; B[o + 13] = aux1; B[o + 14] = br; B[o + 15] = by;
+      if (e0 !== undefined) { B[o + 16] = e0; B[o + 17] = e1; B[o + 18] = e2; B[o + 19] = e3; }
+      if (f0 !== undefined) { B[o + 20] = f0; B[o + 21] = f1; B[o + 22] = f2; B[o + 23] = f3; }
+      this._packN = n + 1;
+    };
+    this._lightFn = (x, y, z, radius, col, inten) => {
+      if (inten <= 0.01 || !isNearAny(x, z, PACK_NEAR_R, this._packPlayers)) return;
+      const i = this._packNLights;
+      if (i >= this._lightCap) {
+        const nextCap = this._lightCap * 2;
+        const nt = new Float32Array(nextCap * DLIGHT_FLOATS);
+        nt.set(this._lightTmp);
+        const ns = new Float32Array(nextCap);
+        ns.set(this._lightScore);
+        const ni = new Int32Array(nextCap);
+        ni.set(this._lightIdx);
+        this._lightCap = nextCap;
+        this._lightTmp = nt;
+        this._lightScore = ns;
+        this._lightIdx = ni;
+      }
+      const o = i * DLIGHT_FLOATS, tmp = this._lightTmp;
+      tmp[o] = x; tmp[o + 1] = y; tmp[o + 2] = z; tmp[o + 3] = radius;
+      tmp[o + 4] = col[0]; tmp[o + 5] = col[1]; tmp[o + 6] = col[2]; tmp[o + 7] = inten;
+      this._lightScore[i] = minDistSq(x, z, this._packPlayers) - radius * radius;
+      this._lightIdx[i] = i;
+      this._packNLights = i + 1;
+    };
+
     this.phys = new Physics({ nav: ctx.nav, floorY: ctx.floorY, specs: ctx.bodies || [], sim: this });
     this.royale = ctx.royale ? {
       wave: 0,
@@ -254,15 +359,28 @@ export class Sim {
 
   // Compute live combat bonuses from active squad LAN auras + personal buffs + zones!
   liveMods(st) {
-    const m = { dmg: 0, haste: 0, move: 0, crit: 0, critDmg: 0, armorPct: 0, dr: 0, regen: 0, enRegen: 0, cdr: 0, dodge: 0, leech: 0, thorns: 0, slow: 0, weaken: 0 };
-    for (const a of this.lanAuras) {
+    let m = st._lm;
+    if (!m) m = st._lm = { dmg: 0, haste: 0, move: 0, crit: 0, critDmg: 0, armorPct: 0, dr: 0, regen: 0, enRegen: 0, cdr: 0, dodge: 0, leech: 0, thorns: 0, slow: 0, weaken: 0 };
+    else {
+      m.dmg = 0; m.haste = 0; m.move = 0; m.crit = 0; m.critDmg = 0;
+      m.armorPct = 0; m.dr = 0; m.regen = 0; m.enRegen = 0; m.cdr = 0;
+      m.dodge = 0; m.leech = 0; m.thorns = 0; m.slow = 0; m.weaken = 0;
+    }
+    const auras = this.lanAuras;
+    for (let i = 0; i < auras.length; i++) {
+      const a = auras[i];
       if (a.left <= 0) continue;
       const k = a.mult || 1;
-      for (const [key, val] of Object.entries(a.buff || {})) {
-        if (key in m) m[key] += val * k;
+      const bf = a.buff;
+      if (bf) {
+        for (const key in bf) {
+          if (key in m) m[key] += bf[key] * k;
+        }
       }
     }
-    for (const b of st.buffs) {
+    const buffs = st.buffs;
+    for (let i = 0; i < buffs.length; i++) {
+      const b = buffs[i];
       if (b.left <= 0) continue;
       if (b.dr) m.dr += b.dr;
       if (b.haste) m.haste += b.haste;
@@ -276,7 +394,9 @@ export class Sim {
     // Check if standing in a friendly Quarantine dome
     const pl = this.players[st.idx];
     if (pl) {
-      for (const z of this.zones) {
+      const zones = this.zones;
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
         if (z.kind === 'quarantine' && Math.hypot(pl.x - z.x, pl.z - z.z) <= z.r) {
           m.dr += z.dr || 25;
         }
@@ -1582,16 +1702,34 @@ export class Sim {
     return best;
   }
 
+  _tickDot(e, dt, key, dpsKey, accKey, ownKey, col) {
+    if (e[key] <= 0) return false;
+    e[key] -= dt;
+    e[accKey] = (e[accKey] || 0) + e[dpsKey] * dt;
+    if (e[accKey] >= 1 || (e[key] <= 0 && e[accKey] > 0.25)) {
+      const v = Math.max(1, Math.round(e[accKey])); e[accKey] = 0;
+      this.floaters.push({ x: e.x + (this.R() - 0.5) * 0.4, y: (e.A.by + 0.6) * e.scale, z: e.z, text: String(v), col, t: 0.25 });
+      this.damage(e, v, false, 0, 0, 0, true, e[ownKey] ?? 0);
+      if (e.dying) return true;
+    }
+    if (e[key] <= 0) e[dpsKey] = 0;
+    return false;
+  }
+
   // ------------------------------------------------------------ simulation step
   update(dt, playersInput, inputs) {
     this.time += dt;
     this.shake = Math.max(0, this.shake - dt * 1.5);
-    const players = Array.isArray(playersInput) ? playersInput : [playersInput];
+    let players;
+    if (Array.isArray(playersInput)) players = playersInput;
+    else { this._singlePlayer[0] = playersInput; players = this._singlePlayer; }
     this.players = players;
     this.player = players[0] || null;
 
     // Tick squad LAN auras (sustained reserved auras stay live while owner is up; timed bursts count down)
-    for (const a of this.lanAuras) {
+    let w = 0;
+    for (let i = 0; i < this.lanAuras.length; i++) {
+      const a = this.lanAuras[i];
       if (a.reserved) {
         const own = this.pStates[a.ownerIdx];
         if (!own || own.downed || own.reservedLan !== a.id) {
@@ -1613,11 +1751,13 @@ export class Sim {
       } else {
         a.left -= dt;
       }
+      if (a.left > 0) this.lanAuras[w++] = a;
     }
-    this.lanAuras = this.lanAuras.filter((a) => a.left > 0);
+    this.lanAuras.length = w;
 
     // Per-player timers, buffs, shield recharge, regen, dashes, revives
-    const alivePlayers = [];
+    const alivePlayers = this._alivePlayers;
+    alivePlayers.length = 0;
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       const st = this.stateOf(p);
@@ -1635,8 +1775,13 @@ export class Sim {
       st.invuln = Math.max(0, st.invuln - dt);
       st.swing = Math.max(0, st.swing - dt * 5);
       st.hurtFlash = Math.max(0, (st.hurtFlash || 0) - dt * 3);
-      for (const b of st.buffs) b.left -= dt;
-      st.buffs = st.buffs.filter((b) => b.left > 0);
+      let bw = 0;
+      for (let bi = 0; bi < st.buffs.length; bi++) {
+        const b = st.buffs[bi];
+        b.left -= dt;
+        if (b.left > 0) st.buffs[bw++] = b;
+      }
+      st.buffs.length = bw;
 
       if (!st.downed && h.hp > 0) {
         alivePlayers.push(p);
@@ -1708,17 +1853,23 @@ export class Sim {
     }
 
     // Delayed orbital strikes
-    for (const sk of this.strikes) {
+    w = 0;
+    for (let i = 0; i < this.strikes.length; i++) {
+      const sk = this.strikes[i];
       sk.t += dt;
       if (sk.t >= sk.delay) {
         sk.done = true;
         this.burst(sk.x, sk.z, sk.ab, true, 1, sk.owner || 0);
+      } else {
+        this.strikes[w++] = sk;
       }
     }
-    this.strikes = this.strikes.filter((sk) => !sk.done);
+    this.strikes.length = w;
 
     // Lingering ground zones (Quarantine, Med-Beacon, Static Cloud, Blackwall Vortex, Napalm, Auto-Turret)
-    for (const z of this.zones) {
+    w = 0;
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
       z.left -= dt;
       z.tickT -= dt;
       const ost = this.stateOf(z.owner || 0);
@@ -1772,18 +1923,23 @@ export class Sim {
       if (z.left <= 0 && z.kind === 'vortex') {
         this.burst(z.x, z.z, Object.assign({}, ABILITIES.crash, { radius: z.r, mult: ost.ab.nova.mult * 0.9, crater: 0 }), true, 1, ost.idx);
       }
+      if (z.left > 0) this.zones[w++] = z;
     }
-    this.zones = this.zones.filter((z) => z.left > 0);
+    this.zones.length = w;
 
     // Grenades in flight
-    for (const g of this.grenades) {
+    w = 0;
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
       g.t += dt;
       if (g.t >= g.fuse) {
         g.done = true;
         this.burst(g.x1, g.z1, g.ab, true, 1, g.owner || 0);
+      } else {
+        this.grenades[w++] = g;
       }
     }
-    this.grenades = this.grenades.filter((g) => !g.done);
+    this.grenades.length = w;
 
     this.updateFlow(alivePlayers);
     if (this.royale) this.updateRoyale(dt, alivePlayers);
@@ -1792,17 +1948,26 @@ export class Sim {
         this.arcade.comboT -= dt;
         if (this.arcade.comboT <= 0) this.arcade.combo = 0;
       }
-      this.arcade.spawnersLeft = this.enemies.filter((o) => !o.dying && o.A.spawner).length;
+      let spCnt = 0;
+      for (let i = 0; i < this.enemies.length; i++) { const o = this.enemies[i]; if (!o.dying && o.A.spawner) spCnt++; }
+      this.arcade.spawnersLeft = spCnt;
     }
     const nav = this.nav;
     const anyAlive = alivePlayers.length > 0;
 
     // Update squad leader LAN aura flags + occasional glowing enemy LAN link beams!
-    const activeLeaders = this.enemies.filter((e) => !e.dying && e.leader);
-    for (const e of this.enemies) {
+    const activeLeaders = this._activeLeaders;
+    activeLeaders.length = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.dying && e.leader) activeLeaders.push(e);
+    }
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       e.leaderBuffed = false;
       if (e.dying || e.leader || e.boss) continue;
-      for (const ld of activeLeaders) {
+      for (let j = 0; j < activeLeaders.length; j++) {
+        const ld = activeLeaders[j];
         if (ld.pack === e.pack && Math.hypot(ld.x - e.x, ld.z - e.z) < 11) {
           e.leaderBuffed = true;
           if (ld.state !== 'idle' && this.R() < dt * 0.45 && this.beams.length < 18) {
@@ -1814,7 +1979,8 @@ export class Sim {
     }
 
     // Enemies
-    for (const e of this.enemies) {
+    for (let ei = 0; ei < this.enemies.length; ei++) {
+      const e = this.enemies[ei];
       e.flash = Math.max(0, e.flash - dt * 7);
       if (e.dying) { e.dying += dt; continue; }
 
@@ -1826,22 +1992,9 @@ export class Sim {
       e.shred = Math.max(0, e.shred - dt); if (e.shred <= 0) e.shredAmt = 0;
       e.weaken = Math.max(0, e.weaken - dt); if (e.weaken <= 0) e.weakenAmt = 0;
 
-      const tickDot = (key, dpsKey, accKey, ownKey, col) => {
-        if (e[key] <= 0) return false;
-        e[key] -= dt;
-        e[accKey] = (e[accKey] || 0) + e[dpsKey] * dt;
-        if (e[accKey] >= 1 || (e[key] <= 0 && e[accKey] > 0.25)) {
-          const v = Math.max(1, Math.round(e[accKey])); e[accKey] = 0;
-          this.floaters.push({ x: e.x + (this.R() - 0.5) * 0.4, y: (e.A.by + 0.6) * e.scale, z: e.z, text: String(v), col, t: 0.25 });
-          this.damage(e, v, false, 0, 0, 0, true, e[ownKey] ?? 0);
-          if (e.dying) return true;
-        }
-        if (e[key] <= 0) e[dpsKey] = 0;
-        return false;
-      };
-      if (tickDot('burn', 'burnDps', 'burnAcc', 'burnOwner', '#ff9a3a')) continue;
-      if (tickDot('corrupt', 'corruptDps', 'corruptAcc', 'corruptOwner', '#45ffaa')) continue;
-      if (tickDot('bleed', 'bleedDps', 'bleedAcc', 'bleedOwner', '#ff3060')) continue;
+      if (this._tickDot(e, dt, 'burn', 'burnDps', 'burnAcc', 'burnOwner', '#ff9a3a')) continue;
+      if (this._tickDot(e, dt, 'corrupt', 'corruptDps', 'corruptAcc', 'corruptOwner', '#45ffaa')) continue;
+      if (this._tickDot(e, dt, 'bleed', 'bleedDps', 'bleedAcc', 'bleedOwner', '#ff3060')) continue;
 
       const A = e.A;
       // Gauntlet Arcade destructible Spawner Pod: hovers, pulses, and warps in swarm minions until smashed!
@@ -1855,7 +2008,8 @@ export class Sim {
             e.cd -= dt;
             if (e.cd <= 0) {
               e.cd = Math.max(2.4, 4.2 - this.depth * 0.12) + this.R() * 1.1;
-              const liveMobs = this.enemies.filter((o) => !o.dying && !o.A.spawner).length;
+              let liveMobs = 0;
+              for (let mi = 0; mi < this.enemies.length; mi++) { const o = this.enemies[mi]; if (!o.dying && !o.A.spawner) liveMobs++; }
               if (liveMobs < Math.round(30 * this.scale.capMult)) {
                 const pool = ROSTER[this.level.theme] || ROSTER.drains;
                 const nSpawn = this.scale.players >= 3 ? 3 : 2;
@@ -2007,18 +2161,24 @@ export class Sim {
       } else e.speed01 *= Math.exp(-dt * 8);
       if (A.type === A_DRONE) e.phase += dt * 1.5;
     }
-    this.enemies = this.enemies.filter((e) => !e.dying || e.dying < 0.7);
+    w = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.dying || e.dying < 0.7) this.enemies[w++] = e;
+    }
+    this.enemies.length = w;
 
     // Props
     const P = this.phys;
     if (P.bodies.length) {
-      for (const p of alivePlayers) {
+      for (let i = 0; i < alivePlayers.length; i++) {
+        const p = alivePlayers[i];
         if (!this.stateOf(p).menuOpen) P.pushCharacter(p, 0.35, 80, dt);
       }
-      for (const e of this.enemies) {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
         if (e.dying) continue;
-        const nearP = players.some((p) => Math.abs(e.x - p.x) < 42 && Math.abs(e.z - p.z) < 42);
-        if (nearP) P.pushCharacter(e, e.r, 60 * (e.A.bulk || 1) * (e.boss ? 4 : 1), dt);
+        if (isNearAny(e.x, e.z, 42, players)) P.pushCharacter(e, e.r, 60 * (e.A.bulk || 1) * (e.boss ? 4 : 1), dt);
       }
     }
     P.update(dt, alivePlayers);
@@ -2125,26 +2285,47 @@ export class Sim {
         }
       }
     }
-    this.shots = this.shots.filter((s) => s.life > 0);
+    w = 0;
+    for (let i = 0; i < this.shots.length; i++) {
+      if (this.shots[i].life > 0) this.shots[w++] = this.shots[i];
+    }
+    this.shots.length = w;
 
     // Contagion pulses
     if (this.contagion.length) {
       const list = this.contagion; this.contagion = [];
-      for (const [x, z, ownerIdx] of list.slice(0, 4)) {
+      const nCont = Math.min(4, list.length);
+      for (let i = 0; i < nCont; i++) {
+        const [x, z, ownerIdx] = list[i];
         const ost = this.stateOf(ownerIdx || 0);
         const ab = Object.assign({}, ABILITIES.crash, { id: 'crash', radius: 3.8, stun: 0.8, mult: (ost.ab.nova ? ost.ab.nova.mult : 1.0) * 0.55, crater: 0 });
         this.burst(x, z, ab, true, 1, ost.idx);
       }
     }
 
-    for (const f of this.fx) f.t += dt;
-    this.fx = this.fx.filter((f) => f.t < f.life);
-    for (const b of this.beams) b.t += dt;
-    this.beams = this.beams.filter((b) => b.t < b.life);
-    for (const f of this.floaters) f.t += dt;
-    this.floaters = this.floaters.filter((f) => f.t < 0.9);
-    for (const l of this.loot) l.t += dt;
-    for (const p of alivePlayers) this.pickup(p, null);
+    w = 0;
+    for (let i = 0; i < this.fx.length; i++) {
+      const f = this.fx[i];
+      f.t += dt;
+      if (f.t < f.life) this.fx[w++] = f;
+    }
+    this.fx.length = w;
+    w = 0;
+    for (let i = 0; i < this.beams.length; i++) {
+      const b = this.beams[i];
+      b.t += dt;
+      if (b.t < b.life) this.beams[w++] = b;
+    }
+    this.beams.length = w;
+    w = 0;
+    for (let i = 0; i < this.floaters.length; i++) {
+      const f = this.floaters[i];
+      f.t += dt;
+      if (f.t < 0.9) this.floaters[w++] = f;
+    }
+    this.floaters.length = w;
+    for (let i = 0; i < this.loot.length; i++) this.loot[i].t += dt;
+    for (let i = 0; i < alivePlayers.length; i++) this.pickup(alivePlayers[i], null);
   }
 
   miniBlast(s, directHit) {
@@ -2217,11 +2398,12 @@ export class Sim {
     }
     if (ry.pending.length) {
       ry.spawnT -= dt;
-      const aliveEnemies = this.enemies.filter((e) => !e.dying).length;
+      let aliveEnemies = 0;
+      for (let i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dying) aliveEnemies++;
       if (ry.spawnT <= 0 && aliveEnemies < 28) {
         const batch = Math.min(ry.pending.length, ry.wave >= 5 ? 3 : 2);
         const cands = ry.spawns.filter(([sx, sz]) => {
-          const minD = Math.min(...alivePlayers.map((p) => Math.hypot(p.x - sx, p.z - sz)));
+          const minD = Math.sqrt(minDistSq(sx, sz, alivePlayers));
           return minD >= 15 && minD <= 48;
         });
         const useList = cands.length ? cands : ry.spawns;
@@ -2240,7 +2422,8 @@ export class Sim {
         ry.spawnT = Math.max(0.32, 0.72 - ry.wave * 0.03);
       }
     }
-    const living = this.enemies.filter((e) => !e.dying).length;
+    let living = 0;
+    for (let i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dying) living++;
     if (ry.pending.length === 0 && living === 0) {
       const credBonus = 35 + ry.wave * 18;
       const xpBonus = 30 + ry.wave * 15;
@@ -2269,53 +2452,37 @@ export class Sim {
     }
   }
 
-  // ------------------------------------------------------------ render packing
+  // ------------------------------------------------------------ render packing (zero-allocation)
   pack(playersInput) {
-    const players = Array.isArray(playersInput) ? playersInput : [playersInput];
-    let cx = 0, cz = 0;
-    for (const p of players) { cx += p.x; cz += p.z; }
-    cx /= players.length; cz /= players.length;
-    const center = { x: cx, z: cz };
+    let players;
+    if (Array.isArray(playersInput)) players = playersInput;
+    else { this._singlePlayer[0] = playersInput; players = this._singlePlayer; }
+    this._packPlayers = players;
+    this._packN = 0;
+    this._packNLights = 0;
 
-    const B = this.buf, F = ACTOR_FLOATS;
-    let n = 0;
-    const put = (x, y, z, type, yaw, phase, scale, flash, col, emit, aux0, aux1, br, by, e4, f4) => {
-      if (n >= MAX_ACTORS) return;
-      const o = n * F;
-      B[o] = x; B[o + 1] = y; B[o + 2] = z; B[o + 3] = type;
-      B[o + 4] = yaw; B[o + 5] = phase; B[o + 6] = scale; B[o + 7] = flash;
-      B[o + 8] = col[0]; B[o + 9] = col[1]; B[o + 10] = col[2]; B[o + 11] = emit;
-      B[o + 12] = aux0; B[o + 13] = aux1; B[o + 14] = br; B[o + 15] = by;
-      if (e4) { B[o + 16] = e4[0]; B[o + 17] = e4[1]; B[o + 18] = e4[2]; B[o + 19] = e4[3]; }
-      if (f4) { B[o + 20] = f4[0]; B[o + 21] = f4[1]; B[o + 22] = f4[2]; B[o + 23] = f4[3]; }
-      n++;
-    };
+    const put = this._putFn;
+    const light = this._lightFn;
+    const near = this._nearFn;
     const fy = this.floorY;
-    const near = (x, z, r) => players.some((p) => Math.abs(x - p.x) < r && Math.abs(z - p.z) < r);
-    const minDist = (x, z) => {
-      let m = 1e9;
-      for (const p of players) {
-        const d = Math.hypot(x - p.x, z - p.z);
-        if (d < m) m = d;
-      }
-      return m;
-    };
+    const T = this.time;
 
     // Dynamic lights
-    const lights = [];
-    const light = (x, y, z, radius, col, inten) => { if (inten > 0.01 && near(x, z, 44)) lights.push([x, y, z, radius, col[0], col[1], col[2], inten]); };
-
     if (players.length > 1) {
       for (let i = 0; i < players.length; i++) {
         const p = players[i], st = this.stateOf(p);
         if (!p.visible) continue;
         const col = PLAYER_RGB[st.idx] || PLAYER_RGB[0];
-        const pulse = st.downed ? (0.15 + 0.2 * (0.5 + 0.5 * Math.sin(this.time * 10))) : 0.32;
+        const pulse = st.downed ? (0.15 + 0.2 * (0.5 + 0.5 * Math.sin(T * 10))) : 0.32;
         light(p.x, fy + 1.15, p.z, 5.5, col, pulse);
       }
     }
-    for (const z of this.zones) light(z.x, fy + 1.1, z.z, z.r + 4, z.col, 0.75);
-    for (const f of this.fx) {
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
+      light(z.x, fy + 1.1, z.z, z.r + 4, z.col, 0.75);
+    }
+    for (let i = 0; i < this.fx.length; i++) {
+      const f = this.fx[i];
       const k = f.t / f.life;
       if (f.kind === 'arc') light(f.x + Math.sin(f.yaw) * f.r * 0.7, fy + 1.0, f.z + Math.cos(f.yaw) * f.r * 0.7, 7, f.col, 0.9 * (1 - k));
       else if (f.kind === 'nova') {
@@ -2324,52 +2491,80 @@ export class Sim {
       } else if (f.kind === 'spark') light(f.x, fy + f.y, f.z, 4.5, f.col, 0.7 * (1 - k));
       else if (f.kind === 'trail') light(f.x, fy + 1.0, f.z, 4, f.col, 0.25 * (1 - k));
     }
-    for (const s of this.shots) light(s.x, fy + s.y, s.z, s.mine ? 8 : 7, s.col, s.mine ? 0.48 : 0.35);
-    for (const e of this.enemies) {
+    for (let i = 0; i < this.shots.length; i++) {
+      const s = this.shots[i];
+      light(s.x, fy + s.y, s.z, s.mine ? 8 : 7, s.col, s.mine ? 0.48 : 0.35);
+    }
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (e.dying) continue;
-      if (e.flash > 0.05) light(e.x, fy + e.A.by * e.scale, e.z, 4, [1, 0.9, 0.8], 0.35 * e.flash);
+      if (e.flash > 0.05) light(e.x, fy + e.A.by * e.scale, e.z, 4, COL_FLASH, 0.35 * e.flash);
       else if (e.leader) light(e.x, fy + 1.4, e.z, 5.5, e.col, 0.32);
     }
-    for (const l of this.loot) if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, hex(RARITY[l.item.rarity].color), 0.06 * l.item.rarity);
-    const deferred = [];
-    this.phys.pack((...a) => deferred.push(a), light, near, center);
-    for (const g of this.grenades) light(g.x1, fy + 0.4, g.z1, 4, [1, 0.5, 0.15], 0.12 + 0.2 * (g.t / g.fuse));
-    lights.sort((a, b) => (minDist(a[0], a[2]) - a[3]) - (minDist(b[0], b[2]) - b[3]));
-    this.nLights = Math.min(lights.length, MAX_DLIGHTS);
-    for (let i = 0; i < this.nLights; i++) this.lightBuf.set(lights[i], i * DLIGHT_FLOATS);
+    for (let i = 0; i < this.loot.length; i++) {
+      const l = this.loot[i];
+      if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, RARITY_RGB[l.item.rarity] || RARITY_RGB[0], 0.06 * l.item.rarity);
+    }
+    this.phys.packLights(light, near);
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
+      light(g.x1, fy + 0.4, g.z1, 4, COL_GRENADE_L, 0.12 + 0.2 * (g.t / g.fuse));
+    }
+
+    const nCand = this._packNLights;
+    const tmp = this._lightTmp, dst = this.lightBuf;
+    if (nCand <= MAX_DLIGHTS) {
+      this.nLights = nCand;
+      const nFloats = nCand * DLIGHT_FLOATS;
+      for (let i = 0; i < nFloats; i++) dst[i] = tmp[i];
+    } else {
+      const idx = this._lightIdx;
+      sortLightIdx(idx, this._lightScore, nCand);
+      this.nLights = MAX_DLIGHTS;
+      for (let i = 0; i < MAX_DLIGHTS; i++) {
+        const so = idx[i] * DLIGHT_FLOATS, doff = i * DLIGHT_FLOATS;
+        dst[doff]     = tmp[so];     dst[doff + 1] = tmp[so + 1];
+        dst[doff + 2] = tmp[so + 2]; dst[doff + 3] = tmp[so + 3];
+        dst[doff + 4] = tmp[so + 4]; dst[doff + 5] = tmp[so + 5];
+        dst[doff + 6] = tmp[so + 6]; dst[doff + 7] = tmp[so + 7];
+      }
+    }
 
     // 1. Beams (lightning chains, LAN links, rail traces, orbital lance, sniper lasers)
-    for (const bm of this.beams) {
+    for (let i = 0; i < this.beams.length; i++) {
+      const bm = this.beams[i];
       const k = 1 - bm.t / bm.life;
-      const mx = (bm.x0 + bm.x1) * 0.5, my = (bm.y0 + bm.y1) * 0.5, mz = (bm.z0 + bm.z1) * 0.5;
+      const my = (bm.y0 + bm.y1) * 0.5;
       const halfL = Math.hypot(bm.x1 - bm.x0, bm.y1 - bm.y0, bm.z1 - bm.z0) * 0.5 + bm.r + 0.35;
-      put(bm.x0, bm.y0, bm.z0, A_BEAM, 0, bm.t * 25, 1, 0, bm.col, bm.emit * k, bm.r * (0.45 + 0.55 * k), 0, halfL, my - bm.y0, [bm.x1, bm.y1, bm.z1, 0]);
-      void mx; void mz;
+      put(bm.x0, bm.y0, bm.z0, A_BEAM, 0, bm.t * 25, 1, 0, bm.col, bm.emit * k, bm.r * (0.45 + 0.55 * k), 0, halfL, my - bm.y0, bm.x1, bm.y1, bm.z1, 0);
     }
 
     // 2. Lingering Ground Zones (Quarantine, Static Cloud, Vortex, Napalm, Med-Beacon, Turret)
-    for (const z of this.zones) {
+    for (let i = 0; i < this.zones.length; i++) {
+      const z = this.zones[i];
       const fade = Math.min(1, z.left / 0.8);
       if (z.kind === 'turret') {
-        put(z.x, fy, z.z, A_DRONE, this.time * 2.5, this.time * 3, 0.72, 0, z.col, 4.5 * fade, 0, 0, 0.8, 1.1);
+        put(z.x, fy, z.z, A_DRONE, T * 2.5, T * 3, 0.72, 0, z.col, 4.5 * fade, 0, 0, 0.8, 1.1);
         put(z.x, fy, z.z, A_RING, 0, RM_ZONE, 1, 0, z.col, 2.2 * fade, 1.25, 1, 1.5, 0.25);
       } else {
         const rmode = z.kind === 'vortex' ? RM_CRASH : RM_ZONE;
-        put(z.x, fy, z.z, A_RING, this.time * (z.kind === 'vortex' ? 3.5 : 0.7), rmode, 1, 0, z.col, 3.6 * fade, z.r, 1, z.r + 0.6, 0.7);
+        put(z.x, fy, z.z, A_RING, T * (z.kind === 'vortex' ? 3.5 : 0.7), rmode, 1, 0, z.col, 3.6 * fade, z.r, 1, z.r + 0.6, 0.7);
       }
     }
 
     // 3. Active LAN Aura rings around players (subtle telemetry halo at feet!)
     if (this.lanAuras.length) {
       const topLan = this.lanAuras[this.lanAuras.length - 1];
-      for (const p of players) {
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
         if (!p.visible || this.stateOf(p).downed) continue;
-        put(p.x, fy, p.z, A_RING, this.time * 1.4, RM_LAN, 1, 0, topLan.col, 2.2, 0.88, 1, 1.25, 0.2);
+        put(p.x, fy, p.z, A_RING, T * 1.4, RM_LAN, 1, 0, topLan.col, 2.2, 0.88, 1, 1.25, 0.2);
       }
     }
 
     // 4. Burst & Slash FX
-    for (const f of this.fx) {
+    for (let i = 0; i < this.fx.length; i++) {
+      const f = this.fx[i];
       const k = f.t / f.life;
       if (f.kind === 'arc') {
         const r = f.r * (0.7 + 0.3 * k);
@@ -2388,7 +2583,8 @@ export class Sim {
     }
 
     // 5. Distinct Projectiles (crescent wave, tracer slug, arc bolt, rail lance, virus cube, rocket, shuriken, scan bar)
-    for (const s of this.shots) {
+    for (let i = 0; i < this.shots.length; i++) {
+      const s = this.shots[i];
       const syaw = Math.atan2(s.vx, s.vz);
       if (s.wave !== undefined) {
         put(s.x, fy, s.z, A_RING, s.wave, RM_WAVE, 1, 0, s.col, 6.5, 1.15, 0.5, 1.6, 1.0);
@@ -2397,48 +2593,63 @@ export class Sim {
       const shape = s.shape !== undefined ? s.shape : (s.small ? SH_TRACER : SH_ORB);
       const sc = shape === SH_SCAN ? 1.35 : shape === SH_RAIL ? 1.15 : shape === SH_ROCKET ? 1.05 : s.small ? 0.72 : s.mine ? 1.0 : 1.15;
       const bRad = shape === SH_SCAN ? 1.6 : shape === SH_RAIL ? 1.1 : (0.45 * sc + 0.35);
-      put(s.x, fy + s.y - 1.1 * sc, s.z, A_BOLT, syaw, this.time * 8, sc, 0, s.col, 7.5, shape, 0, bRad, 1.1 * sc);
+      put(s.x, fy + s.y - 1.1 * sc, s.z, A_BOLT, syaw, T * 8, sc, 0, s.col, 7.5, shape, 0, bRad, 1.1 * sc);
     }
 
     // 6. Thrown Canisters / Grenades
-    for (const g of this.grenades) {
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
       const k = Math.max(0, Math.min(1, g.t / Math.max(0.01, g.fuse * 0.75)));
       const x = g.x0 + (g.x1 - g.x0) * k, z = g.z0 + (g.z1 - g.z0) * k, y = 1.3 * (1 - k) + 3.2 * k * (1 - k) + 0.12;
       const blink = Math.sin(g.t * (14 + g.t * 40)) > 0 ? 7 : 2.0;
-      const col = g.ab && g.ab.id === 'napalm' ? [1, 0.3, 0.08] : [1, 0.55, 0.15];
+      const col = g.ab && g.ab.id === 'napalm' ? COL_NAPALM : COL_FRAG;
       put(x, fy + y - 1.1 * 0.65, z, A_BOLT, g.t * 8, g.t * 10, 0.65, 0, col, blink, SH_ROCKET, 0, 0.6, 0.7);
     }
 
     // 7. Enemies (with Leader crown rings & status tinting!)
-    const es = this.enemies.filter((e) => near(e.x, e.z, 44)).sort((a, b) => minDist(a.x, a.z) - minDist(b.x, b.z));
-    for (const e of es) {
+    const es = this._nearEnemies;
+    es.length = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!isNearAny(e.x, e.z, PACK_NEAR_R, players)) continue;
+      e._d2 = minDistSq(e.x, e.z, players);
+      es.push(e);
+    }
+    if (es.length > 1) es.sort(cmpD2);
+    for (let i = 0; i < es.length; i++) {
+      const e = es[i];
       const A = e.A;
-      let sc = e.scale, flash = e.flash * 0.8 + (e.tell ? 0.15 + 0.15 * Math.sin(this.time * 42) : 0), y = fy;
+      let sc = e.scale, flash = e.flash * 0.8 + (e.tell ? 0.15 + 0.15 * Math.sin(T * 42) : 0), y = fy;
       if (e.dying) { const k = Math.min(1, e.dying / 0.7); sc *= 1 - k * 0.85; flash = 1 - k; y -= k * 0.3; }
       const emit = e.boss ? 5.5 : e.elite ? 4.5 : e.leader ? 4.0 : 3.0;
       let col = e.col;
-      if (e.root > 0) col = [0.45, 0.92, 1.0];
-      else if (e.corrupt > 0) col = [0.35, 1.0, 0.65];
-      else if (e.vuln > 0) col = [1.0, 0.3, 0.9];
+      if (e.root > 0) col = COL_ROOT;
+      else if (e.corrupt > 0) col = COL_CORRUPT;
+      else if (e.vuln > 0) col = COL_VULN;
       // Pack subtype marker in aux1 (speed01 + integer flag for riot shield / leader crown in shader!)
-      const flag = e.A.frontShield ? 2.0 : e.leader ? 4.0 : 0.0;
+      const flag = A.frontShield ? 2.0 : e.leader ? 4.0 : 0.0;
       put(e.x, y, e.z, A.type, e.yaw, e.phase, sc, flash, col, emit, A.bulk || 1, Math.min(0.95, e.speed01) + flag, A.br * sc, A.by * sc);
       // Leader or Gauntlet Spawner Pod ground ring!
       if ((e.leader || A.spawner) && !e.dying) {
-        put(e.x, fy, e.z, A_RING, this.time * (A.spawner ? 2.4 : 1.2), A.spawner ? RM_CRASH : RM_LAN, 1, 0, A.spawner ? [0.95, 0.2, 1.0] : (e.boss ? col : [1, 0.75, 0.15]), A.spawner ? 4.2 : 3.0, e.r + 0.55, 1, e.r + 0.9, 0.22);
+        put(e.x, fy, e.z, A_RING, T * (A.spawner ? 2.4 : 1.2), A.spawner ? RM_CRASH : RM_LAN, 1, 0, A.spawner ? COL_SPAWNER : (e.boss ? col : COL_LEADER_RING), A.spawner ? 4.2 : 3.0, e.r + 0.55, 1, e.r + 0.9, 0.22);
       }
     }
 
     // 8. Loot & Arcade Pickups
-    for (const l of this.loot) {
-      if (!near(l.x, l.z, 42)) continue;
-      if (l.kind === 'item') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3, 1, 0, hex(RARITY[l.item.rarity].color), 2.5 + l.item.rarity, 0, 0, 0.5, 0.35);
-      else if (l.kind === 'stim' || l.kind === 'food') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 3.5, l.kind === 'food' ? 0.95 : 0.6, 0, [0.22, 1, 0.55], 4.2, 0, 0, 0.45, 0.25);
-      else if (l.kind === 'overdrive') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 5, 1.05, 0, [0.05, 0.95, 1.0], 5.2, 0, 0, 0.5, 0.3);
-      else if (l.kind === 'bomb') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + this.time * 5, 1.05, 0, [1.0, 0.18, 0.65], 5.4, 0, 0, 0.5, 0.3);
-      else put(l.x, fy, l.z, A_CHIP, l.phase + this.time * 2, 0, 1, 0, [1, 0.8, 0.15], 3.2, 0, 0, 0.3, 0.1);
+    for (let i = 0; i < this.loot.length; i++) {
+      const l = this.loot[i];
+      if (!isNearAny(l.x, l.z, PACK_NEAR_R, players)) continue;
+      if (l.kind === 'item') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + T * 3, 1, 0, RARITY_RGB[l.item.rarity] || RARITY_RGB[0], 2.5 + l.item.rarity, 0, 0, 0.5, 0.35);
+      else if (l.kind === 'stim' || l.kind === 'food') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + T * 3.5, l.kind === 'food' ? 0.95 : 0.6, 0, COL_STIM, 4.2, 0, 0, 0.45, 0.25);
+      else if (l.kind === 'overdrive') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + T * 5, 1.05, 0, COL_OVERDRIVE, 5.2, 0, 0, 0.5, 0.3);
+      else if (l.kind === 'bomb') put(l.x, fy, l.z, A_LOOT, l.phase, l.phase + T * 5, 1.05, 0, COL_BOMB, 5.4, 0, 0, 0.5, 0.3);
+      else put(l.x, fy, l.z, A_CHIP, l.phase + T * 2, 0, 1, 0, COL_CHIP, 3.2, 0, 0, 0.3, 0.1);
     }
-    for (const a of deferred) put(...a);
+
+    // 9. Physics props, fire, bursts, smoke (packed directly into this.buf, zero deferred allocs)
+    this.phys.packActors(put, near, players, this._nearBodies);
+
+    const n = this._packN;
     this.count = n;
 
     if (this.craterDirty) {

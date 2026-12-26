@@ -1234,8 +1234,9 @@ function flash(msg) {
 function resize() {
   // the canvas is full resolution; the renderer marches resScale (relative to CSS pixels)
   // of it and upscales sharply
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
   const s = state.view.resScale;
+  const maxDpr = s <= 0.75 ? 1 : 1.5;
+  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   canvas.width = Math.max(64, Math.floor(canvas.clientWidth * dpr));
   canvas.height = Math.max(64, Math.floor(canvas.clientHeight * dpr));
   if (renderer) renderer.setRenderScale(s / dpr);
@@ -1243,7 +1244,8 @@ function resize() {
 window.addEventListener('resize', resize);
 
 const U = new Float32Array(UNIFORM_VEC4S * 4);
-let lastPickKey = '', lastPickTime = 0;
+let lastPickValid = false, lastPickTime = 0;
+let lpMx = 0, lpMy = 0, lpCx = 0, lpCy = 0, lpCz = 0, lpYaw = 0, lpPitch = 0, lpPrims = -1, lpRefs = -1;
 let lastActors = 0, lastLights = 0;
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
@@ -1554,18 +1556,29 @@ function frame(now) {
     }
   }
   const cur = state.cursor;
-  let pickReq = null, pickNdc = [0, 0];
+  let pickReq = null, pickNdcX = 0, pickNdcY = 0;
   const wantPick = (isBrush() || isWeapon() || isLife()) && state.mouse;
-  const pickKey = state.mouse ? [state.mouse.x, state.mouse.y, cam.pos.join(), cam.yaw, cam.pitch, grid.stats.prims, grid.stats.refs].join('|') : '';
   const pickInterval = state.firing ? 65 : 500;
-  if (wantPick && (pickKey !== lastPickKey || now - lastPickTime > pickInterval)) {
-    lastPickKey = pickKey; lastPickTime = now;
-    pickNdc = screenNdc(state.mouse.x, state.mouse.y);
-    pickReq = {
-      meta: rayFromScreen(state.mouse.x, state.mouse.y),
-      onResult: (v, ray) => { state.pick = { ro: ray.ro, rd: ray.rd, t: v[0], n: [v[1], v[2], v[3]] }; },
-    };
-  } else if (!wantPick) {
+  if (wantPick) {
+    const mx = state.mouse.x, my = state.mouse.y;
+    const cx = cam.pos[0], cy = cam.pos[1], cz = cam.pos[2];
+    const prims = grid.stats.prims, refs = grid.stats.refs;
+    const changed = !lastPickValid || mx !== lpMx || my !== lpMy || cx !== lpCx || cy !== lpCy || cz !== lpCz
+      || cam.yaw !== lpYaw || cam.pitch !== lpPitch || prims !== lpPrims || refs !== lpRefs;
+    if (changed || now - lastPickTime > pickInterval) {
+      lastPickValid = true;
+      lpMx = mx; lpMy = my; lpCx = cx; lpCy = cy; lpCz = cz;
+      lpYaw = cam.yaw; lpPitch = cam.pitch; lpPrims = prims; lpRefs = refs;
+      lastPickTime = now;
+      const ndc = screenNdc(mx, my);
+      pickNdcX = ndc[0]; pickNdcY = ndc[1];
+      pickReq = {
+        meta: rayFromScreen(mx, my),
+        onResult: (v, ray) => { state.pick = { ro: ray.ro, rd: ray.rd, t: v[0], n: [v[1], v[2], v[3]] }; },
+      };
+    }
+  } else {
+    lastPickValid = false;
     state.pick = null;
   }
 
@@ -1574,38 +1587,37 @@ function frame(now) {
   const v = state.view, g = grid.grid;
   const time = (now - t0) / 1000;
   const lotSel = lotById(state.selected);
-  let ghost = [0, 0, 0, 0], ghost2 = [1, 0, 0, v.lit];
+  let gh0 = 0, gh1 = 0, gh2 = 0, gh3 = 0;
+  let gh20 = 1, gh21 = 0, gh22 = 0;
   if (isBrush() || isWeapon() || isLife()) {
-    ghost2 = [1, 0, 0, v.lit];
+    // gh20 = 1, gh21 = 0, gh22 = 0
   } else if (state.mode === 'place' && state.hover) {
-    ghost = [state.hover[0], state.hover[1], state.place.w / 2, state.place.d / 2];
-    ghost2 = [1, 0, 1, v.lit];
+    gh0 = state.hover[0]; gh1 = state.hover[1]; gh2 = state.place.w / 2; gh3 = state.place.d / 2;
+    gh22 = 1;
   } else if (lotSel) {
     const yaw = (lotSel.rot * Math.PI) / 180;
-    ghost = [lotSel.x, lotSel.z, lotSel.w / 2, lotSel.d / 2];
-    ghost2 = [Math.cos(yaw), Math.sin(yaw), 1, v.lit];
+    gh0 = lotSel.x; gh1 = lotSel.z; gh2 = lotSel.w / 2; gh3 = lotSel.d / 2;
+    gh20 = Math.cos(yaw); gh21 = Math.sin(yaw); gh22 = 1;
   }
   const day = v.daytime || 0;
   // Slightly soften indoor lit-window glare & fog glow in bright midday sun while keeping exposure crisp
   const litEff = v.lit * (1 - day * 0.72);
   const glowEff = v.glow * (1 - day * 0.65);
   const expEff = v.exposure * (1 - day * 0.34);
-  U.set([
-    cam.pos[0] + shk[0], cam.pos[1] + shk[1], cam.pos[2] + shk[2], time,
-    fwd[0], fwd[1], fwd[2], Math.tan((v.fov * Math.PI) / 360),
-    right[0], right[1], right[2], canvas.width / canvas.height,
-    up[0], up[1], up[2], day,
-    g.minX, g.minZ, g.cs, g.maxY,
-    g.nx, g.nz, state.selected, v.reflections ? 1 : 0,
-    canvas.width, canvas.height, v.fog, glowEff,
-    state.city.block + state.city.street, state.city.street, state.city.sidewalk, v.wet,
-    ghost[0], ghost[1], ghost[2], ghost[3],
-    ghost2[0], ghost2[1], ghost2[2], litEff,
-    expEff, v.steps, v.rain ? 1 : 0, v.debug,
-    cur ? cur.min[0] - 0.05 : 0, cur ? cur.min[1] - 0.05 : 0, cur ? cur.min[2] - 0.05 : 0, cur ? 1 : 0,
-    cur ? cur.max[0] + 0.05 : 0, cur ? cur.max[1] + 0.05 : 0, cur ? cur.max[2] + 0.05 : 0, cur ? cur.color : 0,
-    pickNdc[0], pickNdc[1], nActors, 0,
-  ]);
+  U[0] = cam.pos[0] + shk[0]; U[1] = cam.pos[1] + shk[1]; U[2] = cam.pos[2] + shk[2]; U[3] = time;
+  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = Math.tan((v.fov * Math.PI) / 360);
+  U[8] = right[0]; U[9] = right[1]; U[10] = right[2]; U[11] = canvas.width / canvas.height;
+  U[12] = up[0]; U[13] = up[1]; U[14] = up[2]; U[15] = day;
+  U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
+  U[20] = g.nx; U[21] = g.nz; U[22] = state.selected; U[23] = v.reflections ? 1 : 0;
+  U[24] = canvas.width; U[25] = canvas.height; U[26] = v.fog; U[27] = glowEff;
+  U[28] = state.city.block + state.city.street; U[29] = state.city.street; U[30] = state.city.sidewalk; U[31] = v.wet;
+  U[32] = gh0; U[33] = gh1; U[34] = gh2; U[35] = gh3;
+  U[36] = gh20; U[37] = gh21; U[38] = gh22; U[39] = litEff;
+  U[40] = expEff; U[41] = v.steps; U[42] = v.rain ? 1 : 0; U[43] = v.debug;
+  U[44] = cur ? cur.min[0] - 0.05 : 0; U[45] = cur ? cur.min[1] - 0.05 : 0; U[46] = cur ? cur.min[2] - 0.05 : 0; U[47] = cur ? 1 : 0;
+  U[48] = cur ? cur.max[0] + 0.05 : 0; U[49] = cur ? cur.max[1] + 0.05 : 0; U[50] = cur ? cur.max[2] + 0.05 : 0; U[51] = cur ? cur.color : 0;
+  U[52] = pickNdcX; U[53] = pickNdcY; U[54] = nActors; U[55] = 0;
   U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = 0;
   renderer.render(U, pickReq);
   requestAnimationFrame(frame);
