@@ -573,13 +573,13 @@ export async function createRenderer(canvas) {
       secPass(enc, T.shadowDesc, pShadow, T.secBG[k]);
       if (ext[23] > 0.5) secPass(enc, T.reflDesc, pRefl, T.secBG[k]);
     }
-    if (state.quality >= 2) {
+    if (state.quality === 2) {
       secPass(enc, T.giDesc, pGI, T.secBG[k]);
       pass(enc, T.histDesc[1 - k], pTemporal, T.temporal[k]);
       pass(enc, T.histDesc[k], pDenoiseH, T.denoiseH[k]);
       pass(enc, T.hdrDesc, pCompV, T.compV[k]);
       T.cur = 1 - k;
-    } else if (state.quality === 1) {
+    } else if (state.quality === 1 || state.quality === 3) {
       pass(enc, T.hdrDesc, pCompQ1, T.compQ1[k]);
     } else {
       pass(enc, T.hdrDesc, pCompFast, T.compFast);
@@ -614,7 +614,7 @@ export async function createRenderer(canvas) {
 
   return {
     device, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, render,
-    setQuality: (q) => { state.quality = Math.max(0, Math.min(2, q | 0)); state.reset = true; },
+    setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
     get quality() { return state.quality; },

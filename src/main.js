@@ -1083,7 +1083,7 @@ function buildUI() {
   slider(v, 'lit windows', 0, 2, 0.05, () => state.view.lit, (x) => (state.view.lit = x));
   slider(v, 'max steps', 48, 400, 8, () => state.view.steps, (x) => (state.view.steps = x));
   slider(v, 'fov', 30, 100, 1, () => state.view.fov, (x) => (state.view.fov = x));
-  const LIGHT = ['classic', 'shadows', 'full GI'];
+  const LIGHT = ['classic', 'shadows', 'full GI', 'analytical GI'];
   selectBox(v, 'lighting', LIGHT, () => LIGHT[renderer ? renderer.quality : 2], (x) => renderer && renderer.setQuality(LIGHT.indexOf(x)));
   slider(v, 'bloom', 0, 0.2, 0.005, () => state.view.bloom, (x) => { state.view.bloom = x; if (renderer) renderer.setBloom(x); });
   checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));

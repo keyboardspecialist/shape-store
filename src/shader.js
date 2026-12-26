@@ -32,7 +32,7 @@ struct U {
   prevFwd: vec4f,
   prevRight: vec4f,
   prevUp: vec4f,
-  frame: vec4f,    // frame index, lighting quality 0..2, dynamic light count, history reset
+  frame: vec4f,    // frame index, lighting quality 0..3 (3 = analytical GI, no temporal), dynamic light count, history reset
   dlGrid: vec4f,   // 8x8 dynamic light grid: minX, minZ, invSpanX, invSpanZ
   crGrid: vec4f,   // 8x8 crater grid: minX, minZ, invSpanX, invSpanZ
   splitMeta: vec4f,  // x: splitCount (0=single, 2=2P L/R, 4=2x2 quad), y: activePlayers (1..4), z: allActorMaxY (0 if none), w: 0
@@ -2297,15 +2297,20 @@ fn ambientConst(p: vec3f, n: vec3f) -> vec3f {
   return a;
 }
 
-struct Lit { e: vec3f, spec: vec3f };
-fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool) -> Lit {
-  var r = Lit(vec3f(0.0), vec3f(0.0));
+struct Lit { e: vec3f, spec: vec3f, bounce: vec3f };
+fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool) -> Lit {
+  var r = Lit(vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let md = skyLightDir();
   let mc = moonCol();
   let ndm = dot(n, md);
   if (ndm > 0.0) {
     r.e = mc * ndm;
     if (wantSpec) { r.spec += ggxSpec(n, v, md, nv, ndm, P) * mc; }
+  }
+  if (wantBounce) {
+    let backSky = clamp(0.38 - 0.38 * ndm, 0.0, 0.7);
+    let gndTint = mix(vec3f(0.18, 0.14, 0.24), vec3f(0.32, 0.26, 0.22), dayAmt());
+    r.bounce += mc * (backSky * 0.28) * mix(vec3f(0.62, 0.74, 1.0), gndTint, clamp(-n.y * 0.5 + 0.5, 0.0, 1.0));
   }
   let ci = cellOf(p);
   if (ci >= 0) {
@@ -2318,39 +2323,52 @@ fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool) ->
       let r2 = L.p.w * L.p.w;
       if (d2 >= r2) { continue; }
       let ndlv = dot(n, lv);
-      if (ndlv <= 0.0) { continue; }
+      if (!wantBounce && ndlv <= 0.0) { continue; }
       let invD = inverseSqrt(max(d2, 1e-4));
-      let l = lv * invD;
       let nl = ndlv * invD;
       let win = 1.0 - d2 / r2;
-      let att = win * win * 18.0 / (d2 + 4.0);
-      let lc = L.c.rgb * L.c.w * att;
-      r.e += lc * nl;
-      if (wantSpec) { r.spec += ggxSphere(n, v, l, nv, nl, P, d2 * invD, 0.6) * lc; }
+      let win2 = win * win;
+      let baseC = L.c.rgb * L.c.w;
+      if (nl > 0.0) {
+        let lc = baseC * (win2 * 18.0 / (d2 + 4.0));
+        r.e += lc * nl;
+        if (wantSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 0.6) * lc; }
+      }
+      if (wantBounce) {
+        let wrap = clamp(0.55 + 0.45 * nl, 0.08, 1.0);
+        r.bounce += baseC * (win2 * 6.5 / (d2 + 16.0)) * wrap;
+      }
     }
   }
   return r;
 }
 
-fn evalDLight(k: u32, p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, r: ptr<function, Lit>) {
+fn evalDLight(k: u32, p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool, r: ptr<function, Lit>) {
   let lp = dlightPos(k);
   let lv = lp.xyz - p;
   let d2 = dot(lv, lv);
   let r2 = lp.w * lp.w;
   if (d2 >= r2) { return; }
   let ndlv = dot(n, lv);
-  if (ndlv <= 0.0) { return; }
+  if (!wantBounce && ndlv <= 0.0) { return; }
   let lc4 = dlightCol(k);
   let invD = inverseSqrt(max(d2, 1e-4));
-  let l = lv * invD;
   let nl = ndlv * invD;
   let win = 1.0 - d2 / r2;
-  let lc = lc4.rgb * lc4.w * win * win * 18.0 / (d2 + 1.0);
-  (*r).e += lc * nl;
-  if (wantSpec) { (*r).spec += ggxSphere(n, v, l, nv, nl, P, d2 * invD, 0.35) * lc; }
+  let win2 = win * win;
+  let baseC = lc4.rgb * lc4.w;
+  if (nl > 0.0) {
+    let lc = baseC * (win2 * 18.0 / (d2 + 1.0));
+    (*r).e += lc * nl;
+    if (wantSpec) { (*r).spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 0.35) * lc; }
+  }
+  if (wantBounce) {
+    let wrap = clamp(0.55 + 0.45 * nl, 0.1, 1.0);
+    (*r).bounce += baseC * (win2 * 5.0 / (d2 + 10.0)) * wrap;
+  }
 }
-fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool) -> Lit {
-  var r = Lit(vec3f(0.0), vec3f(0.0));
+fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool) -> Lit {
+  var r = Lit(vec3f(0.0), vec3f(0.0), vec3f(0.0));
   if (u.frame.z > 0.5) {
     let m = gridMask(DLGRID_V4, u.dlGrid, p.xz);
     for (var w = 0u; w < 2u; w++) {
@@ -2359,7 +2377,7 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool) -> L
       while (bits != 0u) {
         let k = countTrailingZeros(bits) + base;
         bits &= bits - 1u;
-        evalDLight(k, p, n, v, nv, P, wantSpec, &r);
+        evalDLight(k, p, n, v, nv, P, wantSpec, wantBounce, &r);
       }
     }
   }
@@ -2370,14 +2388,21 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool) -> L
       let lv = pp.xyz + vec3f(0.0, 2.6, 0.0) - p;
       let d2 = dot(lv, lv);
       let ndlv = dot(n, lv);
-      if (d2 < 100.0 && ndlv > 0.0) {
+      if (d2 < 100.0 && (ndlv > 0.0 || wantBounce)) {
         let invD = inverseSqrt(max(d2, 1e-4));
-        let l = lv * invD;
         let nl = ndlv * invD;
         let win = 1.0 - d2 / 100.0;
-        let lc = mix(vec3f(0.55, 0.8, 1.0), playerAccentCol(pi), select(0.35, 0.0, pi == 0)) * win * win * 9.0 / (d2 + 4.0);
-        r.e += lc * nl;
-        if (wantSpec) { r.spec += ggxSphere(n, v, l, nv, nl, P, d2 * invD, 1.5) * lc; }
+        let win2 = win * win;
+        let baseC = mix(vec3f(0.55, 0.8, 1.0), playerAccentCol(pi), select(0.35, 0.0, pi == 0));
+        if (nl > 0.0) {
+          let lc = baseC * (win2 * 9.0 / (d2 + 4.0));
+          r.e += lc * nl;
+          if (wantSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 1.5) * lc; }
+        }
+        if (wantBounce) {
+          let wrap = clamp(0.5 + 0.5 * nl, 0.1, 1.0);
+          r.bounce += baseC * (win2 * 3.0 / (d2 + 12.0)) * wrap;
+        }
       }
     }
   }
@@ -2745,10 +2770,12 @@ struct GOut {
     let p = ro + rd * hitUse.t;
     var n = vec3f(0.0, 1.0, 0.0);
     let s = surfaceAt(p, rd, hitUse.id, hitUse.t, hitUse.pureBand, &n);
+    let isRayGI = q > 1.5 && q < 2.5;
+    let isAnalyticGI = q > 2.5;
     var ao = 1.0;
     if (hitUse.t < 150.0) {
       let doDynAO = (pRayMask != 0u || candN > 0u) && n.y > 0.4;
-      if (q > 1.5) {
+      if (isRayGI) {
         let p0 = p + n * 0.25;
         var d0 = mapStaticGround(p0);
         if (doDynAO) { d0 = min(d0, dynDist(p0).x); }
@@ -2763,12 +2790,18 @@ struct GOut {
     let nv = max(dot(n, v), 1e-3);
     let specOcc = clamp(pow(max(nv + ao, 0.0), exp2(-16.0 * P.r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 
-    let L = sceneLights(p, n, v, nv, P, true);
-    let D = dynLights(p, n, v, nv, P, true);
+    let L = sceneLights(p, n, v, nv, P, true, isAnalyticGI);
+    let D = dynLights(p, n, v, nv, P, true, isAnalyticGI);
     col = s.emit + (L.spec + D.spec) * specOcc + P.diff * D.e;
 
     var Eind = ambientConst(p, n) * ao;
-    if (q > 1.5) { Eind *= select(0.45, 0.65, u.city.x < 0.0); }
+    if (isRayGI) {
+      Eind *= select(0.45, 0.65, u.city.x < 0.0);
+    } else if (isAnalyticGI) {
+      Eind = (ambientConst(p, n) * select(0.72, 0.82, u.city.x < 0.0)
+            + L.bounce * select(0.55, 0.48, u.city.x < 0.0)
+            + D.bounce * 0.45) * ao;
+    }
     let E = L.e + Eind;
     let F = envBRDF(P.f0, nv, P.r) * specOcc;
     let specOut = select(F, F * Eind, q < 0.5);
@@ -3020,7 +3053,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
   skipHolos = true;
   let hp = vec2i(vin.pos.xy);
   let fd = vec2i(textureDimensions(gDepth));
-  let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5);
+  let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5 && u.frame.y < 2.5);
   let fp = min(hp * 2 + vec2i(i32(k & 1u), i32(k >> 1u)), fd - 1);
   let uv = (vec2f(fp) + 0.5) / vec2f(fd);
   let sv = splitView(uv);
@@ -3260,8 +3293,8 @@ fn primNormal(p: vec3f, pr: Prim) -> vec3f {
 fn shadeSecondary(p: vec3f, n: vec3f, rd: vec3f, s: Surf) -> vec3f {
   let P = pbrOf(s);
   let v = -rd;
-  let L = sceneLights(p, n, v, 1.0, P, false);
-  let D = dynLights(p, n, v, 1.0, P, false);
+  let L = sceneLights(p, n, v, 1.0, P, false, false);
+  let D = dynLights(p, n, v, 1.0, P, false, false);
   return s.emit + P.diff * (L.e + D.e + ambientConst(p, n) * 0.8);
 }
 
@@ -3300,7 +3333,7 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
 @fragment fn fsRefl(vin: VSOut) -> @location(0) vec4f {
   let hp = vec2i(vin.pos.xy);
   let fd = vec2i(textureDimensions(gDepth));
-  let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5);
+  let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5 && u.frame.y < 2.5);
   let fp = min(hp * 2 + vec2i(i32(k & 1u), i32(k >> 1u)), fd - 1);
   let uv = (vec2f(fp) + 0.5) / vec2f(fd);
   let sv = splitView(uv);
