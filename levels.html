@@ -26,6 +26,7 @@
   .menu .items button { text-align: left; padding: 9px 14px; font-size: calc(14px * var(--ts)); letter-spacing: 0.08em; }
   .menu .items button::before { content: '› '; color: var(--hot); }
   .menu .note { color: var(--dim); margin-top: 14px; font-size: calc(12px * var(--ts)); }
+  .menu .ver { margin-top: 10px; font-size: calc(11px * var(--ts)); color: var(--acc); letter-spacing: 0.16em; opacity: 0.85; }
   #title-menu { background: linear-gradient(90deg, rgba(0,0,0,0.75), rgba(0,0,0,0.15) 60%); justify-content: flex-start; padding-left: 8vw; }
   #title-menu .box { background: none; border: none; backdrop-filter: none; }
   #title-menu h1 { font-size: calc(52px * var(--ts)); }
@@ -437,6 +438,7 @@
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
+    <div class="ver" id="buildVer">BUILD v0.9.0</div>
   </div>
 </div>
 

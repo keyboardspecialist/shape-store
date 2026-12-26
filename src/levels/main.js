@@ -21,6 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
+const BUILD_VERSION = 'v0.9.0';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -3026,4 +3027,6 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
+const verEl = $('#buildVer');
+if (verEl) verEl.textContent = `BUILD ${BUILD_VERSION}`;
+window.descent = { version: BUILD_VERSION, get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
