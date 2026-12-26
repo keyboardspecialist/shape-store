@@ -34,6 +34,7 @@ const opts = load(OPT_KEY, {
   cursorColor: '#05d9e8',
   cursorViz: 'lock',
   padStyle: 'auto',
+  padLock: true,
   rumble: true,
 });
 if (!opts.mapMode) opts.mapMode = opts.minimap === false ? 'off' : 'corner';
@@ -397,6 +398,30 @@ function cycleMapMode(silent) {
   syncOptions();
   if (!silent) toast(`minimap: ${MAP_MODE_NAME[opts.mapMode]}`, '#05d9e8');
 }
+const isPointerLocked = () => document.pointerLockElement === canvas;
+function tryLockPointer() {
+  if (opts.padLock === false || isPointerLocked() || !canvas.requestPointerLock) return;
+  try {
+    const p = canvas.requestPointerLock();
+    if (p && p.catch) p.catch(() => {});
+  } catch (_) { /* requires user gesture */ }
+}
+function releasePointerLock() {
+  if (isPointerLocked() && document.exitPointerLock) {
+    try { document.exitPointerLock(); } catch (_) { /* */ }
+  }
+}
+function syncPadLockHint() {
+  const el = $('#padLockHint');
+  if (!el) return;
+  const show = padState.active && opts.padLock !== false && !isPointerLocked() && !game.menu && (game.mode === 'hub' || game.mode === 'level');
+  el.classList.toggle('hidden', !show);
+}
+document.addEventListener('pointerlockchange', () => {
+  syncPadLockHint();
+  if (isPointerLocked() && padState.active) toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
+});
+
 function syncOptions() {
   $('#optRes').value = String(opts.resScale);
   $('#optLight').value = String(opts.lighting);
@@ -410,6 +435,7 @@ function syncOptions() {
   $('#optCurSize').value = String(opts.cursorSize || 32);
   $('#optCurViz').value = opts.cursorViz || 'lock';
   $('#optPadStyle').value = opts.padStyle || 'auto';
+  $('#optPadLock').checked = opts.padLock !== false;
   $('#optRumble').checked = opts.rumble !== false;
   for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === opts.cursorColor);
   const mm = $('#minimap');
@@ -419,16 +445,16 @@ function syncOptions() {
 }
 function bindMenus() {
   const act = {
-    continue: () => { if (!save) return; startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
+    continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null); },
     new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { openClassSelect(); },
-    'class-go': () => { const cls = game.pickCls || 'ronin'; save = null; startGame((Math.random() * 1e9) >>> 0, 0, null, cls); },
+    'class-go': () => { const cls = game.pickCls || 'ronin'; save = null; if (gamepad.isConnected()) tryLockPointer(); startGame((Math.random() * 1e9) >>> 0, 0, null, cls); },
     options: () => { syncOptions(); pushMenu('options-menu'); },
     controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
     'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
     editor: () => { location.href = './'; },
     back: () => popMenu(),
-    resume: () => showMenu(null),
+    resume: () => { if (gamepad.isConnected()) tryLockPointer(); showMenu(null); },
     recall: () => transition(() => enterHub()),
     quit: () => { persist(); transition(() => { enterHubBackdrop(); openTitle(); }); },
     close: () => showMenu(null),
@@ -451,7 +477,9 @@ function bindMenus() {
   $('#optCurSize').onchange = (e) => { opts.cursorSize = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
   $('#optCurViz').onchange = (e) => { opts.cursorViz = e.target.value; store(OPT_KEY, opts); };
   $('#optPadStyle').onchange = (e) => { opts.padStyle = e.target.value; store(OPT_KEY, opts); refreshKeyHints(); };
+  $('#optPadLock').onchange = (e) => { opts.padLock = e.target.checked; store(OPT_KEY, opts); if (!opts.padLock) releasePointerLock(); syncPadLockHint(); };
   $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
+  $('#padLockHint').addEventListener('click', (e) => { e.stopPropagation(); tryLockPointer(); });
   const swBox = $('#optCurColors');
   swBox.innerHTML = '';
   for (const c of CURSOR_COLORS) {
@@ -667,6 +695,8 @@ canvas.addEventListener('pointermove', (e) => {
     }
   }
   if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) {
+    // While pointer-locked in controller mode, ignore OS/Steam desktop-mouse emulation deltas
+    if (isPointerLocked()) return;
     if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
     if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 10) return;
     gamepad.setInactive();
@@ -675,7 +705,16 @@ canvas.addEventListener('pointermove', (e) => {
   hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
 });
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' && gamepad && gamepad.isActive()) {
+  if (e.pointerType !== 'mouse' || !gamepad) return;
+  if (gamepad.isActive() && opts.padLock !== false && !isPointerLocked() && !game.menu && (e.target === canvas || e.target === $('#padLockHint'))) {
+    // First click while using controller locks the system mouse instead of kicking out of controller mode
+    e.preventDefault(); e.stopPropagation();
+    tryLockPointer();
+    return;
+  }
+  if (gamepad.isActive()) {
+    if (isPointerLocked() && !game.menu) return; // ignore emulated clicks while locked in gameplay
+    releasePointerLock();
     lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
     gamepad.setInactive();
   }
@@ -819,14 +858,22 @@ const gamepad = createGamepad({
   },
   onDisconnect: () => {
     clearPadFocus();
+    releasePointerLock();
     document.body.classList.remove('pad-active');
+    syncPadLockHint();
     toast('Controller disconnected', '#7a8aa0');
     refreshKeyHints();
   },
   onActiveChange: (on) => {
     document.body.classList.toggle('pad-active', on);
-    if (on) { lastRealMouse.x = -1; lastRealMouse.y = -1; }
-    else clearPadFocus();
+    if (on) {
+      lastRealMouse.x = -1; lastRealMouse.y = -1;
+      if (!game.menu) tryLockPointer();
+    } else {
+      clearPadFocus();
+      releasePointerLock();
+    }
+    syncPadLockHint();
     refreshKeyHints();
   },
   onMenuNav: handlePadMenuNav,
@@ -1376,6 +1423,7 @@ function frame(now) {
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
   padState = gamepad.poll(dt, !!game.menu, opts.padStyle);
+  syncPadLockHint();
   const sim = game.sim;
   if (playing) {
     if (padState.active) updatePadAim(dt);
@@ -1484,4 +1532,4 @@ async function main() {
 }
 main();
 
-window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, project, hover };
+window.descent = { get renderer() { return renderer; }, setTouch, stick, attackHeld, game, player, cam, opts, enterLevel, enterHub, startGame, interact, openPause, rotate, useSkill, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover };

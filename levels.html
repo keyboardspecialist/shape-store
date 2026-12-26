@@ -62,6 +62,8 @@
   .pad-focus { outline: 2px solid var(--acc) !important; outline-offset: 2px; box-shadow: 0 0 14px rgba(5, 217, 232, 0.55) !important; }
   body.pad-active, body.pad-active * { cursor: none !important; }
   body.pad-active #bars, body.pad-active #prompt { pointer-events: none; }
+  #padLockHint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto; padding: 6px 14px; font-size: calc(12px * var(--ts)); background: rgba(8, 12, 22, 0.9); border: 1px solid var(--acc); color: var(--acc); cursor: pointer !important; z-index: 7; box-shadow: 0 0 14px rgba(5, 217, 232, 0.3); white-space: nowrap; }
+  #padLockHint:hover { background: #102034; color: #fff; }
   #prompt { position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); pointer-events: auto; padding: 9px 18px; font-size: calc(14px * var(--ts)); background: var(--bg); border: 1px solid var(--acc); box-shadow: 0 0 18px rgba(5,217,232,0.35); cursor: pointer; }
   #prompt kbd { color: var(--hot); font: inherit; border: 1px solid var(--hot); padding: 0 5px; margin-right: 8px; }
   #hint { position: absolute; left: 14px; top: calc(52px + 12px * var(--ts)); max-width: calc(360px * max(1, var(--ts) * 0.95)); color: var(--dim); font-size: calc(11px * var(--ts)); text-shadow: 0 0 8px #000; }
@@ -263,6 +265,7 @@
   <div id="loc"><div class="a"></div><div class="n"></div></div>
   <canvas id="minimap" width="220" height="220"></canvas>
   <div id="prompt" class="hidden"></div>
+  <button id="padLockHint" class="hidden" type="button">Click anywhere to lock mouse for controller · Esc unlocks</button>
   <div id="hint">click: move / attack · shift+click: attack in place · RMB: pulse · 1 nova · 2 dash · Q stim · I inventory · Alt: loot · E: interact · Z/C: rotate · M: map</div>
   <div id="bossbar" class="hidden"><div class="name"></div><div class="track"><div class="fill"></div></div></div>
   <div id="toasts"></div>
@@ -358,6 +361,7 @@
     <div class="opt"><label>cursor visualization</label><select id="optCurViz"><option value="lock">floor ring + target lock</option><option value="full">floor ring + lock + aim line + halo</option><option value="ring">glow halo around cursor</option><option value="off">cursor only</option></select></div>
     <div class="opt-sep">Controller (Xbox / Nintendo Pro)</div>
     <div class="opt"><label>controller layout</label><select id="optPadStyle"><option value="auto">auto-detect</option><option value="xbox">Xbox (A/B/X/Y · LT/RT)</option><option value="nintendo">Nintendo Pro (B/A/Y/X · ZL/ZR)</option></select></div>
+    <div class="opt"><label>lock system mouse for controller</label><input type="checkbox" id="optPadLock"></div>
     <div class="opt"><label>controller rumble</label><input type="checkbox" id="optRumble"></div>
     <div class="items" style="margin-top:16px"><button data-act="controls">Controls…</button><button data-act="back">Back</button></div>
   </div>
