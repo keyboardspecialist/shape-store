@@ -17,8 +17,10 @@ export function createAudio() {
   let ctx = null;
   let master = null;
   let sfxBus = null;
+  let driveBus = null;
   let ambBus = null;
   let noiseBuf = null;
+  let bladeStep = 0;
   let sfxVol = 0.75;
   let ambVol = 0.35;
   let musicVol = 0.55;
@@ -126,17 +128,31 @@ export function createAudio() {
     try {
       ctx = new AC();
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -12;
-      comp.knee.value = 18;
-      comp.ratio.value = 6;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.14;
+      comp.threshold.value = -10;
+      comp.knee.value = 14;
+      comp.ratio.value = 8;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.11;
 
       master = ctx.createGain();
-      master.gain.value = 0.9;
+      master.gain.value = 0.96;
 
       sfxBus = ctx.createGain();
       sfxBus.gain.value = sfxVol;
+
+      // Subtle warm soft-clipper bus for punchy melee/ballistic/explosion transients
+      driveBus = ctx.createWaveShaper();
+      const curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) {
+        const x = (i * 2) / 255 - 1;
+        curve[i] = Math.tanh(x * 2.6) / Math.tanh(2.6);
+      }
+      driveBus.curve = curve;
+      driveBus.oversample = '2x';
+      const driveOut = ctx.createGain();
+      driveOut.gain.value = 0.92;
+      driveBus.connect(driveOut);
+      driveOut.connect(sfxBus);
 
       ambBus = ctx.createGain();
       ambBus.gain.value = ambVol;
@@ -274,32 +290,34 @@ export function createAudio() {
     if (ctx) rebuildAmbience();
   }
 
-  // Output destination with optional stereo pan (-1..1)
-  function outNode(pan = 0) {
-    if (!pan || !ctx.createStereoPanner) return sfxBus;
+  // Output destination with optional stereo pan (-1..1) and optional soft-clip punch bus
+  function outNode(pan = 0, punch = false) {
+    const bus = (punch && driveBus) ? driveBus : sfxBus;
+    if (!pan || !ctx.createStereoPanner) return bus;
     const p = ctx.createStereoPanner();
     p.pan.value = Math.max(-0.85, Math.min(0.85, pan));
-    p.connect(sfxBus);
+    p.connect(bus);
     return p;
   }
 
-  function tone(dest, type, f0, f1, dur, vol, delay = 0) {
+  function tone(dest, type, f0, f1, dur, vol, delay = 0, atk = null) {
     const t = ctx.currentTime + delay;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = type;
     o.frequency.setValueAtTime(Math.max(20, f0), t);
     if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const a = atk !== null ? atk : Math.min(0.006, dur * 0.12);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.012, dur * 0.2));
+    g.gain.linearRampToValueAtTime(vol, t + Math.max(0.001, a));
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
     g.connect(dest);
     o.start(t);
-    o.stop(t + dur + 0.02);
+    o.stop(t + dur + 0.025);
   }
 
-  function noise(dest, filterType, freq0, freq1, q, dur, vol, delay = 0) {
+  function noise(dest, filterType, freq0, freq1, q, dur, vol, delay = 0, atk = null) {
     if (!noiseBuf) return;
     const t = ctx.currentTime + delay;
     const s = ctx.createBufferSource();
@@ -310,14 +328,46 @@ export function createAudio() {
     if (freq1 && freq1 !== freq0) f.frequency.exponentialRampToValueAtTime(Math.max(40, freq1), t + dur);
     f.Q.value = q;
     const g = ctx.createGain();
+    const a = atk !== null ? atk : Math.min(0.005, dur * 0.12);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.008, dur * 0.15));
+    g.gain.linearRampToValueAtTime(vol, t + Math.max(0.001, a));
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f);
     f.connect(g);
     g.connect(dest);
     s.start(t, Math.random() * 0.8);
-    s.stop(t + dur + 0.02);
+    s.stop(t + dur + 0.025);
+  }
+
+  // Swept whoosh with peaked mid-arc swell (for katana / melee blade swings)
+  function whoosh(dest, freq0, freqPeak, freqEnd, q, dur, vol, delay = 0) {
+    if (!noiseBuf) return;
+    const t = ctx.currentTime + delay;
+    const s = ctx.createBufferSource();
+    s.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(Math.max(60, freq0), t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60, freqPeak), t + dur * 0.28);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60, freqEnd), t + dur);
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + dur * 0.26);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f);
+    f.connect(g);
+    g.connect(dest);
+    s.start(t, Math.random() * 0.9);
+    s.stop(t + dur + 0.03);
+  }
+
+  // Metallic harmonic ring (katana edge shimmer, armor clangs, crits)
+  function metalRing(dest, baseFreq, dur, vol, delay = 0) {
+    // Inharmonic steel partials (1.0, 1.48, 2.13)
+    tone(dest, 'sine', baseFreq, baseFreq * 0.92, dur, vol, delay, 0.002);
+    tone(dest, 'triangle', baseFreq * 1.48, baseFreq * 1.36, dur * 0.78, vol * 0.55, delay, 0.002);
+    tone(dest, 'sine', baseFreq * 2.13, baseFreq * 1.98, dur * 0.55, vol * 0.35, delay, 0.001);
   }
 
   function throttle(key, minMs) {
@@ -339,155 +389,213 @@ export function createAudio() {
     }[kind] || 15;
     if (throttle(kind, minGap)) return;
 
-    const dest = outNode(o.pan || 0);
-    const j = 0.94 + Math.random() * 0.12; // subtle organic pitch variation
+    const dest = outNode(o.pan || 0, false);
+    const punch = outNode(o.pan || 0, true);
+    const j = 0.93 + Math.random() * 0.14; // organic pitch variation
 
     switch (kind) {
-      case 'blade':
-        noise(dest, 'bandpass', 2400 * j, 620 * j, 2.2, 0.12, 0.22);
-        tone(dest, 'triangle', 520 * j, 170 * j, 0.1, 0.12);
-        tone(dest, 'sine', 1600 * j, 900 * j, 0.06, 0.05);
+      case 'blade': {
+        // Cyber-katana swing: alternating combo pitch + razor air-cut whoosh + steel "shing" shimmer + heavy wrist body
+        const comboPitch = [1.0, 1.12, 0.88][bladeStep++ % 3] * j;
+        // 1) Sharp blade air-slice whoosh (swells rapidly to apex then whips down)
+        whoosh(punch, 1100 * comboPitch, 4400 * comboPitch, 520 * comboPitch, 1.9, 0.155, 0.48);
+        // 2) High razor-edge whistling air cut
+        whoosh(dest, 2600 * comboPitch, 6800 * comboPitch, 1600 * comboPitch, 3.6, 0.115, 0.24, 0.006);
+        // 3) Metallic katana steel harmonic shimmer ("shing")
+        metalRing(dest, 2450 * comboPitch, 0.11, 0.11, 0.01);
+        // 4) Low-mid kinetic swing weight (displacement body)
+        tone(punch, 'triangle', 310 * comboPitch, 86 * comboPitch, 0.11, 0.26, 0.004, 0.012);
         break;
+      }
 
       case 'gun':
-        tone(dest, 'triangle', 190 * j, 48, 0.08, 0.3);
-        noise(dest, 'highpass', 1400 * j, 520, 0.8, 0.09, 0.26);
-        tone(dest, 'square', 680 * j, 120, 0.04, 0.08);
+        // Punchy cyberpunk ballistic crack: 2ms transient snap + saturated barrel kick + high muzzle bark
+        noise(punch, 'highpass', 1800 * j, 620, 0.7, 0.065, 0.52, 0, 0.001);
+        tone(punch, 'triangle', 260 * j, 42, 0.095, 0.56, 0, 0.001);
+        tone(punch, 'sine', 135 * j, 36, 0.085, 0.42, 0, 0.001);
+        noise(dest, 'bandpass', 1250 * j, 380, 1.0, 0.13, 0.26, 0.012);
         break;
 
       case 'deck':
-        tone(dest, 'sawtooth', 920 * j, 340 * j, 0.11, 0.12);
-        tone(dest, 'sine', 1640 * j, 680 * j, 0.09, 0.1, 0.01);
+        tone(punch, 'sawtooth', 980 * j, 290 * j, 0.11, 0.22, 0, 0.002);
+        tone(dest, 'sine', 1780 * j, 640 * j, 0.10, 0.16, 0.008, 0.002);
+        noise(dest, 'bandpass', 3600 * j, 1100 * j, 2.8, 0.08, 0.18, 0, 0.002);
         break;
 
-      case 'wave': // Rending Wave
-        noise(dest, 'bandpass', 1900 * j, 360, 1.8, 0.24, 0.26);
-        tone(dest, 'sawtooth', 380 * j, 110, 0.22, 0.2);
-        tone(dest, 'sine', 760 * j, 220, 0.2, 0.14);
+      case 'wave': // Rending Wave / Whirlwind / Execute — massive heavy cyber-blade energy cleave
+        whoosh(punch, 900 * j, 4600 * j, 280, 1.5, 0.28, 0.62);
+        whoosh(dest, 2400 * j, 6200 * j, 980, 3.2, 0.22, 0.30, 0.01);
+        metalRing(dest, 1950 * j, 0.22, 0.18, 0.012);
+        tone(punch, 'sawtooth', 320 * j, 64, 0.24, 0.38, 0, 0.004);
+        tone(punch, 'sine', 150 * j, 38, 0.22, 0.42, 0, 0.004);
         break;
 
-      case 'slam': // Seismic Slam
-        tone(dest, 'sine', 125 * j, 32, 0.36, 0.45);
-        tone(dest, 'triangle', 220 * j, 42, 0.26, 0.25);
-        noise(dest, 'lowpass', 900, 160, 0.9, 0.32, 0.3);
+      case 'slam': // Seismic Slam — deep chest-rattling shockwave drop + concrete shatter
+        tone(punch, 'sine', 150 * j, 24, 0.42, 0.72, 0, 0.002);
+        tone(punch, 'triangle', 260 * j, 36, 0.30, 0.46, 0, 0.002);
+        noise(punch, 'lowpass', 1400, 140, 0.85, 0.36, 0.56, 0, 0.002);
+        noise(dest, 'bandpass', 2400, 520, 1.4, 0.18, 0.26, 0.015);
+        metalRing(dest, 820 * j, 0.24, 0.14, 0.01);
         break;
 
-      case 'blink': // Blink Step
-        tone(dest, 'sine', 340 * j, 1280 * j, 0.14, 0.16);
-        noise(dest, 'highpass', 2200, 4800, 1.2, 0.11, 0.15);
+      case 'blink': // Blink Step — sharp blade-dash zip
+        whoosh(punch, 1600 * j, 5400 * j, 1200, 2.2, 0.13, 0.36);
+        tone(dest, 'sine', 380 * j, 1480 * j, 0.13, 0.22, 0, 0.003);
+        metalRing(dest, 2800 * j, 0.10, 0.09, 0.01);
         break;
 
       case 'circuit': // Short Circuit
-        tone(dest, 'square', 1120 * j, 420 * j, 0.13, 0.13);
-        tone(dest, 'sawtooth', 1680 * j, 540 * j, 0.15, 0.11, 0.02);
-        noise(dest, 'bandpass', 3400, 1400, 3.0, 0.12, 0.14);
+        tone(punch, 'square', 1180 * j, 360 * j, 0.14, 0.22, 0, 0.002);
+        tone(punch, 'sawtooth', 1760 * j, 480 * j, 0.16, 0.18, 0.015, 0.002);
+        noise(punch, 'bandpass', 3800, 1200, 2.6, 0.14, 0.28, 0, 0.002);
+        tone(punch, 'sine', 180 * j, 58, 0.11, 0.26, 0, 0.002);
         break;
 
       case 'crash': // System Crash
-        tone(dest, 'sawtooth', 260, 48, 0.34, 0.24);
-        tone(dest, 'square', 840, 210, 0.1, 0.11, 0.02);
-        tone(dest, 'square', 620, 140, 0.12, 0.1, 0.08);
-        noise(dest, 'bandpass', 1200, 260, 1.4, 0.25, 0.18);
+        tone(punch, 'sine', 130, 28, 0.42, 0.62, 0, 0.002);
+        tone(punch, 'sawtooth', 290, 42, 0.36, 0.36, 0, 0.002);
+        tone(dest, 'square', 920, 210, 0.11, 0.16, 0.02);
+        tone(dest, 'square', 660, 130, 0.13, 0.16, 0.08);
+        noise(punch, 'bandpass', 1600, 220, 1.2, 0.30, 0.36, 0, 0.003);
         break;
 
       case 'ghost': // Ghost Protocol
-        noise(dest, 'bandpass', 3000, 900, 2.5, 0.22, 0.18);
-        tone(dest, 'sine', 720 * j, 360 * j, 0.2, 0.12);
+        noise(dest, 'bandpass', 3200, 820, 2.4, 0.24, 0.26);
+        tone(dest, 'sine', 760 * j, 340 * j, 0.22, 0.18);
         break;
 
-      case 'scatter': // Scattershot
-        tone(dest, 'triangle', 150 * j, 38, 0.16, 0.38);
-        noise(dest, 'lowpass', 2600, 380, 0.7, 0.18, 0.34);
-        noise(dest, 'highpass', 1800, 900, 0.8, 0.11, 0.22);
+      case 'scatter': // Scattershot — booming shotgun blast
+        tone(punch, 'sine', 165 * j, 32, 0.20, 0.68, 0, 0.001);
+        tone(punch, 'triangle', 240 * j, 42, 0.17, 0.48, 0, 0.001);
+        noise(punch, 'lowpass', 3200, 320, 0.7, 0.21, 0.62, 0, 0.001);
+        noise(dest, 'highpass', 2100, 850, 0.8, 0.12, 0.34, 0.004, 0.001);
         break;
 
       case 'frag_throw':
-        tone(dest, 'triangle', 680 * j, 920 * j, 0.07, 0.12);
-        noise(dest, 'bandpass', 2400, 1200, 2, 0.06, 0.08);
+        whoosh(dest, 800 * j, 2200 * j, 900, 2.0, 0.09, 0.22);
+        tone(dest, 'triangle', 680 * j, 960 * j, 0.07, 0.15);
         break;
 
       case 'frag':
       case 'explode':
-        tone(dest, 'sine', 110 * j, 26, 0.48, 0.5);
-        tone(dest, 'sawtooth', 85 * j, 28, 0.36, 0.24);
-        noise(dest, 'lowpass', 1300, 120, 0.75, 0.45, 0.42);
-        noise(dest, 'bandpass', 1800, 420, 1.2, 0.22, 0.18, 0.04);
+        tone(punch, 'sine', 135 * j, 22, 0.56, 0.78, 0, 0.002);
+        tone(punch, 'sawtooth', 98 * j, 24, 0.42, 0.42, 0, 0.002);
+        noise(punch, 'lowpass', 1800, 110, 0.7, 0.50, 0.68, 0, 0.002);
+        noise(dest, 'bandpass', 2400, 420, 1.1, 0.26, 0.32, 0.03);
         break;
 
       case 'roll':
-        noise(dest, 'bandpass', 900, 350, 1.2, 0.14, 0.18);
-        tone(dest, 'triangle', 1200, 1500, 0.04, 0.08, 0.09);
+        whoosh(dest, 500, 1400, 320, 1.2, 0.15, 0.28);
+        tone(dest, 'triangle', 1200, 1580, 0.045, 0.12, 0.09);
         break;
 
       case 'lan': // Squad LAN packet telemetry chord
-        tone(dest, 'sine', 520, 780, 0.15, 0.16);
-        tone(dest, 'triangle', 780, 1170, 0.2, 0.14, 0.05);
-        tone(dest, 'sine', 1040, 1560, 0.25, 0.11, 0.1);
+        tone(dest, 'sine', 520, 780, 0.16, 0.2);
+        tone(dest, 'triangle', 780, 1170, 0.22, 0.18, 0.045);
+        tone(dest, 'sine', 1040, 1560, 0.26, 0.15, 0.09);
         break;
 
       case 'heal': // NetSec nanite patch / virus scan pulse
-        tone(dest, 'sine', 440, 880, 0.18, 0.16);
-        tone(dest, 'triangle', 660, 990, 0.2, 0.12, 0.06);
+        tone(dest, 'sine', 440, 880, 0.18, 0.2);
+        tone(dest, 'triangle', 660, 990, 0.22, 0.16, 0.055);
         break;
 
       case 'ice': // Cryo Lockdown / Stasis
-        noise(dest, 'highpass', 2800, 1200, 1.4, 0.16, 0.16);
-        tone(dest, 'sine', 1400, 520, 0.22, 0.18);
+        noise(punch, 'highpass', 3000, 1100, 1.3, 0.18, 0.28, 0, 0.002);
+        metalRing(dest, 1650 * j, 0.26, 0.20, 0);
+        tone(punch, 'sine', 160, 44, 0.20, 0.36, 0, 0.003);
         break;
 
       case 'rail': // Rail Slug / Target Painter / Orbital Ping
-        tone(dest, 'sawtooth', 1200, 180, 0.2, 0.22);
-        noise(dest, 'bandpass', 1800, 600, 2.0, 0.16, 0.2);
+        tone(punch, 'sine', 190 * j, 34, 0.24, 0.62, 0, 0.001);
+        tone(punch, 'sawtooth', 1480 * j, 150, 0.22, 0.38, 0, 0.001);
+        noise(punch, 'bandpass', 2600, 520, 1.6, 0.19, 0.42, 0, 0.001);
         break;
 
       case 'hit': {
         const crit = !!o.crit;
-        tone(dest, 'triangle', (crit ? 320 : 180) * j, 62, 0.07, crit ? 0.24 : 0.17);
-        noise(dest, 'bandpass', crit ? 2200 : 1100, 380, 1.4, 0.06, crit ? 0.18 : 0.12);
-        if (crit) tone(dest, 'sine', 1320 * j, 1760 * j, 0.09, 0.14);
+        const blade = o.wt === 'blade';
+        const gun = o.wt === 'gun';
+        const shield = !!o.shield;
+        // Slight 16ms offset on blade impacts so swing whoosh leads straight into visceral cleave!
+        const dly = blade ? 0.016 : 0;
+        if (shield) {
+          // Hard metallic riot-shield deflection clang
+          metalRing(punch, 960 * j, 0.20, 0.34, dly);
+          noise(punch, 'bandpass', 3200 * j, 1100, 2.2, 0.07, 0.36, dly, 0.001);
+          tone(punch, 'triangle', 220 * j, 65, 0.08, 0.38, dly, 0.001);
+          break;
+        }
+        // 1) Heavy chest-thump low-end impact kick (felt in the gut!)
+        tone(punch, 'sine', (crit ? 200 : blade ? 175 : 155) * j, crit ? 34 : 42, crit ? 0.13 : 0.095, crit ? 0.70 : 0.52, dly, 0.001);
+        // 2) Instant 1ms transient smack / crunch
+        noise(punch, 'bandpass', (crit ? 2600 : blade ? 1900 : 1450) * j, 320, 1.0, crit ? 0.105 : 0.072, crit ? 0.56 : 0.40, dly, 0.001);
+        // 3) Weapon-tailored impact bite
+        if (blade) {
+          // Razor blade cleave into flesh/chrome + metallic steel bite
+          noise(punch, 'highpass', 3400 * j, 1100 * j, 1.6, 0.085, crit ? 0.44 : 0.32, dly + 0.004, 0.001);
+          metalRing(dest, (crit ? 2150 : 1850) * j, crit ? 0.17 : 0.10, crit ? 0.22 : 0.13, dly + 0.003);
+        } else if (gun) {
+          // Crisp ballistic armor thwack
+          tone(punch, 'triangle', 320 * j, 68, 0.065, 0.36, dly, 0.001);
+          noise(dest, 'highpass', 2200 * j, 700, 1.2, 0.055, 0.26, dly, 0.001);
+        } else {
+          // Cybernetic plasma/skill impact snap
+          tone(punch, 'sawtooth', 420 * j, 95, 0.08, 0.26, dly, 0.001);
+        }
+        // 4) Critical hit harmonic ring & extra crunch
+        if (crit) {
+          tone(punch, 'sawtooth', 260 * j, 52, 0.12, 0.34, dly, 0.001);
+          metalRing(dest, 1480 * j, 0.22, 0.24, dly + 0.004);
+        }
         break;
       }
 
       case 'kill': {
         const big = o.boss || o.elite;
-        tone(dest, 'sawtooth', (big ? 280 : 380) * j, 58, big ? 0.28 : 0.15, big ? 0.24 : 0.14);
-        noise(dest, 'bandpass', 1500, 280, 1.4, big ? 0.24 : 0.12, big ? 0.2 : 0.11);
-        if (o.elite) tone(dest, 'triangle', 660, 990, 0.18, 0.14, 0.05);
+        // Weighty enemy finish: sub-drop + crunch pop + cyber shutdown burst
+        tone(punch, 'sine', (big ? 145 : 165) * j, 32, big ? 0.30 : 0.16, big ? 0.64 : 0.44, 0, 0.002);
+        tone(punch, 'sawtooth', (big ? 280 : 340) * j, 48, big ? 0.28 : 0.15, big ? 0.34 : 0.22, 0, 0.002);
+        noise(punch, 'bandpass', 1800, 240, 1.2, big ? 0.26 : 0.14, big ? 0.42 : 0.28, 0, 0.002);
+        if (o.elite) metalRing(dest, 880 * j, 0.26, 0.20, 0.03);
         break;
       }
 
       case 'boss_kill':
-        tone(dest, 'sine', 95, 28, 0.7, 0.5);
-        noise(dest, 'lowpass', 1400, 140, 0.7, 0.6, 0.35);
+        tone(punch, 'sine', 110, 22, 0.85, 0.78, 0, 0.003);
+        noise(punch, 'lowpass', 1800, 110, 0.7, 0.70, 0.56, 0, 0.003);
         [261.6, 329.6, 392.0, 523.3, 659.3].forEach((f, i) => {
-          tone(dest, 'triangle', f, f * 1.01, 0.45, 0.16, 0.08 + i * 0.07);
+          tone(dest, 'triangle', f, f * 1.01, 0.50, 0.20, 0.08 + i * 0.07);
         });
         break;
 
       case 'hurt':
-        tone(dest, 'sawtooth', 145 * j, 55, 0.14, 0.26);
-        noise(dest, 'lowpass', 720, 180, 1.1, 0.12, 0.2);
+        tone(punch, 'sine', 140 * j, 36, 0.16, 0.56, 0, 0.001);
+        tone(punch, 'sawtooth', 165 * j, 48, 0.15, 0.38, 0, 0.001);
+        noise(punch, 'lowpass', 920, 160, 1.0, 0.14, 0.40, 0, 0.001);
         break;
 
       case 'block':
-        tone(dest, 'triangle', 880 * j, 520 * j, 0.11, 0.2);
-        tone(dest, 'sine', 1760 * j, 1180 * j, 0.08, 0.12);
+        metalRing(punch, 1080 * j, 0.22, 0.34, 0);
+        tone(punch, 'triangle', 260 * j, 80, 0.08, 0.32, 0, 0.001);
+        noise(dest, 'highpass', 2800, 1200, 1.8, 0.06, 0.24, 0, 0.001);
         break;
 
       case 'dodge':
-        noise(dest, 'highpass', 1600, 3800, 1.4, 0.09, 0.12);
-        tone(dest, 'sine', 520, 980, 0.08, 0.08);
+        whoosh(dest, 1200, 3800, 900, 1.6, 0.11, 0.22);
+        tone(dest, 'sine', 520, 1040, 0.08, 0.12);
         break;
 
       case 'stim':
-        noise(dest, 'highpass', 2400, 5000, 1.5, 0.16, 0.14);
-        tone(dest, 'sine', 440, 660, 0.18, 0.14, 0.04);
-        tone(dest, 'sine', 660, 880, 0.22, 0.14, 0.12);
+        noise(dest, 'highpass', 2400, 5000, 1.5, 0.16, 0.18);
+        tone(dest, 'sine', 440, 660, 0.18, 0.18, 0.04);
+        tone(dest, 'sine', 660, 880, 0.22, 0.18, 0.12);
         break;
 
       case 'prop_break':
-        noise(dest, 'bandpass', 1600 * j, 320, 1.2, 0.12, 0.16);
-        tone(dest, 'triangle', 220 * j, 75, 0.09, 0.12);
+        noise(punch, 'bandpass', 2100 * j, 280, 1.0, 0.15, 0.36, 0, 0.001);
+        tone(punch, 'triangle', 240 * j, 58, 0.11, 0.32, 0, 0.001);
+        noise(dest, 'highpass', 2600 * j, 900, 1.4, 0.10, 0.18, 0.02);
         break;
 
       case 'credits':

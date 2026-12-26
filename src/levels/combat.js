@@ -1100,9 +1100,11 @@ export class Sim {
     // Squad leader LAN aura grants minions -12% damage taken until leader dies!
     if (e.leaderBuffed) v *= 0.88;
     // Riot shield blocks 40% of frontal hits unless stunned, frozen, or shredded!
+    let shielded = false;
     if (!dot && e.A.frontShield && e.stun <= 0 && e.root <= 0 && (e.shred <= 0)) {
       const hitDot = Math.sin(e.yaw) * nx + Math.cos(e.yaw) * nz;
       if (hitDot < -0.35) {
+        shielded = true;
         v *= 0.6;
         if (this.R() < 0.4) this.floaters.push({ x: e.x, y: (e.A.by + 1.0) * e.scale, z: e.z, text: 'SHIELD', col: '#5ac8ff', t: 0.2 });
       }
@@ -1117,7 +1119,9 @@ export class Sim {
       e.flash = 1;
       if (!e.boss) { e.kx += nx * push; e.kz += nz * push; }
       this.floaters.push({ x: e.x, y: (e.A.by + 0.9) * e.scale, z: e.z, text: String(v), col: crit ? '#ffd02a' : '#ffffff', big: crit, t: 0 });
-      this.events('dmg', { crit, x: e.x, z: e.z, idx: st.idx });
+      const w = st.hero.eq && st.hero.eq.weapon;
+      const wt = w ? (w.wt === 'gun' ? 'gun' : (w.wt === 'deck' || w.wt === 'scan') ? 'deck' : 'blade') : (st.hero.cls === 'ronin' ? 'blade' : 'gun');
+      this.events('dmg', { crit, wt, shield: shielded, x: e.x, z: e.z, idx: st.idx });
       const burn = S.mods.burn;
       if (burn) {
         const dotM = 1 + (S.dotDmg || 0) / 100;

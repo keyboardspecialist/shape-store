@@ -14,14 +14,14 @@ import { buildLevel, viewYaw } from './build.js';
 import { levelNav } from './nav.js';
 import { buildHub, loadCityGrammar, HUB } from './hub.js';
 import { ACTIONS, loadBinds, saveBinds, defaultBinds, assign, actionsFor, keyName, bindLabel } from './keys.js';
-import { createGamepad, padLabels } from './gamepad.js';
+import { createGamepad, padLabels, PAD_ACTIONS, defaultPadBinds, loadPadBinds, savePadBinds, assignPadBind, padTokenName } from './gamepad.js';
 import { createAudio } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.5';
+const BUILD_VERSION = 'v0.9.7';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -267,7 +267,7 @@ function onSimEvent(type, d) {
     audio.play(nid, { pan });
     return;
   }
-  if (type === 'dmg') { audio.play('hit', { crit: d.crit, pan }); return; }
+  if (type === 'dmg') { audio.play('hit', { crit: d.crit, wt: d.wt, shield: d.shield, pan }); return; }
   if (type === 'kill') { audio.play('kill', { elite: d.e && d.e.elite, boss: d.e && d.e.boss, pan }); return; }
   if (type === 'hurt') { audio.play('hurt', { pan }); return; }
   if (type === 'block') { audio.play('block', { pan }); return; }
@@ -436,12 +436,15 @@ const openVends = new Map(); // playerIdx -> { focusEl, focusKey }
 
 function showMenu(id) {
   const same = id && game.menu === id;
-  game.capture = null; // a controls slot waiting for a key
+  game.capture = null; // a controls slot waiting for a key or controller button
+  if (gamepad && gamepad.cancelCapture) gamepad.cancelCapture();
   if (id !== 'inventory-menu') openChars.clear();
   if (id !== 'vendor-menu') openVends.clear();
   for (const m of $$('.menu')) m.classList.add('hidden');
   $('#itemPop').classList.add('hidden');
   attackHeld.on = false;
+  mouse = null;
+  keys.delete('mouse0'); keys.delete('mouse2');
   if (id) $('#' + id).classList.remove('hidden');
   game.menu = id;
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
@@ -1292,8 +1295,29 @@ function bindMenus() {
     'join-go': () => confirmHotJoin(),
     'join-cancel': () => cancelHotJoin(),
     options: () => { syncOptions(); pushMenu('options-menu'); },
-    controls: () => { game.capture = null; renderKeys(); pushMenu('keys-menu'); },
-    'keys-reset': () => { binds = defaultBinds(); saveBinds(binds); game.capture = null; renderKeys(); refreshKeyHints(); },
+    controls: () => {
+      game.capture = null;
+      if (gamepad) gamepad.cancelCapture();
+      ctrlTab = (gamepad && gamepad.isConnected()) ? 'pad' : 'kbm';
+      renderKeys();
+      pushMenu('keys-menu');
+    },
+    'ctrl-kbm': () => { game.capture = null; if (gamepad) gamepad.cancelCapture(); ctrlTab = 'kbm'; renderKeys(); },
+    'ctrl-pad': () => { game.capture = null; if (gamepad) gamepad.cancelCapture(); ctrlTab = 'pad'; renderKeys(); },
+    'pad-recal': () => { if (gamepad) gamepad.recalibrate(); toast('Sticks & triggers recalibrated', '#05d9e8'); renderPadDiag(); },
+    'keys-reset': () => {
+      game.capture = null;
+      if (gamepad) gamepad.cancelCapture();
+      if (ctrlTab === 'pad') {
+        padBinds = defaultPadBinds();
+        savePadBinds(padBinds);
+      } else {
+        binds = defaultBinds();
+        saveBinds(binds);
+      }
+      renderKeys();
+      refreshKeyHints();
+    },
     editor: () => { location.href = './'; },
     back: () => popMenu(),
     resume: () => { if (gamepad.isConnected()) tryLockPointer(); showMenu(null); },
@@ -1353,10 +1377,10 @@ function bindMenus() {
   $('#prompt').addEventListener('click', () => interact());
   refreshKeyHints();
 }
-// while a controls slot waits, the next mouse press is the binding (and is swallowed)
+// while a keyboard/mouse controls slot waits, the next mouse press is the binding (and is swallowed)
 let swallowClick = false;
 window.addEventListener('pointerdown', (e) => {
-  if (!game.capture || e.pointerType === 'touch') return;
+  if (!game.capture || game.capture.kind === 'pad' || e.pointerType === 'touch') return;
   e.preventDefault(); e.stopPropagation();
   assign(binds, game.capture.id, game.capture.slot, 'mouse' + e.button);
   saveBinds(binds);
@@ -1371,10 +1395,94 @@ for (const ev of ['click', 'auxclick', 'contextmenu']) {
   }, true);
 }
 window.addEventListener('pointerup', () => { if (swallowClick) setTimeout(() => { swallowClick = false; }, 0); }, true);
-// the controls menu: one row per action, two key slots each; click a slot, press a key
+
+let ctrlTab = 'kbm'; // 'kbm' | 'pad'
+let padBinds = loadPadBinds();
+function activePadStyle() {
+  const info = p1PadInfo();
+  if (opts.padStyle !== 'auto') return opts.padStyle;
+  return (info && info.style) || (gamepad ? gamepad.getStyle() : 'xbox');
+}
+function renderPadDiag() {
+  const el = $('#padDiag');
+  if (!el || ctrlTab !== 'pad' || game.menu !== 'keys-menu') return;
+  const diags = gamepad ? gamepad.diagnostics() : [];
+  if (!diags.length) {
+    el.innerHTML = 'No controller detected yet — press any button on your controller to connect.';
+    return;
+  }
+  const style = activePadStyle();
+  el.innerHTML = diags.map((d) => {
+    const btns = d.pressedLogical.length
+      ? d.pressedLogical.map((i) => padTokenName(`btn:${i}`, style)).join(' ')
+      : 'none';
+    const rawB = d.rawButtons.length
+      ? d.rawButtons.map(([i, v]) => `B${i}=${v}`).join(' ')
+      : '—';
+    const axStr = d.rawAxes.map((v, i) => `A${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ');
+    return `<div><b>Pad #${d.slot + 1}</b> ${d.id.slice(0, 42)} · <b>${d.mode}</b> (mapping: ${d.mapping}, ${d.nButtons}b/${d.nAxes}a · trig: ${d.trigMode.join('/')})</div>`
+      + `<div>Active: <span class="live">${btns}</span> · Raw: ${rawB}</div>`
+      + `<div>Axes: ${axStr}</div>`;
+  }).join('');
+}
+function beginPadCapture(id, slot) {
+  game.capture = { kind: 'pad', id, slot };
+  renderKeys();
+  if (gamepad) {
+    gamepad.startCapture((tok) => {
+      assignPadBind(padBinds, id, slot, tok);
+      savePadBinds(padBinds);
+      game.capture = null;
+      audio.play('ui_equip');
+      renderKeys();
+      refreshKeyHints();
+    });
+  }
+}
+// the controls menu: Keyboard & Mouse tab OR Controller tab (with live raw diagnostics + button/trigger rebinding)
 function renderKeys() {
   const box = $('#keyList');
   box.innerHTML = '';
+  const isPad = ctrlTab === 'pad';
+  $('#tabCtrlKbm').classList.toggle('on', !isPad);
+  $('#tabCtrlPad').classList.toggle('on', isPad);
+  $('#padDiag').classList.toggle('hidden', !isPad);
+  $('#btnPadRecal').classList.toggle('hidden', !isPad);
+  const sub = $('#ctrlSub');
+  if (isPad) {
+    const p = padLabels(activePadStyle(), padBinds);
+    sub.textContent = `Click or press ${p.confirm} on a slot, then press any controller button or pull a trigger. ${p.secondary} / Backspace clears, Esc cancels.`;
+    renderPadDiag();
+    const style = activePadStyle();
+    for (const a of PAD_ACTIONS) {
+      const row = document.createElement('div');
+      row.className = 'opt keyrow';
+      const lab = document.createElement('label');
+      lab.textContent = a.label;
+      row.appendChild(lab);
+      const slots = document.createElement('span');
+      for (let i = 0; i < 2; i++) {
+        const b = document.createElement('button');
+        const waiting = game.capture && game.capture.kind === 'pad' && game.capture.id === a.id && game.capture.slot === i;
+        const tok = padBinds[a.id][i];
+        b.className = 'keyslot' + (waiting ? ' wait' : '') + (tok ? '' : ' empty');
+        b.textContent = waiting ? 'press button…' : (padTokenName(tok, style) || '—');
+        b.title = 'Click or confirm, then press any controller button or pull a trigger (Backspace / X clears, Esc cancels)';
+        b.addEventListener('click', (e) => { e.stopPropagation(); beginPadCapture(a.id, i); });
+        b._padSecondary = () => {
+          assignPadBind(padBinds, a.id, i, '');
+          savePadBinds(padBinds);
+          renderKeys();
+          refreshKeyHints();
+        };
+        slots.appendChild(b);
+      }
+      row.appendChild(slots);
+      box.appendChild(row);
+    }
+    return;
+  }
+  sub.textContent = 'Click a slot, then press a key or mouse button. Backspace clears it, Esc cancels. Shift with the move / attack button attacks in place.';
   for (const a of ACTIONS) {
     const row = document.createElement('div');
     row.className = 'opt keyrow';
@@ -1384,11 +1492,11 @@ function renderKeys() {
     const slots = document.createElement('span');
     for (let i = 0; i < 2; i++) {
       const b = document.createElement('button');
-      const waiting = game.capture && game.capture.id === a.id && game.capture.slot === i;
+      const waiting = game.capture && game.capture.kind !== 'pad' && game.capture.id === a.id && game.capture.slot === i;
       b.className = 'keyslot' + (waiting ? ' wait' : '') + (binds[a.id][i] ? '' : ' empty');
       b.textContent = waiting ? 'press a key…' : keyName(binds[a.id][i]) || '—';
       b.title = 'Click, then press a key or mouse button (Backspace clears, Esc cancels)';
-      b.addEventListener('click', (e) => { e.stopPropagation(); game.capture = { id: a.id, slot: i }; renderKeys(); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); game.capture = { kind: 'kbm', id: a.id, slot: i }; renderKeys(); });
       slots.appendChild(b);
     }
     row.appendChild(slots);
@@ -1415,7 +1523,7 @@ function padLabelsForPlayer(idx) {
   if (usePad) {
     const info = idx === 0 ? p1PadInfo() : ps;
     const style = opts.padStyle === 'auto' ? (info && info.style ? info.style : gamepad.getStyle()) : opts.padStyle;
-    const p = padLabels(style);
+    const p = padLabels(style, padBinds);
     return { isPad: true, attack: p.attack, pulse: p.pulse, nova: p.nova, dash: p.dash, lan: p.lan, stim: p.stim, p };
   }
   const L = (id) => bindLabel(binds, id);
@@ -1524,8 +1632,22 @@ window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
   if (game.capture) {
-    // rebinding: Escape cancels, Backspace / Delete clears the slot, anything else binds
+    // rebinding: Escape cancels, Backspace / Delete clears the slot, anything else binds (KB+M mode)
     e.preventDefault(); e.stopPropagation();
+    if (game.capture.kind === 'pad') {
+      if (k === 'escape') {
+        if (gamepad) gamepad.cancelCapture();
+        game.capture = null;
+        renderKeys();
+      } else if (k === 'backspace' || k === 'delete') {
+        if (gamepad) gamepad.cancelCapture();
+        assignPadBind(padBinds, game.capture.id, game.capture.slot, '');
+        savePadBinds(padBinds);
+        game.capture = null;
+        renderKeys(); refreshKeyHints();
+      }
+      return;
+    }
     if (k !== 'escape') {
       assign(binds, game.capture.id, game.capture.slot, k === 'backspace' || k === 'delete' ? '' : k);
       saveBinds(binds);
@@ -1559,7 +1681,7 @@ window.addEventListener('keyup', (e) => {
   keys.delete(k);
   if (mouse && mouse.button === -1 && actionsFor(binds, k).includes('click')) mouse = null;
 });
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => { keys.clear(); mouse = null; attackHeld.on = false; });
 const hover = { x: -1, y: -1, enemy: null, loot: null };
 let labels = [];
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1676,8 +1798,8 @@ const endPointer = (e) => {
   if (e.pointerType !== 'touch') keys.delete('mouse' + e.button);
   if (e.pointerType === 'touch' || (mouse && mouse.button === e.button)) mouse = null;
 };
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('pointerleave', () => { hover.x = -1; hover.y = -1; });
 
 // ---- touch mode: on-screen stick and buttons
@@ -2031,6 +2153,12 @@ function handlePadMenuNav(dir, padSlot = 0) {
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
     return;
   }
+  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'keys-menu') {
+    ctrlTab = ctrlTab === 'pad' ? 'kbm' : 'pad';
+    renderKeys();
+    setTimeout(() => focusDefaultMenuEl(), 0);
+    return;
+  }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'join-menu' && game.pendingJoin) {
     const avail = availableRoster();
     if (avail.length) {
@@ -2191,6 +2319,7 @@ function inputLabelForPlayer(pi) {
 
 const gamepad = createGamepad({
   rumbleEnabled: () => opts.rumble !== false,
+  getBinds: () => padBinds,
   isInMenu: () => !!game.menu,
   isPadBound: (padSlot) => playerIdxForPad(padSlot) >= 0,
   canControlMenu: (padSlot) => {
@@ -2271,7 +2400,7 @@ const gamepad = createGamepad({
     refreshKeyHints();
   },
   onActiveChange: (on) => {
-    if (on) { audio.unlock(); p1PreferKbm = false; }
+    if (on) { audio.unlock(); p1PreferKbm = false; mouse = null; player.target = null; attackHeld.on = false; keys.delete('mouse0'); keys.delete('mouse2'); }
     const p0UsesPad = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
     document.body.classList.toggle('pad-active', p0UsesPad);
     if (on) {
@@ -2640,7 +2769,12 @@ function updatePlayer(dt, now, p0Pad) {
     return;
   }
   const pActive = !!(p0Pad && p0Pad.active);
-  if (pActive) updatePadAimFor(player, p0Pad, dt);
+  if (pActive) {
+    // Clear any leftover mouse click/target state so P1 never stays stuck auto-attacking
+    if (mouse) mouse = null;
+    if (player.target) player.target = null;
+    updatePadAimFor(player, p0Pad, dt);
+  }
   // touch or controller attack button: lock onto broad-locked enemy or aim inside comfort circle
   if (sim && pActive && p0Pad.attackHeld && !player.target) {
     const tgt = padAim.enemy && !padAim.enemy.dying ? padAim.enemy : null;
@@ -2989,6 +3123,7 @@ function frame(now) {
   const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
   padStates = gamepad.pollAll(dt, !!game.menu, opts.padStyle);
   padState = padStateForPlayer(0) || padStates[0] || padState;
+  if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
   syncPadLockHint();
   const sim = game.sim;
   if (playing && !game.menu) {
@@ -3061,7 +3196,7 @@ function frame(now) {
   const pr = $('#prompt');
   if (it) {
     const p1Pad = p1PadInfo();
-    const keyLbl = p1Pad ? padLabels(opts.padStyle === 'auto' ? p1Pad.style : opts.padStyle).interact : bindLabel(binds, 'interact');
+    const keyLbl = p1Pad ? padLabels(opts.padStyle === 'auto' ? p1Pad.style : opts.padStyle, padBinds).interact : bindLabel(binds, 'interact');
     pr.innerHTML = `<kbd>${keyLbl}</kbd>${it.label}`;
     pr.classList.remove('hidden');
   } else pr.classList.add('hidden');

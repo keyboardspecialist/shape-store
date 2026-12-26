@@ -40,7 +40,14 @@
   .cur-ptabs button { --pc: #05d9e8; padding: 3px 9px; font-size: calc(11.5px * var(--ts)); border-left: 3px solid var(--pc); }
   .cur-ptabs button.on { border-color: var(--pc); background: #122238; color: #fff; box-shadow: 0 0 10px color-mix(in srgb, var(--pc) 35%, transparent); }
   #curPreview { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; background: radial-gradient(circle, #181428, #06080f); border: 1px solid #24344a; border-radius: 4px; flex-shrink: 0; }
-  #keyList { max-height: 48vh; overflow-y: auto; padding-right: 6px; min-width: 460px; }
+  #keys-menu .box { max-height: 90vh; display: flex; flex-direction: column; padding: 16px 22px; }
+  #keyList { flex: 1 1 auto; min-height: 120px; max-height: 38vh; overflow-y: auto; padding-right: 6px; min-width: 460px; }
+  .ctrl-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .ctrl-tabs button { flex: 1; padding: 6px 10px; font-size: calc(12px * var(--ts)); letter-spacing: 0.1em; }
+  .ctrl-tabs button.on { border-color: var(--acc); background: #10243a; color: #fff; box-shadow: 0 0 10px rgba(5,217,232,0.3); }
+  #padDiag { background: #070c14; border: 1px solid #1d2a3a; border-left: 3px solid var(--acc); padding: 7px 10px; margin-bottom: 10px; font-size: calc(11px * var(--ts)); color: var(--dim); line-height: 1.45; }
+  #padDiag b { color: var(--acc); font-weight: normal; }
+  #padDiag .live { color: #39ff8a; }
   .keyrow { margin: 4px 0; }
   .keyrow > span { white-space: nowrap; flex-shrink: 0; }
   .keyslot { min-width: 92px; margin-left: 6px; padding: 3px 8px; background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; cursor: pointer; }
@@ -448,7 +455,7 @@
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
-    <div class="ver" id="buildVer">BUILD v0.9.5</div>
+    <div class="ver" id="buildVer">BUILD v0.9.7</div>
   </div>
 </div>
 
@@ -538,9 +545,18 @@
 <div id="keys-menu" class="menu hidden">
   <div class="box">
     <h2>CONTROLS</h2>
-    <div class="sub">Click a slot, then press a key or mouse button. Backspace clears it, Esc cancels. Shift with the move / attack button attacks in place.</div>
+    <div class="ctrl-tabs">
+      <button type="button" id="tabCtrlKbm" data-act="ctrl-kbm">Keyboard &amp; Mouse</button>
+      <button type="button" id="tabCtrlPad" data-act="ctrl-pad">Controller</button>
+    </div>
+    <div id="padDiag" class="hidden"></div>
+    <div class="sub" id="ctrlSub">Click a slot, then press a key or mouse button. Backspace clears it, Esc cancels.</div>
     <div id="keyList"></div>
-    <div class="items" style="margin-top:14px"><button data-act="keys-reset">Reset to defaults</button><button data-act="back">Back</button></div>
+    <div class="items" style="margin-top:14px">
+      <button data-act="pad-recal" id="btnPadRecal" class="hidden">Recalibrate sticks &amp; triggers</button>
+      <button data-act="keys-reset">Reset to defaults</button>
+      <button data-act="back">Back</button>
+    </div>
   </div>
 </div>
 
