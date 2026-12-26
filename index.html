@@ -51,6 +51,9 @@
   #weaponbox { border-left-color: var(--hot); }
   #weaponbox h3 { color: var(--hot); }
   #weaponButtons button { min-width: 92px; }
+  #lifebox { border-left-color: #39ff14; }
+  #lifebox h3 { color: #39ff14; }
+  #lifeButtons button { min-width: 78px; }
   #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
   body.noui #help { display: none; }
   #status { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
@@ -92,6 +95,16 @@
     <div id="weaponOpts"></div>
     <div class="btns">
       <button id="clearWreck">clear wreckage &amp; craters</button>
+    </div>
+  </div>
+
+  <div class="panel" id="lifebox">
+    <h3>Living city · props &amp; crowd</h3>
+    <div class="btns" id="lifeButtons"></div>
+    <div id="lifeOpts"></div>
+    <div class="btns">
+      <button id="populateBtn">populate streets</button>
+      <button id="clearLifeBtn">clear props &amp; crowd</button>
     </div>
   </div>
 

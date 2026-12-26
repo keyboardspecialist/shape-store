@@ -55,18 +55,18 @@ struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 @group(0) @binding(7) var<storage, read> mats: array<Mat>;
 
 // All dynamic data is packed as flat vec4f into binding 8 (direct 16-byte loads, no 96-byte struct copies):
-//   0..959     : 160 Actors (6 vec4f each: +0 a, +1 b, +2 c, +3 d, +4 e, +5 f)
-//   960..1055  : 48 dynamic lights (2 vec4f each: pos/rad, rgb/intensity)
-//   1056..1151 : 48 craters (2 vec4f each: (cx,cy,cz,r), (birthTime,0,0,0))
-//   1152..1311 : 160 compact SoA actor bounds (1 vec4f each: xyz=center, w=signed radius; 0=smoke, <0=non-shadow FX)
-//   1312..1343 : 8x8 dynamic light 48-bit mask grid (32 vec4f = 64 x vec2u)
-//   1344..1375 : 8x8 crater 48-bit mask grid (32 vec4f = 64 x vec2u)
+//   0..1535    : 256 Actors (6 vec4f each: +0 a, +1 b, +2 c, +3 d, +4 e, +5 f)
+//   1536..1631 : 48 dynamic lights (2 vec4f each: pos/rad, rgb/intensity)
+//   1632..1727 : 48 craters (2 vec4f each: (cx,cy,cz,r), (birthTime,0,0,0))
+//   1728..1983 : 256 compact SoA actor bounds (1 vec4f each: xyz=center, w=signed radius; 0=smoke, <0=non-shadow FX)
+//   1984..2015 : 8x8 dynamic light 48-bit mask grid (32 vec4f = 64 x vec2u)
+//   2016..2047 : 8x8 crater 48-bit mask grid (32 vec4f = 64 x vec2u)
 @group(0) @binding(8) var<storage, read> dynBuf: array<vec4f>;
-const DLIGHT_V4 = 960u;
-const CRATER_V4 = 1056u;
-const BOUNDS_V4 = 1152u;
-const DLGRID_V4 = 1312u;
-const CRGRID_V4 = 1344u;
+const DLIGHT_V4 = 1536u;
+const CRATER_V4 = 1632u;
+const BOUNDS_V4 = 1728u;
+const DLGRID_V4 = 1984u;
+const CRGRID_V4 = 2016u;
 
 fn loadActor(i: u32) -> Actor {
   let b = i * 6u;
@@ -405,6 +405,36 @@ fn propShape(q: vec3f, A: Actor) -> f32 {
       d = min(d, sdCyl(cq, 0.04, h.y * 0.14));
       return min(d, length((cq - vec3f(0.0, h.y * 0.2, 0.0)) / vec3f(0.03, 0.07, 0.03)) * 0.03 - 0.03);
     }
+    case 12: {
+      // cyberpunk car: wedge chassis + tapered cockpit cabin + 4 wheels
+      var d = sdBox(q - vec3f(0.0, -h.y * 0.12, 0.0), vec3f(h.x, h.y * 0.44, h.z), 0.14);
+      let cab = sdBox(q - vec3f(0.0, h.y * 0.42, -h.z * 0.08), vec3f(h.x * 0.8, h.y * 0.36, h.z * 0.48), 0.12);
+      d = min(d, cab);
+      let wq = vec3f(abs(q.x) - h.x * 0.92, q.y + h.y * 0.46, abs(q.z) - h.z * 0.62);
+      d = min(d, sdCyl(wq.yxz, h.y * 0.48, 0.18));
+      return d;
+    }
+    case 13: {
+      // cyberpunk street trash can: ribbed cylinder + domed slotted hood
+      var d = sdCyl(q + vec3f(0.0, h.y * 0.1, 0.0), r * 0.92, h.y * 0.82) - 0.02;
+      d = min(d, length(q - vec3f(0.0, h.y * 0.56, 0.0)) - r * 0.92);
+      d = max(d, -sdBox(q - vec3f(0.0, h.y * 0.66, r * 0.75), vec3f(r * 0.55, h.y * 0.2, r * 0.4), 0.02));
+      return d;
+    }
+    case 14: {
+      // neon street bench: seat slab + angled backrest + end supports
+      var d = sdBox(q - vec3f(0.0, -h.y * 0.08, h.z * 0.06), vec3f(h.x, 0.07, h.z * 0.85), 0.02);
+      d = min(d, sdBox(q - vec3f(0.0, h.y * 0.52, -h.z * 0.74), vec3f(h.x, h.y * 0.44, 0.06), 0.02));
+      let lq = vec3f(abs(q.x) - h.x * 0.84, q.y + h.y * 0.54, q.z);
+      d = min(d, sdBox(lq, vec3f(0.08, h.y * 0.46, h.z * 0.78), 0.02));
+      return d;
+    }
+    case 15: {
+      // cyberpunk vending machine: beveled cabinet with dispenser bay
+      var d = sdBox(q, h, 0.04);
+      d = max(d, -sdBox(q - vec3f(0.0, -h.y * 0.56, h.z * 0.9), vec3f(h.x * 0.68, h.y * 0.18, h.z * 0.25), 0.02));
+      return d;
+    }
     default: { return sdBox(q, h, 0.025); }
   }
 }
@@ -657,18 +687,23 @@ fn mapScene(p: vec3f) -> f32 {
   if (ci < 0) { return dp; }
   return min(mapCellDist(p, u32(ci)), dp);
 }
-fn mapAll(p: vec3f) -> f32 { return min(mapScene(p), p.y); }
+fn groundDist(p: vec3f) -> f32 {
+  var d = p.y;
+  if (u.deform.x > 0.5 && u.city.x >= 0.0) { d = carve(p, d); }
+  return d;
+}
+fn mapAll(p: vec3f) -> f32 { return min(mapScene(p), groundDist(p)); }
 
-fn mapNorm(p: vec3f, isStatic: bool) -> f32 {
-  if (isStatic) { return mapStatic(p); }
+fn mapNorm(p: vec3f, id: i32) -> f32 {
+  if (id == -4) { return groundDist(p); }
+  if (id >= 0) { return mapStatic(p); }
   return dynDist(p).x;
 }
 fn calcNormalFor(p: vec3f, t: f32, id: i32) -> vec3f {
   let e = vec2f(1.0, -1.0) * (0.0015 + t * 0.0003);
-  let st = id >= 0;
   return normalize(
-    e.xyy * mapNorm(p + e.xyy, st) + e.yyx * mapNorm(p + e.yyx, st) +
-    e.yxy * mapNorm(p + e.yxy, st) + e.xxx * mapNorm(p + e.xxx, st));
+    e.xyy * mapNorm(p + e.xyy, id) + e.yyx * mapNorm(p + e.yyx, id) +
+    e.yxy * mapNorm(p + e.yxy, id) + e.xxx * mapNorm(p + e.xxx, id));
 }
 `;
 
@@ -718,21 +753,32 @@ fn classCol() -> vec3f {
 fn applyCraterShade(p: vec3f, k: u32, s: ptr<function, Surf>) {
   let c = crater(k);
   if (u.city.x >= 0.0) {
-    // city mode: 3D blast scorch and glowing molten rim on walls, roofs, and streets
+    // city mode: 3D blast scorch, molten rim, and carved street crater pit
     let dist = length(p - c.xyz);
-    if (dist > c.w * 1.85) { return; }
-    let rim = 1.0 - smoothstep(c.w * 0.85, c.w * 1.8, dist);
-    let g = noise2(p.xz * 2.2 + vec2f(p.y * 2.2, f32(k) * 3.7));
+    if (dist > c.w * 1.95) { return; }
+    let rim = 1.0 - smoothstep(c.w * 0.82, c.w * 1.9, dist);
+    let g = noise2(p.xz * 2.0 + vec2f(p.y * 2.0, f32(k) * 3.7));
     let burn = rim * (0.65 + 0.35 * g);
-    (*s).alb *= 1.0 - 0.85 * burn;
-    (*s).refl *= 1.0 - burn;
-    (*s).rough = mix((*s).rough, 0.94, burn);
-    (*s).spec *= 1.0 - 0.7 * burn;
-    (*s).emit *= 1.0 - 0.85 * burn;
+    let inPit = p.y < -0.02;
+    if (inPit) {
+      let depth = clamp(-p.y / max(c.w * 0.75, 0.5), 0.0, 1.0);
+      (*s).alb = mix(vec3f(0.08, 0.075, 0.07), vec3f(0.014, 0.012, 0.014), sqrt(depth)) * (0.65 + 0.7 * g);
+      (*s).rough = 0.95; (*s).refl = 0.0; (*s).metal = 0.0; (*s).spec = 0.25;
+      let age = craterAge(k);
+      let crackLine = 1.0 - smoothstep(0.0, 0.055, abs(noise2(p.xz * 0.55 + vec2f(f32(k) * 7.3, p.y * 0.4)) - 0.5));
+      let magma = crackLine * smoothstep(0.18, 0.85, depth) * exp(-age * 0.14);
+      (*s).emit += vec3f(2.6, 0.58, 0.1) * magma * 3.2;
+    } else {
+      (*s).alb *= 1.0 - 0.85 * burn;
+      (*s).refl *= 1.0 - burn;
+      (*s).rough = mix((*s).rough, 0.94, burn);
+      (*s).spec *= 1.0 - 0.7 * burn;
+      (*s).emit *= 1.0 - 0.85 * burn;
+    }
     let age = craterAge(k);
-    let hot = (1.0 - smoothstep(0.0, c.w * 0.28, abs(dist - c.w))) * exp(-age * 0.22);
-    let crack = smoothstep(0.42, 0.85, g);
-    (*s).emit += vec3f(2.4, 0.52, 0.1) * hot * (0.35 + 1.65 * crack) * 2.6;
+    let rimHot = select(1.0 - smoothstep(0.0, c.w * 0.28, abs(dist - c.w)), 1.0 - smoothstep(0.0, 0.55, -p.y), inPit) * exp(-age * 0.18);
+    let crack = smoothstep(0.45, 0.86, g);
+    (*s).emit += vec3f(2.4, 0.52, 0.1) * rimHot * (0.25 + 1.6 * crack) * 2.2;
     return;
   }
   let fy = c.y - c.w * 0.55;
@@ -826,6 +872,89 @@ fn propSurf(q: vec3f, A: Actor) -> Surf {
     let cq = vec3f(abs(abs(q.x) - h.x * 0.375) - h.x * 0.375, q.y - h.y * 0.7, q.z);
     if (abs(cq.y) < h.y * 0.15 && length(cq.xz) < 0.05) { s.alb = vec3f(0.85, 0.82, 0.75); s.metal = 0.0; s.rough = 0.6; }
     if (cq.y > h.y * 0.14) { s.emit = vec3f(1.0, 0.6, 0.2) * em; s.alb = vec3f(0.0); }
+  } else if (mat == 9) {
+    // collapsing cyberpunk building slab: architectural facade, lit flickering windows, neon trim & scorched break plane
+    let st = i32(A.b.x + 0.5);
+    let sd = A.b.y;
+    let e = h - abs(q);
+    let isTop = e.y < 0.18 && q.y > 0.0;
+    let isBot = e.y < 0.28 && q.y < 0.0;
+    let isWall = !isTop && !isBot;
+    if (st == 1) { s = Surf(vec3f(0.04, 0.06, 0.09), vec3f(0.0), 0.55, 0.9, 0.16, 0.25); }
+    else if (st == 2) { s = Surf(vec3f(0.11, 0.12, 0.14), vec3f(0.0), 0.08, 0.55, 0.45, 0.72); }
+    else { s = Surf(vec3f(0.10, 0.105, 0.125), vec3f(0.0), 0.04, 0.4, 0.78, 0.08); }
+    if (isWall) {
+      let uCoord = select(q.x + h.x, q.z + h.z, e.x < e.z);
+      let vCoord = q.y + h.y;
+      let cellU = floor(uCoord / 1.9);
+      let cellV = floor(vCoord / 3.3);
+      let fu = fract(uCoord / 1.9);
+      let fv = fract(vCoord / 3.3);
+      let win = fu > 0.16 && fu < 0.84 && fv > 0.26 && fv < 0.78;
+      if (win) {
+        let wh = hash21(vec2f(cellU + sd * 17.0, cellV + sd * 31.0));
+        let flick = 0.72 + 0.28 * sin(time() * 22.0 + wh * 50.0);
+        let lit = step(0.46, wh) * em * flick;
+        s.alb = vec3f(0.015, 0.02, 0.03);
+        s.refl = 0.7; s.rough = 0.08; s.spec = 1.0;
+        let wcol = mix(vec3f(1.0, 0.86, 0.58), col, step(0.72, wh));
+        s.emit = wcol * lit * 1.45;
+      }
+      // neon edge trim at parapet & corners
+      if (q.y > h.y - 0.26 || (e.x < 0.14 && e.z < 0.14)) {
+        s.emit += col * max(em, 0.3) * 1.15;
+      }
+    } else if (isTop) {
+      s.alb = vec3f(0.06, 0.065, 0.08); s.rough = 0.82;
+      if (min(e.x, e.z) < 0.28) { s.emit = col * max(em, 0.35) * 1.3; }
+    } else if (isBot) {
+      // fractured underside with glowing rebar/embers
+      let g = noise2(q.xz * 1.6 + vec2f(sd * 5.0));
+      s.alb = vec3f(0.035, 0.032, 0.035) * (0.6 + 0.8 * g); s.rough = 0.95;
+      s.emit = vec3f(1.8, 0.42, 0.08) * smoothstep(0.55, 0.9, g) * clamp(1.0 - dmg * 0.5, 0.2, 1.0) * 1.4;
+    }
+  } else if (mat == 10) {
+    // cyberpunk car: sleek metallic body, dark cabin glass, headlights, tail-light bar & neon underglow
+    s = Surf(mix(vec3f(0.06, 0.065, 0.085), col * 0.45, 0.55), vec3f(0.0), 0.38, 0.85, 0.22, 0.78);
+    let onWheel = abs(q.x) > h.x * 0.84 && q.y < -h.y * 0.15 && abs(abs(q.z) - h.z * 0.62) < h.y * 0.52;
+    if (onWheel) {
+      s = Surf(vec3f(0.02, 0.02, 0.025), vec3f(0.0), 0.0, 0.2, 0.88, 0.0);
+    } else if (q.y > h.y * 0.18 && abs(q.z + h.z * 0.08) < h.z * 0.46) {
+      s = Surf(vec3f(0.01, 0.018, 0.028), vec3f(0.0), 0.85, 1.0, 0.06, 0.0);
+    } else if (q.z > h.z - 0.18 && abs(q.x) > h.x * 0.42 && abs(q.y + h.y * 0.06) < h.y * 0.22) {
+      s.emit = vec3f(0.85, 0.96, 1.0) * max(em, 1.0) * 3.8;
+    } else if (q.z < -h.z + 0.18 && abs(q.y + h.y * 0.04) < h.y * 0.18) {
+      s.emit = vec3f(1.0, 0.08, 0.22) * max(em, 1.0) * 3.6;
+    } else if (q.y < -h.y * 0.38 && abs(q.x) > h.x * 0.7) {
+      s.emit = col * max(em, 0.8) * 1.8;
+    }
+  } else if (mat == 11) {
+    // street trash can: brushed ribbed steel + hazard band + LED status ring
+    let rib = 0.5 + 0.5 * cos(atan2(q.x, q.z) * 18.0);
+    s = Surf(vec3f(0.14, 0.15, 0.17) * (0.85 + 0.25 * rib), vec3f(0.0), 0.08, 0.55, 0.42, 0.72);
+    if (abs(q.y - h.y * 0.25) < 0.07) { s.emit = col * max(em, 0.8) * 1.4; }
+  } else if (mat == 12) {
+    // neon street bench: dark composite slats + steel supports + neon under-seat edge
+    let slat = step(0.15, fract(q.z * 9.0));
+    s = Surf(vec3f(0.11, 0.10, 0.12) * (0.75 + 0.25 * slat), vec3f(0.0), 0.05, 0.45, 0.55, 0.35);
+    if (q.y < -h.y * 0.22) { s.alb = vec3f(0.2, 0.22, 0.25); s.metal = 0.8; s.rough = 0.32; }
+    if (q.z > h.z * 0.72 && abs(q.y + h.y * 0.08) < 0.08) { s.emit = col * max(em, 0.9) * 2.2; }
+  } else if (mat == 13) {
+    // cyberpunk vending machine: glowing product rows & neon marquee
+    s = Surf(vec3f(0.06, 0.07, 0.09), vec3f(0.0), 0.12, 0.6, 0.38, 0.65);
+    if (q.z > h.z - 0.08 && abs(q.x) < h.x * 0.82) {
+      if (q.y > h.y * 0.68) {
+        s.emit = col * max(em, 1.0) * 2.8;
+      } else if (q.y > -h.y * 0.28) {
+        let row = floor((q.y + h.y) * 3.8);
+        let cx = floor((q.x + h.x) * 5.2);
+        let h1 = hash21(vec2f(cx + A.b.y * 7.0, row));
+        let item = step(0.22, fract((q.y + h.y) * 3.8)) * step(0.18, fract((q.x + h.x) * 5.2));
+        let pcol = mix(col, vec3f(1.0, 0.85, 0.35), step(0.55, h1));
+        s.alb = vec3f(0.02); s.refl = 0.6; s.rough = 0.08;
+        s.emit = pcol * (0.45 + 1.35 * item) * max(em, 0.8);
+      }
+    }
   }
   if (dmg > 0.01) {
     let sc = smoothstep(0.3, 0.8, noise2(q.xy * 6.0 + q.z * 4.0) + dmg * 0.6);
@@ -1569,11 +1698,17 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   let topY = u.grid.w;
   let inv = vec2f(1.0 / select(rd.x, 1e-6, abs(rd.x) < 1e-6), 1.0 / select(rd.z, 1e-6, abs(rd.z) < 1e-6));
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
-  let tEnd = min(tmax, tG);
+  var gCrater = false;
+  if (u.deform.x > 0.5 && u.city.x >= 0.0 && tG < tmax) {
+    let gcm = gridMask(CRGRID_V4, u.crGrid, (ro + rd * tG).xz);
+    gCrater = (gcm.x | gcm.y) != 0u;
+  }
+  let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
+  let tEnd = min(tmax, tFloor);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
   let hasDyn = pRayHit || candN > 0u;
   let ceilY = max(topY, select(-1e9, select(u.player.y + 4.0, 280.0, u.city.x >= 0.0), hasDyn));
-  var t = t0;
+  var t = select(t0, min(t0, max(tG - 0.25, 0.0)), gCrater);
   var lastId = -2;
   var lastD = 1e9;
   var i = 0;
@@ -1588,6 +1723,11 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
       let dyn = dynDist(p);
       dp = dyn.x; dynId = dyn.y;
       if (dp < eps) { h.t = t; h.id = i32(dynId); h.steps = f32(i); return h; }
+    }
+    var gd = 1e9;
+    if (gCrater) {
+      gd = groundDist(p);
+      if (gd < eps) { h.t = t; h.id = select(-1, -4, p.y < -0.02); h.steps = f32(i); return h; }
     }
     var stp: f32;
     let g = (p.xz - gmin) / cs;
@@ -1633,12 +1773,12 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
         }
       }
     } else {
-      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
       lastId = -2; lastD = 1e9;
     }
-    let dt = min(stp, dp);
+    let dt = min(min(stp, dp), gd);
     if (wantGlow && dynId < -99.0) {
       let ab = u32(-100.0 - dynId) * 6u;
       let ty = dynBuf[ab].w;
@@ -1654,7 +1794,8 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
     t += dt;
   }
   h.steps = f32(i);
-  if (t >= tG && tG < tmax) { h.t = tG; h.id = -1; return h; }
+  if (!gCrater && t >= tG && tG < tmax) { h.t = tG; h.id = -1; return h; }
+  if (gCrater && t >= tFloor && tFloor < tmax) { h.t = tFloor; h.id = -4; return h; }
   if (i >= maxSteps && lastId >= 0 && lastD < 0.5) { h.t = t; h.id = lastId; }
   return h;
 }
@@ -1676,6 +1817,12 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) -> S
     *n = normalize(vec3f(w.x * 0.022, 1.0, w.y * 0.022));
     var s = groundSurf(p);
     if (u.deform.x > 0.5 && u.city.x >= 0.0) { craterShade(p, &s); }
+    return s;
+  }
+  if (id == -4) {
+    *n = calcNormalFor(p, t, -4);
+    var s = groundSurf(p);
+    craterShade(p, &s);
     return s;
   }
   *n = calcNormalFor(p, t, id);
@@ -2102,7 +2249,13 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> vec2f {
   let topY = u.grid.w;
   let inv = vec2f(1.0 / select(rd.x, 1e-6, abs(rd.x) < 1e-6), 1.0 / select(rd.z, 1e-6, abs(rd.z) < 1e-6));
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
-  let tEnd = min(tmax, tG);
+  var gCrater = false;
+  if (u.deform.x > 0.5 && u.city.x >= 0.0 && tG < tmax) {
+    let gcm = gridMask(CRGRID_V4, u.crGrid, (ro + rd * tG).xz);
+    gCrater = (gcm.x | gcm.y) != 0u;
+  }
+  let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
+  let tEnd = min(tmax, tFloor);
   let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
   let hasDyn = pRayHit || candN > 0u;
   var t = 0.0;
@@ -2116,6 +2269,11 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> vec2f {
       let dyn = dynDist(p);
       dp = dyn.x;
       if (dp < eps) { return vec2f(t, dyn.y); }
+    }
+    var gd = 1e9;
+    if (gCrater) {
+      gd = groundDist(p);
+      if (gd < eps) { return vec2f(t, select(-1.0, -4.0, p.y < -0.02)); }
     }
     var stp: f32;
     let g = (p.xz - gmin) / cs;
@@ -2154,13 +2312,14 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> vec2f {
         }
       }
     } else {
-      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
     }
-    t += min(stp, dp);
+    t += min(min(stp, dp), gd);
   }
-  if (t >= tG && tG < tmax) { return vec2f(tG, -1.0); }
+  if (!gCrater && t >= tG && tG < tmax) { return vec2f(tG, -1.0); }
+  if (gCrater && t >= tFloor && tFloor < tmax) { return vec2f(tFloor, -4.0); }
   return vec2f(tmax, -2.0);
 }
 
@@ -2199,6 +2358,10 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   if (hid == -1) {
     s2 = groundSurf(p2);
     if (u.deform.x > 0.5 && u.city.x >= 0.0) { craterShade(p2, &s2); }
+  } else if (hid == -4) {
+    n2 = calcNormalFor(p2, h.x + tAcc, -4);
+    s2 = groundSurf(p2);
+    craterShade(p2, &s2);
   } else if (hid >= 0) {
     if (u.deform.x > 0.5 && p2.y < u.deform.z - 0.01) { n2 = calcNormalFor(p2, h.x + tAcc, hid); }
     else { n2 = primNormal(p2, prims[hid]); }

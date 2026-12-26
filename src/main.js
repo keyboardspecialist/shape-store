@@ -3,7 +3,9 @@ import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
+import { vkey, vunkey, DIRS } from './paint.js';
 import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
+import { LIFE_TOOLS, LIFE_TOOL_IDS, PROP_KINDS, CityLifeSim } from './props.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gpu');
@@ -68,28 +70,228 @@ let grid = null;
 let dirty = true;
 let lastRebuild = 0;
 let nextId = 1;
+let strokeCounter = 1;
 let rulesSrc = '';
 let defaultRules = '';
 
+// Greedy 3D box merge for an orphaned voxel island so a collapsing tower
+// topples as one solid multi-tier architectural silhouette.
+function decomposeOrphan(cells, P) {
+  const rem = new Map();
+  for (const c of cells) rem.set(vkey(c.x, c.y, c.z), c);
+  cells.sort((a, b) => (a.y - b.y) || (a.z - b.z) || (a.x - b.x));
+  const boxes = [];
+  for (const c of cells) {
+    const k0 = vkey(c.x, c.y, c.z);
+    if (!rem.has(k0)) continue;
+    let x1 = c.x, z1 = c.z, y1 = c.y;
+    while (rem.has(vkey(x1 + 1, c.y, c.z))) x1++;
+    outerZ: while (true) {
+      for (let x = c.x; x <= x1; x++) if (!rem.has(vkey(x, c.y, z1 + 1))) break outerZ;
+      z1++;
+    }
+    outerY: while (true) {
+      for (let z = c.z; z <= z1; z++) {
+        for (let x = c.x; x <= x1; x++) if (!rem.has(vkey(x, y1 + 1, z))) break outerY;
+      }
+      y1++;
+    }
+    for (let y = c.y; y <= y1; y++) {
+      for (let z = c.z; z <= z1; z++) {
+        for (let x = c.x; x <= x1; x++) rem.delete(vkey(x, y, z));
+      }
+    }
+    boxes.push({
+      min: [c.x * P.cell, c.y * P.floor, c.z * P.cell],
+      max: [(x1 + 1) * P.cell, (y1 + 1) * P.floor, (z1 + 1) * P.cell],
+      vol: (x1 - c.x + 1) * (y1 - c.y + 1) * (z1 - c.z + 1),
+      style: c.v.s,
+      hue: c.v.h,
+    });
+  }
+  boxes.sort((a, b) => b.vol - a.vol);
+  return boxes;
+}
+
+// 3D structural stability check: detects orphaned (ungrounded) sections AND
+// severely undercut upper floors, removes them from scene.paint inside the
+// active undo stroke, and spawns physically toppling compound building chunks.
+function collapseOrphans(erasedCells, blastCenter, blastRadius, strokeId) {
+  const P = paintDims();
+  const cluster = new Set();
+  const q = [];
+  let minY = 1e9, maxY = -1e9;
+  for (const [ex, ey, ez] of erasedCells) {
+    if (ey < minY) minY = ey;
+    if (ey > maxY) maxY = ey;
+    for (const d of DIRS) {
+      const nx = ex + d[0], ny = ey + d[1], nz = ez + d[2];
+      if (!scene.paint.has(nx, ny, nz)) continue;
+      const k = vkey(nx, ny, nz);
+      if (!cluster.has(k)) { cluster.add(k); q.push(k); }
+    }
+  }
+  if (!q.length) return false;
+
+  // Collect all connected surviving voxels in the damaged building(s)
+  const MAX_SCAN = 4500;
+  for (let qi = 0; qi < q.length && cluster.size < MAX_SCAN; qi++) {
+    const [x, y, z] = vunkey(q[qi]);
+    for (const d of DIRS) {
+      const nx = x + d[0], ny = y + d[1], nz = z + d[2];
+      if (!scene.paint.has(nx, ny, nz)) continue;
+      const nk = vkey(nx, ny, nz);
+      if (!cluster.has(nk)) { cluster.add(nk); q.push(nk); if (cluster.size >= MAX_SCAN) break; }
+    }
+  }
+
+  // Structural undercut shear: if a blast hollowed out >78% of a floor's
+  // cross-section beneath a tall heavy upper section, snap the remaining
+  // stressed support pillars so the upper tower heels over and topples!
+  const byFloor = new Map();
+  for (const k of cluster) {
+    const [, y] = vunkey(k);
+    let arr = byFloor.get(y);
+    if (!arr) { arr = []; byFloor.set(y, arr); }
+    arr.push(k);
+  }
+  let snapped = false;
+  let hingePos = null;
+  for (let y = Math.max(0, minY - 1); y <= maxY + 1; y++) {
+    const cur = byFloor.get(y);
+    const above = byFloor.get(y + 1);
+    if (!cur || !above || cur.length === 0) continue;
+    if (cur.length <= Math.max(2, Math.floor(above.length * 0.22))) {
+      let upperCount = 0;
+      for (const [fy, arr] of byFloor) if (fy > y) upperCount += arr.length;
+      if (upperCount >= 10) {
+        let hx = 0, hy = 0, hz = 0;
+        for (const sk of cur) {
+          const [sx, sy, sz] = vunkey(sk);
+          hx += (sx + 0.5) * P.cell;
+          hy += (sy + 0.5) * P.floor;
+          hz += (sz + 0.5) * P.cell;
+          scene.paint.setVox(sx, sy, sz, null);
+          cluster.delete(sk);
+        }
+        hingePos = [hx / cur.length, hy / cur.length, hz / cur.length];
+        snapped = true;
+        break;
+      }
+    }
+  }
+
+  // Flood-fill ground support from y === 0
+  const grounded = new Set();
+  const gq = [];
+  for (const k of cluster) {
+    const [, y] = vunkey(k);
+    if (y === 0) { grounded.add(k); gq.push(k); }
+  }
+  for (let qi = 0; qi < gq.length; qi++) {
+    const [x, y, z] = vunkey(gq[qi]);
+    for (const d of DIRS) {
+      const nk = vkey(x + d[0], y + d[1], z + d[2]);
+      if (cluster.has(nk) && !grounded.has(nk)) { grounded.add(nk); gq.push(nk); }
+    }
+  }
+
+  // Group all ungrounded (orphaned) voxels into separate connected pieces
+  const visited = new Set();
+  let removedAny = snapped;
+  for (const k of cluster) {
+    if (grounded.has(k) || visited.has(k)) continue;
+    const compKeys = [k];
+    visited.add(k);
+    for (let qi = 0; qi < compKeys.length; qi++) {
+      const [x, y, z] = vunkey(compKeys[qi]);
+      for (const d of DIRS) {
+        const nk = vkey(x + d[0], y + d[1], z + d[2]);
+        if (cluster.has(nk) && !grounded.has(nk) && !visited.has(nk)) {
+          visited.add(nk);
+          compKeys.push(nk);
+        }
+      }
+    }
+
+    const cells = [];
+    for (const ck of compKeys) {
+      const [x, y, z] = vunkey(ck);
+      const v = scene.paint.get(x, y, z);
+      if (v) cells.push({ x, y, z, v });
+      if (scene.paint.setVox(x, y, z, null)) removedAny = true;
+    }
+    if (!cells.length) continue;
+
+    if (cells.length <= 2) {
+      const c0 = cells[0];
+      weapons.spawnRubble(
+        (c0.x + 0.5) * P.cell, (c0.y + 0.5) * P.floor, (c0.z + 0.5) * P.cell,
+        cells.length * 3, 12, 1.1,
+      );
+      continue;
+    }
+
+    const allBoxes = decomposeOrphan(cells, P);
+    const keepBoxes = allBoxes.slice(0, 5);
+    // Spawn smaller splinter debris for any tiny extra fragments beyond 5 sub-boxes
+    for (let j = 5; j < Math.min(allBoxes.length, 9); j++) {
+      const b = allBoxes[j];
+      weapons.spawnRubble(
+        0.5 * (b.min[0] + b.max[0]), 0.5 * (b.min[1] + b.max[1]), 0.5 * (b.min[2] + b.max[2]),
+        2, 14, 1.0,
+      );
+    }
+
+    let totV = 0, cx = 0, cy = 0, cz = 0;
+    for (const b of keepBoxes) {
+      cx += 0.5 * (b.min[0] + b.max[0]) * b.vol;
+      cy += 0.5 * (b.min[1] + b.max[1]) * b.vol;
+      cz += 0.5 * (b.min[2] + b.max[2]) * b.vol;
+      totV += b.vol;
+    }
+    const com = [cx / totV, cy / totV, cz / totV];
+    // Lean away from snapped support hinge (or toward the blast cut) so it topples convincingly!
+    const toppleDir = hingePos
+      ? [com[0] - hingePos[0], 0, com[2] - hingePos[2]]
+      : [blastCenter[0] - com[0], 0, blastCenter[2] - com[2]];
+
+    weapons.spawnCollapsedPiece(
+      { com, boxes: keepBoxes, voxCount: cells.length, toppleDir },
+      blastCenter,
+      blastRadius,
+      strokeId,
+    );
+  }
+  return removedAny;
+}
+
 // Structural destruction: voxelize any generated skyscrapers inside the blast
-// volume (within an undoable stroke so ⌘Z restores them), then carve cells.
+// volume (within an undoable stroke so ⌘Z restores them), carve voxel blocks,
+// and run gravity collapse on any orphaned or undercut sections.
 function carveBlast(center, radius, shape) {
+  if (!weapons.removeBlocks) return;
   const [cx, cy, cz] = center;
   const P = paintDims();
   const own = !scene.paint.stroke;
   if (own) scene.paint.begin();
-  const pad = radius + P.cell;
+  if (!scene.paint.stroke._wid) scene.paint.stroke._wid = ++strokeCounter;
+  const strokeId = scene.paint.stroke._wid;
+
+  const carveR = radius * 1.18;
+  const pad = carveR + P.cell;
   const hitLots = scene.lots.filter((lot) => {
-    if (shape !== 'column' && cy - radius > (lot.maxY || lot.height || 0) + 2) return false;
+    if (shape !== 'column' && cy - carveR > (lot.maxY || lot.height || 0) + 2) return false;
     const lotR = Math.hypot(lot.w, lot.d) * 0.5;
     return Math.hypot(lot.x - cx, lot.z - cz) <= lotR + pad;
   });
   for (const lot of hitLots) voxelizeLot(lot, true);
 
   let carved = hitLots.length > 0;
-  const x0 = Math.floor((cx - radius) / P.cell), x1 = Math.ceil((cx + radius) / P.cell);
-  const z0 = Math.floor((cz - radius) / P.cell), z1 = Math.ceil((cz + radius) / P.cell);
-  const r2 = radius * radius;
+  const erased = [];
+  const x0 = Math.floor((cx - carveR) / P.cell), x1 = Math.ceil((cx + carveR) / P.cell);
+  const z0 = Math.floor((cz - carveR) / P.cell), z1 = Math.ceil((cz + carveR) / P.cell);
+  const r2 = carveR * carveR;
   for (let gx = x0; gx <= x1; gx++) {
     const wx = (gx + 0.5) * P.cell - cx;
     for (let gz = z0; gz <= z1; gz++) {
@@ -97,25 +299,93 @@ function carveBlast(center, radius, shape) {
       const d2xz = wx * wx + wz * wz;
       if (d2xz > r2) continue;
       if (shape === 'column') {
-        const top = Math.max(scene.paint.topOf(gx, gz), Math.ceil((cy + radius) / P.floor));
+        const top = Math.max(scene.paint.topOf(gx, gz), Math.ceil((cy + carveR) / P.floor));
         for (let gy = 0; gy < top; gy++) {
-          if (scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) carved = true;
+          if (scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
+            carved = true;
+            erased.push([gx, gy, gz]);
+          }
         }
       } else {
-        const y0 = Math.max(0, Math.floor((cy - radius) / P.floor));
-        const y1 = Math.ceil((cy + radius) / P.floor);
+        const y0 = Math.max(0, Math.floor((cy - carveR) / P.floor));
+        const y1 = Math.ceil((cy + carveR) / P.floor);
         for (let gy = y0; gy <= y1; gy++) {
           const wy = (gy + 0.5) * P.floor - cy;
-          if (d2xz + wy * wy <= r2 && scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) carved = true;
+          if (d2xz + wy * wy <= r2 && scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
+            carved = true;
+            erased.push([gx, gy, gz]);
+          }
         }
       }
     }
+  }
+  if (weapons.gravityCollapse && erased.length) {
+    if (collapseOrphans(erased, center, carveR, strokeId)) carved = true;
   }
   if (own) scene.paint.end();
   if (carved) dirty = true;
 }
 
-const weapons = new WeaponSim({ onCarve: carveBlast });
+function deflectFallingChunk(pos, radius) {
+  const lot = lotAt(pos, radius);
+  if (!lot) return null;
+  const dx = pos[0] - lot.x, dz = pos[2] - lot.z;
+  const l = Math.hypot(dx, dz) || 1;
+  return [dx / l, 0, dz / l];
+}
+
+let batchOwnStroke = false;
+let cityLife = null;
+const weapons = new WeaponSim({
+  onCarve: carveBlast,
+  onChunkHit: deflectFallingChunk,
+  onBlast: (center, radius, force, isPull) => cityLife && cityLife.applyBlast(center, radius, force, isPull),
+  onBeginStroke: () => {
+    if (!scene.paint.stroke) {
+      scene.paint.begin();
+      scene.paint.stroke._wid = ++strokeCounter;
+      batchOwnStroke = true;
+    }
+  },
+  onEndStroke: () => {
+    if (batchOwnStroke) {
+      batchOwnStroke = false;
+      scene.paint.end();
+    }
+  },
+});
+cityLife = new CityLifeSim({
+  onExplode: (pos, rad, isCar) => weapons.explodeSecondary(pos, rad, isCar),
+});
+
+function lifeSurfaceY(x, y, z) {
+  const P = paintDims();
+  let best = -1e9;
+  const gx = Math.floor(x / P.cell), gz = Math.floor(z / P.cell);
+  const maxGy = Math.min(scene.paint.maxY, Math.floor((y + 0.5) / P.floor));
+  for (let gy = maxGy; gy >= 0; gy--) {
+    if (scene.paint.has(gx, gy, gz)) { best = Math.max(best, (gy + 1) * P.floor); break; }
+  }
+  const lot = lotAt([x, y, z], 0.1);
+  if (lot) {
+    const top = lot.maxY || lot.height || 0;
+    if (y >= top - 1.6) best = Math.max(best, top);
+  }
+  return best;
+}
+
+function lifeBlocked(x, y, z, rad) {
+  const P = paintDims();
+  if (y >= 0 && scene.paint.has(Math.floor(x / P.cell), Math.floor(y / P.floor), Math.floor(z / P.cell))) return true;
+  const lot = lotAt([x, y, z], rad);
+  if (lot && y < (lot.maxY || lot.height || 0) - 0.9) return true;
+  return false;
+}
+const lifeEnv = {
+  groundY: (x, z) => weapons.groundY(x, z),
+  surfaceY: lifeSurfaceY,
+  isBlocked: lifeBlocked,
+};
 
 // ------------------------------------------------------------------ rules
 function applyRules(src) {
@@ -137,6 +407,7 @@ function applyRules(src) {
 
 function regenerateCity() {
   weapons.clear();
+  cityLife.clear();
   scene.lots = layoutCity(state.city, scene.grammar.types);
   // converted lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) e.l = null;
@@ -230,10 +501,19 @@ function focusLot(lot) {
 
 // ------------------------------------------------------------------ input
 let drag = null;
+let lifeDragLast = null;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 const isBrush = () => BRUSH_TOOLS.indexOf(state.mode) >= 0;
 const isWeapon = () => WEAPON_IDS.indexOf(state.mode) >= 0;
+const isLife = () => LIFE_TOOL_IDS.indexOf(state.mode) >= 0;
 const paintDims = () => scene.grammar.paint || { cell: 4, floor: 3.3 };
+
+function spawnLifeAt(target, mode = state.mode) {
+  if (!target) return;
+  if (mode === 'people') cityLife.spawnPerson(target, state.city);
+  else if (mode === 'cars') cityLife.spawnCar(target, state.city, false);
+  else if (mode === 'props') cityLife.spawnProp(cityLife.propKind, target);
+}
 
 function weaponTarget(ray) {
   const pk = state.pick;
@@ -366,7 +646,10 @@ canvas.addEventListener('pointerdown', (e) => {
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
   drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
   if (isBrush() && e.button === 0) startStroke(e);
-  else if (isWeapon() && e.button === 0) {
+  else if (isLife() && e.button === 0) {
+    const t = weaponTarget(rayFromScreen(e.clientX, e.clientY));
+    if (t) { spawnLifeAt(t); lifeDragLast = t.slice(); }
+  } else if (isWeapon() && e.button === 0) {
     state.firing = true;
     const w = WEAPONS.find((x) => x.id === state.mode);
     if (w && w.hold && !scene.paint.stroke) scene.paint.begin();
@@ -379,6 +662,14 @@ canvas.addEventListener('pointermove', (e) => {
   state.hover = groundHit(ray);
   state.mouse = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
   if (state.stroke) continueStroke(e);
+  if (lifeDragLast && isLife() && (state.mode === 'people' || state.mode === 'props')) {
+    const t = weaponTarget(ray);
+    const minDist = state.mode === 'people' ? 2.4 : 3.2;
+    if (t && Math.hypot(t[0] - lifeDragLast[0], t[1] - lifeDragLast[1], t[2] - lifeDragLast[2]) >= minDist) {
+      spawnLifeAt(t);
+      lifeDragLast = t.slice();
+    }
+  }
   if (state.mode === 'grab' && state.grab && state.hover) {
     const lot = lotById(state.selected);
     if (lot) {
@@ -392,7 +683,7 @@ canvas.addEventListener('pointermove', (e) => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   drag.x = e.clientX; drag.y = e.clientY;
-  if (drag.moved > 4 && !((isBrush() || isWeapon()) && drag.button === 0)) {
+  if (drag.moved > 4 && !((isBrush() || isWeapon() || isLife()) && drag.button === 0)) {
     cam.yaw -= dx * 0.004;
     cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - dy * 0.004));
   }
@@ -400,13 +691,14 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   const wasClick = drag && drag.moved <= 4 && drag.button === 0;
   drag = null;
+  if (lifeDragLast) { lifeDragLast = null; return; }
   if (state.firing) {
     state.firing = false;
     if (scene.paint.stroke && !state.stroke) scene.paint.end();
     return;
   }
   if (state.stroke) { endStroke(); return; }
-  if (!wasClick || isBrush() || isWeapon()) return;
+  if (!wasClick || isBrush() || isWeapon() || isLife()) return;
   const ray = rayFromScreen(e.clientX, e.clientY);
   if (state.mode === 'grab') { endGrab(true); return; }
   if (state.mode === 'place') {
@@ -457,6 +749,8 @@ window.addEventListener('keydown', (e) => {
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
     const wp = WEAPONS.find((w) => w.key && 'Key' + w.key === e.code);
     if (wp) { setMode(wp.id); return; }
+    const lt = LIFE_TOOLS.find((t) => t.key && 'Key' + t.key === e.code);
+    if (lt) { setMode(lt.id); return; }
   }
   if (isBrush() && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + (e.code === 'BracketRight' ? 1 : -1)));
@@ -501,7 +795,15 @@ function updateCamera(dt) {
 // ------------------------------------------------------------------ selection / tools
 function lotById(id) { return scene.lots.find((l) => l.id === id) || null; }
 
-function undo() { endStroke(); if (scene.paint.undo()) { dirty = true; flash('undo'); } }
+function undo() {
+  endStroke();
+  const top = scene.paint.undoStack[scene.paint.undoStack.length - 1];
+  if (scene.paint.undo()) {
+    if (top && top._wid) weapons.clearChunksForStroke(top._wid);
+    dirty = true;
+    flash('undo');
+  }
+}
 function redo() { endStroke(); if (scene.paint.redo()) { dirty = true; flash('redo'); } }
 
 // Convert a generated lot into painted cells so it can be edited with brushes.
@@ -637,15 +939,18 @@ function updateModeUI() {
   for (const r of brushRows) r.row.style.display = !r.tools || r.tools.indexOf(state.mode) >= 0 ? '' : 'none';
   const tool = TOOLS.find((t) => t.id === state.mode);
   const wp = WEAPONS.find((w) => w.id === state.mode);
+  const lt = LIFE_TOOLS.find((t) => t.id === state.mode);
   $('#modeHint').textContent = tool
     ? tool.hint + ' · [ ] size · alt-click: pick · right-drag: look · ⌘Z / ⇧⌘Z undo/redo'
     : wp
       ? wp.hint + ' · right-drag: look · ⌘Z restores buildings'
-      : {
-        select: 'click a building to select · G grab · R rotate · N reseed · [ ] height · F focus · Del delete',
-        place: 'click the ground to emplace a new lot',
-        grab: 'move the mouse to drag · click to drop · Esc cancel',
-      }[state.mode];
+      : lt
+        ? lt.hint + ' · right-drag: look'
+        : {
+          select: 'click a building to select · G grab · R rotate · N reseed · [ ] height · F focus · Del delete',
+          place: 'click the ground to emplace a new lot',
+          grab: 'move the mouse to drag · click to drop · Esc cancel',
+        }[state.mode];
 }
 
 // ------------------------------------------------------------------ UI builders
@@ -787,7 +1092,7 @@ function buildUI() {
     slider(s, 'lit fraction', 0, 1, 0.01, () => L().lit || 0, setL('lit')),
   ];
 
-  document.querySelectorAll('#ui > .panel [data-mode]:not(#toolButtons *):not(#weaponButtons *)').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  document.querySelectorAll('#ui > .panel [data-mode]:not(#toolButtons *):not(#weaponButtons *):not(#lifeButtons *)').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   buildToolbox();
   const wb = $('#weaponButtons');
   for (const w of WEAPONS) {
@@ -800,11 +1105,35 @@ function buildUI() {
   }
   const wo = $('#weaponOpts');
   slider(wo, 'blast power', 0.5, 2.0, 0.1, () => weapons.power, (x) => (weapons.power = x));
+  const rmRow = checkbox(wo, 'remove blocks', () => weapons.removeBlocks, (x) => {
+    weapons.removeBlocks = x;
+    gravRow.row.style.opacity = x ? '' : '0.45';
+  });
+  const gravRow = checkbox(wo, 'gravity collapse', () => weapons.gravityCollapse, (x) => (weapons.gravityCollapse = x));
+  void rmRow;
   checkbox(wo, 'sound effects', () => weapons.sound, (x) => (weapons.sound = x));
   $('#clearWreck').addEventListener('click', () => { weapons.clear(); flash('wreckage & craters cleared'); });
+
+  const lb = $('#lifeButtons');
+  for (const t of LIFE_TOOLS) {
+    const b = document.createElement('button');
+    b.dataset.mode = t.id;
+    b.textContent = `${t.key} · ${t.label}`;
+    b.title = t.hint;
+    b.addEventListener('click', () => setMode(t.id));
+    lb.appendChild(b);
+  }
+  selectBox($('#lifeOpts'), 'prop type', PROP_KINDS, () => cityLife.propKind, (x) => (cityLife.propKind = x));
+  $('#populateBtn').addEventListener('click', () => {
+    cityLife.populateStreets(state.city, cam.pos);
+    const c = cityLife.countSummary();
+    flash(`populated: ${c.cars} cars · ${c.people} people · ${c.props} props`);
+  });
+  $('#clearLifeBtn').addEventListener('click', () => { cityLife.clear(); flash('cleared props & crowd'); });
+
   $('#voxBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) voxelizeLot(l); });
   $('#regen').addEventListener('click', regenerateCity);
-  $('#clear').addEventListener('click', () => { weapons.clear(); scene.lots = []; select(-1); dirty = true; });
+  $('#clear').addEventListener('click', () => { weapons.clear(); cityLife.clear(); scene.lots = []; select(-1); dirty = true; });
   $('#reseed').addEventListener('click', () => { const l = lotById(state.selected); if (l) { l.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } });
   $('#grabBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) startGrab(l); });
   $('#focusBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) focusLot(l); });
@@ -911,13 +1240,15 @@ function frame(now) {
     if (t) weapons.holdBeam(t, dt);
   }
   weapons.update(dt);
+  if (cityLife.hasActive()) cityLife.update(dt, state.city, lifeEnv);
 
   // throttle scene rebuilds slightly during rapid continuous weapon carving
   if (dirty && (!weapons.hasActive() || now - lastRebuild > 85)) rebuild();
 
   let nActors = 0, nCraters = Math.min(weapons.craters.length, 48);
-  if (weapons.hasActive() || lastActors > 0 || lastLights > 0 || weapons.craterDirty) {
-    const pk = weapons.pack(cam.pos);
+  const anyDyn = weapons.hasActive() || cityLife.hasActive();
+  if (anyDyn || lastActors > 0 || lastLights > 0 || weapons.craterDirty) {
+    const pk = weapons.pack(cam.pos, cityLife.hasActive() ? (pa, pl, cp) => cityLife.packInto(pa, pl, cp) : null);
     nActors = pk.nActors;
     nCraters = pk.nCraters;
     if (nActors > 0 || pk.nLights > 0 || lastActors > 0 || lastLights > 0) {
@@ -936,21 +1267,31 @@ function frame(now) {
       const erase = st ? st.erase : state.mouse.shift;
       state.cursor = preview(scene.paint, state.mode, hit, state.brush, erase, P.cell, P.floor);
     }
-  } else if (isWeapon() && state.mouse) {
+  } else if ((isWeapon() || isLife()) && state.mouse) {
     const t = weaponTarget(rayFromScreen(state.mouse.x, state.mouse.y));
     if (t) {
-      const wp = WEAPONS.find((w) => w.id === state.mode);
-      const r = (wp ? wp.radius : 6) * weapons.power * 0.55;
-      state.cursor = {
-        min: [t[0] - r, Math.max(0.05, t[1] - r), t[2] - r],
-        max: [t[0] + r, Math.max(0.05, t[1] - r) + r * 2, t[2] + r],
-        color: 1,
-      };
+      if (isWeapon()) {
+        const wp = WEAPONS.find((w) => w.id === state.mode);
+        const r = (wp ? wp.radius : 6) * weapons.power * 0.55;
+        state.cursor = {
+          min: [t[0] - r, Math.max(0.05, t[1] - r), t[2] - r],
+          max: [t[0] + r, Math.max(0.05, t[1] - r) + r * 2, t[2] + r],
+          color: 1,
+        };
+      } else {
+        const r = state.mode === 'cars' ? 2.2 : state.mode === 'people' ? 0.65 : 1.0;
+        const h = state.mode === 'cars' ? 1.6 : 1.9;
+        state.cursor = {
+          min: [t[0] - r, Math.max(0.05, t[1]), t[2] - r],
+          max: [t[0] + r, Math.max(0.05, t[1]) + h, t[2] + r],
+          color: 0,
+        };
+      }
     }
   }
   const cur = state.cursor;
   let pickReq = null, pickNdc = [0, 0];
-  const wantPick = (isBrush() || isWeapon()) && state.mouse;
+  const wantPick = (isBrush() || isWeapon() || isLife()) && state.mouse;
   const pickKey = state.mouse ? [state.mouse.x, state.mouse.y, cam.pos.join(), cam.yaw, cam.pitch, grid.stats.prims, grid.stats.refs].join('|') : '';
   const pickInterval = state.firing ? 65 : 500;
   if (wantPick && (pickKey !== lastPickKey || now - lastPickTime > pickInterval)) {
@@ -970,7 +1311,7 @@ function frame(now) {
   const time = (now - t0) / 1000;
   const lotSel = lotById(state.selected);
   let ghost = [0, 0, 0, 0], ghost2 = [1, 0, 0, v.lit];
-  if (isBrush() || isWeapon()) {
+  if (isBrush() || isWeapon() || isLife()) {
     ghost2 = [1, 0, 0, v.lit];
   } else if (state.mode === 'place' && state.hover) {
     ghost = [state.hover[0], state.hover[1], state.place.w / 2, state.place.d / 2];
@@ -1042,4 +1383,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, fireWeaponAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

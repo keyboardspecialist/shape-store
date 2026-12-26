@@ -15,7 +15,7 @@ import { TEMPORAL, DENOISE_H, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './p
 
 export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 more
 const U_VEC4S = UNIFORM_VEC4S + 7;
-export const MAX_ACTORS = 160;
+export const MAX_ACTORS = 256;
 export const ACTOR_FLOATS = 24;
 export const MAX_DLIGHTS = 48;
 export const DLIGHT_FLOATS = 8;

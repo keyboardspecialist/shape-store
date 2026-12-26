@@ -89,11 +89,23 @@ lit-window fraction), city layout parameters, render settings, and the rule edit
 | `C` | micro-missiles | launches a 6-warhead arcing salvo that detonates with fireballs, smoke, and debris |
 | `V` | singularity | deploys a gravity well that pulls rubble into a vortex before imploding into a massive void |
 | `B` | thermite | splashes burning thermite pools that keep melting downward through floors |
+| `M` | tactical nuke | drops a reentry thermonuclear warhead that vaporizes a city block, triggers domino collapses, and raises a lit volumetric mushroom cloud |
 
-Impacts automatically convert hit generated buildings into painted cells within a single undoable stroke,
-carve real voxel cavities, subtract glowing 3D SDF blast craters into walls and streets, spawn tumbling
-3D rubble, flames, lit volumetric smoke, and dynamic point lights, and synthesize optional Web Audio sound
-effects. `⌘Z` restores demolished buildings.
+Impacts support two toggles in the Weapons panel:
+- **remove blocks** (on by default): converts hit generated buildings into painted voxel blocks within a single undoable stroke and physically removes destroyed blocks. Turn it off for pure SDF boolean crater-mask mode.
+- **gravity collapse** (on by default): runs 3D structural connectivity and undercut-shear checks after block removal—any orphaned or severely undercut upper skyscraper section detaches, tilts, topples under gravity with real contact torque, crashes into the streets with dust/shockwaves, and shatters into tumbling architectural slabs.
+
+All blasts also carve real 3D blast craters into the street ground plane (with molten magma cracks deep inside the pit), spawn tumbling rubble, flames, lit volumetric smoke, and dynamic point lights, and synthesize optional Web Audio sound effects. `⌘Z` restores demolished buildings and clears their collapsed chunks.
+
+### Living city (physics props, traffic & crowd)
+
+| key | brush | what it does |
+|---|---|---|
+| `P` | people | click/drag on sidewalks or streets to spawn animated cyberpunk pedestrians who walk avenues, turn at intersections, panic and flee from blasts, and launch into the air when caught in shockwaves |
+| `K` | cars | click streets to spawn driving neon cars with headlights & taillights that navigate intersections (or click rooftops for parked physics cars); blasts or street craters flip them into tumbling 3D fireballs |
+| `O` | props | click/drag to drop rigid-body street props (`trash`, `bench`, `vending`, `barrel`, `crate`, `kiosk`, `biopod`, `car`, or `mix`) onto streets or rooftops; explosive barrels chain-detonate |
+
+Use **populate streets** in the side panel to fill surrounding avenues with cars, pedestrians, and street furniture at once. All props, cars, and debris physically fall into carved street craters and react to explosions, singularities, and collapsing skyscrapers.
 
 ## SHAPE//DESCENT (`levels.html`)
 A small game built on the same renderer: you start in **the hub**, a low-rise neon district from the city generator
