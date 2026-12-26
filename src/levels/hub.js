@@ -9,6 +9,7 @@ import { THEME_BY_ID } from './themes.js';
 export const HUB = { block: 40, street: 12, sidewalk: 3, radius: 1, plaza: 30, extent: 96 };
 
 let cityGrammar = null;
+export function getCityGrammar() { return cityGrammar; }
 export async function loadCityGrammar() {
   if (cityGrammar) return cityGrammar;
   const src = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();

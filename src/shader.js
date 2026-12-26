@@ -9,7 +9,7 @@ struct U {
   camPos: vec4f,   // xyz, time
   camFwd: vec4f,   // xyz, tan(fov/2)
   camRight: vec4f, // xyz, aspect
-  camUp: vec4f,    // xyz, -
+  camUp: vec4f,    // xyz, daytime (0 = night, 0.45 = dawn/dusk, 1 = bright day)
   grid: vec4f,     // minX, minZ, cellSize, maxY
   gridDim: vec4f,  // nx, nz, selectedLot, reflections
   res: vec4f,      // w, h, fogDensity, glow
@@ -147,7 +147,23 @@ fn octDecode(e: vec2f) -> vec3f {
   return normalize(v);
 }
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
-fn moonCol() -> vec3f { return select(vec3f(0.07, 0.08, 0.15), vec3f(0.02, 0.02, 0.04), u.city.x < 0.0); }
+fn dayAmt() -> f32 { return clamp(u.camUp.w, 0.0, 1.0); }
+fn skyLightDir() -> vec3f {
+  let d = dayAmt();
+  if (d < 0.001) { return normalize(MOON_DIR); }
+  let dawn = vec3f(-0.84, 0.24, 0.48);
+  let noon = vec3f(-0.44, 0.80, 0.40);
+  return normalize(mix(mix(MOON_DIR, dawn, smoothstep(0.0, 0.42, d)), noon, smoothstep(0.35, 1.0, d)));
+}
+fn moonCol() -> vec3f {
+  let night = select(vec3f(0.07, 0.08, 0.15), vec3f(0.02, 0.02, 0.04), u.city.x < 0.0);
+  let d = dayAmt();
+  if (d < 0.001 || u.city.x < 0.0) { return night; }
+  let dawn = vec3f(1.55, 0.76, 0.38);
+  let noon = vec3f(2.05, 1.94, 1.78);
+  let sun = mix(dawn, noon, smoothstep(0.32, 0.88, d));
+  return mix(night, sun, smoothstep(0.05, 0.45, d));
+}
 fn finite3(v: vec3f) -> vec3f {
   let b = bitcast<vec3u>(v) & vec3u(0x7f800000u);
   if (any(b == vec3u(0x7f800000u))) { return vec3f(0.0); }
@@ -903,23 +919,47 @@ const HORIZON = vec3f(0.085, 0.03, 0.09);
 fn fogColor(rd: vec3f) -> vec3f {
   let dn = clamp(-rd.y * 2.5, 0.0, 1.0);
   let up = clamp(rd.y * 2.0, 0.0, 1.0);
-  return mix(mix(HORIZON, vec3f(0.03, 0.014, 0.04), dn), vec3f(0.03, 0.025, 0.06), up);
+  let nFog = mix(mix(HORIZON, vec3f(0.03, 0.014, 0.04), dn), vec3f(0.03, 0.025, 0.06), up);
+  let d = dayAmt();
+  if (d < 0.001 || u.city.x < 0.0) { return nFog; }
+  let dawnHor = vec3f(0.74, 0.36, 0.28);
+  let dayHor = vec3f(0.60, 0.76, 0.92);
+  let dayUp = vec3f(0.24, 0.48, 0.82);
+  let dayDn = vec3f(0.38, 0.44, 0.52);
+  let hor = mix(dawnHor, dayHor, smoothstep(0.35, 0.85, d));
+  let dFog = mix(mix(hor, dayDn, dn), mix(vec3f(0.22, 0.24, 0.42), dayUp, smoothstep(0.35, 0.85, d)), up);
+  return mix(nFog, dFog, smoothstep(0.02, 0.45, d));
 }
 
 fn sky(rd: vec3f) -> vec3f {
   let y = max(rd.y, 0.0);
-  var c = mix(HORIZON, vec3f(0.004, 0.006, 0.02), pow(y, 0.4));
-  let sp = floor(rd * 350.0);
-  let sh = hash31(sp);
-  c += vec3f(0.7, 0.75, 1.0) * step(0.9985, sh) * (sh - 0.9985) * 600.0 * smoothstep(0.1, 0.4, y);
+  let d = dayAmt();
+  let nightBase = mix(HORIZON, vec3f(0.004, 0.006, 0.02), pow(y, 0.4));
+  let dawnBase = mix(vec3f(0.86, 0.38, 0.24), vec3f(0.10, 0.14, 0.34), pow(y, 0.5));
+  let dayBase = mix(vec3f(0.62, 0.80, 0.96), vec3f(0.12, 0.36, 0.78), pow(y, 0.55));
+  var c = mix(nightBase, mix(dawnBase, dayBase, smoothstep(0.35, 0.85, d)), smoothstep(0.02, 0.42, d));
+  // Stars fade out after dawn
+  let starVis = 1.0 - smoothstep(0.08, 0.35, d);
+  if (starVis > 0.01) {
+    let sp = floor(rd * 350.0);
+    let sh = hash31(sp);
+    c += vec3f(0.7, 0.75, 1.0) * step(0.9985, sh) * (sh - 0.9985) * 600.0 * smoothstep(0.1, 0.4, y) * starVis;
+  }
   if (rd.y > 0.0) {
     let cp = rd.xz / (rd.y + 0.12) * 1.6 + vec2f(time() * 0.01, 0.0);
     let cl = smoothstep(0.45, 0.85, fbm2(cp));
-    c = mix(c, vec3f(0.12, 0.04, 0.11) * (1.0 - y), cl * 0.7 * (1.0 - smoothstep(0.2, 0.9, y)));
+    let nCloud = vec3f(0.12, 0.04, 0.11) * (1.0 - y);
+    let dawnCloud = vec3f(1.0, 0.62, 0.42);
+    let dayCloud = vec3f(0.96, 0.98, 1.02);
+    let cloudCol = mix(nCloud, mix(dawnCloud, dayCloud, smoothstep(0.38, 0.85, d)), smoothstep(0.05, 0.45, d));
+    c = mix(c, cloudCol, cl * mix(0.7, 0.58, d) * (1.0 - smoothstep(0.2, 0.9, y)));
   }
-  let mm = dot(rd, normalize(MOON_DIR));
-  c += vec3f(0.95, 0.9, 1.0) * smoothstep(0.9993, 0.99965, mm) * 1.6;
-  c += vec3f(0.25, 0.25, 0.45) * pow(max(mm, 0.0), 300.0) * 0.4;
+  let sd = skyLightDir();
+  let mm = dot(rd, sd);
+  let orbCol = mix(vec3f(0.95, 0.9, 1.0), mix(vec3f(3.0, 1.6, 0.75), vec3f(3.2, 3.0, 2.5), smoothstep(0.35, 0.85, d)), smoothstep(0.05, 0.4, d));
+  let haloCol = mix(vec3f(0.25, 0.25, 0.45), mix(vec3f(1.0, 0.45, 0.18), vec3f(0.85, 0.82, 0.68), smoothstep(0.35, 0.85, d)), smoothstep(0.05, 0.4, d));
+  c += orbCol * smoothstep(0.9990, 0.99965, mm) * mix(1.6, 2.2, d);
+  c += haloCol * pow(max(mm, 0.0), mix(300.0, 28.0, d)) * mix(0.4, 0.55, d);
   return c;
 }
 
@@ -1985,13 +2025,19 @@ fn envBRDF(f0: vec3f, nv: f32, r: f32) -> vec3f {
 fn ambientConst(p: vec3f, n: vec3f) -> vec3f {
   var a = mix(vec3f(0.03, 0.015, 0.035), vec3f(0.025, 0.03, 0.06), n.y * 0.5 + 0.5);
   a += vec3f(0.04, 0.012, 0.035) * exp(-max(p.y, 0.0) * 0.03);
+  let d = dayAmt();
+  if (d > 0.001 && u.city.x >= 0.0) {
+    let dawnAmb = mix(vec3f(0.14, 0.09, 0.09), vec3f(0.24, 0.18, 0.26), n.y * 0.5 + 0.5);
+    let dayAmb = mix(vec3f(0.22, 0.20, 0.18), vec3f(0.30, 0.44, 0.66), n.y * 0.5 + 0.5);
+    a = mix(a, mix(dawnAmb, dayAmb, smoothstep(0.35, 0.85, d)), smoothstep(0.04, 0.45, d));
+  }
   return a;
 }
 
 struct Lit { e: vec3f, spec: vec3f };
 fn sceneLights(p: vec3f, n: vec3f, v: vec3f, P: PBR, wantSpec: bool) -> Lit {
   var r = Lit(vec3f(0.0), vec3f(0.0));
-  let md = normalize(MOON_DIR);
+  let md = skyLightDir();
   let mc = moonCol();
   let ndm = dot(n, md);
   if (ndm > 0.0) {
@@ -2619,8 +2665,8 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
   // avoid unused binding elimination mismatch on gDirect if needed
   let _r = textureLoad(gDirect, fp, 0).a;
 
-  // find dominant grid light (or moon) purely from diffuse contribution
-  let md = normalize(MOON_DIR);
+  // find dominant grid light (or sun/moon) purely from diffuse contribution
+  let md = skyLightDir();
   let mc = moonCol();
   var pick = md;
   var pickDist = select(160.0, 60.0, u.city.x < 0.0);

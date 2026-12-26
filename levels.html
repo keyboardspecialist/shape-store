@@ -27,9 +27,14 @@
   .menu .items button::before { content: '› '; color: var(--hot); }
   .menu .note { color: var(--dim); margin-top: 14px; font-size: calc(12px * var(--ts)); }
   .menu .ver { margin-top: 10px; font-size: calc(11px * var(--ts)); color: var(--acc); letter-spacing: 0.16em; opacity: 0.85; }
-  #title-menu { background: linear-gradient(90deg, rgba(0,0,0,0.75), rgba(0,0,0,0.15) 60%); justify-content: flex-start; padding-left: 8vw; }
-  #title-menu .box { background: none; border: none; backdrop-filter: none; }
-  #title-menu h1 { font-size: calc(52px * var(--ts)); }
+  #title-menu { background: linear-gradient(90deg, rgba(0,0,0,0.78), rgba(0,0,0,0.18) 65%); justify-content: flex-start; padding: 20px clamp(18px, 6vw, 8vw); box-sizing: border-box; }
+  #title-menu .box { background: none; border: none; backdrop-filter: none; min-width: 0; max-width: min(92vw, 760px); max-height: 92vh; overflow-y: auto; padding: 12px 4px; }
+  #title-menu h1 { font-size: clamp(24px, 5.2vw, calc(48px * var(--ts))); letter-spacing: clamp(0.06em, 0.14vw, 0.16em); line-height: 1.1; white-space: nowrap; }
+  #royaleHud { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 6px 16px; background: rgba(6, 10, 18, 0.88); border: 1px solid #24344a; border-left: 3px solid var(--hot); box-shadow: 0 4px 20px rgba(0,0,0,0.65); font-size: calc(12px * var(--ts)); letter-spacing: 0.1em; white-space: nowrap; z-index: 6; }
+  #royaleHud .rw { color: var(--hot); font-weight: bold; font-size: calc(14px * var(--ts)); }
+  #royaleHud .rb { color: #ffd02a; }
+  #royaleHud b { color: var(--acc); font-weight: normal; }
+  body.royale #bossbar { top: 54px; }
   .opt { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 8px 0; }
   .opt label { color: var(--dim); }
   .opt-sep { border-top: 1px solid #1a2636; margin: 12px 0 8px; padding-top: 8px; font-size: calc(11px * var(--ts)); letter-spacing: 0.22em; color: var(--acc); text-transform: uppercase; }
@@ -412,6 +417,7 @@
 <div id="hud" class="hidden">
   <div id="loc"><div class="a"></div><div class="n"></div></div>
   <div id="coopBadge" class="hidden"></div>
+  <div id="royaleHud" class="hidden"></div>
   <canvas id="minimap" width="220" height="220"></canvas>
   <div id="prompt" class="hidden"></div>
   <button id="padLockHint" class="hidden" type="button">Click anywhere to lock mouse for controller · Esc unlocks</button>
@@ -451,11 +457,12 @@
     <div class="items">
       <button data-act="continue" id="btnContinue">Continue</button>
       <button data-act="new">New descent</button>
+      <button data-act="royale">Street Royale (waves)</button>
       <button data-act="options">Options</button>
       <button data-act="editor">City editor ↗</button>
     </div>
     <div class="note" id="saveNote"></div>
-    <div class="ver" id="buildVer">BUILD v0.9.8</div>
+    <div class="ver" id="buildVer">BUILD v0.9.9</div>
   </div>
 </div>
 
@@ -630,9 +637,9 @@
 <div id="death-menu" class="menu hidden">
   <div class="box">
     <h1>FLATLINED</h1>
-    <div class="sub">Your signal dropped. A street medic drags you back up the shaft.</div>
+    <div class="sub" id="deathSub">Your signal dropped. A street medic drags you back up the shaft.</div>
     <div class="sub" id="deathLoss"></div>
-    <div class="items"><button data-act="respawn">Wake up in the hub</button></div>
+    <div class="items"><button data-act="respawn" id="btnRespawn">Wake up in the hub</button><button data-act="quit">Main menu</button></div>
   </div>
 </div>
 

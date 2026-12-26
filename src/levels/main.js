@@ -12,7 +12,8 @@ import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
 import { buildLevel, viewYaw } from './build.js';
 import { levelNav } from './nav.js';
-import { buildHub, loadCityGrammar, HUB } from './hub.js';
+import { buildHub, loadCityGrammar, getCityGrammar, HUB } from './hub.js';
+import { buildRoyaleArena, ROYALE } from './royale.js';
 import { ACTIONS, loadBinds, saveBinds, defaultBinds, assign, actionsFor, keyName, bindLabel } from './keys.js';
 import { createGamepad, padLabels, PAD_ACTIONS, defaultPadBinds, loadPadBinds, savePadBinds, assignPadBind, padTokenName } from './gamepad.js';
 import { createAudio } from './audio.js';
@@ -21,8 +22,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.8';
-const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
+const BUILD_VERSION = 'v0.9.9';
+const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
 // ------------------------------------------------------------------ persistent state
@@ -83,6 +84,13 @@ const ZOOM_STEPS = [26, 42, 66];
 let zoomIdx = 1;
 let save = load(SAVE_KEY, null);
 if (!save || !save.seed) save = null;
+let royaleBest = (() => { try { return Math.max(0, +(localStorage.getItem(ROYALE_BEST_KEY) || 0) | 0); } catch (e) { return 0; } })();
+function saveRoyaleBest(w) {
+  if (w > royaleBest) {
+    royaleBest = w;
+    try { localStorage.setItem(ROYALE_BEST_KEY, String(royaleBest)); } catch (_) { /* */ }
+  }
+}
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
 
 function makeRuntimePlayer(idx) {
@@ -140,6 +148,8 @@ function enterHub(spawn) {
     hub: h,
   });
   game.mode = 'hub';
+  document.body.classList.remove('royale');
+  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   game.level = null; game.layout = null;
   makeSim(null);
   // the city patches the whole party up
@@ -166,6 +176,8 @@ function enterLevel(i, savedPartySize) {
   game.layout = generateLayout(game.level.seed, lp);
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
   game.mode = 'level';
+  document.body.classList.remove('royale');
+  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   game.opened = new Set();
   game.world = null;
   rebuildLevel();
@@ -230,12 +242,59 @@ function caches(L) {
   return out;
 }
 function bossAlive() { const b = game.sim && game.sim.boss; return !!(b && !b.dying); }
-function makeSim(level) {
+function makeSim(level, royaleArena) {
   game.sim = new Sim({
     nav: game.world.nav, layout: game.layout, level, theme: level ? THEME_BY_ID[level.theme] : THEME_BY_ID.market,
-    hero: game.hero, heroes: game.heroes, seed: level ? level.seed : 7, floorY: game.world.floorY,
+    hero: game.hero, heroes: game.heroes, seed: level ? level.seed : (game.seed || 7), floorY: game.world.floorY,
     events: onSimEvent, bodies: game.world.bodies, difficulty: opts.difficulty ?? 1.0,
+    royale: royaleArena || null,
   });
+}
+function enterRoyale(seed) {
+  game.seed = (seed || ((Math.random() * 1e9) >>> 0)) >>> 0;
+  const cg = getCityGrammar();
+  const arena = buildRoyaleArena(game.seed, cg, grammar);
+  setWorld({
+    kind: 'royale',
+    prims: arena.prims,
+    lights: arena.lights,
+    nav: arena.nav,
+    bodies: arena.bodies,
+    floorY: 0,
+    interact: [
+      { x: arena.kiosk[0], z: arena.kiosk[1], r: 4.0, label: 'Black-Market Supply Kiosk (buy gear & stims)', act: (pl) => openVendor(pl ? pl.idx : 0) },
+    ],
+    royale: arena,
+  });
+  game.mode = 'royale';
+  document.body.classList.add('royale');
+  game.level = null;
+  game.layout = null;
+  makeSim(null, arena);
+  for (const st of game.sim.pStates) {
+    st.downed = false; st.reviveProg = 0;
+    st.hero.hp = st.stats.maxHp; st.hero.en = st.stats.maxEn;
+  }
+  game.stockSeed = game.seed;
+  game.stock = vendorStock((game.seed ^ 0x99) >>> 0, 1, game.hero.cls);
+  placeParty(arena.spawn, Math.PI);
+  audio.setAmbience('hub', opts.rain);
+  const tracks = ['market', 'vault', 'foundry', 'arcology', 'chapel'];
+  audio.setMusic(tracks[game.seed % tracks.length]);
+  audio.play('descend');
+  const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
+  card('STREET ROYALE', 'DISTRICT SIEGE', `survive endless waves · bosses every 3 waves${coopSub}`, '#ff2a6d');
+}
+function startRoyale(classes) {
+  const clsList = Array.isArray(classes) ? classes : [classes || 'ronin'];
+  game.heroes = clsList.slice(0, 4).map((c) => newHero(c || 'ronin'));
+  for (const h of game.heroes) h.credits = 60;
+  syncRuntimePlayers();
+  game.craters = null;
+  setSkillBar();
+  game.stock = null;
+  game.menuStack = [];
+  transition(() => enterRoyale((Math.random() * 1e9) >>> 0));
 }
 function panAt(x, z) {
   if (typeof x !== 'number' || typeof z !== 'number') return 0;
@@ -298,10 +357,32 @@ function onSimEvent(type, d) {
     toast(`P${d.idx + 1} REVIVED!`, PLAYER_COLORS[d.idx] || '#39ff14');
   }
   else if (type === 'boss') { audio.play('boss_kill'); card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
-  else if (type === 'death') {
+  else if (type === 'royale_boss') { audio.play('boss_kill'); card(`WAVE ${d.wave} BOSS`, d.e.name + ' ELIMINATED', 'high-grade loot dropped on the street', '#ffd02a'); }
+  else if (type === 'wave_start') {
+    audio.play(d.bossWave ? 'slam' : 'descend');
+    card(d.bossWave ? 'BOSS WAVE' : 'STREET ROYALE', `WAVE ${d.wave}`, d.bossWave ? `boss incoming · ${d.count} hostiles converging` : `${d.count} hostiles converging from surrounding blocks`, d.bossWave ? '#ff2a6d' : '#05d9e8');
+  } else if (type === 'wave_clear') {
+    audio.play('levelup');
+    saveRoyaleBest(d.wave);
+    game.stock = vendorStock((Math.random() * 1e9) >>> 0, Math.floor(d.wave * 1.4), game.hero.cls);
+    toast(`WAVE ${d.wave} CLEARED · +${d.credBonus} ¢ · +${d.xpBonus} XP · Supply Drop at plaza!`, '#ffd02a');
+  } else if (type === 'death') {
     audio.play('death');
     for (const p of players) { p.path = null; p.target = null; }
-    setTimeout(() => { $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`; showMenu('death-menu'); }, 900);
+    setTimeout(() => {
+      if (game.mode === 'royale' && game.sim && game.sim.royale) {
+        const ry = game.sim.royale;
+        saveRoyaleBest(Math.max(0, ry.wave - (ry.state === 'active' ? 1 : 0)));
+        $('#deathSub').textContent = 'The district overwhelmed your squad.';
+        $('#deathLoss').textContent = `Reached Wave ${ry.wave} · ${ry.kills} kills · Best Wave cleared: ${royaleBest}`;
+        $('#btnRespawn').textContent = 'Drop again (new city)';
+      } else {
+        $('#deathSub').textContent = 'Your signal dropped. A street medic drags you back up the shaft.';
+        $('#deathLoss').textContent = `You'll lose ${Math.floor(game.hero.credits * 0.1)} ¢ on the way up.`;
+        $('#btnRespawn').textContent = 'Wake up in the hub';
+      }
+      showMenu('death-menu');
+    }, 900);
   }
 }
 function toast(text, col) {
@@ -419,6 +500,7 @@ function setPartySize(n) {
   }
 }
 function persist() {
+  if (game.mode === 'royale') return;
   if (game.heroes && game.heroes.length) upsertRosterHeroes(game.heroes);
   save = {
     seed: game.seed, deepest: game.deepest, where: game.mode === 'level' ? 'level' : 'hub', level: game.levelIndex, t: Date.now(),
@@ -458,15 +540,20 @@ function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
 function popMenu() { showMenu(game.menuStack.pop() || null); }
 function openTitle() {
   game.mode = 'title';
+  document.body.classList.remove('royale');
+  if ($('#royaleHud')) $('#royaleHud').classList.add('hidden');
   for (const p of players) p.visible = false;
   $('#btnContinue').disabled = !save;
   const pCount = save && save.heroes && save.heroes.length > 1 ? ` · ${save.heroes.length}P co-op` : '';
-  $('#saveNote').textContent = save ? `saved: depth ${save.deepest + 1} reached · ${save.where === 'level' ? 'in the depths' : 'in the hub'}${pCount}` : '';
+  const parts = [];
+  if (save) parts.push(`descent: depth ${save.deepest + 1} · ${save.where === 'level' ? 'in the depths' : 'in the hub'}${pCount}`);
+  if (royaleBest > 0) parts.push(`street royale best: wave ${royaleBest}`);
+  $('#saveNote').textContent = parts.join('  |  ');
   game.menuStack = [];
   showMenu('title-menu');
 }
 function openPause(pIdx) {
-  if (game.mode !== 'hub' && game.mode !== 'level') return;
+  if (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') return;
   if (typeof pIdx === 'number' && pIdx >= 0 && pIdx < players.length) game.charIdx = pIdx;
   $('#btnRecall').classList.toggle('hidden', game.mode !== 'level');
   $('#btnPauseChar').textContent = players.length > 1
@@ -1151,6 +1238,11 @@ function sellCommons(idx = game.vendIdx) {
   if (openVends.has(idx)) renderVendWindow(idx, true);
 }
 function respawn() {
+  if (game.mode === 'royale') {
+    const classes = game.heroes.map((h) => h.cls);
+    startRoyale(classes);
+    return;
+  }
   for (const h of game.heroes) h.credits -= Math.floor(h.credits * 0.1);
   transition(() => enterHub());
 }
@@ -1168,6 +1260,10 @@ function openDev() {
 }
 function whereText() {
   if (game.mode === 'hub') return 'The hub · Neon Row';
+  if (game.mode === 'royale') {
+    const ry = game.sim && game.sim.royale;
+    return ry ? `Street Royale · Wave ${ry.wave} · ${ry.kills} kills` : 'Street Royale';
+  }
   const th = THEME_BY_ID[game.level.theme];
   return `Act ${game.level.actName} · ${th.name} · depth ${game.level.depth + 1}`;
 }
@@ -1241,7 +1337,7 @@ function releasePointerLock() {
 function syncPadLockHint() {
   const el = $('#padLockHint');
   if (!el) return;
-  const show = padState.active && opts.padLock !== false && !isPointerLocked() && !game.menu && (game.mode === 'hub' || game.mode === 'level');
+  const show = padState.active && opts.padLock !== false && !isPointerLocked() && !game.menu && (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale');
   el.classList.toggle('hidden', !show);
 }
 document.addEventListener('pointerlockchange', () => {
@@ -1286,13 +1382,18 @@ function syncOptions() {
 function bindMenus() {
   const act = {
     continue: () => { if (!save) return; if (gamepad.isConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
-    new: () => { if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
-    'new-confirm': () => { openClassSelect(); },
+    new: () => { game.pickMode = 'descent'; if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
+    'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
+    royale: () => { game.pickMode = 'royale'; openClassSelect(); },
     'class-go': () => {
       const classes = game.coopClasses.slice(0, game.coopCount);
-      save = null;
       if (gamepad.isConnected()) tryLockPointer();
-      startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
+      if (game.pickMode === 'royale') {
+        startRoyale(classes);
+      } else {
+        save = null;
+        startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
+      }
     },
     char: () => { if (game.sim) openInventory(game.charTab || 'gear', game.charIdx); },
     coop: () => openCoopMenu(),
@@ -1592,9 +1693,11 @@ function openClassSelect() {
       game.pickCls = game.coopClasses[0];
       draw();
     });
+    const isRoy = game.pickMode === 'royale';
     $('#btnClassGo').textContent = game.coopCount === 1
-      ? `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`
-      : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`;
+      ? (isRoy ? `Drop into Street Royale as a ${CLASSES[game.coopClasses[0]].name}` : `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`)
+      : (isRoy ? `Drop ${game.coopCount}P co-op into Street Royale (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
+        : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`);
   };
   draw();
   pushMenu('class-menu');
@@ -2334,7 +2437,7 @@ const gamepad = createGamepad({
     return true;
   },
   onUnboundMove: (padSlot, info) => {
-    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return;
+    if ((game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') || game.menu || busy) return;
     // 1. If P1 has no controller yet and isn't locked to KB+M only, moving/pressing claims this pad for P1 first!
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') {
       assignPadToPlayer(0, padSlot);
@@ -2352,7 +2455,7 @@ const gamepad = createGamepad({
     }
   },
   onUnboundPress: (padSlot, info, btnKind) => {
-    if ((game.mode !== 'hub' && game.mode !== 'level') || game.menu || busy) return false;
+    if ((game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale') || game.menu || busy) return false;
     // 1. If P1 has no controller yet, isn't locked to KB+M, AND hasn't been using KB+M just now,
     //    claim P1 first (pressing Start while P1 is actively on KB+M still hot-joins P2!).
     const kbmActive = (performance.now() - lastKbmTime) < 6000;
@@ -2910,7 +3013,7 @@ function updateCamera(dt, now) {
 
 // ------------------------------------------------------------------ minimap
 function drawMinimap() {
-  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level')) return;
+  if (opts.mapMode === 'off' || game.menu || (game.mode !== 'hub' && game.mode !== 'level' && game.mode !== 'royale')) return;
   const c = $('#minimap'), g = c.getContext('2d');
   const overlay = opts.mapMode === 'overlay';
   const wantW = overlay ? Math.max(320, Math.round(c.clientWidth || 960)) : 220;
@@ -3021,10 +3124,11 @@ function drawMinimap() {
     for (const pl of players) dot(g, pl.x, pl.z, (overlay ? 1.55 : 1) / sc, pl.yaw, players.length > 1 ? pl.color : '#ff2a6d');
     g.restore();
   } else {
-    const h = game.world.hub;
+    const h = game.world.royale || game.world.hub;
+    const ext = h.extent || HUB.extent;
     const sc = overlay
-      ? S / (HUB.extent * 1.45)
-      : (S * 0.92) / (2 * HUB.extent * 1.414);
+      ? S / (ext * 1.45)
+      : (S * 0.92) / (2 * ext * 1.414);
     const pf = partyFocus();
     const midX = overlay ? pf.cx : 0;
     const midZ = overlay ? pf.cz : 0;
@@ -3043,12 +3147,40 @@ function drawMinimap() {
         g.strokeRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
       }
       g.globalAlpha = iconAlpha;
-      g.strokeStyle = '#05d9e8'; g.lineWidth = 2.5 / sc;
-      g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.stroke();
+      if (game.world.royale) {
+        const B = h.arenaR;
+        g.strokeStyle = '#ff2a6d'; g.lineWidth = 2.5 / sc;
+        g.strokeRect(-B, -B, B * 2, B * 2);
+        g.fillStyle = '#ffd02a'; g.beginPath(); g.arc(h.kiosk[0], h.kiosk[1], 3.2 / sc, 0, 7); g.fill();
+      } else {
+        g.strokeStyle = '#05d9e8'; g.lineWidth = 2.5 / sc;
+        g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.stroke();
+      }
     } else {
       g.fillStyle = '#2a3444';
       for (const l of h.lots) g.fillRect(l.x - l.w / 2, l.z - l.d / 2, l.w, l.d);
-      g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.fill();
+      if (game.world.royale) {
+        const B = h.arenaR;
+        g.strokeStyle = '#ff2a6d'; g.lineWidth = 2 / sc;
+        g.strokeRect(-B, -B, B * 2, B * 2);
+        g.fillStyle = '#ffd02a'; g.beginPath(); g.arc(h.kiosk[0], h.kiosk[1], 4 / sc, 0, 7); g.fill();
+      } else {
+        g.fillStyle = '#05d9e8'; g.beginPath(); g.arc(0, 0, 6.4, 0, 7); g.fill();
+      }
+    }
+    if (game.world.royale && game.sim) {
+      g.globalAlpha = iconAlpha;
+      for (const e of game.sim.enemies) {
+        if (e.dying) continue;
+        g.fillStyle = e.boss ? '#ff2a6d' : e.elite ? '#ffd02a' : '#ff5568';
+        const sz = ((e.boss ? 5.5 : 3.2) * (overlay ? 1.5 : 1)) / sc;
+        g.fillRect(e.x - sz / 2, e.z - sz / 2, sz, sz);
+      }
+      for (const l of game.sim.loot) if (l.kind === 'item') {
+        g.fillStyle = RARITY[l.item.rarity].color;
+        const sz = (overlay ? 4.5 : 2.8) / sc;
+        g.fillRect(l.x - sz / 2, l.z - sz / 2, sz, sz);
+      }
     }
     for (const pl of players) dot(g, pl.x, pl.z, (overlay ? 1.55 : 1) / sc, pl.yaw, players.length > 1 ? pl.color : '#ff2a6d');
     g.restore();
@@ -3125,7 +3257,7 @@ function frame(now) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
   if (!game.world) { requestAnimationFrame(frame); return; }
-  const playing = (game.mode === 'hub' || game.mode === 'level') && !game.menu && !busy;
+  const playing = (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale') && !game.menu && !busy;
   padStates = gamepad.pollAll(dt, !!game.menu, opts.padStyle);
   padState = padStateForPlayer(0) || padStates[0] || padState;
   if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
@@ -3153,7 +3285,7 @@ function frame(now) {
   updateCamera(dt, now);
   drawMinimap();
   let nActors = 0;
-  if (sim && (game.mode === 'hub' || game.mode === 'level')) {
+  if (sim && (game.mode === 'hub' || game.mode === 'level' || game.mode === 'royale')) {
     nActors = sim.pack(players);
     renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     pickHover();
@@ -3194,6 +3326,22 @@ function frame(now) {
       skillKeys: players.map((p) => padLabelsForPlayer(p.idx)),
       onOpenChar: (idx) => { if (!game.menu) openInventory(game.charTab || 'gear', idx); },
     });
+    const rh = $('#royaleHud');
+    if (rh) {
+      if (game.mode === 'royale' && sim.royale) {
+        const ry = sim.royale;
+        const left = ry.pending.length + sim.enemies.filter((e) => !e.dying).length;
+        const tag = ry.state === 'intermission'
+          ? `NEXT WAVE ${ry.wave + 1} IN <b>${Math.max(0, ry.timer).toFixed(1)}s</b>`
+          : `LEFT <b>${left}</b>`;
+        const bTag = ry.bossWave && ry.state === 'active' ? ' <span class="rb">· BOSS</span>' : '';
+        const bestShow = Math.max(royaleBest, ry.state === 'intermission' ? ry.wave : Math.max(0, ry.wave - 1));
+        rh.innerHTML = `<span class="rw">WAVE ${Math.max(1, ry.wave)}${bTag}</span><span>${tag}</span><span>KILLS <b>${ry.kills}</b></span><span>BEST <b>W${bestShow}</b></span>`;
+        rh.classList.remove('hidden');
+      } else {
+        rh.classList.add('hidden');
+      }
+    }
     canvas.style.cursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
   } else { labels = drawOverlay(fxg, null, project); }
   // interaction prompt
@@ -3213,8 +3361,10 @@ function frame(now) {
   if (shk > 0.01) { const tt = now / 1000; pos[0] += Math.sin(tt * 53) * shk * 0.35; pos[1] += Math.sin(tt * 61 + 1) * shk * 0.3; pos[2] += Math.cos(tt * 47) * shk * 0.35; }
   const g = game.world.grid.grid;
   const isLevel = game.world.kind === 'level';
+  const isRoyale = game.world.kind === 'royale';
   const look = isLevel ? THEME_BY_ID[game.level.theme].look : null;
-  const P = HUB.block + HUB.street;
+  const cityCfg = isRoyale ? ROYALE : HUB;
+  const P = cityCfg.block + cityCfg.street;
   const dest = player.path && player.path.length ? player.path[player.path.length - 1] : null;
   const fy = game.world.floorY;
   // stand on the entrance lift's platform
@@ -3227,7 +3377,7 @@ function frame(now) {
   U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
   U[20] = g.nx; U[21] = g.nz; U[22] = -1; U[23] = 1;
   U[24] = canvas.width; U[25] = canvas.height; U[26] = isLevel ? look.fog * 0.35 : 0.0022; U[27] = isLevel ? look.glow : 0.035;
-  U[28] = isLevel ? -1 : P; U[29] = HUB.street; U[30] = HUB.sidewalk; U[31] = isLevel ? 1 : 0.8;
+  U[28] = isLevel ? -1 : P; U[29] = cityCfg.street; U[30] = cityCfg.sidewalk; U[31] = isLevel ? 1 : 0.8;
   U[32] = 0; U[33] = 0; U[34] = 0; U[35] = 0;
   U[36] = 1; U[37] = 0; U[38] = 0; U[39] = 1;
   U[40] = isLevel ? look.exposure : 1.3; U[41] = 200; U[42] = !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0; U[43] = 0;
@@ -3243,8 +3393,8 @@ function frame(now) {
     }
     renderer.setCoopPlayers(coopPlayerBuf, nCoop);
   }
-  U[80] = sim && isLevel ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = nCoop;
-  if (sim && isLevel && sim.craterDirty) {
+  U[80] = sim && (isLevel || isRoyale) ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = nCoop;
+  if (sim && (isLevel || isRoyale) && sim.craterDirty) {
     renderer.setCraters(sim.craterBuf, sim.nCraters);
     sim.craterDirty = false;
   }
@@ -3272,4 +3422,4 @@ main();
 
 const verEl = $('#buildVer');
 if (verEl) verEl.textContent = `BUILD ${BUILD_VERSION}`;
-window.descent = { version: BUILD_VERSION, get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };
+window.descent = { version: BUILD_VERSION, get renderer() { return renderer; }, audio, setTouch, stick, attackHeld, game, player, players, cam, opts, enterLevel, enterHub, enterRoyale, startRoyale, startGame, setPartySize, addCoopPlayer, removeCoopPlayer, assignPadToPlayer, setPlayerInputPref, openCoopMenu, openJoinSelect, confirmHotJoin, interact, openPause, rotate, useSkill, useSkillFor, openInventory, openVendor, openClassSelect, toggleChar, cycleMapMode, gamepad, padAim, tryLockPointer, releasePointerLock, isPointerLocked, project, hover, partyScale };

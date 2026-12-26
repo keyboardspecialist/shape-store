@@ -176,6 +176,18 @@ export class Sim {
     this.count = 0;
     this.shake = 0;
     this.phys = new Physics({ nav: ctx.nav, floorY: ctx.floorY, specs: ctx.bodies || [], sim: this });
+    this.royale = ctx.royale ? {
+      wave: 0,
+      state: 'intermission', // 'intermission' | 'active'
+      timer: 2.2,
+      spawnT: 0,
+      pending: [],
+      kills: 0,
+      totalWave: 0,
+      bossWave: false,
+      spawns: ctx.royale.spawns || [[0, 22], [22, 0], [0, -22], [-22, 0]],
+      supplyPos: ctx.royale.supplyPos || [0, -1.6],
+    } : null;
     if (ctx.layout) this.populate();
   }
 
@@ -1245,7 +1257,11 @@ export class Sim {
       });
       this.drop(e.x, e.z, 'item', 1, it);
     }
-    if (e === this.boss) this.events('boss', { e });
+    if (this.royale) this.royale.kills++;
+    if (e === this.boss) {
+      if (this.royale) this.events('royale_boss', { e, wave: this.royale.wave });
+      else this.events('boss', { e });
+    }
   }
 
   openCache(x, z) {
@@ -1577,6 +1593,7 @@ export class Sim {
     this.grenades = this.grenades.filter((g) => !g.done);
 
     this.updateFlow(alivePlayers);
+    if (this.royale) this.updateRoyale(dt, alivePlayers);
     const nav = this.nav;
     const anyAlive = alivePlayers.length > 0;
 
@@ -1898,6 +1915,116 @@ export class Sim {
       if (e.dying || e === directHit) continue;
       const dx = e.x - s.x, dz = e.z - s.z, d = Math.hypot(dx, dz);
       if (d <= R + e.r) this.damage(e, Math.round(s.dmg * 0.75), false, dx / (d || 1), dz / (d || 1), 4, false, ownerSt);
+    }
+  }
+
+  // ------------------------------------------------------------ Street Royale wave director
+  startRoyaleWave() {
+    const ry = this.royale;
+    if (!ry) return;
+    ry.wave++;
+    this.depth = Math.max(0, Math.floor((ry.wave - 1) * 1.35));
+    ry.bossWave = ry.wave % 3 === 0;
+    ry.state = 'active';
+    ry.spawnT = 0;
+    ry.pending = [];
+
+    const R = this.R;
+    const w = ry.wave;
+    const total = Math.min(54, Math.round((8 + w * 3.4) * (this.scale.countMult || 1)));
+    const pool = [
+      ['thug', 'Street Punk', 4],
+      ['gunner', 'Neon Gunman', 3],
+      ['drone', 'Security Drone', 2],
+      ['crawler', 'Spider-Bot', 2],
+    ];
+    if (w >= 2) { pool.push(['bruiser', 'Chrome Bruiser', 2], ['hacker', 'Net Hacker', 2], ['riot', 'Riot Trooper', 2]); }
+    if (w >= 3) { pool.push(['sniper', 'Rooftop Sniper', 2], ['bomber', 'Volatile Bomber', 2]); }
+    const pick = () => {
+      const tot = pool.reduce((a, p) => a + p[2], 0);
+      let x = R() * tot;
+      for (const p of pool) { x -= p[2]; if (x <= 0) return p; }
+      return pool[0];
+    };
+
+    const nLeaders = w >= 2 ? Math.min(4, Math.floor(w / 2) + (this.scale.players >= 3 ? 1 : 0)) : 0;
+    for (let i = 0; i < nLeaders; i++) {
+      ry.pending.push({ arch: 'leader', name: 'Syndicate Captain', leader: true, pack: 500 + w * 10 + i });
+    }
+    for (let i = nLeaders; i < total; i++) {
+      const r = pick();
+      const elite = w >= 2 && R() < Math.min(0.26, 0.07 + w * 0.025);
+      ry.pending.push({ arch: r[0], name: r[1], elite, pack: nLeaders ? 500 + w * 10 + (i % nLeaders) : -1 });
+    }
+    if (ry.bossWave) {
+      const BOSS_NAMES = ['IRON SHOGUN', 'CHROME WARDEN', 'NULL ARCHON', 'APEX ENFORCER', 'SYNDICATE TITAN', 'BLACKWALL REAPER'];
+      const bArch = ['bruiser', 'riot', 'gunner', 'drone'][Math.floor((w / 3 - 1) % 4)];
+      const bName = BOSS_NAMES[Math.floor((w / 3 - 1) % BOSS_NAMES.length)];
+      ry.pending.unshift({ arch: bArch, name: bName, boss: true, pack: -1 });
+    }
+    ry.totalWave = ry.pending.length;
+    this.events('wave_start', { wave: w, count: ry.totalWave, bossWave: ry.bossWave });
+  }
+
+  updateRoyale(dt, alivePlayers) {
+    const ry = this.royale;
+    if (!ry || !alivePlayers.length) return;
+    if (ry.state === 'intermission') {
+      ry.timer -= dt;
+      if (ry.timer <= 0) this.startRoyaleWave();
+      return;
+    }
+    if (ry.pending.length) {
+      ry.spawnT -= dt;
+      const aliveEnemies = this.enemies.filter((e) => !e.dying).length;
+      if (ry.spawnT <= 0 && aliveEnemies < 28) {
+        const batch = Math.min(ry.pending.length, ry.wave >= 5 ? 3 : 2);
+        const cands = ry.spawns.filter(([sx, sz]) => {
+          const minD = Math.min(...alivePlayers.map((p) => Math.hypot(p.x - sx, p.z - sz)));
+          return minD >= 15 && minD <= 48;
+        });
+        const useList = cands.length ? cands : ry.spawns;
+        const basePt = useList[Math.floor(this.R() * useList.length)];
+        for (let i = 0; i < batch; i++) {
+          const spec = ry.pending.shift();
+          const ang = this.R() * 6.28;
+          const off = i === 0 ? 0 : 1.4 + this.R() * 1.4;
+          const e = this.spawn(spec.arch, spec.name, basePt[0] + Math.cos(ang) * off, basePt[1] + Math.sin(ang) * off, spec);
+          if (e) {
+            e.state = 'chase';
+            e.cd = 0.4 + this.R() * 0.5;
+            if (spec.boss) this.boss = e;
+          }
+        }
+        ry.spawnT = Math.max(0.32, 0.72 - ry.wave * 0.03);
+      }
+    }
+    const living = this.enemies.filter((e) => !e.dying).length;
+    if (ry.pending.length === 0 && living === 0) {
+      const credBonus = 35 + ry.wave * 18;
+      const xpBonus = 30 + ry.wave * 15;
+      for (const st of this.pStates) {
+        st.hero.credits += credBonus;
+        if (st.downed || st.hero.hp <= 0) {
+          st.downed = false; st.reviveProg = 0;
+          st.hero.hp = Math.round(st.stats.maxHp * 0.65);
+          st.hero.en = Math.round(st.stats.maxEn * 0.65);
+        } else {
+          st.hero.hp = Math.min(st.stats.maxHp, st.hero.hp + Math.round(st.stats.maxHp * 0.25));
+          st.hero.en = Math.min(this.usableMaxEn(st), st.hero.en + Math.round(st.stats.maxEn * 0.35));
+        }
+      }
+      this.gainXp(xpBonus);
+      const [sx, sz] = ry.supplyPos;
+      const cls = this.heroes[Math.floor(this.R() * this.heroes.length)].cls;
+      const rar = ry.bossWave ? Math.min(3, 2 + (this.R() < 0.4 ? 1 : 0)) : Math.min(3, 1 + (this.R() < 0.3 ? 1 : 0));
+      this.drop(sx, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }));
+      this.drop(sx + 1.1, sz, 'stim', 1);
+      if (this.scale.players >= 2) this.drop(sx - 1.1, sz, 'item', 1, makeItem((this.R() * 1e9) | 0, this.depth + 1, { rarity: rar, cls }));
+      this.fx.push({ kind: 'nova', mode: RM_LAN, x: sx, z: sz, yaw: 0, r: 0.4, t: 0, life: 0.6, col: [1, 0.82, 0.16], emit: 7, max: 5.5 });
+      ry.state = 'intermission';
+      ry.timer = 5.5;
+      this.events('wave_clear', { wave: ry.wave, kills: ry.kills, credBonus, xpBonus, bossWave: ry.bossWave });
     }
   }
 

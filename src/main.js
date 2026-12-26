@@ -14,7 +14,7 @@ const statusEl = $('#status');
 const state = {
   city: Object.assign({}, CITY_DEFAULTS),
   view: {
-    resScale: 0.6, exposure: 1.3, fog: 0.0035, glow: 0.035, bloom: 0.045, reflections: true,
+    resScale: 0.6, daytime: 0, exposure: 1.3, fog: 0.0035, glow: 0.035, bloom: 0.045, reflections: true,
     wet: 0.8, lit: 1, steps: 200, cell: 4, rain: true, debug: 0, fov: 60,
   },
   mode: 'select', // select | place | grab | <brush tool id> | <weapon id>
@@ -1046,6 +1046,25 @@ function refreshBrushLists() {
 
 function buildUI() {
   const v = $('#viewPanel');
+  const dayCtrl = slider(v, 'time of day', 0, 1, 0.02, () => state.view.daytime, (x) => {
+    state.view.daytime = x;
+    syncDayBtn();
+  });
+  const dayBtn = $('#dayToggle');
+  function syncDayBtn() {
+    if (!dayBtn) return;
+    const d = state.view.daytime;
+    dayBtn.textContent = d > 0.65 ? '☀' : d > 0.2 ? '◐' : '☾';
+    dayBtn.title = d > 0.5 ? 'switch to night' : 'switch to daytime';
+  }
+  if (dayBtn) {
+    dayBtn.addEventListener('click', () => {
+      state.view.daytime = state.view.daytime > 0.5 ? 0 : 1;
+      dayCtrl.sync();
+      syncDayBtn();
+    });
+    syncDayBtn();
+  }
   slider(v, 'resolution', 0.25, 2, 0.05, () => state.view.resScale, (x) => { state.view.resScale = x; resize(); });
   slider(v, 'exposure', 0.3, 4, 0.05, () => state.view.exposure, (x) => (state.view.exposure = x));
   slider(v, 'fog', 0, 0.015, 0.0005, () => state.view.fog, (x) => (state.view.fog = x));
@@ -1321,18 +1340,23 @@ function frame(now) {
     ghost = [lotSel.x, lotSel.z, lotSel.w / 2, lotSel.d / 2];
     ghost2 = [Math.cos(yaw), Math.sin(yaw), 1, v.lit];
   }
+  const day = v.daytime || 0;
+  // Slightly soften indoor lit-window glare & fog glow in bright midday sun while keeping exposure crisp
+  const litEff = v.lit * (1 - day * 0.72);
+  const glowEff = v.glow * (1 - day * 0.65);
+  const expEff = v.exposure * (1 - day * 0.34);
   U.set([
     cam.pos[0] + shk[0], cam.pos[1] + shk[1], cam.pos[2] + shk[2], time,
     fwd[0], fwd[1], fwd[2], Math.tan((v.fov * Math.PI) / 360),
     right[0], right[1], right[2], canvas.width / canvas.height,
-    up[0], up[1], up[2], 0,
+    up[0], up[1], up[2], day,
     g.minX, g.minZ, g.cs, g.maxY,
     g.nx, g.nz, state.selected, v.reflections ? 1 : 0,
-    canvas.width, canvas.height, v.fog, v.glow,
+    canvas.width, canvas.height, v.fog, glowEff,
     state.city.block + state.city.street, state.city.street, state.city.sidewalk, v.wet,
     ghost[0], ghost[1], ghost[2], ghost[3],
-    ghost2[0], ghost2[1], ghost2[2], ghost2[3],
-    v.exposure, v.steps, v.rain ? 1 : 0, v.debug,
+    ghost2[0], ghost2[1], ghost2[2], litEff,
+    expEff, v.steps, v.rain ? 1 : 0, v.debug,
     cur ? cur.min[0] - 0.05 : 0, cur ? cur.min[1] - 0.05 : 0, cur ? cur.min[2] - 0.05 : 0, cur ? 1 : 0,
     cur ? cur.max[0] + 0.05 : 0, cur ? cur.max[1] + 0.05 : 0, cur ? cur.max[2] + 0.05 : 0, cur ? cur.color : 0,
     pickNdc[0], pickNdc[1], nActors, 0,
