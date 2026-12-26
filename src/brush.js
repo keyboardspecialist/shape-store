@@ -132,7 +132,7 @@ export function plan(layer, tool, hit, b, erase) {
       for (const [dx, dz] of footprint(r, round)) {
         const x = hx + dx, z = hz + dz;
         if (!layer.has(x, hy, z) || layer.has(x, hy + 1, z)) continue;
-        ops.push(['f', x, hy, z, 4, erase ? null : { roof: b.roof }]);
+        ops.push(['f', x, hy, z, 4, erase ? null : { roof: b.roof, h: b.hue }]);
       }
       break;
     }

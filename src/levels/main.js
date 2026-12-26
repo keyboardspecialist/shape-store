@@ -21,7 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.3';
+const BUILD_VERSION = 'v0.9.4';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 

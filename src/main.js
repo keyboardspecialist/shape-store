@@ -1020,7 +1020,7 @@ function buildToolbox() {
   add(slider(o, 'size (cells)', 0, 8, 1, () => B.radius, (x) => (B.radius = x)), ALL_AREA);
   add(checkbox(o, 'round brush', () => B.round, (x) => (B.round = x)), ALL_AREA);
   add(selectBox(o, 'style', G.styles || ['concrete'], () => B.style, (x) => (B.style = x)), ['raise', 'mass', 'add', 'style', 'bridge']);
-  const hue = add(slider(o, 'hue <i id="hueSwatch"></i>', 0, 7, 1, () => B.hue, (x) => { B.hue = x; syncBrushUI(); }), ['raise', 'mass', 'add', 'hue', 'sign', 'bridge']);
+  const hue = add(slider(o, 'hue <i id="hueSwatch"></i>', 0, 7, 1, () => B.hue, (x) => { B.hue = x; syncBrushUI(); }), ['raise', 'mass', 'add', 'hue', 'sign', 'roof', 'bridge']);
   void hue;
   add(slider(o, 'detail', 0, 2, 0.5, () => B.detail, (x) => (B.detail = x)), ['raise', 'mass', 'add', 'detail']);
   add(slider(o, 'floors', 1, 80, 1, () => B.floors, (x) => (B.floors = x)), ['mass']);
@@ -1071,8 +1071,8 @@ function buildUI() {
 
   const p = $('#placeOpts');
   typeSelects.push(selectBox(p, 'type', scene.grammar.types, () => state.place.type, (x) => (state.place.type = x)));
-  slider(p, 'width', 6, 60, 0.5, () => state.place.w, (x) => (state.place.w = x));
-  slider(p, 'depth', 6, 60, 0.5, () => state.place.d, (x) => (state.place.d = x));
+  slider(p, 'width', 3, 60, 0.5, () => state.place.w, (x) => (state.place.w = x));
+  slider(p, 'depth', 3, 60, 0.5, () => state.place.d, (x) => (state.place.d = x));
   slider(p, 'height', 4, 250, 1, () => state.place.height, (x) => (state.place.height = x));
 
   const s = $('#selPanel');

@@ -31,6 +31,19 @@ export function installLevelRules(G) {
     return L.wallColor[id % L.wallColor.length];
   };
   const neonOf = (s, k) => { const n = s.attr.theme.neon; return n[(k === undefined ? s.randi(0, n.length - 1) : k) % n.length]; };
+  // Theme-weighted animated hologram variant seed (0=globe 1=koi 2=dna 3=oni 4=gyro 5=ad 6=wave 7=dancer)
+  const HOLO_BY_THEME = {
+    drains:   [2, 4, 5, 0],
+    market:   [1, 5, 6, 7, 3],
+    vault:    [0, 2, 4, 5],
+    foundry:  [4, 0, 5, 6],
+    arcology: [0, 1, 2, 7, 6],
+    chapel:   [3, 4, 7, 6],
+  };
+  const holoSeed = (s, kinds) => {
+    const pool = kinds || HOLO_BY_THEME[s.attr.themeId] || [0, 1, 2, 3, 4, 5, 6, 7];
+    return pool[s.randi(0, pool.length - 1)] * 1000 + s.randi(1, 999);
+  };
 
   G.rule('Level', () => {});
 
@@ -79,24 +92,53 @@ export function installLevelRules(G) {
     inner(c, 0, 3.3, c.w, 0.36, 0.36).cyl('metal', { axis: 'x', color: '#4a5048' });
     if (c.ix % 4 === 0) inner(c, 0.1, 0, 0.3, 3.3, 0.3).cyl('metal', { color: '#3a403a' });
     if (c.chance(0.35)) inner(c, 0.4, 0.25, c.w - 0.8, 0.06, 0.06).neon(neonOf(c, 0), { emit: 2.5 });
+    if (c.chance(0.14)) {
+      const hc = neonOf(c, 0);
+      inner(c, c.w / 2 - 0.55, 1.5, 1.1, 1.1, 0.14).box('holo', { color: hc, emit: 1.7, p0: holoSeed(c) });
+    }
     if (c.attr.zone === 'corridor' && c.ix % 3 === 1) inner(c, c.w / 2 - 0.25, 2.6, 0.5, 0.2, 0.2).neon(L.light, { emit: 2.5 });
   });
   G.rule('WallDeco_market', (c) => {
     const L = c.attr.theme;
     if (c.chance(0.5)) inner(c, 0.25, 0, c.w - 0.5, 2.4, 0.12).box('metal', { color: c.choose(['#6a4a3a', '#3a4a5a', '#5a3a4a']), pattern: 'corrugated' });
-    if (c.chance(0.4)) inner(c, 0.4, 3.0, c.w - 0.8, 0.7, 0.15).box('sign', { color: neonOf(c), emit: 2.2 });
+    if (c.chance(0.24)) {
+      const hc = neonOf(c);
+      if (c.chance(0.4)) {
+        // Wall-mounted translucent round holo column
+        inner(c, c.w / 2 - 0.36, 1.35, 0.72, 2.1, 0.72).cyl('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
+        inner(c, c.w / 2 - 0.4, 1.28, 0.8, 0.08, 0.8).cyl('neon', { color: hc, emit: 2.4 });
+      } else {
+        // Floating translucent market holo banner
+        inner(c, 0.35, 2.35, c.w - 0.7, 1.35, 0.16).box('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
+      }
+    } else if (c.chance(0.32)) {
+      inner(c, 0.4, 3.0, c.w - 0.8, 0.7, 0.15).box('sign', { color: neonOf(c), emit: 2.2 });
+    }
     // string lights along the top
     for (let i = 0; i < 4; i++) inner(c, 0.3 + i * 0.75, 3.9 - (i % 2) * 0.12, 0.12, 0.12, 0.12).neon(neonOf(c, i + c.ix), { emit: 3 });
     if (c.ix % 3 === 1) c.light(L.light, 7, 0.5, [c.w / 2, 3.4, -1]);
   });
   G.rule('WallDeco_vault', (c) => {
     inner(c, 0, 0, 0.08, c.h, 0.1).neon(neonOf(c, 0), { emit: 2.2 });
-    if (c.chance(0.3)) inner(c, 0.7, 1.4, 1.6, 0.9, 0.08).box('screen', { color: neonOf(c, 0), emit: 1.6 });
+    if (c.chance(0.24)) {
+      const hc = neonOf(c, 0);
+      if (c.chance(0.45)) {
+        // Wall-mounted floating holo data orb
+        inner(c, c.w / 2 - 0.48, 1.9, 0.96, 0.96, 0.96).sphere('holo', { color: hc, emit: 2.2, p0: holoSeed(c, [0, 2, 4]) });
+      } else {
+        inner(c, 0.55, 1.6, 1.9, 1.25, 0.12).box('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
+      }
+    } else if (c.chance(0.25)) {
+      inner(c, 0.7, 1.4, 1.6, 0.9, 0.08).box('screen', { color: neonOf(c, 0), emit: 1.6 });
+    }
     if (c.attr.zone === 'corridor' && c.ix % 3 === 1) c.light(c.attr.theme.light, 8, 0.6, [c.w / 2, 3, -1]);
   });
   G.rule('WallDeco_foundry', (c) => {
     inner(c, 0, 0, c.w, 0.55, 0.08).box('metal', { pattern: 'hazard' });
-    if (c.chance(0.3)) {
+    if (c.chance(0.2)) {
+      const hc = neonOf(c, 0);
+      inner(c, 0.5, 1.9, 2.0, 1.2, 0.14).box('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
+    } else if (c.chance(0.3)) {
       const v = inner(c, 0.6, 2.2, 1.8, 1.1, 0.15);
       v.box('dark');
       for (let i = 0; i < 4; i++) inner(c, 0.65, 2.3 + i * 0.25, 1.7, 0.06, 0.2).box('metal', { color: '#5a5650' });
@@ -107,14 +149,22 @@ export function installLevelRules(G) {
     }
   });
   G.rule('WallDeco_arcology', (c) => {
-    if (c.chance(0.6)) inner(c, 0.3, 0.6, c.w - 0.6, 3.0, 0.08).box('glass', { color: '#1a3a40', win: 1.5, lit: 0.6 });
+    if (c.chance(0.55)) inner(c, 0.3, 0.6, c.w - 0.6, 3.0, 0.08).box('glass', { color: '#1a3a40', win: 1.5, lit: 0.6 });
+    if (c.chance(0.2)) {
+      const hc = neonOf(c, 0);
+      inner(c, c.w / 2 - 0.45, 1.5, 0.9, 1.9, 0.9).cyl('holo', { color: hc, emit: 2.1, p0: holoSeed(c) });
+    }
     inner(c, 0, c.h - 0.4, c.w, 0.08, 0.2).neon(neonOf(c, 0), { emit: 1.8 });
     if (c.ix % 3 === 1) c.light(c.attr.theme.light, 9, 0.5, [c.w / 2, 3.4, -1]);
   });
   G.rule('WallDeco_chapel', (c) => {
     inner(c, 0, 0, 0.45, c.h, 0.35).box('concrete', { color: '#1e1824' });
     inner(c, 0.17, 0.5, 0.1, c.h - 1.2, 0.1).neon(neonOf(c, 0), { emit: 2 });
-    if (c.chance(0.3)) inner(c, c.w / 2 - 0.4, 2.6, 0.8, 0.8, 0.1).box('holo', { color: neonOf(c, 1), emit: 1.8, p0: c.randi(0, 7) * 1000 + c.randi(1, 999) });
+    if (c.chance(0.32)) {
+      const hc = neonOf(c, 1);
+      if (c.chance(0.45)) inner(c, c.w / 2 - 0.35, 1.6, 0.7, 2.0, 0.7).cyl('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
+      else inner(c, c.w / 2 - 0.5, 2.1, 1.0, 1.2, 0.12).box('holo', { color: hc, emit: 2.1, p0: holoSeed(c) });
+    }
     if (c.ix % 3 === 2) c.light(c.attr.theme.light, 7, 0.5, [c.w / 2, 3, -1]);
   });
 
@@ -290,10 +340,15 @@ export function installLevelRules(G) {
   });
   G.rule('CoolingCore', (s) => {
     const L = s.attr.theme;
+    const h = tall(s, 3.4);
     s.at(0.4, 0, 0.4, 2.2, 0.3, 2.2).cyl('metal', { color: '#1a2030' });
-    s.at(0.7, 0.3, 0.7, 1.6, tall(s, 4.0), 1.6).cyl('glass', { color: '#0a2a40', win: 0.6, lit: 0.8 });
-    for (let i = 0; i < 3; i++) s.at(0.6, 0.8 + i * 1.1, 0.6, 1.8, 0.08, 1.8).cyl('neon', { color: neonOf(s, i), emit: 2.5 });
-    s.light(L.accent, 12, 1.4, [T / 2, 2, T / 2]);
+    s.at(0.7, 0.3, 0.7, 1.6, h, 1.6).cyl('glass', { color: '#0a2a40', win: 0.6, lit: 0.8 });
+    for (let i = 0; i < 3; i++) s.at(0.6, 0.8 + i * 0.95, 0.6, 1.8, 0.08, 1.8).cyl('neon', { color: neonOf(s, i), emit: 2.5 });
+    if (!s.attr.cut) {
+      const hc = neonOf(s, 0);
+      s.at(0.75, 0.3 + h + 0.15, 0.75, 1.5, 1.5, 1.5).sphere('holo', { color: hc, emit: 2.4, p0: holoSeed(s, [0, 4, 2]) });
+    }
+    s.light(L.accent, 12, 1.4, [T / 2, 2.4, T / 2]);
   });
 
   G.rule('Drums', (s) => {
@@ -411,17 +466,92 @@ export function installLevelRules(G) {
     s.at(T - 0.22, 0, T - 0.55, 0.12, h, 0.2).box('metal', { color: '#c8ccd0' });
   });
   G.rule('HoloStatue', (s) => {
-    const L = s.attr.theme;
-    s.at(0.6, 0, 0.6, 1.8, 0.5, 1.8).cyl('concrete', { color: '#b0b4b8' });
     const c = neonOf(s, 0);
+    s.at(0.6, 0, 0.6, 1.8, 0.5, 1.8).cyl('concrete', { color: '#b0b4b8' });
     if (!s.attr.cut) {
-      const hp0 = s.randi(0, 7) * 1000 + s.randi(1, 999);
-      s.at(1.2, 0.5, 1.2, 0.6, 1.4, 0.6).box('holo', { color: c, emit: 2.3, p0: hp0 });
-      s.at(1.25, 1.9, 1.25, 0.5, 0.5, 0.5).sphere('holo', { color: c, emit: 2.3, p0: hp0 });
-      s.at(0.9, 1.4, 1.35, 1.2, 0.2, 0.3).box('holo', { color: c, emit: 2.3, p0: hp0 });
+      const hp0 = holoSeed(s, [7, 1, 2, 3]);
+      s.at(1.2, 0.55, 1.2, 0.6, 1.5, 0.6).box('holo', { color: c, emit: 2.3, p0: hp0 });
+      s.at(1.2, 2.1, 1.2, 0.6, 0.6, 0.6).sphere('holo', { color: c, emit: 2.4, p0: hp0 });
+      s.at(0.85, 1.5, 1.35, 1.3, 0.22, 0.3).box('holo', { color: c, emit: 2.3, p0: hp0 });
+      s.at(0.75, 2.85, 0.75, 1.5, 0.09, 1.5).cyl('holo', { color: c, emit: 2.4, p0: hp0 });
     }
-    s.at(0.65, 0.5, 0.65, 1.7, 0.04, 1.7).cyl('neon', { color: c, emit: 2 });
-    s.light(c, 9, 1.1, [T / 2, 1.6, T / 2]);
+    s.at(0.65, 0.5, 0.65, 1.7, 0.05, 1.7).cyl('neon', { color: c, emit: 2.2 });
+    s.light(c, 9, 1.2, [T / 2, 1.8, T / 2]);
+  });
+
+  // 3D volumetric hologram fixtures (fit cleanly inside a single 3x3 tile)
+  G.rule('HoloPillar', (s) => {
+    const c = neonOf(s);
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.05 : T / 2;
+    const h = s.attr.cut ? 1.5 : s.rand(2.7, 3.6);
+    s.at(T / 2 - 0.75, 0, cz - 0.75, 1.5, 0.34, 1.5).cyl('metal', { color: '#1b1d24' });
+    s.at(T / 2 - 0.78, 0.34, cz - 0.78, 1.56, 0.06, 1.56).cyl('neon', { color: c, emit: 2.6 });
+    const hp0 = holoSeed(s);
+    s.at(T / 2 - 0.58, 0.44, cz - 0.58, 1.16, h, 1.16).cyl('holo', { color: c, emit: 2.3, p0: hp0 });
+    if (!s.attr.cut) {
+      s.at(T / 2 - 0.66, 0.44 + h * 0.5, cz - 0.66, 1.32, 0.07, 1.32).cyl('neon', { color: c, emit: 2.0 });
+      s.at(T / 2 - 0.64, 0.44 + h, cz - 0.64, 1.28, 0.08, 1.28).cyl('neon', { color: c, emit: 2.6 });
+    }
+    s.light(c, 10, 1.25, [T / 2, 1.8, cz]);
+  });
+
+  G.rule('HoloOrb', (s) => {
+    const c = neonOf(s);
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.1 : T / 2;
+    s.at(T / 2 - 0.78, 0, cz - 0.78, 1.56, 0.38, 1.56).cyl('metal', { color: '#1a1c24' });
+    s.at(T / 2 - 0.82, 0.38, cz - 0.82, 1.64, 0.06, 1.64).cyl('neon', { color: c, emit: 2.8 });
+    // Emitter prongs cradling the floating holographic orb
+    for (const dx of [-0.55, 0.55]) {
+      s.at(T / 2 + dx - 0.07, 0.38, cz - 0.07, 0.14, 0.75, 0.14).box('metal', { color: '#262932' });
+    }
+    const r = s.attr.cut ? 0.55 : 0.82;
+    const oy = s.attr.cut ? 0.85 : 1.55;
+    const hp0 = holoSeed(s, [0, 4, 2, 1, 7]);
+    s.at(T / 2 - r, oy, cz - r, r * 2, r * 2, r * 2).sphere('holo', { color: c, emit: 2.5, p0: hp0 });
+    if (!s.attr.cut) {
+      s.at(T / 2 - r * 1.18, oy + r - 0.04, cz - r * 1.18, r * 2.36, 0.08, r * 2.36).cyl('holo', { color: c, emit: 2.3, p0: hp0 });
+    }
+    s.light(c, 11, 1.35, [T / 2, oy + r, cz]);
+  });
+
+  G.rule('HoloRings', (s) => {
+    const c = neonOf(s);
+    const c2 = neonOf(s, 1);
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.1 : T / 2;
+    s.at(T / 2 - 0.75, 0, cz - 0.75, 1.5, 0.3, 1.5).cyl('metal', { color: '#1a1c24' });
+    s.at(T / 2 - 0.78, 0.3, cz - 0.78, 1.56, 0.06, 1.56).cyl('neon', { color: c, emit: 2.5 });
+    const h = s.attr.cut ? 1.4 : 3.2;
+    const hp0 = holoSeed(s, [4, 2, 6, 0]);
+    s.at(T / 2 - 0.22, 0.36, cz - 0.22, 0.44, h, 0.44).cyl('holo', { color: c, emit: 2.2, p0: hp0 });
+    const n = s.attr.cut ? 2 : 4;
+    for (let i = 0; i < n; i++) {
+      const f = i / Math.max(1, n - 1);
+      const rad = 0.82 - f * 0.24;
+      const ry = 0.75 + f * (h - 0.6);
+      s.at(T / 2 - rad, ry, cz - rad, rad * 2, 0.14, rad * 2).cyl('holo', { color: i % 2 ? c2 : c, emit: 2.5, p0: hp0 });
+    }
+    s.light(c, 10, 1.3, [T / 2, 1.9, cz]);
+  });
+
+  G.rule('HoloArch', (s) => {
+    const c = neonOf(s);
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 0.75 : T / 2;
+    const h = s.attr.cut ? 1.5 : 3.1;
+    // Sleek dark uprights + glowing emitter crossbar + dual translucent parallax panels
+    s.at(0.32, 0, cz - 0.12, 0.16, h, 0.24).box('metal', { color: '#1e2028' });
+    s.at(T - 0.48, 0, cz - 0.12, 0.16, h, 0.24).box('metal', { color: '#1e2028' });
+    s.at(0.32, 0.28, cz - 0.14, T - 0.64, 0.08, 0.28).neon(c, { emit: 2.5 });
+    if (!s.attr.cut) s.at(0.32, h - 0.06, cz - 0.14, T - 0.64, 0.08, 0.28).neon(c, { emit: 2.4 });
+    const hp0 = holoSeed(s);
+    s.at(0.52, 0.46, cz - 0.14, T - 1.04, h - 0.62, 0.10).box('holo', { color: c, emit: 2.3, p0: hp0 });
+    if (!s.attr.cut) {
+      s.at(0.66, 0.62, cz + 0.06, T - 1.32, h - 0.92, 0.08).box('holo', { color: neonOf(s, 1), emit: 1.7, p0: holoSeed(s) });
+    }
+    s.light(c, 9, 1.15, [T / 2, 1.8, cz - 0.5]);
   });
 
   G.rule('Candles', (s) => {
@@ -453,8 +583,10 @@ export function installLevelRules(G) {
     s.at(0.5, 0.3, 0.5, 2.0, 0.6, 2.0).box('concrete', { color: '#342838' });
     s.at(0.6, 0.9, 0.6, 1.8, 0.05, 1.8).neon(L.accent, { emit: 2.5 });
     if (!s.attr.cut) {
-      s.at(1.35, 0.95, 1.35, 0.3, 2.6, 0.3).box('holo', { color: neonOf(s, 0), emit: 2.4 });
-      s.at(0.75, 3.0, 1.4, 1.5, 0.25, 0.2).box('holo', { color: neonOf(s, 0), emit: 2.4 });
+      const hp0 = holoSeed(s, [3, 4, 7]);
+      s.at(1.32, 0.95, 1.32, 0.36, 2.7, 0.36).box('holo', { color: neonOf(s, 0), emit: 2.4, p0: hp0 });
+      s.at(0.75, 2.95, 1.38, 1.5, 0.28, 0.24).box('holo', { color: neonOf(s, 0), emit: 2.4, p0: hp0 });
+      s.at(0.85, 2.05, 0.85, 1.3, 0.1, 1.3).cyl('holo', { color: L.accent, emit: 2.2, p0: hp0 });
     }
     s.light(L.accent, 12, 1.4, [T / 2, 2.2, T / 2]);
   });
@@ -483,7 +615,10 @@ export function installLevelRules(G) {
       s.at(x - 0.15, 0, z - 0.15, 0.3, 2.4, 0.3).cyl('metal', { color: '#3a3c44' });
       s.at(x - 0.12, 2.4, z - 0.12, 0.24, 0.24, 0.24).sphere('neon', { color: col, emit: 3 });
     }
-    s.at(c - 0.15, 0.26, c - 0.15, 0.3, 7, 0.3).cyl('holo', { color: col, emit: 1.2 });
+    const hp0 = holoSeed(s, [4, 6, 0]);
+    s.at(c - 0.22, 0.26, c - 0.22, 0.44, 6.8, 0.44).cyl('holo', { color: col, emit: 1.5, p0: hp0 });
+    s.at(c - 1.35, 1.8, c - 1.35, 2.7, 0.12, 2.7).cyl('holo', { color: col, emit: 2.0, p0: hp0 });
+    s.at(c - 0.95, 3.4, c - 0.95, 1.9, 0.10, 1.9).cyl('holo', { color: L.accent, emit: 2.1, p0: hp0 });
     s.light(col, 12, 1.6, [c, 2.5, c]);
   });
   G.rule('Exit', (s) => {
@@ -511,6 +646,10 @@ export function installLevelRules(G) {
     s.at(x0 + w + 0.1, 0, z0 - 0.4, 0.3, 3.4, 0.3).box('metal', { color: L.trim });
     s.at(x0 - 0.4, 3.4, z0 - 0.4, w + 0.8, 0.4, 0.3).box('metal', { color: L.trim });
     s.at(x0 - 0.2, 3.45, z0 - 0.45, w + 0.4, 0.3, 0.05).box('sign', { color: col, emit: 3 });
+    // Floating translucent hologram banner & beacon orb above the descent gate
+    const exHp0 = holoSeed(s, [4, 0, 6]);
+    s.at(x0 - 0.05, 3.9, z0 - 0.32, w + 0.1, 1.35, 0.12).box('holo', { color: col, emit: 2.4, p0: exHp0 });
+    s.at(c - 0.5, 5.45, z0 - 0.72, 1.0, 1.0, 1.0).sphere('holo', { color: col, emit: 2.6, p0: exHp0 });
     s.light(col, 10, 2.0, [c, -1.5, c]);
     s.light(col, 12, 1.2, [c, 2.5, z0 - 1]);
   });

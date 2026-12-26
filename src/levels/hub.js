@@ -24,6 +24,15 @@ export function buildHub(seed, levelGrammar) {
   let lots = layoutCity({ seed: seed ^ 0x5a5a, radius: HUB.radius, block: HUB.block, street: HUB.street, sidewalk: HUB.sidewalk, density: 0.95, heightScale: 0.22 }, cityGrammar.types);
   // clear the plaza around the central crossing
   lots = lots.filter((l) => Math.hypot(l.x, l.z) - Math.hypot(l.w, l.d) / 2 > HUB.plaza);
+  // 4 freestanding hologram monuments framing the hub plaza & descent elevator
+  const hubHolos = [
+    { type: 'HoloColumn',   x: -11, z:  13, w: 3.6, d: 3.6, height: 11, rot:   0, seed: 711, hue: 0.52 },
+    { type: 'HoloOrb',      x:  11, z:  13, w: 4.0, d: 4.0, height: 10, rot:   0, seed: 722, hue: 0.92 },
+    { type: 'HoloRings',    x: -14, z: -10, w: 4.2, d: 4.2, height: 12, rot:  45, seed: 733, hue: 0.84 },
+    { type: 'HoloMonument', x:  14, z: -10, w: 4.0, d: 4.0, height: 12, rot: -45, seed: 744, hue: 0.56 },
+  ];
+  let hid = 9000;
+  for (const h of hubHolos) lots.push(Object.assign({ id: hid++, detail: 1, lit: 0.6 }, h));
   scene.lots = lots;
   const { prims, lights } = scene.assemble();
 

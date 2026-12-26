@@ -370,7 +370,7 @@ export function generateChunk(layer, chunk, grammar) {
       for (const [x, y, z] of cells) {
         if (up ? has(x, y + 1, z) : (y === 0 || has(x, y - 1, z))) continue;
         const fp = up ? layer.getFace(x, y, z, 4) : null;
-        keyAt.set(x + '|' + y + '|' + z, mk(V(x, y, z)) + '|' + (fp ? fp.roof : ''));
+        keyAt.set(x + '|' + y + '|' + z, mk(V(x, y, z)) + '|' + (fp ? fp.roof + ':' + (fp.h ?? '') : ''));
         if (!levels.has(y)) levels.set(y, []);
         levels.get(y).push([x, z]);
       }
@@ -400,7 +400,7 @@ export function generateChunk(layer, chunk, grammar) {
               }
             }
             const fp = layer.getFace(x, y, z, 4);
-            piece(em, 'PRoof', o, 0, size, attrsOf(v, { roof: fp ? fp.roof : null, terrace, level: y + 1 }), 4);
+            piece(em, 'PRoof', o, 0, size, attrsOf(v, { roof: fp ? fp.roof : null, roofHue: fp && fp.h !== undefined ? fp.h : v.h, terrace, level: y + 1 }), 4);
           } else {
             let gap = 1e9, toGround = true;
             for (let zz = z; zz <= z1; zz++) {

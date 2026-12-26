@@ -19,7 +19,7 @@ export const THEMES = [
       neon: ['#39ff8a', '#b4ff2a', '#2affd5'], light: '#9dffb8', accent: '#ffd02a',
       fog: 0.006, glow: 0.05, exposure: 1.4,
     },
-    props: { wall: ['PipeRun', 'Barrels', 'Valve', 'Pump'], center: ['SludgeVat', 'Barrels'], vault: 'Cache', hall: 'SludgeVat' },
+    props: { wall: ['PipeRun', 'Barrels', 'Valve', 'Pump', 'PipeRun', 'HoloPillar'], center: ['SludgeVat', 'Barrels', 'Barrels', 'HoloRings'], vault: 'Cache', hall: 'SludgeVat' },
   },
   {
     id: 'market', clutter: 0.85, name: 'Lantern Bazaar', blurb: 'a dense, bustling night market of tightly packed stalls and cross-alleys',
@@ -31,7 +31,7 @@ export const THEMES = [
       neon: ['#ff7a2a', '#ff2a6d', '#ffd02a', '#2affd5'], light: '#ffb070', accent: '#ff2a6d',
       fog: 0.004, glow: 0.05, exposure: 1.35,
     },
-    props: { wall: ['Stall', 'Stall', 'Crates', 'Lanterns'], center: ['NoodleBar', 'Crates', 'Lanterns'], vault: 'Cache', hall: 'NoodleBar' },
+    props: { wall: ['Stall', 'Stall', 'Crates', 'Lanterns', 'HoloArch', 'HoloPillar'], center: ['NoodleBar', 'Crates', 'Lanterns', 'HoloPillar', 'HoloArch'], vault: 'Cache', hall: 'NoodleBar' },
   },
   {
     id: 'vault', clutter: 0.9, name: 'The Data Crypt', blurb: 'rigid orthogonal server catacombs and long razor-straight corridors',
@@ -43,7 +43,7 @@ export const THEMES = [
       neon: ['#05d9e8', '#2a7dff', '#b4f2ff'], light: '#7fc8ff', accent: '#05d9e8',
       fog: 0.003, glow: 0.04, exposure: 1.45,
     },
-    props: { wall: ['ServerRack', 'ServerRack', 'Terminal', 'CableTray'], center: ['ServerRack'], vault: 'Cache', hall: 'CoolingCore' },
+    props: { wall: ['ServerRack', 'ServerRack', 'Terminal', 'CableTray', 'HoloOrb', 'HoloRings'], center: ['ServerRack', 'ServerRack', 'HoloOrb', 'HoloRings'], vault: 'Cache', hall: 'CoolingCore' },
   },
   {
     id: 'foundry', clutter: 0.55, name: 'Chrome Foundry', blurb: 'massive elongated furnace halls, conveyor bays and wide haulage lanes',
@@ -55,7 +55,7 @@ export const THEMES = [
       neon: ['#ff8a1a', '#ffd02a', '#ff3a1a'], light: '#ffa860', accent: '#ffd02a',
       fog: 0.005, glow: 0.05, exposure: 1.35,
     },
-    props: { wall: ['Crates', 'Drums', 'RobotArm', 'Vent'], center: ['Conveyor', 'Furnace'], vault: 'Cache', hall: 'Furnace' },
+    props: { wall: ['Crates', 'Drums', 'RobotArm', 'Vent', 'HoloArch'], center: ['Conveyor', 'Furnace', 'HoloRings'], vault: 'Cache', hall: 'Furnace' },
   },
   {
     id: 'arcology', clutter: 0.75, name: 'Arcology Atrium', blurb: 'a grand central garden atrium radiating wide promenades to sparse pavilions',
@@ -67,7 +67,7 @@ export const THEMES = [
       neon: ['#2affd5', '#7fffef', '#05d9e8'], light: '#c8fff4', accent: '#ffffff',
       fog: 0.003, glow: 0.035, exposure: 1.15,
     },
-    props: { wall: ['Planter', 'Bench', 'GlassPanel'], center: ['Planter', 'HoloStatue'], vault: 'Cache', hall: 'HoloStatue' },
+    props: { wall: ['Planter', 'Bench', 'GlassPanel', 'HoloPillar'], center: ['Planter', 'HoloStatue', 'HoloOrb', 'HoloPillar'], vault: 'Cache', hall: 'HoloStatue' },
   },
   {
     id: 'chapel', clutter: 0.45, name: 'Chapel of the Signal', blurb: 'a symmetric processional cathedral with cruciform nave and flanking cloisters',
@@ -79,7 +79,7 @@ export const THEMES = [
       neon: ['#c22aff', '#ff2ad4', '#7a2aff'], light: '#e0a0ff', accent: '#ff2ad4',
       fog: 0.005, glow: 0.06, exposure: 1.4,
     },
-    props: { wall: ['Candles', 'Shrine', 'Candles'], center: ['Pew'], vault: 'Cache', hall: 'Altar' },
+    props: { wall: ['Candles', 'Shrine', 'Candles', 'HoloPillar', 'HoloRings'], center: ['Pew', 'Pew', 'HoloRings', 'HoloOrb'], vault: 'Cache', hall: 'Altar' },
   },
 ];
 export const THEME_BY_ID = Object.fromEntries(THEMES.map((t) => [t.id, t]));

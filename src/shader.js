@@ -1581,7 +1581,7 @@ fn holoEval(p: vec3f, rd: vec3f, id: i32) -> vec4f {
   let tp = i32(pr.a.w + 0.5);
   var uv: vec2f;
   var edgeD: f32;
-  if (tp == 1 || tp == 2) {
+  if (tp >= 1 && tp <= 4) {
     // Cylindrical / spherical hologram: wrap horizontally by angle, vertically by y
     let ang = atan2(q.x, q.z);
     uv = vec2f(sin(ang + tm * 0.4) * 0.9, clamp(q.y / max(h.y, 0.2), -1.0, 1.0));

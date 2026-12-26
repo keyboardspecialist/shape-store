@@ -26,7 +26,7 @@ const METALS = ['#4a4c55', '#5b5048', '#3c4a52', '#55463f', '#3d3d46'];
 const CONTAINERS = ['#7a2e2e', '#2e5a7a', '#7a6a2e', '#2e7a4f', '#5a2e7a', '#7a4a2e', '#555a60'];
 const WARM = ['#ffb36b', '#ffd59e', '#ff8f6b'];
 
-G.types = ['Tower', 'Megablock', 'Stack', 'Spire', 'Plaza'];
+G.types = ['Tower', 'Megablock', 'Stack', 'Spire', 'Plaza', 'HoloColumn', 'HoloOrb', 'HoloBillboard', 'HoloRings', 'HoloMonument'];
 G.palettes = NEON;
 
 const FLOOR = 3.3;
@@ -409,17 +409,93 @@ G.rule('Plaza', s => {
 
 G.rule('HoloFigure', h => {
   const c = h.attr.neonB;
-  h.centered(1.6, 4, 1.0).box('holo', { color: c, round: 0.5 });
-  h.translate(0, 4.2, 0).centered(1.3, 1.3, 1.3).sphere('holo', { color: c });
-  h.translate(0, 1.2, 0).centered(3.6, 0.6, 0.6).box('holo', { color: c, round: 0.25 });
+  const p0 = h.randi(0, 7) * 1000 + h.randi(1, 999);
+  h.centered(1.6, 4, 1.0).box('holo', { color: c, round: 0.5, p0 });
+  h.translate(0, 4.2, 0).centered(1.3, 1.3, 1.3).sphere('holo', { color: c, p0 });
+  h.translate(0, 1.2, 0).centered(3.6, 0.6, 0.6).box('holo', { color: c, round: 0.25, p0 });
 });
 
 G.rule('HoloRing', h => {
   const c = h.attr.neonB;
+  const p0 = h.randi(0, 7) * 1000 + h.randi(1, 999);
   for (let i = 0; i < 4; i++) {
-    h.translate(0, 0.8 + i * 1.6, 0).centered(4 - i * 0.7, 0.18, 4 - i * 0.7).cyl('holo', { color: c });
+    h.translate(0, 0.8 + i * 1.6, 0).centered(4 - i * 0.7, 0.22, 4 - i * 0.7).cyl('holo', { color: c, p0 });
   }
-  h.translate(0, 0.5, 0).centered(0.5, 7, 0.5).cyl('holo', { color: c });
+  h.translate(0, 0.5, 0).centered(0.55, 7, 0.55).cyl('holo', { color: c, p0 });
+});
+
+// ---- Freestanding ground-placeable hologram structures (Emplace tool -> G.types!)
+G.rule('HoloColumn', s => {
+  const c = s.attr.neonA || s.choose(NEON);
+  const p0 = s.randi(0, 7) * 1000 + s.randi(1, 999);
+  const dia = Math.max(1.8, Math.min(s.w, s.d) * 0.84);
+  const Hh = Math.max(4.5, Math.min(s.attr.height || 14, 90));
+  s.centered(dia + 0.6, 0.55, dia + 0.6).cyl('metal', { color: '#1b1d24' });
+  s.translate(0, 0.55, 0).centered(dia + 0.15, 0.12, dia + 0.15).cyl('neon', { color: c, emit: 4.0 });
+  s.translate(0, 0.75, 0).centered(dia, Hh - 1.3, dia).cyl('holo', { color: c, emit: 2.35, p0 });
+  s.translate(0, Hh - 0.55, 0).centered(dia + 0.15, 0.12, dia + 0.15).cyl('neon', { color: c, emit: 3.6 });
+  s.translate(0, Hh - 0.43, 0).centered(dia + 0.4, 0.24, dia + 0.4).cyl('metal', { color: '#1b1d24' });
+  s.light(c, Math.min(34, dia * 3 + 10), 1.8, [s.w / 2, Hh * 0.5, s.d / 2]);
+});
+
+G.rule('HoloOrb', s => {
+  const c = s.attr.neonA || s.choose(NEON);
+  const p0 = s.choose([0, 4, 2, 1]) * 1000 + s.randi(1, 999);
+  const dia = Math.max(2.0, Math.min(s.w, s.d) * 0.85);
+  const baseH = Math.max(1.2, Math.min((s.attr.height || 10) * 0.18, 8));
+  s.centered(dia * 0.72, baseH, dia * 0.72).cyl('metal', { color: '#1b1d24' });
+  s.translate(0, baseH, 0).centered(dia * 0.76, 0.14, dia * 0.76).cyl('neon', { color: c, emit: 4.2 });
+  s.translate(0, baseH + 0.14, 0).centered(dia * 0.18, dia * 0.35, dia * 0.18).cyl('holo', { color: c, emit: 1.8, p0 });
+  s.translate(0, baseH + dia * 0.32, 0).centered(dia, dia, dia).sphere('holo', { color: c, emit: 2.4, p0 });
+  s.light(c, Math.min(36, dia * 3.5 + 10), 2.0, [s.w / 2, baseH + dia * 0.8, s.d / 2]);
+});
+
+G.rule('HoloBillboard', s => {
+  const c = s.attr.neonA || s.choose(NEON);
+  const p0 = s.randi(0, 7) * 1000 + s.randi(1, 999);
+  const W = Math.max(3, s.w), Hh = Math.max(4.5, Math.min(s.attr.height || 14, 60));
+  const legH = Math.min(Hh * 0.28, 6);
+  const bH = Math.max(2.5, Hh - legH);
+  s.at(W * 0.16, 0, s.d / 2 - 0.25, 0.5, legH + 0.4, 0.5).box('metal', { color: '#1a1c24' });
+  s.at(W * 0.84 - 0.5, 0, s.d / 2 - 0.25, 0.5, legH + 0.4, 0.5).box('metal', { color: '#1a1c24' });
+  s.at(W * 0.08, legH, s.d / 2 - 0.2, W * 0.84, 0.28, 0.4).box('metal', { color: '#20222c' });
+  s.at(W * 0.1, legH + 0.28, s.d / 2 - 0.08, W * 0.8, 0.08, 0.16).neon(c, { emit: 3.8 });
+  s.at(W * 0.08, legH + 0.4, s.d / 2 - 0.12, W * 0.84, bH - 0.5, 0.24).box('holo', { color: c, emit: 2.35, p0 });
+  s.light(c, Math.min(34, W * 1.6 + 8), 1.8, [W / 2, legH + bH * 0.5, s.d / 2 + 2]);
+});
+
+G.rule('HoloRings', s => {
+  const c = s.attr.neonA || s.choose(NEON);
+  const p0 = s.randi(0, 7) * 1000 + s.randi(1, 999);
+  const dia = Math.max(2.4, Math.min(s.w, s.d) * 0.88);
+  const Hh = Math.max(6, Math.min(s.attr.height || 16, 70));
+  const n = Math.max(3, Math.min(7, Math.round(Hh / 2.6)));
+  s.centered(dia * 0.65, 0.6, dia * 0.65).cyl('metal', { color: '#1a1c24' });
+  s.translate(0, 0.6, 0).centered(dia * 0.7, 0.14, dia * 0.7).cyl('neon', { color: c, emit: 4.0 });
+  s.translate(0, 0.74, 0).centered(dia * 0.14, Hh - 0.8, dia * 0.14).cyl('holo', { color: c, emit: 2.2, p0 });
+  for (let i = 0; i < n; i++) {
+    const f = i / Math.max(1, n - 1);
+    const rd = dia * (1.0 - f * 0.42);
+    const ry = 1.4 + f * (Hh - 2.4);
+    s.translate(0, ry, 0).centered(rd, 0.24, rd).cyl('holo', { color: c, emit: 2.4, p0: (i % 8) * 1000 + (p0 % 1000) });
+  }
+  s.light(c, Math.min(36, dia * 3 + 10), 1.9, [s.w / 2, Hh * 0.5, s.d / 2]);
+});
+
+G.rule('HoloMonument', s => {
+  const c = s.attr.neonA || s.choose(NEON);
+  const p0 = 7 * 1000 + s.randi(1, 999);
+  const dia = Math.max(2.6, Math.min(s.w, s.d) * 0.82);
+  const Hh = Math.max(7, Math.min(s.attr.height || 18, 80));
+  const pedH = Math.min(2.2, Hh * 0.16);
+  const figH = Hh - pedH;
+  s.centered(dia, pedH, dia).cyl('concrete', { color: '#242630' });
+  s.translate(0, pedH, 0).centered(dia + 0.18, 0.14, dia + 0.18).cyl('neon', { color: c, emit: 4.2 });
+  // Tall translucent figure hologram + flanking holo ring
+  s.translate(0, pedH + 0.2, 0).centered(dia * 0.42, figH * 0.68, dia * 0.28).box('holo', { color: c, round: 0.35, emit: 2.35, p0 });
+  s.translate(0, pedH + figH * 0.72, 0).centered(dia * 0.28, dia * 0.28, dia * 0.28).sphere('holo', { color: c, emit: 2.45, p0 });
+  s.translate(0, pedH + figH * 0.36, 0).centered(dia * 0.86, 0.22, dia * 0.86).cyl('holo', { color: c, emit: 2.3, p0 });
+  s.light(c, Math.min(38, dia * 3.5 + 12), 2.0, [s.w / 2, pedH + figH * 0.5, s.d / 2]);
 });
 
 G.rule('Kiosk', k => {
@@ -464,8 +540,8 @@ G.rule('Lamp', l => {
 
 G.paint = { cell: 4, floor: FLOOR };
 G.styles = ['concrete', 'glass', 'pods', 'shanty', 'industrial'];
-G.roofs = ['auto', 'antenna', 'helipad', 'tanks', 'billboard', 'spire', 'garden', 'none'];
-G.signs = ['billboard', 'glyph', 'blade', 'neon', 'holo', 'holo-globe', 'holo-koi', 'holo-dna', 'holo-oni', 'holo-gyro', 'holo-ad', 'holo-wave', 'holo-dancer'];
+G.roofs = ['auto', 'antenna', 'helipad', 'tanks', 'billboard', 'spire', 'garden', 'holo-column', 'holo-orb', 'holo-billboard', 'holo-rings', 'holo-statue', 'none'];
+G.signs = ['billboard', 'glyph', 'blade', 'neon', 'holo', 'holo-column', 'holo-orb', 'holo-rings', 'holo-arch', 'holo-globe', 'holo-koi', 'holo-dna', 'holo-oni', 'holo-gyro', 'holo-ad', 'holo-wave', 'holo-dancer'];
 
 // Each style has its own wall + window treatment and its own silhouette
 // features, so they read differently even from a distance.
@@ -609,6 +685,10 @@ G.rule('PSign', f => {
       break;
     }
     case 'holo':
+    case 'holo-column':
+    case 'holo-orb':
+    case 'holo-rings':
+    case 'holo-arch':
     case 'holo-globe':
     case 'holo-koi':
     case 'holo-dna':
@@ -620,23 +700,52 @@ G.rule('PSign', f => {
       const HOLO_MAP = { 'holo-globe': 0, 'holo-koi': 1, 'holo-dna': 2, 'holo-oni': 3, 'holo-gyro': 4, 'holo-ad': 5, 'holo-wave': 6, 'holo-dancer': 7 };
       const vt = f.attr.sign in HOLO_MAP ? HOLO_MAP[f.attr.sign] : f.randi(0, 7);
       const p0 = vt * 1000 + f.randi(1, 999);
-      const tallColumn = f.attr.sign === 'holo' && Hh > W * 1.45 && W >= 3.0 && f.chance(0.4);
-      if (tallColumn) {
-        // Cylindrical 3D holographic projection column with neon emitter rings!
-        const dia = Math.min(W - 0.8, 3.8);
-        f.at((W - dia) / 2, 0.65, 1.1, dia, Hh - 1.3, dia).cyl('holo', { color: c, emit: 2.3, p0 });
-        f.at((W - dia) / 2 - 0.1, 0.45, 1.0, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
-        f.at((W - dia) / 2, 0.60, 1.1, dia, 0.07, dia).cyl('neon', { color: c, emit: 3.4 });
-        f.at((W - dia) / 2 - 0.1, Hh - 0.63, 1.0, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
-        f.at((W - dia) / 2, Hh - 0.68, 1.1, dia, 0.07, dia).cyl('neon', { color: c, emit: 3.4 });
+      if (f.attr.sign === 'holo-column') {
+        // Explicit cylindrical 3D holographic projection column with neon emitter rings!
+        const dia = Math.max(1.2, Math.min(W - 0.6, 4.4));
+        f.at((W - dia) / 2, 0.65, 1.0, dia, Math.max(1.5, Hh - 1.3), dia).cyl('holo', { color: c, emit: 2.35, p0 });
+        f.at((W - dia) / 2 - 0.1, 0.45, 0.9, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
+        f.at((W - dia) / 2, 0.60, 1.0, dia, 0.08, dia).cyl('neon', { color: c, emit: 3.6 });
+        f.at((W - dia) / 2 - 0.1, Hh - 0.63, 0.9, dia + 0.2, 0.18, dia + 0.2).cyl('metal', { color: '#1b1d24' });
+        f.at((W - dia) / 2, Hh - 0.68, 1.0, dia, 0.08, dia).cyl('neon', { color: c, emit: 3.6 });
+      } else if (f.attr.sign === 'holo-orb') {
+        // Explicit floating 3D holographic sphere suspended between emitter prongs!
+        const dia = Math.max(1.4, Math.min(W - 0.6, Hh - 0.9, 5.2));
+        const cx = (W - dia) / 2, cy = (Hh - dia) / 2;
+        f.at(cx, cy, 1.2, dia, dia, dia).sphere('holo', { color: c, emit: 2.4, p0: (f.choose([0, 4, 2, 1])) * 1000 + (p0 % 1000) });
+        for (const py of [Math.max(0.2, cy - 0.45), Math.min(Hh - 0.35, cy + dia + 0.25)]) {
+          f.at(W / 2 - 0.14, py, 0, 0.28, 0.22, 1.2 + dia * 0.5).box('metal', { color: '#1b1d24' });
+          f.at(W / 2 - 0.18, py + 0.02, 1.15 + dia * 0.45, 0.36, 0.16, 0.18).neon(c, { emit: 3.8 });
+        }
+      } else if (f.attr.sign === 'holo-rings') {
+        // Explicit stacked concentric 3D holo rings around a vertical projector core!
+        const dia = Math.max(1.4, Math.min(W - 0.5, 4.6));
+        const n = Math.max(3, Math.min(6, Math.round(Hh / 2.2)));
+        f.at(W / 2 - 0.25, 0.5, 1.1 + dia * 0.5 - 0.25, 0.5, Math.max(1.5, Hh - 1.0), 0.5).cyl('holo', { color: c, emit: 2.2, p0 });
+        for (let i = 0; i < n; i++) {
+          const t = i / Math.max(1, n - 1);
+          const rd = dia * (0.62 + 0.38 * Math.sin(t * Math.PI));
+          const ry = 0.8 + t * Math.max(1.0, Hh - 1.8);
+          f.at((W - rd) / 2, ry, 1.1 + (dia - rd) / 2, rd, 0.22, rd).cyl('holo', { color: c, emit: 2.45, p0 });
+        }
+        f.at(W / 2 - 0.15, 0.35, 0, 0.3, 0.25, 1.1 + dia * 0.5).box('metal', { color: '#1b1d24' });
+        f.at(W / 2 - 0.15, Hh - 0.55, 0, 0.3, 0.25, 1.1 + dia * 0.5).box('metal', { color: '#1b1d24' });
+      } else if (f.attr.sign === 'holo-arch') {
+        // Explicit dual-layer parallax street billboard (back holo screen + forward floating emblem!)
+        const c2 = NEON[(f.attr.signHue + 3) % NEON.length];
+        f.at(0.45, 0.45, 1.15, W - 0.9, Hh - 0.9, 0.12).box('holo', { color: c2, emit: 1.9, p0: 5 * 1000 + (p0 % 1000) });
+        f.at(0.95, 0.85, 2.25, Math.max(1.2, W - 1.9), Math.max(1.2, Hh - 1.7), 0.16).box('holo', { color: c, emit: 2.5, p0 });
+        for (const x of [0.65, W - 0.85]) for (const y of [0.65, Hh - 0.85]) {
+          f.at(x, y, 0, 0.16, 0.16, 2.15).box('metal', { color: '#1c1e26' });
+          f.at(x + 0.02, y + 0.02, 2.10, 0.12, 0.12, 0.10).neon(c, { emit: 3.6 });
+        }
       } else {
-        // Floating translucent street hologram + hardware emitter arms with glowing lenses!
+        // Floating translucent street hologram panel + hardware emitter arms with glowing lenses!
         f.at(0.55, 0.55, 1.75, W - 1.1, Hh - 1.1, 0.14).box('holo', { color: c, emit: 2.3, p0 });
         for (const x of [0.75, W - 0.95]) for (const y of [0.75, Hh - 0.95]) {
           f.at(x, y, 0, 0.16, 0.16, 1.65).box('metal', { color: '#1c1e26' });
           f.at(x + 0.02, y + 0.02, 1.60, 0.12, 0.12, 0.10).neon(c, { emit: 3.5 });
         }
-        // Emitter rail bar along bottom
         f.at(0.65, 0.38, 1.45, W - 1.3, 0.12, 0.28).box('metal', { color: '#181a22' });
         f.at(0.85, 0.48, 1.55, W - 1.7, 0.05, 0.10).neon(c, { emit: 3.2 });
       }
@@ -652,6 +761,17 @@ G.rule('PRoof', r => {
   const type = a.roof || 'auto';
   const named = { antenna: 'Antennas', helipad: 'Helipad', tanks: 'Tanks', billboard: 'RoofSign', spire: 'Spike', garden: 'PGarden' };
   if (named[type]) { r.to(named[type]); return; }
+  if (type && type.startsWith('holo-')) {
+    const col = NEON[(a.roofHue !== undefined ? a.roofHue : 0) % NEON.length];
+    const h = Math.max(7, Math.min(22, Math.min(r.w, r.d) * 1.45));
+    const rr = r.with({ neonA: col, height: h });
+    if (type === 'holo-column') rr.to('HoloColumn');
+    else if (type === 'holo-orb') rr.to('HoloOrb');
+    else if (type === 'holo-billboard') rr.to('HoloBillboard');
+    else if (type === 'holo-rings') rr.to('HoloRings');
+    else if (type === 'holo-statue') rr.to('HoloMonument');
+    return;
+  }
   if (type === 'none') return;
   if (a.terrace) { r.eachCell(c => { if (c.chance(0.1 * a.detail)) c.to('Planter'); }); return; }
   r.eachCell(c => c.to('PRoofCell_' + a.style));
