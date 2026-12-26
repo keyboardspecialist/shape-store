@@ -60,6 +60,8 @@ export class Sim {
     this.grenades = [];
     this.craters = [];
     this.craterBuf = new Float32Array(MAX_CRATERS * CRATER_FLOATS);
+    this.nCraters = 0;
+    this.craterDirty = false;
     this.nextCrit = false;
     this.contagion = [];
     this.refreshStats();
@@ -384,9 +386,10 @@ export class Sim {
     if (!this.level) return;
     const y = this.floorY + r * 0.55;
     // merge into a near-identical crater rather than stacking copies
-    for (const c of this.craters) if (Math.hypot(c.x - x, c.z - z) < c.r * 0.35 && r <= c.r * 1.1) { c.r = Math.min(3.2, Math.max(c.r, r) * 1.06); c.y = this.floorY + c.r * 0.55; c.t = this.time; return; }
+    for (const c of this.craters) if (Math.hypot(c.x - x, c.z - z) < c.r * 0.35 && r <= c.r * 1.1) { c.r = Math.min(3.2, Math.max(c.r, r) * 1.06); c.y = this.floorY + c.r * 0.55; c.t = this.time; this.craterDirty = true; return; }
     this.craters.push({ x, y, z, r, t: this.time });
     if (this.craters.length > MAX_CRATERS) this.craters.shift();
+    this.craterDirty = true;
   }
   // a player hit on an enemy (dot: damage-over-time tick, no burn / flash / numbers spam)
   damage(e, v, crit, nx, nz, push, dot) {
@@ -824,10 +827,16 @@ export class Sim {
     }
     for (const a of deferred) put(...a);
     this.count = n;
-    // craters: center + radius, then age (fresh ones glow)
-    const C = this.craterBuf;
-    this.nCraters = this.craters.length;
-    this.craters.forEach((c, i) => { C.set([c.x, c.y, c.z, c.r, this.time - c.t, 0, 0, 0], i * CRATER_FLOATS); });
+    // craters: center + radius, then birth time (age computed on GPU via u.deform.y)
+    if (this.craterDirty) {
+      const C = this.craterBuf;
+      this.nCraters = this.craters.length;
+      for (let i = 0; i < this.nCraters; i++) {
+        const c = this.craters[i], o = i * CRATER_FLOATS;
+        C[o] = c.x; C[o + 1] = c.y; C[o + 2] = c.z; C[o + 3] = c.r;
+        C[o + 4] = c.t; C[o + 5] = 0; C[o + 6] = 0; C[o + 7] = 0;
+      }
+    }
     return n;
   }
 }

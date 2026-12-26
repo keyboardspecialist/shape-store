@@ -51,6 +51,7 @@ function setWorld(w) {
   game.world = w;
   w.grid = buildGrid(w.prims, w.lights, 4);
   renderer.setScene(w.grid);
+  if (game.sim && game.sim.nCraters) game.sim.craterDirty = true;
 }
 function enterHub(spawn) {
   const h = buildHub(game.seed, grammar);
@@ -944,14 +945,32 @@ function dot(g, x, y) {
 }
 
 // ------------------------------------------------------------------ frame
-// what the player wears, for the shader: looks, rarities, swing, class
+// what the player wears, for the shader: looks, rarities, swing, class (written directly into U)
 const CLASS_LOOK = { ronin: 0, netrunner: 1, gunslinger: 2 };
-function gearUniforms(sim) {
+function writeGearUniforms(U, o, sim) {
   const h = game.hero;
-  if (!h || !h.eq) return [0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1];
-  const e = h.eq, L = (s) => (e[s] ? e[s].look || 1 : 0), Rr = (s) => (e[s] ? e[s].rarity : -1);
-  return [L('head'), L('body'), L('arms'), L('legs'), L('weapon'), L('offhand'), sim ? sim.swing : 0, CLASS_LOOK[h.cls] || 0,
-    Rr('head'), Rr('body'), Rr('arms'), Rr('legs'), Rr('weapon'), Rr('offhand'), Rr('neural'), Rr('chassis')];
+  if (!h || !h.eq) {
+    for (let i = 0; i < 8; i++) U[o + i] = 0;
+    for (let i = 8; i < 16; i++) U[o + i] = -1;
+    return;
+  }
+  const e = h.eq;
+  U[o] = e.head ? e.head.look || 1 : 0;
+  U[o + 1] = e.body ? e.body.look || 1 : 0;
+  U[o + 2] = e.arms ? e.arms.look || 1 : 0;
+  U[o + 3] = e.legs ? e.legs.look || 1 : 0;
+  U[o + 4] = e.weapon ? e.weapon.look || 1 : 0;
+  U[o + 5] = e.offhand ? e.offhand.look || 1 : 0;
+  U[o + 6] = sim ? sim.swing : 0;
+  U[o + 7] = CLASS_LOOK[h.cls] || 0;
+  U[o + 8] = e.head ? e.head.rarity : -1;
+  U[o + 9] = e.body ? e.body.rarity : -1;
+  U[o + 10] = e.arms ? e.arms.rarity : -1;
+  U[o + 11] = e.legs ? e.legs.rarity : -1;
+  U[o + 12] = e.weapon ? e.weapon.rarity : -1;
+  U[o + 13] = e.offhand ? e.offhand.rarity : -1;
+  U[o + 14] = e.neural ? e.neural.rarity : -1;
+  U[o + 15] = e.chassis ? e.chassis.rarity : -1;
 }
 function resize() {
   // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
@@ -1009,27 +1028,28 @@ function frame(now) {
   // stand on the entrance lift's platform
   let py = fy;
   if (isLevel) { const en = game.layout.entrance.tile; if (Math.hypot(player.x - (en[0] + 0.5) * LV.T, player.z - (en[1] + 0.5) * LV.T) < 2.3) py += 0.22; }
-  U.set([
-    pos[0], pos[1], pos[2], (now - t0) / 1000,
-    fwd[0], fwd[1], fwd[2], Math.tan((cam.fov * Math.PI) / 360),
-    right[0], right[1], right[2], canvas.width / canvas.height,
-    up[0], up[1], up[2], 0,
-    g.minX, g.minZ, g.cs, g.maxY,
-    g.nx, g.nz, -1, 1,
-    canvas.width, canvas.height, isLevel ? look.fog * 0.35 : 0.0022, isLevel ? look.glow : 0.035,
-    isLevel ? -1 : P, HUB.street, HUB.sidewalk, isLevel ? 1 : 0.8,
-    0, 0, 0, 0,
-    1, 0, 0, 1,
-    isLevel ? look.exposure : 1.3, 200, !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0, 0,
-    dest ? dest[0] - 0.35 : 0, fy + 0.02, dest ? dest[1] - 0.35 : 0, dest ? 1 : 0,
-    dest ? dest[0] + 0.35 : 0, fy + 0.08, dest ? dest[1] + 0.35 : 0, 0,
-    0, 0, nActors, 0,
-    player.x, py, player.z, player.visible ? 1 : 0,
-    player.yaw, player.phase, player.speed, 1,
-    ...gearUniforms(sim),
-    sim && isLevel ? sim.nCraters || 0 : 0, 0, 0, 0,
-  ]);
-  if (sim && isLevel && sim.nCraters) renderer.setCraters(sim.craterBuf, sim.nCraters);
+  U[0] = pos[0]; U[1] = pos[1]; U[2] = pos[2]; U[3] = (now - t0) / 1000;
+  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = Math.tan((cam.fov * Math.PI) / 360);
+  U[8] = right[0]; U[9] = right[1]; U[10] = right[2]; U[11] = canvas.width / canvas.height;
+  U[12] = up[0]; U[13] = up[1]; U[14] = up[2]; U[15] = 0;
+  U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
+  U[20] = g.nx; U[21] = g.nz; U[22] = -1; U[23] = 1;
+  U[24] = canvas.width; U[25] = canvas.height; U[26] = isLevel ? look.fog * 0.35 : 0.0022; U[27] = isLevel ? look.glow : 0.035;
+  U[28] = isLevel ? -1 : P; U[29] = HUB.street; U[30] = HUB.sidewalk; U[31] = isLevel ? 1 : 0.8;
+  U[32] = 0; U[33] = 0; U[34] = 0; U[35] = 0;
+  U[36] = 1; U[37] = 0; U[38] = 0; U[39] = 1;
+  U[40] = isLevel ? look.exposure : 1.3; U[41] = 200; U[42] = !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0; U[43] = 0;
+  U[44] = dest ? dest[0] - 0.35 : 0; U[45] = fy + 0.02; U[46] = dest ? dest[1] - 0.35 : 0; U[47] = dest ? 1 : 0;
+  U[48] = dest ? dest[0] + 0.35 : 0; U[49] = fy + 0.08; U[50] = dest ? dest[1] + 0.35 : 0; U[51] = 0;
+  U[52] = 0; U[53] = 0; U[54] = nActors; U[55] = 0;
+  U[56] = player.x; U[57] = py; U[58] = player.z; U[59] = player.visible ? 1 : 0;
+  U[60] = player.yaw; U[61] = player.phase; U[62] = player.speed; U[63] = 1;
+  writeGearUniforms(U, 64, sim);
+  U[80] = sim && isLevel ? sim.nCraters || 0 : 0; U[81] = sim ? sim.time : 0; U[82] = fy; U[83] = 0;
+  if (sim && isLevel && sim.craterDirty) {
+    renderer.setCraters(sim.craterBuf, sim.nCraters);
+    sim.craterDirty = false;
+  }
   renderer.render(U, null);
   requestAnimationFrame(frame);
 }
