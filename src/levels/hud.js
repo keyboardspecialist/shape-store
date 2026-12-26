@@ -600,11 +600,11 @@ export function updateHud(sim, hero, extra) {
           <div class="pbar hp"><div class="fill"></div><span></span></div>
           <div class="pbar en"><div class="fill"></div><div class="res"></div></div>
           <div class="pskills">
-            <div class="psk" data-s="pulse"><span class="pg">${gP}</span><div class="cd zero"></div><span class="cdt"></span></div>
-            <div class="psk" data-s="nova"><span class="pg">${gN}</span><div class="cd zero"></div><span class="cdt"></span></div>
-            <div class="psk" data-s="dash"><span class="pg">${gD}</span><div class="cd zero"></div><span class="cdt"></span></div>
-            <div class="psk" data-s="lan"><span class="pg">${gL}</span><div class="cd zero"></div><span class="cdt"></span></div>
-            <div class="psk" data-s="stim" style="color:#39ff8a"><span class="pg">✚<b>3</b></span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="pulse"><span class="pk"></span><span class="pg">${gP}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="nova"><span class="pk"></span><span class="pg">${gN}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="dash"><span class="pk"></span><span class="pg">${gD}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="lan"><span class="pk"></span><span class="pg">${gL}</span><div class="cd zero"></div><span class="cdt"></span></div>
+            <div class="psk" data-s="stim" style="color:#39ff8a"><span class="pk"></span><span class="pg">✚<b>3</b></span><div class="cd zero"></div><span class="cdt"></span></div>
           </div>
           <div class="pxp"><div class="fill"></div></div>`;
         card.onclick = () => { if (extra.onOpenChar) extra.onOpenChar(p.idx); };
@@ -636,9 +636,14 @@ export function updateHud(sim, hero, extra) {
       const resEl = card.querySelector('.pbar.en .res');
       if (resEl) resEl.style.width = `${resPct * 100}%`;
       card.querySelector('.pxp .fill').style.width = `${(100 * h.xp) / xpToNext(h.lvl)}%`;
+      const skKeys = extra.skillKeys && extra.skillKeys[p.idx];
       for (const s of SKILL_SLOTS) {
         const el = card.querySelector(`.psk[data-s="${s}"]`);
         if (!el || !st.ab[s]) continue;
+        if (skKeys) {
+          const pk = el.querySelector('.pk');
+          if (pk && pk.textContent !== skKeys[s]) pk.textContent = skKeys[s] || '';
+        }
         const mx = st.ab[s].cd || 1;
         applyCooldownUI(el, st.cd[s], mx, true);
         const isResOn = s === 'lan' && !!st.reservedLan && st.ab.lan && st.ab.lan.id === st.reservedLan;
@@ -646,6 +651,10 @@ export function updateHud(sim, hero, extra) {
         el.classList.toggle('dim', st.downed || (!st.ab[s].reservePct && h.en < st.ab[s].cost));
       }
       const stEl = card.querySelector('.psk[data-s="stim"]');
+      if (skKeys) {
+        const pk = stEl.querySelector('.pk');
+        if (pk && pk.textContent !== skKeys.stim) pk.textContent = skKeys.stim || '';
+      }
       stEl.querySelector('b').textContent = String(h.stims);
       applyCooldownUI(stEl, st.cd.stim, STIM.cd, true);
       stEl.classList.toggle('dim', st.downed || h.stims <= 0);

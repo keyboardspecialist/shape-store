@@ -18,7 +18,7 @@ export function padLabels(style) {
     return {
       name: 'Nintendo Pro',
       confirm: 'A', cancel: 'B', secondary: 'Y',
-      attack: 'ZR', pulse: 'R', nova: 'ZL', dash: 'L', lan: 'R3',
+      attack: 'ZR', pulse: 'R', nova: 'ZL', dash: 'L', lan: 'X',
       stim: '▲', map: '▼', rotL: '◄', rotR: '►',
       interact: 'B', inv: '−', pause: '+', labels: 'L3',
       tabL: 'L', tabR: 'R', playerPrev: 'ZL', playerNext: 'ZR',
@@ -27,7 +27,7 @@ export function padLabels(style) {
   return {
     name: 'Xbox',
     confirm: 'A', cancel: 'B', secondary: 'X',
-    attack: 'RT', pulse: 'RB', nova: 'LT', dash: 'LB', lan: 'R3',
+    attack: 'RT', pulse: 'RB', nova: 'LT', dash: 'LB', lan: 'Y',
     stim: '▲', map: '▼', rotL: '◄', rotR: '►',
     interact: 'A', inv: 'View', pause: 'Menu', labels: 'L3',
     tabL: 'LB', tabR: 'RB', playerPrev: 'LT', playerNext: 'RT',
@@ -78,6 +78,8 @@ export function createGamepad(hooks) {
     swallow: new Uint8Array(20),
     trigBase: [0, 0],
     trigMidOffset: [false, false],
+    trigSeen: [false, false],
+    lastInputMs: 0,
     menuExitLock: 0,
     navRepeatT: 0,
     lastNavDir: '',
@@ -139,6 +141,8 @@ export function createGamepad(hooks) {
           s.swallow.fill(0);
           s.trigBase[0] = 0; s.trigBase[1] = 0;
           s.trigMidOffset[0] = false; s.trigMidOffset[1] = false;
+          s.trigSeen[0] = false; s.trigSeen[1] = false;
+          s.lastInputMs = 0;
           s.menuExitLock = 0;
           s.state = emptyPadState(si);
           if (hooks.onDisconnect) hooks.onDisconnect(si);
@@ -150,11 +154,14 @@ export function createGamepad(hooks) {
       const justConnected = !s.connected;
       if (!s.connected || gp.id !== s.padId || nextStyle !== s.style) {
         const wasConn = s.connected;
+        const styleChanged = wasConn && nextStyle !== s.style;
         s.connected = true;
         s.padId = gp.id;
         s.style = nextStyle;
         if (!wasConn && hooks.onConnect) {
           hooks.onConnect({ slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
+        } else if (styleChanged && hooks.onStyleChange) {
+          hooks.onStyleChange({ slot: si, id: gp.id, style: s.style, labels: padLabels(s.style) });
         }
       }
 
@@ -168,6 +175,7 @@ export function createGamepad(hooks) {
         for (let ti = 0; ti < 2; ti++) {
           const bi = 6 + ti;
           const { raw } = btnRaw(gp, bi);
+          s.trigSeen[ti] = raw > 0.02;
           if (raw > 0.15 && raw < 0.92) {
             s.trigBase[ti] = raw;
             s.trigMidOffset[ti] = true;
@@ -185,17 +193,33 @@ export function createGamepad(hooks) {
         const { raw, pressed, hasPressed } = btnRaw(gp, i);
         if (i === 6 || i === 7) {
           const ti = i - 6;
+          // Late-arriving Linux/SteamOS evdev midpoint: if the very first non-zero reading
+          // jumps straight into 0.42..0.58 (e.g. when the right stick wakes up HID reports),
+          // calibrate it as the resting midpoint instead of firing a trigger skill!
+          if (!s.trigSeen[ti] && raw > 0.02) {
+            s.trigSeen[ti] = true;
+            if (raw >= 0.42 && raw <= 0.58) {
+              s.trigMidOffset[ti] = true;
+              s.trigBase[ti] = raw;
+            }
+          }
           if (raw < 0.15 && !pressed) {
             s.trigMidOffset[ti] = false;
             s.trigBase[ti] = 0;
           }
           if (s.trigMidOffset[ti]) {
             if (!pressed && raw < s.trigBase[ti]) s.trigBase[ti] = raw;
-            cur[i] = raw > Math.max(0.75, s.trigBase[ti] + 0.25) ? 1 : 0;
+            const onTh = Math.max(0.76, s.trigBase[ti] + 0.24);
+            const offTh = Math.max(0.64, s.trigBase[ti] + 0.14);
+            cur[i] = (s.prev[i] ? raw > offTh : raw > onTh) ? 1 : 0;
+          } else if (raw >= 0.98 && pressed) {
+            // Pure digital trigger (e.g. Switch Pro ZL/ZR) or full pull
+            cur[i] = 1;
           } else {
-            // Normal [0..1] trigger: accept digital/analog pressed above 0.15 (or digital value=0),
-            // and require > 0.55 when pressed=false so a sudden 0.5 midpoint never auto-fires.
-            cur[i] = (pressed ? (raw > 0.15 || raw === 0) : raw > 0.55) ? 1 : 0;
+            // Normal [0..1] analog trigger with hysteresis so stick/analog noise never double-fires
+            const onTh = 0.44;
+            const offTh = 0.22;
+            cur[i] = (s.prev[i] ? raw > offTh : raw > onTh) ? 1 : 0;
           }
         } else {
           cur[i] = (hasPressed ? pressed : raw > 0.5) ? 1 : 0;
@@ -217,8 +241,9 @@ export function createGamepad(hooks) {
       for (let i = 0; i < nBtn; i++) {
         if (cur[i] && !s.swallow[i]) anyInput = true;
       }
-      if (anyInput && !s.active) {
-        s.active = true;
+      if (anyInput) {
+        s.lastInputMs = performance.now();
+        if (!s.active) s.active = true;
       }
 
       const just = (i) => cur[i] === 1 && s.prev[i] === 0 && !s.swallow[i];
@@ -305,8 +330,9 @@ export function createGamepad(hooks) {
             if (just(14)) hooks.onAction && hooks.onAction('rotL', si);
             if (just(15)) hooks.onAction && hooks.onAction('rotR', si);
             if (just(5) || just(2)) hooks.onAction && hooks.onAction('pulse', si);
-            if (just(6) || just(3)) hooks.onAction && hooks.onAction('nova', si);
+            if (just(6)) hooks.onAction && hooks.onAction('nova', si);
             if (just(4) || just(1)) hooks.onAction && hooks.onAction('dash', si);
+            if (just(3)) hooks.onAction && hooks.onAction('lan', si);
             if (just(0)) {
               hooks.onAction && hooks.onAction('south', si);
               if (hooks.isInMenu && hooks.isInMenu()) {
@@ -315,7 +341,6 @@ export function createGamepad(hooks) {
                 menuNow = true;
               }
             }
-            if (just(11)) hooks.onAction && hooks.onAction('lan', si);
           }
         }
       }
@@ -377,6 +402,7 @@ export function createGamepad(hooks) {
     connectedSlots: () => slots.filter((s) => s.connected).map((s) => s.slot),
     connectedCount: () => slots.filter((s) => s.connected).length,
     getSlot: (i) => (slots[i] ? slots[i].state : emptyPadState(i)),
+    lastInputTime: (i) => (slots[i] ? slots[i].lastInputMs : 0),
     getStyle: primaryStyle,
   };
 }

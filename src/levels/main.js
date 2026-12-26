@@ -21,7 +21,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.4';
+const BUILD_VERSION = 'v0.9.5';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -939,6 +939,7 @@ function setSkillBar() {
   const W = h.eq.weapon;
   $('#sk-attack .n').textContent = !W ? 'fists' : W.wt === 'gun' ? 'shoot' : W.wt === 'deck' ? 'bolt' : W.wt === 'scan' ? 'beam' : 'blade';
   $('#sk-attack .g').textContent = W && (W.wt === 'gun' || W.wt === 'deck' || W.wt === 'scan') ? '⌖' : '⟋';
+  refreshKeyHints();
 }
 function invActions(redraw, idx = 0) {
   const h = game.heroes[idx] || game.hero;
@@ -1394,10 +1395,42 @@ function renderKeys() {
     box.appendChild(row);
   }
 }
-// HUD hints follow the bindings (or active controller glyphs)
+let p1PreferKbm = false;
+function p1PadInfo() {
+  if (!gamepad || game.coopInputs[0] === 'kbm') return null;
+  const p0Slot = padSlotForPlayer(0);
+  if (p0Slot >= 0) {
+    const st = gamepad.getSlot(p0Slot);
+    if (st && st.connected && (st.active || !p1PreferKbm)) return st;
+  }
+  if (gamepad.isConnected() && (gamepad.isActive() || !p1PreferKbm)) {
+    const conn = gamepad.connectedSlots();
+    if (conn.length) return gamepad.getSlot(conn[0]);
+  }
+  return null;
+}
+function padLabelsForPlayer(idx) {
+  const ps = padStateForPlayer(idx);
+  const usePad = idx === 0 ? !!p1PadInfo() : !!(ps && ps.connected);
+  if (usePad) {
+    const info = idx === 0 ? p1PadInfo() : ps;
+    const style = opts.padStyle === 'auto' ? (info && info.style ? info.style : gamepad.getStyle()) : opts.padStyle;
+    const p = padLabels(style);
+    return { isPad: true, attack: p.attack, pulse: p.pulse, nova: p.nova, dash: p.dash, lan: p.lan, stim: p.stim, p };
+  }
+  const L = (id) => bindLabel(binds, id);
+  return {
+    isPad: false,
+    attack: binds.attack[0] ? L('attack') : L('click'),
+    pulse: L('pulse'), nova: L('nova'), dash: L('dash'), lan: L('lan'), stim: L('stim'),
+  };
+}
+// HUD hints follow the bindings (or active/connected controller glyphs)
 function refreshKeyHints() {
-  if (gamepad && gamepad.isActive()) {
-    const p = padLabels(opts.padStyle === 'auto' ? gamepad.getStyle() : opts.padStyle);
+  const k = padLabelsForPlayer(0);
+  document.body.classList.toggle('pad-ui', !!k.isPad);
+  if (k.isPad) {
+    const p = k.p;
     $('#hint').textContent = `LS: move · RS: aim · ${p.attack}: attack · ${p.pulse}/${p.nova}/${p.dash}: skills · ${p.lan}: LAN aura · ${p.stim}: stim · ${p.interact}: interact · ${p.map}: map · ${p.inv}: gear · ${p.pause}: menu`;
     $('#sk-attack .k').textContent = p.attack;
     $('#sk-pulse .k').textContent = p.pulse;
@@ -1545,6 +1578,10 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (game.menu) return;
+  if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
+    const recentPad = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
+    if (isPointerLocked() || recentPad) { e.preventDefault(); return; }
+  }
   hover.x = e.clientX; hover.y = e.clientY;
   pickHover();
   // a finger is always the "click" action; mouse buttons go through the bindings
@@ -1593,11 +1630,14 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (e.pointerType === 'mouse') lastKbmTime = performance.now();
   if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
-    // While pointer-locked in controller mode, ignore OS/Steam desktop-mouse emulation deltas
-    if (isPointerLocked()) return;
+    // While pointer-locked or actively using sticks/buttons (e.g. SteamOS desktop right-stick mouse emulation),
+    // ignore OS mouse movement deltas so we never drop out of controller mode or revert skill bar icons!
+    const recentPad = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
+    if (isPointerLocked() || recentPad) return;
     if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
     if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 10) return;
     // Only deactivate P1's controller; never interrupt P2-P4 controllers!
+    p1PreferKbm = true;
     gamepad.setInactive(player.padSlot);
   }
   lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
@@ -1605,8 +1645,15 @@ canvas.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  lastKbmTime = performance.now();
   const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
+  const recentPad = p0Active && (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
+  if (p0Active && !game.menu && (isPointerLocked() || recentPad)) {
+    // Absorb synthetic SteamOS desktop-mode mouse clicks while using controller so they never trigger mouse0/mouse2 skills!
+    e.preventDefault(); e.stopPropagation();
+    if (!isPointerLocked() && opts.padLock !== false && (e.target === canvas || e.target === $('#padLockHint'))) tryLockPointer();
+    return;
+  }
+  lastKbmTime = performance.now();
   if (p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && (e.target === canvas || e.target === $('#padLockHint'))) {
     // First click while P1 is using controller locks the system mouse instead of kicking out of controller mode
     e.preventDefault(); e.stopPropagation();
@@ -1614,9 +1661,9 @@ window.addEventListener('pointerdown', (e) => {
     return;
   }
   if (p0Active) {
-    if (isPointerLocked() && !game.menu) return;
     releasePointerLock();
     lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
+    p1PreferKbm = true;
     gamepad.setInactive(player.padSlot);
   }
 }, true);
@@ -1671,10 +1718,16 @@ function bindTouchUI() {
   // skill buttons are the HUD's skill slots
   for (const id of ['pulse', 'nova', 'dash', 'lan', 'stim']) {
     const el = $(`#sk-${id}`);
-    if (el) el.addEventListener('pointerdown', (e) => { e.preventDefault(); useSkill(id, true); });
+    if (el) el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) return;
+      e.preventDefault(); useSkill(id, true);
+    });
   }
   const atk = $('#sk-attack');
-  atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attackHeld.on = true; try { atk.setPointerCapture(e.pointerId); } catch (err) { /* */ } });
+  atk.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) return;
+    e.preventDefault(); attackHeld.on = true; try { atk.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+  });
   const stop = () => { attackHeld.on = false; };
   atk.addEventListener('pointerup', stop); atk.addEventListener('pointercancel', stop);
   $('#tbInv').addEventListener('click', () => toggleChar(game.charTab || 'gear'));
@@ -2085,6 +2138,10 @@ function assignPadToPlayer(pi, padSlot) {
   }
   if (players[pi]) players[pi].padSlot = padSlot;
   game.coopInputs[pi] = padSlot >= 0 ? `pad:${padSlot}` : (pi === 0 ? 'kbm' : 'auto');
+  if (pi === 0) {
+    if (padSlot >= 0) p1PreferKbm = false;
+    refreshKeyHints();
+  }
 }
 function setPlayerInputPref(pi, val) {
   game.coopInputs[pi] = val;
@@ -2092,6 +2149,10 @@ function setPlayerInputPref(pi, val) {
     assignPadToPlayer(pi, +val.slice(4));
   } else {
     if (players[pi]) players[pi].padSlot = -1;
+    if (pi === 0) {
+      p1PreferKbm = (val === 'kbm');
+      refreshKeyHints();
+    }
   }
   syncPadLockHint();
 }
@@ -2183,10 +2244,16 @@ const gamepad = createGamepad({
     return false;
   },
   onConnect: (info) => {
+    p1PreferKbm = false;
+    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') assignPadToPlayer(0, info.slot);
     toast(`${info.labels.name} Pad #${info.slot + 1} connected`, '#05d9e8');
     refreshKeyHints();
     if (game.menu === 'coop-menu') openCoopMenu();
     if (game.menu === 'class-menu') openClassSelect();
+  },
+  onStyleChange: () => {
+    syncPadMenuLegend();
+    refreshKeyHints();
   },
   onDisconnect: (slot) => {
     const pi = playerIdxForPad(slot);
@@ -2204,7 +2271,7 @@ const gamepad = createGamepad({
     refreshKeyHints();
   },
   onActiveChange: (on) => {
-    if (on) audio.unlock();
+    if (on) { audio.unlock(); p1PreferKbm = false; }
     const p0UsesPad = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active;
     document.body.classList.toggle('pad-active', p0UsesPad);
     if (on) {
@@ -2335,8 +2402,10 @@ function updatePadAimFor(pl, ps, dt) {
 
 window.addEventListener('keydown', () => {
   lastKbmTime = performance.now();
+  p1PreferKbm = true;
   const p0Slot = padSlotForPlayer(0);
   if (p0Slot >= 0 && gamepad.getSlot(p0Slot).active) gamepad.setInactive(p0Slot);
+  else refreshKeyHints();
 }, true);
 
 function useSkill(id, auto) { useSkillFor(player, id, auto, padStateForPlayer(0)); }
@@ -2982,6 +3051,7 @@ function frame(now) {
     });
     updateHud(sim, game.hero, {
       players,
+      skillKeys: players.map((p) => padLabelsForPlayer(p.idx)),
       onOpenChar: (idx) => { if (!game.menu) openInventory(game.charTab || 'gear', idx); },
     });
     canvas.style.cursor = usePad ? 'none' : (hover.enemy ? curEnemy : hover.loot ? curLoot : curNormal);
@@ -2990,7 +3060,8 @@ function frame(now) {
   const it = playing ? nearestInteract() : null;
   const pr = $('#prompt');
   if (it) {
-    const keyLbl = padState.active ? padLabels(opts.padStyle === 'auto' ? padState.style : opts.padStyle).interact : bindLabel(binds, 'interact');
+    const p1Pad = p1PadInfo();
+    const keyLbl = p1Pad ? padLabels(opts.padStyle === 'auto' ? p1Pad.style : opts.padStyle).interact : bindLabel(binds, 'interact');
     pr.innerHTML = `<kbd>${keyLbl}</kbd>${it.label}`;
     pr.classList.remove('hidden');
   } else pr.classList.add('hidden');
