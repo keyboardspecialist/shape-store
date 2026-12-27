@@ -205,6 +205,21 @@ export function generateLayout(seed, P) {
       const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
       tryPlaceRoom(x, z, w, h, null, P.pad);
     }
+  } else if (arch === 'alley_warren') {
+    // Cramped techno-slum back-alleys: irregular tight shanty pockets, elongated alley courts & L-shaped dens
+    for (let a = 0; a < P.rooms * 120 && rooms.length < P.rooms; a++) {
+      let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
+      if (R() < 0.35) {
+        // Tight rectangular back-alley courtyard slit
+        if (R() < 0.5) { w = Math.max(3, Math.min(4, w)); h = Math.min(9, h + 2); }
+        else { h = Math.max(3, Math.min(4, h)); w = Math.min(9, w + 2); }
+      } else if (R() < P.bigRoom) {
+        w = Math.round(w * 1.35); h = Math.round(h * 1.3);
+      }
+      if (w > W - 5 || h > H - 5) continue;
+      const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
+      tryPlaceRoom(x, z, w, h, null, 1);
+    }
   } else {
     // Scattered, dense bazaar, or compact sewer-maze rooms
     for (let a = 0; a < P.rooms * 100 && rooms.length < P.rooms; a++) {

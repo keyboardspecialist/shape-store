@@ -23,7 +23,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.15';
+const BUILD_VERSION = 'v0.9.17';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -46,12 +46,49 @@ const opts = load(OPT_KEY, {
   sfxVol: 0.75,
   ambVol: 0.35,
   musicVol: 0.55,
+  musicMode: 'dynamic',
   difficulty: 1.0,
   splitScreen: 'shared',
 });
 opts.splitScreen = opts.splitScreen === 'split' ? 'split' : 'shared';
 const audio = createAudio();
 audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol);
+const classTrack = (cls) => 'class_' + (cls || 'ronin');
+let lastMusicCheck = 0;
+function partyClassTrack(stepIdx = 0) {
+  const hs = (game.heroes && game.heroes.length) ? game.heroes : (game.hero ? [game.hero] : null);
+  const h = hs ? hs[((stepIdx | 0) % hs.length + hs.length) % hs.length] : null;
+  return classTrack(h ? h.cls : 'ronin');
+}
+function desiredRunMusic() {
+  const m = opts.musicMode || 'dynamic';
+  if (game.mode === 'hub' || game.mode === 'title' || game.mode === 'boot') return 'hub';
+  if (game.mode === 'arcade') {
+    const fl = (game.sim && game.sim.arcade ? game.sim.arcade.floor : 1) - 1;
+    if (m === 'zone') return (game.level && game.level.theme) || 'market';
+    return partyClassTrack(fl);
+  }
+  if (game.mode === 'royale') {
+    const wv = (game.sim && game.sim.royale ? Math.max(1, game.sim.royale.wave) : 1) - 1;
+    if (m === 'zone') {
+      const tracks = ['market', 'slums', 'vault', 'foundry', 'arcology', 'chapel'];
+      return tracks[(game.seed + wv) % tracks.length];
+    }
+    return partyClassTrack(wv);
+  }
+  // Descent dungeon floor
+  const zoneTrack = (game.level && game.level.theme) || 'drains';
+  if (m === 'class') return partyClassTrack(0);
+  if (m === 'dynamic' && game.sim) {
+    const bossEngaged = game.sim.boss && !game.sim.boss.dying && game.sim.boss.state !== 'idle';
+    if (bossEngaged) return partyClassTrack(0);
+  }
+  return zoneTrack;
+}
+function syncRunMusic() {
+  if (game.menu === 'class-menu') return;
+  audio.setMusic(desiredRunMusic());
+}
 const unlockAudio = () => audio.unlock();
 window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
 window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
@@ -252,7 +289,7 @@ function enterLevel(i, savedPartySize) {
   // spawn on the lift, facing into the room
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
   audio.setAmbience(game.level.theme || 'level', false);
-  audio.setMusic(game.level.theme);
+  syncRunMusic();
   audio.play('descend');
   persist();
   const th = THEME_BY_ID[game.level.theme];
@@ -367,7 +404,7 @@ function enterArcadeFloor(i, carry) {
   const en = L.entrance.tile;
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
   audio.setAmbience(game.level.theme || 'level', false);
-  audio.setMusic(game.level.theme);
+  syncRunMusic();
   audio.play('descend');
   const th = THEME_BY_ID[game.level.theme];
   const bossTag = arcState.floor % 3 === 0 ? ' · BOSS FLOOR' : '';
@@ -417,8 +454,7 @@ function enterRoyale(seed) {
   game.stock = vendorStock((game.seed ^ 0x99) >>> 0, 1, game.hero.cls);
   placeParty(arena.spawn, Math.PI);
   audio.setAmbience('royale', opts.rain);
-  const tracks = ['market', 'vault', 'foundry', 'arcology', 'chapel'];
-  audio.setMusic(tracks[game.seed % tracks.length]);
+  syncRunMusic();
   audio.play('descend');
   const coopSub = players.length > 1 ? ` · ${players.length}P co-op` : '';
   card('STREET ROYALE', 'DISTRICT SIEGE', `survive endless waves · bosses every 3 waves${coopSub}`, '#ff2a6d');
@@ -482,7 +518,14 @@ function onSimEvent(type, d) {
   if (type === 'squad_broken') { audio.play('squad_broken', { pan, vol }); return; }
   if (type === 'shield_break') { audio.play('shield_break', { pan, vol }); return; }
   if (type === 'spawner_break') { audio.play('spawner_break', { pan, vol }); return; }
-  if (type === 'arcade_overdrive') { audio.play('arcade_overdrive', { pan, vol }); return; }
+  if (type === 'arcade_overdrive') {
+    audio.play('arcade_overdrive', { pan, vol });
+    if ((opts.musicMode || 'dynamic') !== 'zone') {
+      const h = (game.heroes && game.heroes[d.idx || 0]) || game.hero;
+      audio.setMusic(classTrack(h ? h.cls : 'ronin'));
+    }
+    return;
+  }
   if (type === 'arcade_bomb') { audio.play('arcade_bomb', { pan, vol }); return; }
   if (type === 'arcade_combo') { audio.play('arcade_combo', { mult: d.mult, pan, vol }); return; }
   if (type === 'enemy_sniper') { audio.play('enemy_sniper', { pan, vol }); return; }
@@ -531,10 +574,11 @@ function onSimEvent(type, d) {
     if (slot >= 0) gamepad.rumble(0.4, 0.6, 180, slot);
     toast(`P${d.idx + 1} REVIVED!`, PLAYER_COLORS[d.idx] || '#39ff14');
   }
-  else if (type === 'boss') { audio.play('boss_kill'); card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
+  else if (type === 'boss') { audio.play('boss_kill'); card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); syncRunMusic(); persist(); }
   else if (type === 'royale_boss') { audio.play('boss_kill'); card(`WAVE ${d.wave} BOSS`, d.e.name + ' ELIMINATED', 'high-grade loot dropped on the street', '#ffd02a'); }
   else if (type === 'wave_start') {
     audio.play(d.bossWave ? 'royale_siren' : 'descend');
+    syncRunMusic();
     card(d.bossWave ? 'BOSS WAVE' : 'STREET ROYALE', `WAVE ${d.wave}`, d.bossWave ? `boss incoming · ${d.count} hostiles converging` : `${d.count} hostiles converging from surrounding blocks`, d.bossWave ? '#ff2a6d' : '#05d9e8');
   } else if (type === 'wave_clear') {
     audio.play('levelup');
@@ -1266,8 +1310,10 @@ function showMenu(id, ownerPad) {
   attackHeld.on = false;
   mouse = null;
   keys.delete('mouse0'); keys.delete('mouse2');
+  const prevMenu = game.menu;
   if (id) $('#' + id).classList.remove('hidden');
   game.menu = id;
+  if (prevMenu === 'class-menu' && id !== 'class-menu') syncRunMusic();
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
   if (!same) {
     clearPadFocus();
@@ -2150,6 +2196,7 @@ function syncOptions() {
   $('#optSfx').value = String(opts.sfxVol ?? 0.75);
   $('#optAmb').value = String(opts.ambVol ?? 0.35);
   if ($('#optMusic')) $('#optMusic').value = String(opts.musicVol ?? 0.55);
+  if ($('#optMusicMode')) $('#optMusicMode').value = opts.musicMode || 'dynamic';
   audio.setVolumes(opts.sfxVol ?? 0.75, opts.ambVol ?? 0.35, opts.musicVol ?? 0.55);
   for (const b of $$('#optCurColors .swatch')) b.classList.toggle('on', b.dataset.col === edit.color);
   const mm = minimapEl || $('#minimap');
@@ -2273,6 +2320,7 @@ function bindMenus() {
   $('#optSfx').onchange = (e) => { opts.sfxVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); audio.play('ui_equip'); };
   $('#optAmb').onchange = (e) => { opts.ambVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); };
   if ($('#optMusic')) $('#optMusic').onchange = (e) => { opts.musicVol = +e.target.value; store(OPT_KEY, opts); audio.setVolumes(opts.sfxVol, opts.ambVol, opts.musicVol); };
+  if ($('#optMusicMode')) $('#optMusicMode').onchange = (e) => { opts.musicMode = e.target.value; store(OPT_KEY, opts); syncRunMusic(); };
   for (const b of $$('#optCurPlayer button')) {
     b.onclick = () => { curOptPlayer = +b.dataset.p; audio.play('ui_click'); syncOptions(); };
   }
@@ -2520,7 +2568,10 @@ function openClassSelect() {
     renderClassSelect($('#classList'), sel, (id) => {
       game.coopClasses[slot] = id;
       game.pickCls = game.coopClasses[0];
+      audio.setMusic(classTrack(id));
       draw();
+    }, (id) => {
+      audio.setMusic(classTrack(id));
     });
     const isRoy = game.pickMode === 'royale';
     const isArc = game.pickMode === 'arcade';
@@ -2536,6 +2587,7 @@ function openClassSelect() {
   game._redrawClassSelect = draw;
   draw();
   pushMenu('class-menu');
+  audio.setMusic(classTrack(game.coopClasses[game.coopEditSlot] || 'ronin'));
 }
 function startGame(seed, deepest, levelIndex, clsOrClasses, savedLevelPartySize) {
   game.seed = seed; game.deepest = deepest;
@@ -4452,6 +4504,10 @@ function frame(now) {
     updateParty(dt, now);
     if (sim) {
       sim.update(dt, players);
+      if (now - lastMusicCheck > 450 && game.mode === 'level' && (opts.musicMode || 'dynamic') === 'dynamic') {
+        lastMusicCheck = now;
+        syncRunMusic();
+      }
       const shook = sim.shake > prevShake + 0.15;
       for (let i = 0; i < players.length; i++) {
         const st = sim.stateOf(players[i]);

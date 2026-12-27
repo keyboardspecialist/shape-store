@@ -105,6 +105,22 @@ export const THEMES = [
       vault: 'Cache', hall: 'Altar',
     },
   },
+  {
+    id: 'slums', clutter: 0.92, name: 'The Rust Warren', blurb: 'cramped back-alley shanties, graffiti-tagged dumpsters, junkie dens and patchwork techno-slums',
+    layout: { arch: 'alley_warren', roomMin: 3, roomMax: 7, bigRoom: 0.14, pad: 1, corridor: 1, loops: 0.9, turn: 0.65, mazeLoops: 10, roomScale: 1.35,
+      shapes: { rect: 4, oct: 0, L: 5, cross: 1 }, center: 'grid', wallDensity: 0.8, centerDensity: 0.72 },
+    look: {
+      wall: 'metal', wallPattern: 'graffiti', wallColor: ['#3b3634', '#333638', '#423834'], trim: '#221d1b',
+      floor: 'alley', floorColor: '#28272a', corridorFloor: 'alley', wet: 0.85,
+      neon: ['#ff3b6b', '#a8ff1a', '#ff8c1a', '#05d9e8'], light: '#e8a864', accent: '#ff3b6b',
+      fog: 0.0055, glow: 0.055, exposure: 1.4,
+    },
+    props: {
+      wall: ['ShantyLeanTo', 'DumpsterBay', 'StimClinic', 'WireNest', 'BarrelFire', 'ScrapHeap'],
+      center: ['BarrelFire', 'ShippingShack', 'ScrapHeap', 'JunkieMattress', 'DumpsterBay'],
+      vault: 'Cache', hall: 'ChopShop',
+    },
+  },
 ];
 export const THEME_BY_ID = Object.fromEntries(THEMES.map((t) => [t.id, t]));
 

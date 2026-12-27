@@ -1,0 +1,21 @@
+{
+  "id": "enemy_junkie",
+  "name": "Stim Junkie (Chrome Fiend)",
+  "category": "enemy",
+  "targetSlot": 6,
+  "overrideGame": false,
+  "bones": [
+    { "id": "root", "name": "Root", "parent": -1, "pos": [0, 0, 0] }
+  ],
+  "prims": [
+    { "id": "torso", "name": "Hunched Ragged Jacket", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.04, "mirrorX": false, "pos": [0, 1.14, 0.06], "rot": [18, 0, 0], "size": [0.17, 0.26, 0.14], "round": 0, "slot": 0, "color": [0.10, 0.085, 0.08], "metal": 0.15, "rough": 0.82, "pattern": "worn", "emit": 0, "emitColor": [0.66, 1.0, 0.12], "useClassTint": false },
+    { "id": "head", "name": "Hooded Skull", "bone": 0, "shape": "sphere", "op": "smooth", "scope": "all", "smoothK": 0.03, "mirrorX": false, "pos": [0, 1.56, 0.14], "rot": [0, 0, 0], "size": [0.14, 0.15, 0.15], "round": 0, "slot": 1, "color": [0.09, 0.08, 0.075], "metal": 0.1, "rough": 0.85, "emit": 0, "emitColor": [0.66, 1.0, 0.12], "useClassTint": false },
+    { "id": "eyes", "name": "Wired Manic Eyes", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [0, 1.56, 0.25], "rot": [0, 0, 0], "size": [0.09, 0.03, 0.03], "round": 0.01, "slot": 1, "color": [0.66, 1.0, 0.12], "metal": 0.1, "rough": 0.1, "emit": 4.0, "emitColor": [0.66, 1.0, 0.12], "useClassTint": true },
+    { "id": "vialC", "name": "Spine Stim Vial Center", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [0, 1.32, -0.18], "rot": [-38, 0, 0], "size": [0.045, 0.14, 0.045], "round": 0, "slot": 7, "color": [0.66, 1.0, 0.12], "metal": 0.2, "rough": 0.14, "emit": 3.8, "emitColor": [0.66, 1.0, 0.12], "useClassTint": true },
+    { "id": "vialS", "name": "Spine Stim Vials Side", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": true, "pos": [0.15, 1.38, -0.15], "rot": [-32, 0, -24], "size": [0.038, 0.13, 0.038], "round": 0, "slot": 7, "color": [0.66, 1.0, 0.12], "metal": 0.2, "rough": 0.14, "emit": 3.6, "emitColor": [0.66, 1.0, 0.12], "useClassTint": true },
+    { "id": "arm", "name": "Gaunt Arms", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.02, "mirrorX": true, "pos": [0.24, 1.02, 0.14], "rot": [32, 0, -10], "size": [0.055, 0.25, 0.055], "round": 0, "slot": 3, "color": [0.12, 0.10, 0.09], "metal": 0.28, "rough": 0.72, "emit": 0, "emitColor": [0.66, 1.0, 0.12], "useClassTint": false },
+    { "id": "claw", "name": "Jagged Scrap Shiv", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [0.27, 0.96, 0.40], "rot": [6, 0, 0], "size": [0.038, 0.055, 0.28], "round": 0.008, "slot": 5, "color": [0.30, 0.18, 0.12], "metal": 0.85, "rough": 0.42, "pattern": "worn", "emit": 0.9, "emitColor": [1.0, 0.38, 0.12], "useClassTint": false },
+    { "id": "leg", "name": "Gaunt Legs", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.02, "mirrorX": true, "pos": [0.11, 0.44, 0], "rot": [0, 0, 0], "size": [0.062, 0.38, 0.062], "round": 0, "slot": 4, "color": [0.08, 0.075, 0.075], "metal": 0.15, "rough": 0.82, "emit": 0, "emitColor": [0.66, 1.0, 0.12], "useClassTint": false }
+  ],
+  "clips": {}
+}

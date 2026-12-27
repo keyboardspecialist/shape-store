@@ -24,6 +24,12 @@ export const LIFE_TOOLS = [
     hint: 'click on streets to spawn driving neon cars (or rooftops for parked physics cars)',
   },
   {
+    id: 'flyers',
+    label: 'flyers',
+    key: 'L',
+    hint: 'click sky, roofs, or streets to launch flying cyberpunk spinners into aerial skyways',
+  },
+  {
     id: 'props',
     label: 'props',
     key: 'O',
@@ -75,9 +81,67 @@ function rand(a, b) { return a + Math.random() * (b - a); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
 
+const FLYER_COLORS = [
+  [0.06, 0.88, 1.0],
+  [1.0, 0.14, 0.44],
+  [1.0, 0.62, 0.08],
+  [0.72, 0.22, 1.0],
+  [0.84, 0.90, 0.96],
+  [0.14, 0.94, 0.56],
+  [0.24, 0.30, 0.40],
+];
+
+const FLYER_TIERS = [20, 30, 42, 56, 72, 92, 114];
+const FLYER_X_ALT_OFFSET = 4.5; // vertical separation between X and Z sky-corridors
+
 function quatFromYaw(yaw) {
   const h = yaw * 0.5;
   return [0, Math.sin(h), 0, Math.cos(h)];
+}
+
+// Build quaternion qY(yaw) * qX(pitch) * qZ(roll) for flying car attitude
+function quatFromYPR(yaw, pitch, roll) {
+  const cy = Math.cos(yaw * 0.5), sy = Math.sin(yaw * 0.5);
+  const cp = Math.cos(pitch * 0.5), sp = Math.sin(pitch * 0.5);
+  const cr = Math.cos(roll * 0.5), sr = Math.sin(roll * 0.5);
+  return [
+    cy * sp * cr + sy * cp * sr,
+    sy * cp * cr - cy * sp * sr,
+    cy * cp * sr - sy * sp * cr,
+    cy * cp * cr + sy * sp * sr,
+  ];
+}
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function snapToSkyLane(x, y, z, city, forcedAxis = null) {
+  const P = city.block + city.street;
+  const laneOff = city.street * 0.28;
+  const kx = Math.round(x / P);
+  const kz = Math.round(z / P);
+  const dx = Math.abs(x - kx * P);
+  const dz = Math.abs(z - kz * P);
+  const axis = forcedAxis || (dx <= dz ? 'z' : 'x');
+  // Pick closest altitude tier (minimum ~20m so flyers clear ground props/lamps)
+  const wantY = clamp(y, 18, 128);
+  let tierIdx = 0, bestD = 1e9;
+  for (let i = 0; i < FLYER_TIERS.length; i++) {
+    const d = Math.abs(FLYER_TIERS[i] - wantY);
+    if (d < bestD) { bestD = d; tierIdx = i; }
+  }
+  const alt = FLYER_TIERS[tierIdx] + (axis === 'x' ? FLYER_X_ALT_OFFSET : 0);
+  if (axis === 'z') {
+    const dir = x >= kx * P ? 1 : -1;
+    const laneCoord = kx * P + dir * laneOff;
+    return { axis: 'z', dir, laneCoord, x: laneCoord, y: alt, z, tierIdx, yaw: dir > 0 ? 0 : Math.PI };
+  }
+  const dir = z >= kz * P ? -1 : 1;
+  const laneCoord = kz * P - dir * laneOff;
+  return { axis: 'x', dir, laneCoord, x, y: alt, z: laneCoord, tierIdx, yaw: dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5 };
 }
 
 function integrateQuat(q, wx, wy, wz, dt) {
@@ -140,22 +204,27 @@ export class CityLifeSim {
     this.onExplode = opts.onExplode || null;
     this.people = []; // walking / panicking / launched pedestrians
     this.props = [];  // driving cars + physics street props
+    this.flyers = []; // flying cyberpunk spinners / shuttles / patrol cars
+    this.skyTraffic = 36;
+    this._skyRespawnT = 0;
     this.propKind = 'mix';
   }
 
-  clear() {
+  clear(keepSkyTarget = false) {
     this.people.length = 0;
     this.props.length = 0;
+    this.flyers.length = 0;
+    if (!keepSkyTarget) this.skyTraffic = 0;
   }
 
   hasActive() {
-    return this.people.length > 0 || this.props.length > 0;
+    return this.people.length > 0 || this.props.length > 0 || this.flyers.length > 0;
   }
 
   countSummary() {
     let cars = 0;
     for (const p of this.props) if (p.isCar) cars++;
-    return { people: this.people.length, cars, props: this.props.length - cars };
+    return { people: this.people.length, cars, flyers: this.flyers.length, props: this.props.length - cars };
   }
 
   // ------------------------------------------------------------------ spawning
@@ -267,6 +336,131 @@ export class CityLifeSim {
       fuse: -1,
       hp: 1.0,
     });
+  }
+
+  spawnFlyer(pos, city, opts = {}) {
+    const maxFlyers = 56;
+    if (this.flyers.length >= maxFlyers) this.flyers.shift();
+    const lane = snapToSkyLane(pos[0], Math.max(18, pos[1]), pos[2], city, opts.axis || null);
+    if (opts.dir) {
+      const P = city.block + city.street;
+      const laneOff = city.street * 0.28;
+      lane.dir = opts.dir;
+      if (lane.axis === 'z') {
+        const kx = Math.round(pos[0] / P);
+        lane.laneCoord = kx * P + lane.dir * laneOff;
+        lane.x = lane.laneCoord;
+        lane.yaw = lane.dir > 0 ? 0 : Math.PI;
+      } else {
+        const kz = Math.round(pos[2] / P);
+        lane.laneCoord = kz * P - lane.dir * laneOff;
+        lane.z = lane.laneCoord;
+        lane.yaw = lane.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      }
+    }
+    const r = Math.random();
+    const isPatrol = opts.patrol != null ? !!opts.patrol : r < 0.15;
+    const isShuttle = !isPatrol && r < 0.35;
+    const h = isShuttle
+      ? [1.72, 0.96, 3.45]
+      : isPatrol
+        ? [1.28, 0.64, 2.70]
+        : [1.34, 0.68, 2.78];
+    const cruise = isShuttle
+      ? rand(18.0, 25.0)
+      : isPatrol
+        ? rand(30.0, 42.0)
+        : rand(24.0, 36.0);
+    const col = isPatrol
+      ? [0.18, 0.24, 0.34]
+      : isShuttle
+        ? pick([[0.95, 0.62, 0.08], [0.22, 0.30, 0.38], [0.06, 0.80, 0.92]])
+        : pick(FLYER_COLORS);
+    const seed = isPatrol ? rand(55, 95) : rand(1, 45);
+    const flyer = {
+      kind: isPatrol ? 'patrol' : isShuttle ? 'shuttle' : 'spinner',
+      patrol: isPatrol,
+      flying: true,
+      axis: lane.axis,
+      dir: lane.dir,
+      laneCoord: lane.laneCoord,
+      tierIdx: lane.tierIdx,
+      targetY: lane.y,
+      cruise,
+      curSpeed: cruise * rand(0.85, 1.05),
+      x: lane.x,
+      y: lane.y,
+      z: lane.z,
+      vx: Math.sin(lane.yaw) * cruise,
+      vy: 0,
+      vz: Math.cos(lane.yaw) * cruise,
+      yaw: lane.yaw,
+      targetYaw: lane.yaw,
+      pitch: 0,
+      roll: 0,
+      q: quatFromYaw(lane.yaw),
+      wx: 0, wy: 0, wz: 0,
+      bobPhase: rand(0, Math.PI * 2),
+      turnCooldown: rand(0.6, 2.4),
+      overtakeCooldown: rand(0.5, 2.0),
+      h,
+      shape: 16,
+      mat: 14,
+      mass: isShuttle ? 18.0 : 10.5,
+      col,
+      em: isPatrol ? 1.55 : 1.35,
+      seed,
+      dmg: 0,
+      explosive: true,
+      fuse: -1,
+    };
+    this.flyers.push(flyer);
+    return flyer;
+  }
+
+  populateSkyways(city, count = this.skyTraffic) {
+    const P = city.block + city.street;
+    const R = Math.max(1, city.radius);
+    const laneOff = city.street * 0.28;
+    const span = (R + 0.55) * P;
+    const n = Math.max(0, Math.min(56, Math.round(count)));
+    const coreR = Math.min(1, R);
+    for (let i = 0; i < n; i++) {
+      const alongZ = i % 2 === 0;
+      // Bias ~55% of sky traffic through downtown core corridors (|k| <= 1) for lively canyon streams
+      const inCore = i < Math.ceil(n * 0.55);
+      const k = inCore
+        ? Math.floor(rand(-coreR, coreR + 0.999))
+        : Math.floor(rand(-R, R + 0.999));
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      const tierPool = inCore ? FLYER_TIERS.slice(0, 5) : FLYER_TIERS;
+      const tier = tierPool[i % tierPool.length];
+      const y = tier + (alongZ ? 0 : FLYER_X_ALT_OFFSET);
+      const along = rand(-span * 0.92, span * 0.92);
+      const pos = alongZ
+        ? [k * P + dir * laneOff, y, along]
+        : [along, y, k * P - dir * laneOff];
+      this.spawnFlyer(pos, city, { axis: alongZ ? 'z' : 'x', dir });
+    }
+  }
+
+  setSkyTraffic(target, city) {
+    const n = Math.max(0, Math.min(56, Math.round(target)));
+    this.skyTraffic = n;
+    // Count currently cruising flyers
+    let cruising = 0;
+    for (const f of this.flyers) if (f.flying) cruising++;
+    if (cruising > n) {
+      let toRemove = cruising - n;
+      for (let i = this.flyers.length - 1; i >= 0 && toRemove > 0; i--) {
+        if (this.flyers[i].flying) {
+          this.flyers.splice(i, 1);
+          toRemove--;
+        }
+      }
+    } else if (cruising < n && city) {
+      this.populateSkyways(city, n - cruising);
+    }
   }
 
   // One-click street population around the downtown avenues & camera area
@@ -382,6 +576,42 @@ export class CityLifeSim {
         o.dmg = clamp(o.dmg + falloff * 0.65, 0, 1);
         if (o.explosive && dist < radius * 1.35 && o.fuse < 0) {
           o.fuse = rand(0.08, 0.42);
+        }
+      }
+    }
+
+    // 3. Flying cars: knock out anti-grav, send spinning out of the sky & ignite!
+    for (const f of this.flyers) {
+      const dx = f.x - bx, dy = f.y - by, dz = f.z - bz;
+      const dist = Math.hypot(dx, dy, dz) || 0.1;
+      if (isPull) {
+        if (dist < radius * 3.0) {
+          f.flying = false;
+          const pull = (force / Math.max(2.5, dist * 0.25)) / Math.sqrt(Math.max(1, f.mass * 0.2));
+          f.vx += (-dx / dist) * pull - (dz / dist) * pull * 0.45;
+          f.vy += (-dy / dist) * pull + 3.5;
+          f.vz += (-dz / dist) * pull + (dx / dist) * pull * 0.45;
+          f.wx += rand(-4, 4); f.wy += rand(-4, 4); f.wz += rand(-4, 4);
+        }
+        continue;
+      }
+      if (dist < radius * 2.5) {
+        if (f.flying) {
+          f.flying = false;
+          f.vx = Math.sin(f.yaw) * f.curSpeed;
+          f.vz = Math.cos(f.yaw) * f.curSpeed;
+        }
+        const falloff = clamp(1 - dist / (radius * 2.5), 0.15, 1.0);
+        const imp = (force * falloff) / Math.sqrt(Math.max(1, f.mass * 0.25));
+        f.vx += (dx / dist) * imp + rand(-3, 3);
+        f.vy += (dy / dist) * imp + rand(-2, 4);
+        f.vz += (dz / dist) * imp + rand(-3, 3);
+        f.wx += rand(-7, 7) * falloff;
+        f.wy += rand(-6, 6) * falloff;
+        f.wz += rand(-7, 7) * falloff;
+        f.dmg = clamp(f.dmg + falloff * 0.85, 0, 1);
+        if (dist < radius * 1.65 && f.fuse < 0) {
+          f.fuse = rand(0.35, 1.35);
         }
       }
     }
@@ -647,12 +877,243 @@ export class CityLifeSim {
         }
       }
     }
+    // 4. Update flying cars (multi-tier skyway corridors + crash physics)
+    const skyBound = (city.radius + 0.72) * P;
+    const skyLaneOff = city.street * 0.28;
+    let activeCruisers = 0;
+    for (let i = this.flyers.length - 1; i >= 0; i--) {
+      const f = this.flyers[i];
+      if (f.fuse >= 0) {
+        f.fuse -= dt;
+        if (f.fuse <= 0) {
+          const pos = [f.x, f.y, f.z];
+          this.flyers.splice(i, 1);
+          if (this.onExplode) this.onExplode(pos, 9.5, true);
+          continue;
+        }
+      }
+
+      if (f.flying) {
+        activeCruisers++;
+        f.bobPhase += dt * 2.3;
+        f.turnCooldown -= dt;
+        f.overtakeCooldown -= dt;
+
+        // Smoothly steer yaw toward targetYaw & bank (roll) into turns
+        const yawErr = wrapAngle(f.targetYaw - f.yaw);
+        const maxTurn = 2.6 * dt;
+        const dYaw = clamp(yawErr, -maxTurn, maxTurn);
+        f.yaw = wrapAngle(f.yaw + dYaw);
+        const yawRate = dt > 1e-4 ? dYaw / dt : 0;
+        const wantRoll = clamp(-yawRate * 0.30, -0.46, 0.46);
+        f.roll += (wantRoll - f.roll) * Math.min(1, dt * 6.0);
+
+        const fx = Math.sin(f.yaw), fz = Math.cos(f.yaw);
+
+        // Obstacle avoidance: smoothly climb over painted skybridges or tall obstacles
+        let wantSpeed = f.cruise;
+        const baseAlt = FLYER_TIERS[f.tierIdx] + (f.axis === 'x' ? FLYER_X_ALT_OFFSET : 0);
+        const obsNear = Math.abs(yawErr) < 0.2 && f.curSpeed > 2.0 && (
+          isBlocked(f.x + fx * 11, f.y, f.z + fz * 11, 2.4)
+          || isBlocked(f.x + fx * 21, f.y, f.z + fz * 21, 2.4)
+        );
+        if (obsNear) {
+          f.targetY = Math.min(142, Math.max(f.targetY, f.y + 12));
+          wantSpeed = f.cruise * 0.85;
+        } else if (f.targetY > baseAlt + 0.5 && !isBlocked(f.x + fx * 10, baseAlt, f.z + fz * 10, 2.4)) {
+          f.targetY += (baseAlt - f.targetY) * Math.min(1, dt * 0.8);
+        }
+
+        // Traffic headway & smooth altitude-tier overtaking
+        for (let j = 0; j < this.flyers.length; j++) {
+          if (j === i) continue;
+          const other = this.flyers[j];
+          if (!other.flying) continue;
+          const rx = other.x - f.x, ry = other.y - f.y, rz = other.z - f.z;
+          if (Math.abs(ry) > 4.2) continue;
+          const fwd = rx * fx + rz * fz;
+          if (fwd <= 0 || fwd > 24) continue;
+          const lat = Math.abs(rx * fz - rz * fx);
+          if (lat < 3.6) {
+            if (f.overtakeCooldown <= 0 && Math.abs(yawErr) < 0.15) {
+              const nextTier = clamp(f.tierIdx + (f.tierIdx < FLYER_TIERS.length - 1 ? 1 : -1), 0, FLYER_TIERS.length - 1);
+              f.tierIdx = nextTier;
+              f.targetY = FLYER_TIERS[nextTier] + (f.axis === 'x' ? FLYER_X_ALT_OFFSET : 0);
+              f.overtakeCooldown = 3.2;
+            } else {
+              wantSpeed = Math.min(wantSpeed, other.curSpeed * 0.88);
+            }
+            break;
+          }
+        }
+
+        f.curSpeed += (wantSpeed - f.curSpeed) * Math.min(1, dt * 3.5);
+        f.x += fx * f.curSpeed * dt;
+        f.z += fz * f.curSpeed * dt;
+
+        // Soft lateral lane-centering so curved turns merge cleanly into the new avenue
+        if (Math.abs(yawErr) < 0.25) {
+          const pull = Math.min(1, dt * 2.2);
+          if (f.axis === 'z') f.x += (f.laneCoord - f.x) * pull;
+          else f.z += (f.laneCoord - f.z) * pull;
+        }
+
+        // Smooth altitude tracking + gentle anti-grav hover sway
+        const hoverY = f.targetY + Math.sin(f.bobPhase) * 0.42;
+        const dy = hoverY - f.y;
+        const vy = clamp(dy * 2.2, -16, 16);
+        f.y += vy * dt;
+        f.vy = vy;
+        f.vx = fx * f.curSpeed;
+        f.vz = fz * f.curSpeed;
+
+        // Slight forward dip when cruising, pitch nose up when climbing
+        const wantPitch = clamp(vy / Math.max(f.curSpeed, 12), -0.32, 0.32) - 0.035;
+        f.pitch += (wantPitch - f.pitch) * Math.min(1, dt * 5.0);
+        f.q = quatFromYPR(f.yaw, -f.pitch, f.roll);
+
+        // Smooth banking turns at avenue intersections
+        if (f.turnCooldown <= 0 && Math.abs(yawErr) < 0.12) {
+          const coord = f.axis === 'z' ? f.z : f.x;
+          const k = Math.round(coord / P);
+          if (Math.abs(coord - k * P) < 2.2 && Math.abs(k) <= city.radius) {
+            f.turnCooldown = rand(2.2, 4.5);
+            if (Math.random() < 0.30) {
+              const newAxis = f.axis === 'z' ? 'x' : 'z';
+              const newDir = Math.random() < 0.5 ? 1 : -1;
+              f.axis = newAxis;
+              f.dir = newDir;
+              if (newAxis === 'z') {
+                const kx = clamp(Math.round(f.x / P), -city.radius, city.radius);
+                f.laneCoord = kx * P + newDir * skyLaneOff;
+                f.targetYaw = newDir > 0 ? 0 : Math.PI;
+                f.targetY = FLYER_TIERS[f.tierIdx];
+              } else {
+                const kz = clamp(Math.round(f.z / P), -city.radius, city.radius);
+                f.laneCoord = kz * P - newDir * skyLaneOff;
+                f.targetYaw = newDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+                f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;
+              }
+            }
+          }
+        }
+
+        // Seamless city-perimeter wrap so avenues flow like continuous sky-highways
+        if (Math.abs(f.x) > skyBound || Math.abs(f.z) > skyBound) {
+          const coreR = Math.min(1, city.radius);
+          const inCore = Math.random() < 0.55;
+          const k = inCore
+            ? Math.floor(rand(-coreR, coreR + 0.999))
+            : Math.floor(rand(-city.radius, city.radius + 0.999));
+          f.tierIdx = Math.floor(Math.random() * (inCore ? 5 : FLYER_TIERS.length));
+          if (f.axis === 'z') {
+            f.laneCoord = k * P + f.dir * skyLaneOff;
+            f.x = f.laneCoord;
+            f.z = f.dir > 0 ? -skyBound + 2 : skyBound - 2;
+            f.targetY = FLYER_TIERS[f.tierIdx];
+          } else {
+            f.laneCoord = k * P - f.dir * skyLaneOff;
+            f.z = f.laneCoord;
+            f.x = f.dir > 0 ? -skyBound + 2 : skyBound - 2;
+            f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;
+          }
+          f.y = f.targetY;
+          f.yaw = f.targetYaw;
+          f.roll = 0;
+          f.pitch = 0;
+          f.q = quatFromYaw(f.yaw);
+        }
+        continue;
+      }
+
+      // Shot-down / crashing rigid-body physics mode
+      f.vy -= 22.0 * dt;
+      const nx = f.x + f.vx * dt;
+      const ny = f.y + f.vy * dt;
+      const nz = f.z + f.vz * dt;
+      const effR = Math.min(f.h[0], f.h[1], f.h[2]) * 0.92;
+      if (isBlocked(nx, Math.max(0.5, f.y), nz, effR)) {
+        const sp = Math.hypot(f.vx, f.vz);
+        f.vx = -f.vx * 0.42;
+        f.vz = -f.vz * 0.42;
+        f.wx += rand(-3, 3); f.wz += rand(-3, 3);
+        if (sp > 9.0 && f.fuse < 0) f.fuse = 0.05;
+      } else {
+        f.x = nx; f.z = nz;
+      }
+      f.y = ny;
+
+      const gy = groundY(f.x, f.z);
+      const sy = surfaceY(f.x, f.y + f.h[1] * 0.4, f.z);
+      const floorY = Math.max(gy, sy);
+      const minY = floorY + effR;
+      if (f.y < minY) {
+        const imp = -f.vy;
+        f.y = minY;
+        if (imp > 7.5 && f.fuse < 0) {
+          f.fuse = 0.04;
+        } else if (imp > 2.4) {
+          f.vy = imp * 0.28;
+          f.vx *= 0.62; f.vz *= 0.62;
+          f.wx *= 0.7; f.wy *= 0.7; f.wz *= 0.7;
+        } else {
+          f.vy = 0;
+          f.vx *= Math.max(0, 1 - 6.5 * dt);
+          f.vz *= Math.max(0, 1 - 6.5 * dt);
+          f.wx *= Math.max(0, 1 - 6.5 * dt);
+          f.wy *= Math.max(0, 1 - 6.5 * dt);
+          f.wz *= Math.max(0, 1 - 6.5 * dt);
+        }
+      }
+      integrateQuat(f.q, f.wx, f.wy, f.wz, dt);
+    }
+
+    // Gradual city-edge respawn if cruising sky traffic fell below target count
+    if (this.skyTraffic > 0 && activeCruisers < this.skyTraffic) {
+      this._skyRespawnT += dt;
+      if (this._skyRespawnT >= 2.8) {
+        this._skyRespawnT = 0;
+        const alongZ = Math.random() < 0.5;
+        const k = Math.floor(rand(-city.radius, city.radius + 0.999));
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        const tier = pick(FLYER_TIERS);
+        const y = tier + (alongZ ? 0 : FLYER_X_ALT_OFFSET);
+        const pos = alongZ
+          ? [k * P + dir * skyLaneOff, y, dir > 0 ? -skyBound + 2 : skyBound - 2]
+          : [dir > 0 ? -skyBound + 2 : skyBound - 2, y, k * P - dir * skyLaneOff];
+        this.spawnFlyer(pos, city, { axis: alongZ ? 'z' : 'x', dir });
+      }
+    }
   }
 
   // ------------------------------------------------------------------ GPU packing
-  // Packs cars, street props, and walking pedestrians into the shared actor & light buffers
+  // Packs flying cars, street cars, street props, and walking pedestrians into the shared actor & light buffers
   packInto(pushActor, pushLight, canPush) {
-    // 1. Cars & physics street props (type 8)
+    // 1. Flying cyberpunk spinners (type 8, shape 16, mat 14)
+    const nowS = performance.now() * 0.001;
+    for (const f of this.flyers) {
+      if (!canPush()) break;
+      const spNorm = f.flying ? clamp(f.curSpeed / 36, 0.25, 1.0) : 0;
+      const tailZ = f.h[2] * (1.0 + 1.38 * spNorm);
+      const br = Math.hypot(f.h[0], f.h[1], tailZ) + 0.25;
+      pushActor(
+        f.x, f.y, f.z, 8,
+        spNorm, f.seed, 1.0, f.fuse >= 0 ? 0.85 : 0,
+        f.col[0], f.col[1], f.col[2], f.em,
+        f.shape, f.dmg, br, 0,
+        f.q[0], f.q[1], f.q[2], f.q[3],
+        f.h[0], f.h[1], f.h[2], f.mat,
+      );
+      const fx = Math.sin(f.yaw), fz = Math.cos(f.yaw);
+      pushLight(f.x + fx * 3.8, f.y - 0.1, f.z + fz * 3.8, 18, [0.86, 0.96, 1.0], 2.2);
+      pushLight(f.x - fx * 3.2, f.y, f.z - fz * 3.2, 13, [1.0, 0.10, 0.22], 1.7);
+      if (f.patrol && f.flying) {
+        const red = ((nowS * 3.8 + f.seed * 0.17) % 1) > 0.5;
+        pushLight(f.x, f.y + 1.0, f.z, 22, red ? [1.0, 0.1, 0.2] : [0.1, 0.45, 1.0], 2.6);
+      }
+    }
+
+    // 2. Cars & physics street props (type 8)
     for (const o of this.props) {
       if (!canPush()) break;
       const br = Math.hypot(o.h[0], o.h[1], o.h[2]) + 0.15;

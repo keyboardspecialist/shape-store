@@ -122,12 +122,14 @@ export const RIG_TOTAL_V4 = RIG_PRIM_V4 + RIG_MAX_PRIMS * 4; // 4380 vec4f
 //   18..33 : Custom gear rigs: Head 18..22 (gh 1..5), Body 23..27 (gb 1..5), Offhand 28..33 (go 1..6)
 //   34..48 : Custom street prop rigs mapped to propShape 1..15
 //   49..64 : Per-player procedural loot grammar rigs (4 players x [weapon, head, body, offhand])
+//   65..67 : Custom extended enemy rigs mapped to enemy actor types ty = 15..17 (Server Admin, Thin Client, Stim Junkie)
 export const RIG_SLOT_PLAYERS = 0;
 export const RIG_SLOT_WEAPONS = 4;
 export const RIG_SLOT_ENEMIES = 14;
 export const RIG_SLOT_GEAR = 18;
 export const RIG_SLOT_PROPS = 34;
 export const RIG_SLOT_LOOT = 49;
+export const RIG_SLOT_ENEMIES_EXT = 65;
 
 // ---- Math Helpers (Quaternions, Euler, Vector) ----
 const DEG2RAD = Math.PI / 180;

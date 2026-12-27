@@ -683,7 +683,7 @@ fn humanoid(q: vec3f, ph: f32, spRaw: f32, bulk: f32, coat: bool) -> f32 {
 
 // ---- dynamic actors
 fn actorLocal(p: vec3f, A: Actor) -> vec3f {
-  if (A.a.w > 13.5) { return p; }
+  if (A.a.w > 13.5 && A.a.w < 14.5) { return p; }
   let q = p - A.a.xyz;
   if (A.a.w > 7.5 && A.a.w < 8.5) { return qrot(vec4f(-A.e.xyz, A.e.w), q); }
   let c = cos(A.b.x); let s = sin(A.b.x);
@@ -776,6 +776,41 @@ fn propShape(q: vec3f, A: Actor) -> f32 {
       d = max(d, -sdBox(q - vec3f(0.0, -h.y * 0.56, h.z * 0.9), vec3f(h.x * 0.68, h.y * 0.18, h.z * 0.25), 0.02));
       return d;
     }
+    case 16: {
+      // cyberpunk flying spinner: sleek tapered wedge fuselage, bubble canopy,
+      // 4 flared anti-grav thruster nacelles, rear stabilizer fins, twin afterburners
+      // & speed-scaled neon tail-light streaks (A.b.x = speedNorm 0..1)
+      let noseT = clamp((q.z / max(h.z, 0.1) + 1.0) * 0.5, 0.0, 1.0);
+      let bodyW = h.x * (0.74 - 0.18 * noseT);
+      let bodyH = h.y * (0.42 - 0.12 * noseT);
+      var d = sdBox(q - vec3f(0.0, -h.y * 0.06, 0.0), vec3f(bodyW, bodyH, h.z * 0.94), 0.14) * 0.88;
+      let cab = sdBox(q - vec3f(0.0, h.y * 0.34, -h.z * 0.05), vec3f(h.x * 0.50, h.y * 0.34, h.z * 0.45), 0.16);
+      let sm = max(0.14 - abs(d - cab), 0.0);
+      d = min(d, cab) - sm * sm * (0.25 / 0.14);
+      // 4 outboard anti-grav hover nacelles + connecting struts
+      let pq = vec3f(abs(q.x) - h.x * 0.82, q.y + h.y * 0.12, abs(q.z) - h.z * 0.50);
+      let pod = sdBox(pq, vec3f(h.x * 0.22, h.y * 0.26, h.z * 0.22), 0.09);
+      let sq = vec3f(abs(q.x) - h.x * 0.60, q.y + h.y * 0.08, abs(q.z) - h.z * 0.50);
+      let strut = sdBox(sq, vec3f(h.x * 0.24, h.y * 0.09, h.z * 0.11), 0.03);
+      d = min(d, min(pod, strut));
+      // Twin rear afterburner exhaust cones & canted rear fins
+      let eq = vec3f(abs(q.x) - h.x * 0.32, q.y + h.y * 0.06, q.z + h.z * 0.92);
+      d = min(d, sdCyl(eq.xzy, h.y * 0.23, h.z * 0.11));
+      let fq = vec3f(abs(q.x) - h.x * 0.66, q.y - h.y * 0.22, q.z + h.z * 0.66);
+      d = min(d, sdBox(fq, vec3f(0.05, h.y * 0.24, h.z * 0.22), 0.02));
+      // Twin tapered neon light-trail streaks behind cruising spinners
+      let sp = A.b.x;
+      if (sp > 0.08) {
+        let trailLen = h.z * (1.35 * sp);
+        let z0 = -h.z * 0.96;
+        let z1 = z0 - trailLen;
+        let tq = vec3f(abs(q.x), q.y + h.y * 0.05, q.z);
+        let tf = clamp((z0 - q.z) / max(trailLen, 0.1), 0.0, 1.0);
+        let tr = mix(0.11, 0.025, tf);
+        d = min(d, sdSeg(tq, vec3f(h.x * 0.46, 0.0, z0), vec3f(h.x * 0.36, 0.0, z1), tr));
+      }
+      return d;
+    }
     default: { return sdBox(q, h, 0.025); }
   }
 }
@@ -825,6 +860,10 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
     let eslot = 14u + u32(ty);
     if (dynBuf[RIG_HDR_V4 + eslot * 2u].y > 0.5) { return evalRigDist(q, eslot).x; }
   }
+  if (ty >= 15 && ty <= 17) {
+    let eslot = 65u + u32(ty - 15);
+    if (dynBuf[RIG_HDR_V4 + eslot * 2u].y > 0.5) { return evalRigDist(q, eslot).x; }
+  }
   if (ty == 8) { return propShape(q, A); }
   if (ty == 9) { return flameShape(q, A); }
   if (ty == 11) {
@@ -840,6 +879,58 @@ fn actorShape(q: vec3f, A: Actor) -> f32 {
   if (ty == 13) { return burstShape(q, A, false); }
   if (ty == 0) { return humanoid(q, ph, A.d.y, A.d.x, false); }
   if (ty == 3) { return humanoid(q, ph, A.d.y, 1.7, false); }
+  if (ty == 15) {
+    // SERVER ADMIN (Ringleader): tall armored sysop + blade-server rack backpack + router halo + uplink staff
+    var d = humanoid(q, ph, A.d.y, 1.25, false);
+    // Twin-column blade-server rack backpack
+    let rack = sdBox(q - vec3f(0.0, 1.28, -0.25), vec3f(0.28, 0.44, 0.14), 0.03);
+    d = min(d, rack);
+    // Dual router antenna masts rising behind shoulders
+    let aq = vec3f(abs(q.x) - 0.22, q.y, q.z + 0.25);
+    d = min(d, sdSeg(aq, vec3f(0.0, 1.66, 0.0), vec3f(0.03, 2.24, -0.04), 0.022));
+    // Floating holographic uplink ring halo above head
+    let hc = q - vec3f(0.0, 2.04 + 0.04 * sin(time() * 4.5 + ph), 0.0);
+    let halo = length(vec2f(length(hc.xz) - 0.38, hc.y)) - 0.032;
+    d = min(d, halo);
+    // Right-hand uplink terminal staff + beacon head
+    let st = sdSeg(q, vec3f(0.38, 0.38, 0.16), vec3f(0.38, 1.96, 0.22), 0.032);
+    let orb = sdBox(q - vec3f(0.38, 2.04, 0.22), vec3f(0.09, 0.11, 0.09), 0.02);
+    return min(d, min(st, orb));
+  }
+  if (ty == 16) {
+    // THIN CLIENT (Underling): compact skeletal terminal-head drone humanoid with CRT head & whip antenna
+    let sp = fract(A.d.y);
+    let sw = sin(ph) * (0.24 * sp + 0.06);
+    let bob = abs(cos(ph)) * 0.05 * sp;
+    // Boxy CRT / thin-client monitor head
+    let hq = q - vec3f(0.0, 1.28 + bob, 0.05);
+    var d = sdBox(hq, vec3f(0.23, 0.19, 0.18), 0.035);
+    // Neck + narrow server-dongle chassis torso
+    d = min(d, sdSeg(q, vec3f(0.0, 1.06 + bob, 0.0), vec3f(0.0, 1.15 + bob, 0.03), 0.055));
+    d = min(d, sdBox(q - vec3f(0.0, 0.84 + bob, 0.0), vec3f(0.15, 0.22, 0.11), 0.03));
+    // Slender articulated arms & legs
+    d = min(d, sdSeg(q, vec3f(0.18, 0.98 + bob, 0.0), vec3f(0.24, 0.62 + bob, 0.14 - sw * 0.6), 0.042));
+    d = min(d, sdSeg(q, vec3f(-0.18, 0.98 + bob, 0.0), vec3f(-0.24, 0.62 + bob, 0.14 + sw * 0.6), 0.042));
+    d = min(d, sdSeg(q, vec3f(0.09, 0.64 + bob, 0.0), vec3f(0.11, 0.05, sw), 0.048));
+    d = min(d, sdSeg(q, vec3f(-0.09, 0.64 + bob, 0.0), vec3f(-0.11, 0.05, -sw), 0.048));
+    // Whip uplink antenna rising off the back of monitor
+    d = min(d, sdSeg(q, vec3f(-0.12, 1.45 + bob, -0.06), vec3f(-0.16, 1.88 + bob, -0.14), 0.016));
+    return d;
+  }
+  if (ty == 17) {
+    // STIM JUNKIE / CHROME FIEND: gaunt hunched street fiend with spine stim-vials & jagged scrap-claw
+    let twitch = sin(time() * 22.0 + ph * 3.0) * 0.025;
+    let hq = vec3f(q.x + twitch * clamp(q.y - 0.8, 0.0, 1.0), q.y, q.z - 0.10 * clamp(q.y - 0.7, 0.0, 1.0));
+    var d = humanoid(hq, ph * 1.18, A.d.y, 0.80, false) * 0.95;
+    // 3 glowing stim-injector canisters bristling from hunched spine
+    let v1 = sdSeg(q, vec3f(0.0, 1.16, -0.12), vec3f(0.0, 1.38, -0.30), 0.045);
+    let v2 = sdSeg(q, vec3f(0.11, 1.24, -0.10), vec3f(0.20, 1.48, -0.26), 0.038);
+    let v3 = sdSeg(q, vec3f(-0.11, 1.24, -0.10), vec3f(-0.20, 1.48, -0.26), 0.038);
+    d = min(d, min(v1, min(v2, v3)));
+    // Oversized jagged scrap-metal shiv/claw bolted onto right forearm
+    let claw = sdBox(q - vec3f(0.27, 0.96, 0.36), vec3f(0.04, 0.06, 0.28), 0.01);
+    return min(d, claw);
+  }
   if (ty == 1) {
     let h = 1.5 + 0.12 * sin(ph * 2.0);
     let c = q - vec3f(0.0, h, 0.0);
@@ -1585,6 +1676,51 @@ fn propSurf(q: vec3f, A: Actor) -> Surf {
         s.emit = pcol * (0.45 + 1.35 * item) * max(em, 0.8);
       }
     }
+  } else if (mat == 14) {
+    // cyberpunk flying spinner: metallic aero hull, glossy canopy, pulsing anti-grav thruster rings,
+    // twin afterburners, dual headlights, full-width crimson tail bar & optional patrol strobe bar
+    let seam = smoothstep(0.03, 0.06, abs(fract(q.z * 0.9) - 0.5));
+    s = Surf(mix(vec3f(0.05, 0.055, 0.075), col * 0.48, 0.58) * (0.88 + 0.12 * seam), vec3f(0.0), 0.44, 0.9, 0.20, 0.82);
+    let isPatrol = A.b.y >= 50.0;
+    let pulse = 0.82 + 0.18 * sin(time() * 14.0 + A.b.y * 2.3);
+    let onPod = abs(q.x) > h.x * 0.60 && abs(abs(q.z) - h.z * 0.50) < h.z * 0.26;
+    if (q.z < -h.z * 0.98) {
+      // glowing crimson-orange neon light-trail streaks behind cruising spinners
+      let sp = max(A.b.x, 0.1);
+      let tf = clamp((-h.z * 0.96 - q.z) / max(h.z * 1.35 * sp, 0.1), 0.0, 1.0);
+      let fade = (1.0 - tf) * (1.0 - tf);
+      s = Surf(vec3f(0.02), vec3f(0.0), 0.0, 0.0, 0.9, 0.0);
+      let tcol = select(vec3f(1.0, 0.12, 0.24), vec3f(0.22, 0.72, 1.0), isPatrol);
+      s.emit = tcol * max(em, 1.0) * (4.6 * fade + 0.55) * pulse;
+    } else if (isPatrol && q.y > h.y * 0.52 && abs(q.z + h.z * 0.08) < h.z * 0.14 && abs(q.x) < h.x * 0.42) {
+      let flash = step(0.5, fract(time() * 3.8 + A.b.y * 0.17));
+      let isLeft = q.x > 0.0;
+      let redOn = select(flash, 1.0 - flash, isLeft);
+      s.alb = vec3f(0.03); s.rough = 0.1;
+      s.emit = mix(vec3f(0.10, 0.45, 1.0), vec3f(1.0, 0.08, 0.18), redOn) * max(em, 1.0) * 5.2;
+    } else if (onPod && q.y < -h.y * 0.22) {
+      // glowing anti-grav repulsor pads beneath the 4 nacelles
+      s.alb = vec3f(0.02); s.rough = 0.2;
+      s.emit = mix(vec3f(0.14, 0.88, 1.0), col, 0.28) * max(em, 1.0) * 3.2 * pulse;
+    } else if (q.y > h.y * 0.16 && abs(q.z + h.z * 0.05) < h.z * 0.44 && abs(q.x) < h.x * 0.54) {
+      // dark reflective aero canopy glass
+      s = Surf(vec3f(0.01, 0.02, 0.032), vec3f(0.0), 0.92, 1.0, 0.05, 0.0);
+    } else if (q.z > h.z * 0.82 && abs(q.x) > h.x * 0.20 && abs(q.y + h.y * 0.06) < h.y * 0.22) {
+      // dual high-beam forward headlights
+      s.emit = vec3f(0.92, 0.97, 1.0) * max(em, 1.0) * 4.8;
+    } else if (q.z < -h.z * 0.86 && abs(abs(q.x) - h.x * 0.32) < h.y * 0.24 && abs(q.y + h.y * 0.06) < h.y * 0.24) {
+      // twin rear plasma afterburner cores
+      s.emit = vec3f(0.28, 0.82, 1.0) * max(em, 1.0) * 5.0 * pulse;
+    } else if (q.z < -h.z * 0.84 && abs(q.y + h.y * 0.04) < h.y * 0.18) {
+      // full-width neon crimson tail-light bar
+      s.emit = vec3f(1.0, 0.08, 0.20) * max(em, 1.0) * 4.4;
+    } else if (onPod && abs(q.x) > h.x * 0.96 && abs(q.y + h.y * 0.12) < h.y * 0.08) {
+      // neon side accent strips along outer hover pods
+      s.emit = col * max(em, 0.9) * 2.4;
+    } else if (onPod) {
+      // dark armored carbon nacelles
+      s = Surf(vec3f(0.045, 0.05, 0.06), vec3f(0.0), 0.18, 0.7, 0.35, 0.75);
+    }
   }
   if (dmg > 0.01) {
     let sc = smoothstep(0.3, 0.8, noise2(q.xy * 6.0 + q.z * 4.0) + dmg * 0.6);
@@ -1709,6 +1845,17 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
       }
     }
   }
+  if (ty >= 15 && ty <= 17) {
+    let eslot = 65u + u32(ty - 15);
+    if (dynBuf[RIG_HDR_V4 + eslot * 2u].y > 0.5) {
+      let er = evalRigDist(q, eslot);
+      if (er.y >= 0.0) {
+        var cs = rigSurfFromPrim(u32(er.y + 0.5), q, normalize(q - vec3f(0.0, 1.0, 0.0)), col, max(0.6, em * 0.5));
+        cs.emit += vec3f(1.0, 0.95, 0.9) * A.b.w * 3.0;
+        return cs;
+      }
+    }
+  }
   var s = Surf(mix(vec3f(0.05, 0.05, 0.06), col * 0.25, 0.35), vec3f(0.0), 0.0, 0.5, 0.4, 0.55);
   if (ty == 8) { return propSurf(q, A); }
   if (ty == 9) {
@@ -1748,6 +1895,66 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
     if (length(c.xz) > 0.45 || (c.z > 0.2 && abs(c.y) < 0.12)) { s.emit = col * em; }
   } else if (ty == 2) {
     if (q.z > 0.6 || (abs(q.x) < 0.05 && q.y > 0.6)) { s.emit = col * em; }
+  } else if (ty == 15) {
+    // SERVER ADMIN surface: obsidian server armor, blinking rack LED matrix on back, glowing halo & staff beacon
+    s = Surf(vec3f(0.04, 0.05, 0.075), vec3f(0.0), 0.15, 0.72, 0.32, 0.78);
+    if (q.y > 1.92) {
+      // Holographic router halo & staff beacon tip
+      s.emit = col * em * 1.45; s.alb = vec3f(0.02);
+    } else if (q.z < -0.14 && q.y > 0.86 && q.y < 1.70) {
+      // Blade-server backpack with blinking green/cyan/amber rack-status LED rows
+      let row = floor(q.y * 14.0);
+      let ledX = fract(q.x * 16.0);
+      let blink = step(0.42, hash21(vec2f(floor(q.x * 16.0), row + floor(time() * 4.5))));
+      let led = step(0.35, ledX) * step(ledX, 0.72) * step(0.32, fract(q.y * 14.0)) * blink;
+      let ledCol = mix(col, vec3f(0.22, 1.0, 0.45), step(0.5, fract(row * 0.37)));
+      s.alb = vec3f(0.03, 0.035, 0.045); s.metal = 0.82;
+      s.emit = ledCol * em * 1.15 * led;
+    } else if (q.y > 1.56 && q.y < 1.72 && q.z > 0.04) {
+      // Wide glowing sysadmin visor
+      s.emit = col * em * 1.3;
+    } else if (q.x > 0.30 && q.z > 0.12) {
+      // Uplink staff shaft trim
+      s.alb = vec3f(0.12, 0.14, 0.18); s.metal = 0.9;
+      if (fract(q.y * 4.0) > 0.78) { s.emit = col * em * 0.9; }
+    }
+  } else if (ty == 16) {
+    // THIN CLIENT surface: weathered putty/slate CRT terminal head with live glowing scanline screen & chest dongle
+    s = Surf(vec3f(0.14, 0.145, 0.15), vec3f(0.0), 0.08, 0.5, 0.48, 0.45);
+    if (q.y > 1.08 && q.y < 1.52) {
+      // Monitor casing
+      s.alb = vec3f(0.22, 0.23, 0.21); s.rough = 0.55; s.metal = 0.18;
+      if (q.z > 0.18 && abs(q.x) < 0.18 && q.y > 1.16 && q.y < 1.42) {
+        // Glowing CRT display face with horizontal scanlines & blinking cursor/status bars
+        let scan = 0.65 + 0.35 * sin(q.y * 110.0 - time() * 14.0);
+        let txt = step(0.38, hash21(vec2f(floor(q.x * 26.0), floor(q.y * 28.0) - floor(time() * 3.0))));
+        s.alb = vec3f(0.01); s.refl = 0.5; s.rough = 0.08;
+        s.emit = col * em * (0.55 + 0.85 * txt) * scan;
+      }
+    } else if (q.y > 1.52) {
+      // Antenna tip ping
+      s.alb = vec3f(0.18); s.metal = 0.8;
+      if (q.y > 1.78) { s.emit = col * em * 1.3; }
+    } else if (abs(q.x) < 0.12 && q.z > 0.07 && q.y > 0.72 && q.y < 0.98) {
+      // Chest network link LED
+      s.emit = col * em * (0.7 + 0.3 * sin(time() * 10.0));
+    }
+  } else if (ty == 17) {
+    // STIM JUNKIE surface: grimy oil-stained rags, rusted jagged scrap-blade & pulsing neon stim vials on spine
+    s = Surf(vec3f(0.085, 0.075, 0.07), vec3f(0.0), 0.04, 0.35, 0.78, 0.18);
+    if (q.z < -0.11 && q.y > 1.12 && q.y < 1.52) {
+      // Pulsing toxic neon stim-injector vials on spine
+      let pulse = 0.75 + 0.25 * sin(time() * 16.0 + q.y * 12.0);
+      s.alb = vec3f(0.04); s.rough = 0.15;
+      s.emit = col * em * 1.45 * pulse;
+    } else if (q.x > 0.20 && q.z > 0.14 && q.y > 0.84 && q.y < 1.10) {
+      // Jagged rusted scrap-blade with heated edge
+      s = Surf(vec3f(0.24, 0.14, 0.09), vec3f(0.0), 0.1, 0.65, 0.45, 0.82);
+      if (q.z > 0.46) { s.emit = vec3f(1.0, 0.38, 0.12) * em * 0.9; }
+    } else if (q.y > 1.56 && q.y < 1.68 && q.z > 0.08) {
+      // Wired manic glowing eyes
+      s.emit = col * em * 1.5;
+    }
   } else {
     s.emit = col * em; s.alb = col * 0.2;
   }
@@ -2742,7 +2949,7 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     s.spec = mix(0.28, 0.86, crown);
     s.rough = clamp(mix(0.76, 0.22 + 0.18 * (1.0 - sheen), crown), 0.12, 0.84);
     s.refl = max(s.refl, 0.18 * sheen);
-  } else {
+  } else if (pat == 6) {
     // 6: marble - veined dark cathedral stone/marble slabs with inlaid geometric border lines
     let t = fract(xz / 2.0); let ti = floor(xz / 2.0);
     let edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
@@ -2766,6 +2973,33 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
     s.spec = 0.92;
     s.rough = clamp(mix(0.58, 0.13 + 0.09 * v1, slab) * (1.0 - 0.25 * inlay), 0.09, 0.65);
     s.refl = 0.26 * slab * (1.0 - 0.3 * inlay);
+  } else {
+    // 7: alley - oil-slick cracked back-alley asphalt, tar patch seams, iridescent slicks & scattered litter
+    let patchId = floor(xz * 0.38);
+    let patchH = hash21(patchId + vec2f(11.4, 3.7));
+    let patchF = fract(xz * 0.38);
+    let pEdge = min(min(patchF.x, 1.0 - patchF.x), min(patchF.y, 1.0 - patchF.y));
+    let tarSeam = 1.0 - smoothstep(0.008, 0.028, pEdge);
+    // Jagged asphalt cracks
+    let cWarp = fbm2_2(xz * 0.9 + vec2f(2.1, 7.3));
+    let crack = 1.0 - smoothstep(0.0, 0.032, abs(sin(xz.x * 1.7 + cWarp * 4.2) * cos(xz.y * 1.4 - cWarp * 3.8)));
+    // Iridescent rainbow oil-slick puddle sheen
+    let oilN = fbm2_2(xz * 0.32 + vec2f(19.3, 6.2));
+    let oil = smoothstep(0.54, 0.76, oilN);
+    let irid = 0.5 + 0.5 * cos(vec3f(0.0, 2.09, 4.18) + (oilN * 14.0 + xz.x * 0.7 + xz.y * 0.5));
+    // Scattered damp scrap / paper litter flecks
+    let litCell = floor(xz * 2.8);
+    let litH = hash21(litCell + vec2f(31.2, 8.9));
+    let litF = fract(xz * 2.8) - vec2f(0.5);
+    let litter = step(0.91, litH) * (1.0 - smoothstep(0.10, 0.18, max(abs(litF.x), abs(litF.y))));
+    let litCol = mix(vec3f(0.32, 0.28, 0.22), vec3f(0.28, 0.12, 0.18), step(0.955, litH));
+    s.alb = col * (0.72 + 0.32 * patchH) * (0.76 + 0.42 * grit) * (1.0 - 0.35 * grime);
+    s.alb = mix(s.alb, vec3f(0.015, 0.015, 0.018), clamp(tarSeam * 0.75 + crack * 0.72, 0.0, 0.85));
+    s.alb = mix(s.alb, s.alb * 0.45 + irid * 0.16, oil * 0.78);
+    s.alb = mix(s.alb, litCol, litter * 0.72);
+    s.spec = mix(0.34, 0.96, max(oil, tarSeam * 0.4));
+    s.rough = clamp(mix(0.78 - 0.14 * grit, 0.08, oil) - 0.18 * tarSeam, 0.06, 0.90);
+    s.refl = max(s.refl, oil * 0.58);
   }
   if (wet > 0.0) {
     let pud = floorPuddle(xz, wet);
@@ -2989,6 +3223,69 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
         s.spec = mix(0.28, 0.72, damp * brick);
         s.rough = clamp(mix(0.88, 0.78 - 0.10 * bGrain, brick) - 0.44 * damp * brick, 0.24, 0.94);
         s.metal = 0.0;
+      } else if (pat == 8) {
+        // 8: graffiti - weathered back-alley cinderblock wall with damp soot & layered cyberpunk spray-paint tags
+        let row = floor(wv * 2.8);
+        let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+        let bx = fract(wu * 1.4 + stag);
+        let by = fract(wv * 2.8);
+        let bid = vec2f(floor(wu * 1.4 + stag), row);
+        let mortar = smoothstep(0.02, 0.055, min(bx, 1.0 - bx)) * smoothstep(0.04, 0.095, min(by, 1.0 - by));
+        let bh = hash21(bid + seed);
+        let grain = noise2(vec2f(wu, wv) * 12.0 + seed);
+        let soot = smoothstep(0.45, 0.88, noise2(vec2f(wu * 1.6, p.y * 0.16 + seed)));
+        let baseWall = mix(col * 0.48, col * (0.82 + 0.30 * bh) * (0.82 + 0.32 * grain), mortar) * (1.0 - 0.34 * soot);
+        s.alb = baseWall;
+        s.spec = 0.26; s.rough = clamp(0.86 - 0.14 * grain, 0.58, 0.95); s.metal = 0.0;
+        // Layered spray-paint graffiti tags & drip stencils across eye-level zone (wv ~ 0.4..3.2m)
+        if (side && wv > 0.35 && wv < 3.45) {
+          let zCell = floor(vec2f(wu * 0.42, wv * 0.45));
+          let zh = hash21(zCell + seed * 0.7);
+          if (zh > 0.34) {
+            let w1 = fbm2_2(vec2f(wu * 1.85, wv * 1.55) + zCell * 3.1);
+            let stroke1 = 1.0 - smoothstep(0.04, 0.19, abs(sin(wu * 3.6 + w1 * 5.8) + cos(wv * 3.2 - w1 * 4.4) * 0.55));
+            let drip = smoothstep(0.62, 0.92, noise2(vec2f(wu * 9.5, wv * 0.55 + zCell.x))) * smoothstep(2.6, 0.6, wv);
+            let mask = clamp((stroke1 * 0.92 + drip * 0.45) * smoothstep(0.35, 0.75, wv) * smoothstep(3.45, 2.8, wv), 0.0, 1.0);
+            let pSel = fract(zh * 13.7);
+            var gCol = vec3f(0.88, 0.12, 0.44);
+            if (pSel > 0.72) { gCol = vec3f(0.55, 0.92, 0.10); }
+            else if (pSel > 0.45) { gCol = vec3f(0.06, 0.78, 0.92); }
+            else if (pSel > 0.22) { gCol = vec3f(0.95, 0.46, 0.08); }
+            let outline = smoothstep(0.18, 0.38, mask) * (1.0 - smoothstep(0.45, 0.68, mask));
+            s.alb = mix(s.alb, vec3f(0.025, 0.022, 0.03), outline * 0.85);
+            s.alb = mix(s.alb, gCol * (0.76 + 0.32 * grain), smoothstep(0.36, 0.72, mask) * 0.88);
+            s.rough = mix(s.rough, 0.52, mask * 0.65);
+          }
+        }
+      } else if (pat == 9) {
+        // 9: shanty - patched mismatched scrap corrugated tin, rusted steel sheets & blue tarp panels
+        let su = vec2f(wu * 0.58, wv * 0.72);
+        let si = floor(su);
+        let sf = fract(su);
+        let sh = hash21(si + seed * 1.3);
+        let edge = min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y));
+        let seam = smoothstep(0.015, 0.045, edge);
+        let rib = select(0.5 + 0.5 * sin(wu * 22.0), 0.5 + 0.5 * sin(wv * 22.0), sh > 0.62);
+        let rN = fbm2_2(vec2f(wu, wv) * 1.6 + si * 2.7);
+        let rustAmt = smoothstep(0.46, 0.78, rN);
+        var sheetCol = col * (0.85 + 0.35 * sh);
+        var isTarp = false;
+        if (sh > 0.78) {
+          // Faded blue/teal plastic tarp patch
+          sheetCol = vec3f(0.08, 0.22, 0.34) * (0.85 + 0.25 * rN);
+          isTarp = true;
+        } else if (sh > 0.52) {
+          // Oxidized industrial green-teal tin sheet
+          sheetCol = vec3f(0.16, 0.24, 0.22) * (0.82 + 0.30 * rib);
+        } else if (sh < 0.22) {
+          // Heavy red-brown rusted iron plate
+          sheetCol = vec3f(0.30, 0.14, 0.08) * (0.78 + 0.32 * rN);
+        }
+        let rustCol = vec3f(0.28, 0.11, 0.05) * (0.72 + 0.38 * noise2(vec2f(wu, wv) * 9.0));
+        s.alb = mix(sheetCol * (0.78 + 0.28 * rib), rustCol, select(rustAmt * 0.62, 0.0, isTarp)) * (0.48 + 0.52 * seam);
+        s.metal = select(mix(0.68, 0.18, rustAmt) * seam, 0.04, isTarp);
+        s.rough = select(clamp(mix(0.34, 0.84, rustAmt), 0.22, 0.90), 0.58 + 0.18 * rN, isTarp);
+        s.spec = select(mix(0.76, 0.24, rustAmt), 0.42, isTarp);
       } else {
         // 0 (and default): panels - recessed steel armor panels with corner rivets, brushed grain & tone/roughness shift
         let puv = select(vec2f(wu, wv), uv, tp == 1);
@@ -3542,10 +3839,15 @@ fn floorBump(xz: vec2f, pat: i32, wet: f32, t: f32) -> vec2f {
     let cb = cobbleInfo(xz);
     // Cobblestone pillow dome curvature + fine stone grain
     g = cb.xy * (0.28 * cb.z) + noise2Grad(xz * 11.0).yz * 0.024;
-  } else {
+  } else if (pat == 6) {
     let tf = fract(xz / 2.0);
     let sj = vec2f(seamSlope1D(tf.x, 0.026), seamSlope1D(tf.y, 0.026));
     g = sj * 0.065 + noise2Grad(xz * 5.0).yz * 0.010;
+  } else {
+    // 7: alley - cracked patch seams + coarse weathered back-alley asphalt aggregate
+    let pf = fract(xz * 0.38);
+    let sj = vec2f(seamSlope1D(pf.x, 0.026), seamSlope1D(pf.y, 0.026));
+    g = sj * 0.075 + noise2Grad(xz * 9.5).yz * 0.038 + noise2Grad(xz * 22.0).yz * 0.020;
   }
   return clamp(g * dry * bf, vec2f(-0.32), vec2f(0.32));
 }
@@ -3640,6 +3942,20 @@ fn applyPrimBump(p: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) {
       let bx = fract(wu * 2.1 + stag);
       let by = fract(wv * 4.2);
       g = vec2f(seamSlope1D(bx, 0.065), seamSlope1D(by, 0.11)) * 0.115 + noise2Grad(vec2f(wu, wv) * 13.0).yz * 0.034;
+    } else if (pat == 8) {
+      // Graffiti cinderblock: mortar joints + coarse spalled concrete
+      let row = floor(wv * 2.8);
+      let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+      let bx = fract(wu * 1.4 + stag);
+      let by = fract(wv * 2.8);
+      g = vec2f(seamSlope1D(bx, 0.052), seamSlope1D(by, 0.09)) * 0.11 + noise2Grad(vec2f(wu, wv) * 11.5).yz * 0.036;
+    } else if (pat == 9) {
+      // Shanty: mismatched corrugated tin ribs + overlapping sheet seams
+      let su = vec2f(wu * 0.58, wv * 0.72);
+      let sf = fract(su);
+      let sh = hash21(floor(su));
+      let ribG = select(vec2f(cos(wu * 22.0) * 0.17, 0.0), vec2f(0.0, cos(wv * 22.0) * 0.17), sh > 0.62);
+      g = ribG + vec2f(seamSlope1D(sf.x, 0.042), seamSlope1D(sf.y, 0.042)) * 0.095 + noise2Grad(vec2f(wu, wv) * 9.0).yz * 0.025;
     } else {
       // Panels: armor seam bevel + corner rivets + brushed grain
       let pu = fract(vec2f(wu, wv) * 0.5);

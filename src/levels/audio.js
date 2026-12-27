@@ -11,6 +11,11 @@ export const MUSIC_TRACKS = {
   foundry:  'assets/music/Chrome Foundry.mp3',
   arcology: 'assets/music/Arcology Atrium.mp3',
   chapel:   'assets/music/Chapel of the Signal.mp3',
+  slums:    'assets/music/The Rust Warren.mp3',
+  class_ronin:      'assets/music/Ronin.mp3',
+  class_netrunner:  'assets/music/Netrunner.mp3',
+  class_gunslinger: 'assets/music/Gunslinger.mp3',
+  class_netsec:     'assets/music/NETSEC.mp3',
 };
 
 // Pick up any edited/regenerated music track filenames saved via SHAPE//STUDIO
@@ -500,6 +505,21 @@ export function createAudio() {
     } else if (ambMode === 'chapel') {
       // Chapel of the Signal: deep resonant fifth cathedral signal drone
       addDrone([[48.99, 'triangle', -3], [73.42, 'sine', 2], [146.83, 'sine', -4]], 180, 0.11);
+    } else if (ambMode === 'slums') {
+      // The Rust Warren: buzzing faulty 60Hz sodium lamp + crackling barrel fires & distant alley clanks
+      addDrone([[58.5, 'sawtooth', -6], [119.2, 'triangle', 4]], 135, 0.095);
+      timers.push(setInterval(() => {
+        if (!ctx || ctx.state !== 'running' || ambVol <= 0.001 || Math.random() > 0.52) return;
+        const dest = pannedOut();
+        if (Math.random() < 0.65) {
+          // Flickering neon ballast buzz-tick
+          noise(dest, 'bandpass', 3200, 1800, 3.0, 0.06, 0.03, 0, 0.004);
+          tone(dest, 'sawtooth', 120, 116, 0.11, 0.022, 0.01, 0.005);
+        } else {
+          // Distant metallic dumpster/pipe clank
+          tone(dest, 'triangle', 340 + Math.random() * 180, 180, 0.22, 0.032, 0, 0.002);
+        }
+      }, 2100));
     } else {
       addDrone([[46.25, 'triangle', -3], [69.37, 'sine', 3]], 120, 0.11);
     }

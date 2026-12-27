@@ -1374,7 +1374,7 @@ function skillTrees(hero, on) {
 }
 
 // ---------------------------------------------------------------- class select (4 distinct classes!)
-export function renderClassSelect(root, sel, onPick) {
+export function renderClassSelect(root, sel, onPick, onPreview) {
   root.innerHTML = '';
   for (const id of CLASS_IDS) {
     const C = CLASSES[id];
@@ -1391,6 +1391,10 @@ export function renderClassSelect(root, sel, onPick) {
       <div class="ctrees">${C.trees.map((t) => `<span>${TREES[t].name}</span>`).join('')}</div>
       <div class="dim">starts with: ${Object.values(h.eq).filter(Boolean).map((it) => it.kind).join(', ')}</div></div>`;
     card.onclick = () => onPick(id);
+    if (onPreview) {
+      card.addEventListener('mouseenter', () => onPreview(id));
+      card.addEventListener('focus', () => onPreview(id));
+    }
     root.appendChild(card);
   }
 }

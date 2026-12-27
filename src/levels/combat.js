@@ -10,7 +10,7 @@ import { MAX_ACTORS, ACTOR_FLOATS, MAX_DLIGHTS, DLIGHT_FLOATS } from '../rendere
 import { Physics } from './physics.js';
 
 // shader actor types
-const A_HUMAN = 0, A_DRONE = 1, A_CRAWLER = 2, A_BRUTE = 3, A_BOLT = 4, A_RING = 5, A_LOOT = 6, A_CHIP = 7, A_BEAM = 14;
+const A_HUMAN = 0, A_DRONE = 1, A_CRAWLER = 2, A_BRUTE = 3, A_BOLT = 4, A_RING = 5, A_LOOT = 6, A_CHIP = 7, A_BEAM = 14, A_ADMIN = 15, A_THINCLIENT = 16, A_JUNKIE = 17;
 
 // projectile shape variants (encoded in A.d.x for A_BOLT)
 export const SH_ORB = 0, SH_TRACER = 1, SH_ARC = 2, SH_RAIL = 3, SH_VIRUS = 4, SH_ROCKET = 5, SH_SHURIKEN = 6, SH_SCAN = 7;
@@ -55,8 +55,11 @@ const ARCH = {
   hacker:    { type: A_HUMAN,   bulk: 0.82, hp: 30,  dmg: 6.0,  speed: 3.1, r: 0.38, range: 11.5, cd: 2.4,  wind: 0.60, xp: 16, armor: 1,  by: 0.95, br: 1.1, hacker: true },
   riot:      { type: A_BRUTE,   bulk: 1.45, hp: 76,  dmg: 8.0,  speed: 2.8, r: 0.58, reach: 1.85, cd: 1.55, wind: 0.46, xp: 20, armor: 10, by: 1.0,  br: 1.25, frontShield: true },
   bomber:    { type: A_DRONE,   bulk: 1.1,  hp: 18,  dmg: 13.0, speed: 5.1, r: 0.48, reach: 1.7,  cd: 0.70, wind: 0.45, xp: 13, armor: 0,  by: 1.35, br: 0.9, bomber: true },
-  commander: { type: A_BRUTE,   bulk: 1.55, hp: 102, dmg: 9.0,  speed: 3.1, r: 0.60, range: 11.0, reach: 1.9, cd: 1.65, wind: 0.50, xp: 34, armor: 8, by: 1.1, br: 1.35, leader: true },
-  spawner:   { type: A_DRONE,   bulk: 1.6,  hp: 68,  dmg: 0,    speed: 0,   r: 0.72, reach: 0,    cd: 3.8,  wind: 0,    xp: 0,  armor: 2,  by: 1.2,  br: 1.35, spawner: true },
+  commander:  { type: A_BRUTE,      bulk: 1.55, hp: 102, dmg: 9.0,  speed: 3.1, r: 0.60, range: 11.0, reach: 1.9, cd: 1.65, wind: 0.50, xp: 34, armor: 8, by: 1.1,  br: 1.35, leader: true },
+  admin:      { type: A_ADMIN,      bulk: 1.25, hp: 96,  dmg: 7.5,  speed: 2.8, r: 0.56, range: 13.0, reach: 1.8, cd: 1.85, wind: 0.52, xp: 38, armor: 7, by: 1.15, br: 1.48, leader: true, admin: true },
+  thinclient: { type: A_THINCLIENT, bulk: 0.78, hp: 17,  dmg: 4.0,  speed: 5.0, r: 0.36, range: 9.2,  reach: 1.35, cd: 1.35, wind: 0.34, xp: 8,  armor: 0, by: 0.85, br: 1.05, thinClient: true },
+  junkie:     { type: A_JUNKIE,     bulk: 0.85, hp: 29,  dmg: 6.4,  speed: 4.8, r: 0.40, reach: 1.55, cd: 0.85, wind: 0.26, xp: 12, armor: 0, by: 0.92, br: 1.12, junkie: true },
+  spawner:    { type: A_DRONE,      bulk: 1.6,  hp: 68,  dmg: 0,    speed: 0,   r: 0.72, reach: 0,    cd: 3.8,  wind: 0,    xp: 0,  armor: 2, by: 1.2,  br: 1.35, spawner: true },
 };
 
 // Squad compositions per theme: { name, leader: [arch, title], minions: [[arch, title, min, max], ...] }
@@ -72,9 +75,10 @@ const SQUAD_TEMPLATES = {
     { leader: ['hacker', 'Black-Market Netrunner'], minions: [['drone', 'Hawker drone', 2, 3], ['bomber', 'Flash ticker', 1, 2]] },
   ],
   vault: [
+    { leader: ['admin', 'Server Admin'], minions: [['thinclient', 'Thin Client', 4, 6]] },
     { leader: ['commander', 'Archive Overseer'], minions: [['drone', 'Sentinel drone', 2, 3], ['gunner', 'Archive warden', 2, 3]] },
     { leader: ['riot', 'Vault Aegis'], minions: [['sniper', 'Laser sentry', 1, 2], ['crawler', 'Data mite', 3, 5]] },
-    { leader: ['hacker', 'ICE Daemon'], minions: [['drone', 'Sentinel drone', 2, 4], ['bomber', 'Logic bomb', 1, 2]] },
+    { leader: ['hacker', 'ICE Daemon'], minions: [['thinclient', 'Thin Client', 3, 4], ['bomber', 'Logic bomb', 1, 2]] },
   ],
   foundry: [
     { leader: ['brute', 'Forge Overseer'], minions: [['crawler', 'Scrap spider', 3, 5], ['bomber', 'Slag drone', 2, 3]] },
@@ -82,6 +86,7 @@ const SQUAD_TEMPLATES = {
     { leader: ['hacker', 'Arc Foreman'], minions: [['thug', 'Foundry bruiser', 2, 3], ['gunner', 'Rivet gunner', 2, 3]] },
   ],
   arcology: [
+    { leader: ['admin', 'Corp SysAdmin'], minions: [['thinclient', 'Corp Thin Client', 3, 5], ['riot', 'Corp Riot Unit', 1, 1]] },
     { leader: ['commander', 'SecOps Commander'], minions: [['riot', 'Corp Riot Unit', 1, 2], ['gunner', 'Security officer', 2, 3], ['sniper', 'Corp rail-sniper', 1, 1]] },
     { leader: ['hacker', 'Exec Netrunner'], minions: [['drone', 'Gardener drone', 2, 3], ['thug', 'Exec bodyguard', 2, 3]] },
     { leader: ['riot', 'Apex Shield-Bearer'], minions: [['gunner', 'Security officer', 2, 4], ['bomber', 'Breach drone', 1, 2]] },
@@ -89,7 +94,13 @@ const SQUAD_TEMPLATES = {
   chapel: [
     { leader: ['commander', 'Signal Archon'], minions: [['thug', 'Signal cultist', 3, 4], ['hacker', 'Choir splicer', 1, 2]] },
     { leader: ['brute', 'Deacon Hulk'], minions: [['crawler', 'Choir crawler', 4, 6], ['bomber', 'Zealot drone', 1, 2]] },
-    { leader: ['hacker', 'Static Prophet'], minions: [['sniper', 'Bell-tower sniper', 1, 2], ['thug', 'Signal cultist', 2, 3]] },
+    { leader: ['admin', 'Node Hierophant'], minions: [['thinclient', 'Choir Terminal', 3, 5], ['thug', 'Signal cultist', 1, 2]] },
+  ],
+  slums: [
+    { leader: ['admin', 'Bootleg Server Admin'], minions: [['thinclient', 'Hijacked Thin Client', 3, 5], ['junkie', 'Stim Junkie', 1, 2]] },
+    { leader: ['brute', 'Chop-Shop Enforcer'], minions: [['junkie', 'Chrome Fiend', 3, 5], ['bomber', 'Pipe-Bomb Drone', 1, 2]] },
+    { leader: ['hacker', 'Alley Ripperdoc'], minions: [['junkie', 'Wired Twitcher', 2, 4], ['gunner', 'Shanty Lookout', 2, 3]] },
+    { leader: ['admin', 'Back-Alley Sysop'], minions: [['thinclient', 'Burner Thin Client', 4, 5]] },
   ],
 };
 
@@ -97,14 +108,16 @@ const SQUAD_TEMPLATES = {
 const ROSTER = {
   drains:   [['crawler', 'Sludge crawler', 5], ['thug', 'Drain scavver', 4], ['bomber', 'Gas ticker', 2], ['brute', 'Sewer hulk', 2]],
   market:   [['thug', 'Tong enforcer', 5], ['gunner', 'Market shooter', 4], ['drone', 'Hawker drone', 3], ['sniper', 'Rooftop marksman', 2]],
-  vault:    [['drone', 'Sentinel drone', 5], ['crawler', 'Data mite', 4], ['gunner', 'Archive warden', 3], ['hacker', 'ICE Daemon', 2]],
+  vault:    [['thinclient', 'Thin Client', 5], ['drone', 'Sentinel drone', 4], ['crawler', 'Data mite', 3], ['gunner', 'Archive warden', 3], ['hacker', 'ICE Daemon', 2]],
   foundry:  [['crawler', 'Scrap spider', 4], ['drone', 'Welder drone', 4], ['bomber', 'Slag drone', 3], ['brute', 'Forge golem', 2]],
-  arcology: [['gunner', 'Security officer', 5], ['riot', 'Corp Riot Unit', 3], ['sniper', 'Corp rail-sniper', 2], ['hacker', 'Exec Netrunner', 2]],
+  arcology: [['gunner', 'Security officer', 5], ['thinclient', 'Corp Thin Client', 3], ['riot', 'Corp Riot Unit', 3], ['sniper', 'Corp rail-sniper', 2], ['hacker', 'Exec Netrunner', 2]],
   chapel:   [['thug', 'Signal cultist', 5], ['crawler', 'Choir crawler', 4], ['hacker', 'Choir splicer', 3], ['brute', 'Deacon hulk', 2]],
+  slums:    [['junkie', 'Chrome Fiend', 6], ['thinclient', 'Hijacked Thin Client', 4], ['thug', 'Alley scrapper', 3], ['gunner', 'Shanty lookout', 2], ['bomber', 'Pipe-Bomb Drone', 2]],
 };
 const BOSS = {
-  drains: ['brute', 'THE PUMP KING'], market: ['commander', 'MADAME LANTERN'], vault: ['drone', 'ARCHIVIST-0'],
+  drains: ['brute', 'THE PUMP KING'], market: ['commander', 'MADAME LANTERN'], vault: ['admin', 'ARCHIVIST-0 // ROOT'],
   foundry: ['brute', 'THE CRUCIBLE'], arcology: ['commander', 'THE GARDENER'], chapel: ['brute', 'THE BROADCAST SAINT'],
+  slums: ['admin', 'ROOT // KINGPIN'],
 };
 const ELITE_WORDS = ['Overclocked', 'Chromed', 'Feral', 'Hardened', 'Volatile', 'Apex'];
 
@@ -632,6 +645,9 @@ export class Sim {
     // Distinct archetype base colors
     let col = [1, 0.16, 0.24];
     if (A.spawner) col = [0.95, 0.18, 0.95];
+    else if (A.admin) col = [0.06, 0.92, 1.0];
+    else if (A.thinClient) col = [0.18, 0.96, 0.72];
+    else if (A.junkie) col = [0.66, 1.0, 0.12];
     else if (A.sniper) col = [1, 0.08, 0.12];
     else if (A.hacker) col = [0.68, 0.25, 1.0];
     else if (A.frontShield) col = [0.25, 0.65, 1.0];
@@ -642,15 +658,16 @@ export class Sim {
     if (o.boss) {
       hp *= 7.2; dmg *= 1.35; armor += 12;
       scale = arch === 'drone' ? 2.6 : 1.72; xp *= 10;
-      col = hex(th.accent === '#ffffff' ? th.neon[0] : th.accent);
+      col = A.admin ? [0.06, 0.95, 1.0] : hex(th.accent === '#ffffff' ? th.neon[0] : th.accent);
     } else if (o.elite) {
       hp *= 1.85; dmg *= 1.16; armor += 5; scale = Math.max(scale, 1.26); xp *= 3.0;
-      col = [1.0, 0.85, 0.2];
+      col = A.admin ? [0.15, 1.0, 0.92] : [1.0, 0.85, 0.2];
       label = `${ELITE_WORDS[Math.floor(this.R() * ELITE_WORDS.length)]} ${name}`;
     } else if (isLeader) {
       hp *= 1.38; dmg *= 1.10; armor += 3; scale = Math.max(scale, 1.16); xp *= 2.1;
-      col = [1.0, 0.68, 0.14];
+      if (!A.admin) col = [1.0, 0.68, 0.14];
     }
+    const packId = (o.pack !== undefined && o.pack >= 0) ? o.pack : (A.admin ? 900 + Math.floor(this.R() * 900) : o.pack);
     const baseMaxHp = Math.max(5, Math.round(hp));
     const baseDmg = dmg;
     const baseArmor = armor;
@@ -668,7 +685,7 @@ export class Sim {
     const e = {
       arch, A, name: label, lvl, x, z, yaw: this.R() * 6.28, phase: this.R() * 10, speed01: 0,
       hp, maxHp: hp, dmg, armor, xp, baseMaxHp, baseDmg, baseArmor, baseXp, scale, col, r: A.r * scale,
-      elite: !!o.elite, boss: !!o.boss, leader: isLeader, pack: o.pack,
+      elite: !!o.elite, boss: !!o.boss, leader: isLeader, pack: packId,
       state: 'idle', t: 0, cd: 0.45 + this.R() * 0.8, flash: 0, kx: 0, kz: 0, aggroT: this.R() * 0.3, dying: 0,
       strafe: this.R() < 0.5 ? 1 : -1, burstLeft: 0,
       // Status debuffs
@@ -677,6 +694,12 @@ export class Sim {
       corrupt: 0, corruptDps: 0, corruptOwner: 0,
       bleed: 0, bleedDps: 0, bleedOwner: 0,
       leaderBuffed: false,
+      adminLinked: false,
+      orphaned: false,
+      provisionCd: 4.5 + this.R() * 2.5,
+      stimRush: 0,
+      stimUsed: false,
+      zigPhase: this.R() * 6.28,
     };
     this.enemies.push(e);
     return e;
@@ -1460,8 +1483,31 @@ export class Sim {
       }
     }
 
-    // Killing a Squad Leader shocks & staggers their pack!
-    if (e.leader && !e.boss) {
+    // Killing a Server Admin triggers KERNEL PANIC across all linked Thin Clients!
+    if (e.A.admin) {
+      this.fx.push({ kind: 'nova', mode: RM_CRASH, x: e.x, z: e.z, yaw: 0, r: 0.6, t: 0, life: 0.6, col: [0.08, 0.92, 1.0], emit: 7, max: 9.5 });
+      this.floaters.push({ x: e.x, y: 2.7, z: e.z, text: 'KERNEL PANIC!', col: '#05d9e8', big: true, t: 0 });
+      this.events('squad_broken', { x: e.x, z: e.z, idx: st.idx });
+      const linked = this.enemies.filter((o) => !o.dying && o !== e && o.pack === e.pack);
+      for (const o of linked) {
+        o.leaderBuffed = false;
+        o.adminLinked = false;
+        if (o.A.thinClient) {
+          o.orphaned = true;
+          o.col = [1.0, 0.22, 0.14];
+          o.stun = Math.max(o.stun || 0, 2.6);
+          this.addBeam(e.x, this.floorY + 1.9 * e.scale, e.z, o.x, this.floorY + 1.3 * o.scale, o.z, [1.0, 0.22, 0.16], 0.045, 0.38, 9);
+          this.floaters.push({ x: o.x, y: 2.0, z: o.z, text: 'HOST LOST!', col: '#ff4a38', t: 0 });
+          const shock = Math.max(4, Math.round(o.maxHp * 0.48));
+          o.hp -= shock;
+          o.flash = 1.0;
+          if (o.hp <= 0) this.kill(o, st);
+        } else {
+          o.stun = Math.max(o.stun || 0, 1.4);
+        }
+      }
+    } else if (e.leader && !e.boss) {
+      // Killing a regular Squad Leader shocks & staggers their pack!
       this.fx.push({ kind: 'nova', mode: RM_CRASH, x: e.x, z: e.z, yaw: 0, r: 0.5, t: 0, life: 0.45, col: [1, 0.78, 0.2], emit: 5, max: 7 });
       this.floaters.push({ x: e.x, y: 2.5, z: e.z, text: 'SQUAD BROKEN!', col: '#ffd02a', big: true, t: 0 });
       this.events('squad_broken', { x: e.x, z: e.z, idx: st.idx });
@@ -1492,7 +1538,7 @@ export class Sim {
     if (R() < Math.min(1, (e.boss ? 1 : e.elite ? 0.9 : e.leader ? 0.7 : 0.38) * (1 + (sc.players - 1) * 0.12))) {
       this.drop(e.x, e.z, 'credits', Math.round((2 + R() * 5) * (1 + d * 0.28) * (e.boss ? 11 : e.elite ? 3 : e.leader ? 2 : 1) * sc.creditMult));
     }
-    const stimChance = Math.min(1, (e.boss ? 1 : e.elite ? 0.3 : e.leader ? 0.16 : 0.04) * sc.lootMult);
+    const stimChance = Math.min(1, (e.boss ? 1 : e.elite ? 0.3 : e.leader ? 0.16 : e.A.junkie ? 0.18 : 0.04) * sc.lootMult);
     if (R() < stimChance) {
       const stimCount = e.boss ? Math.min(sc.players, 1 + Math.floor(sc.players / 2)) : 1;
       for (let i = 0; i < stimCount; i++) this.drop(e.x, e.z, 'stim', 1);
@@ -1970,7 +2016,7 @@ export class Sim {
     const nav = this.nav;
     const anyAlive = alivePlayers.length > 0;
 
-    // Update squad leader LAN aura flags + occasional glowing enemy LAN link beams!
+    // Update squad leader & Server Admin uplink aura flags + glowing LAN link beams!
     const activeLeaders = this._activeLeaders;
     activeLeaders.length = 0;
     for (let i = 0; i < this.enemies.length; i++) {
@@ -1980,12 +2026,20 @@ export class Sim {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       e.leaderBuffed = false;
+      e.adminLinked = false;
       if (e.dying || e.leader || e.boss) continue;
       for (let j = 0; j < activeLeaders.length; j++) {
         const ld = activeLeaders[j];
-        if (ld.pack === e.pack && Math.hypot(ld.x - e.x, ld.z - e.z) < 11) {
+        const linkR = ld.A.admin ? 15.5 : 11;
+        if (ld.pack === e.pack && Math.hypot(ld.x - e.x, ld.z - e.z) < linkR) {
           e.leaderBuffed = true;
-          if (ld.state !== 'idle' && this.R() < dt * 0.45 && this.beams.length < 18) {
+          if (ld.A.admin) {
+            e.adminLinked = true;
+            e.orphaned = false;
+            if (ld.state !== 'idle' && this.R() < dt * 1.55 && this.beams.length < 22) {
+              this.addBeam(ld.x, this.floorY + 1.95 * ld.scale, ld.z, e.x, this.floorY + (e.A.thinClient ? 1.35 : e.A.by) * e.scale, e.z, [0.08, 0.95, 1.0], 0.032, 0.32, 7.5);
+            }
+          } else if (ld.state !== 'idle' && this.R() < dt * 0.45 && this.beams.length < 18) {
             this.addBeam(ld.x, this.floorY + 1.45 * ld.scale, ld.z, e.x, this.floorY + e.A.by * e.scale, e.z, [1, 0.72, 0.16], 0.03, 0.24, 6);
           }
           break;
@@ -2070,13 +2124,62 @@ export class Sim {
       if (!anyAlive) { e.speed01 *= 0.9; continue; }
       if (nearDist > 46) { e.state = 'idle'; e._tgtP = null; continue; }
       e.cd -= dt;
+
+      // Stim Junkie: trigger toxic STIM RUSH overdose burst below 55% HP!
+      if (A.junkie) {
+        if (e.stimRush > 0) {
+          e.stimRush = Math.max(0, e.stimRush - dt);
+          e.hp = Math.max(1, e.hp - e.maxHp * 0.025 * dt);
+        } else if (!e.stimUsed && e.hp < e.maxHp * 0.55 && e.stun <= 0) {
+          e.stimUsed = true;
+          e.stimRush = 3.8;
+          e.col = [0.78, 1.0, 0.16];
+          this.fx.push({ kind: 'nova', mode: RM_WAVE, x: e.x, z: e.z, yaw: 0, r: 0.35, t: 0, life: 0.35, col: [0.66, 1.0, 0.12], emit: 6, max: 2.2 });
+          this.floaters.push({ x: e.x, y: 2.1, z: e.z, text: 'STIM RUSH!', col: '#a8ff1a', t: 0 });
+        }
+      }
+
+      // Server Admin: periodically re-provision destroyed Thin Client underlings!
+      if (A.admin && e.stun <= 0 && nearDist < 22) {
+        e.provisionCd -= dt;
+        if (e.provisionCd <= 0) {
+          e.provisionCd = (e.boss ? 5.6 : 7.8) / Math.max(0.7, this.difficulty || 1.0);
+          let packClients = 0, liveTotal = 0;
+          for (let mi = 0; mi < this.enemies.length; mi++) {
+            const o = this.enemies[mi];
+            if (o.dying) continue;
+            liveTotal++;
+            if (o.pack === e.pack && o.A.thinClient) packClients++;
+          }
+          const wantMax = e.boss ? 5 : (this.scale.players >= 3 ? 4 : 3);
+          const cap = Math.round(44 * this.scale.capMult);
+          if (packClients < wantMax && liveTotal < cap) {
+            const nSpawn = Math.min(wantMax - packClients, e.boss ? 2 : 1);
+            this.fx.push({ kind: 'nova', mode: RM_LAN, x: e.x, z: e.z, yaw: 0, r: 0.4, t: 0, life: 0.48, col: [0.06, 0.95, 1.0], emit: 6.5, max: 3.4 });
+            this.floaters.push({ x: e.x, y: 2.45 * e.scale, z: e.z, text: 'PROVISIONING...', col: '#05d9e8', t: 0 });
+            for (let k = 0; k < nSpawn; k++) {
+              const ang = this.R() * 6.28;
+              const tc = this.spawn('thinclient', 'Thin Client', e.x + Math.cos(ang) * 1.55, e.z + Math.sin(ang) * 1.55, { pack: e.pack });
+              if (tc) {
+                tc.state = 'chase';
+                tc.adminLinked = true;
+                this.addBeam(e.x, this.floorY + 1.95 * e.scale, e.z, tc.x, this.floorY + 1.35, tc.z, [0.08, 0.98, 1.0], 0.05, 0.45, 9);
+              }
+            }
+          }
+        }
+      }
+
       const face = Math.atan2(dx, dz);
       let mx = 0, mz = 0;
-      let spd = A.speed * (e.boss ? 0.92 : 1) * (e.leaderBuffed ? 1.15 : 1) * (1 - (e.slowAmt || 0));
+      const linkSpd = e.adminLinked ? 1.28 : e.orphaned ? 0.72 : (e.leaderBuffed ? 1.15 : 1);
+      const rushSpd = e.stimRush > 0 ? 1.45 : 1;
+      let spd = A.speed * (e.boss ? 0.92 : 1) * linkSpd * rushSpd * (1 - (e.slowAmt || 0));
       if (e.stun > 0 || e.root > 0) spd = 0;
-      const ranged = !!A.range && !(e.boss && dist < 3.5) && !(A.leader && dist < 2.4);
+      const ranged = !!A.range && !(e.boss && dist < 3.5) && !(A.leader && !A.admin && dist < 2.4) && !(A.thinClient && dist < 2.1);
       const reach = (A.reach || 1.5) * e.scale * (e.boss ? 0.8 : 1) + 0.35;
-      const effDmg = e.dmg * (e.leaderBuffed ? 1.18 : 1) * (1 - (e.weakenAmt || 0) / 100);
+      const linkDmg = e.adminLinked ? 1.24 : e.orphaned ? 0.75 : (e.leaderBuffed ? 1.18 : 1);
+      const effDmg = e.dmg * linkDmg * (1 - (e.weakenAmt || 0) / 100);
 
       if (e.state === 'wind') {
         if (e.stun > 0) { e.state = 'chase'; e.tell = 0; e.cd = 0.5; continue; }
@@ -2120,6 +2223,26 @@ export class Sim {
             this.shots.push({ x: e.x + Math.sin(a) * e.r, z: e.z + Math.cos(a) * e.r, y: 1.3 * e.scale, vx: Math.sin(a) * 28, vz: Math.cos(a) * 28, life: 1.2, dmg: effDmg, mine: false, col: [1, 0.15, 0.18], shape: SH_RAIL });
             this.addBeam(e.x, this.floorY + 1.3 * e.scale, e.z, e.x + Math.sin(a) * 15, this.floorY + 1.3, e.z + Math.cos(a) * 15, [1, 0.2, 0.2], 0.06, 0.18, 9);
             this.events('enemy_fire', { sniper: true, x: e.x, z: e.z });
+          } else if (A.admin) {
+            // Server Admin fires twin cyan virus packets AND overclocks its linked Thin Clients!
+            const n = e.boss ? (4 + this.scale.players) : 2;
+            this.events('enemy_fire', { hacker: true, x: e.x, z: e.z });
+            for (let i = 0; i < n; i++) {
+              const a = Math.atan2(dx, dz) + (i - (n - 1) / 2) * 0.22;
+              this.shots.push({ x: e.x + Math.sin(a) * e.r, z: e.z + Math.cos(a) * e.r, y: 1.55 * e.scale, vx: Math.sin(a) * 12.5, vz: Math.cos(a) * 12.5, life: 2.4, dmg: effDmg * (e.boss ? 0.75 : 0.85), mine: false, col: [0.08, 0.95, 1.0], shape: SH_VIRUS });
+            }
+            for (let mi = 0; mi < this.enemies.length; mi++) {
+              const o = this.enemies[mi];
+              if (!o.dying && o.pack === e.pack && o.A.thinClient) {
+                o.cd = Math.max(0.05, o.cd - 0.45);
+                if (this.beams.length < 22) this.addBeam(e.x, this.floorY + 1.95 * e.scale, e.z, o.x, this.floorY + 1.35 * o.scale, o.z, [0.1, 1.0, 0.95], 0.04, 0.22, 8.5);
+              }
+            }
+          } else if (A.thinClient) {
+            // Thin Client fires rapid micro-arc data ping!
+            const a = Math.atan2(dx, dz) + (e.orphaned ? (this.R() - 0.5) * 0.45 : (this.R() - 0.5) * 0.08);
+            this.events('enemy_fire', { x: e.x, z: e.z });
+            this.shots.push({ x: e.x + Math.sin(a) * e.r, z: e.z + Math.cos(a) * e.r, y: 1.25 * e.scale, vx: Math.sin(a) * 13.5, vz: Math.cos(a) * 13.5, life: 1.8, dmg: effDmg, mine: false, col: e.orphaned ? [1.0, 0.28, 0.16] : [0.18, 0.96, 0.78], shape: SH_ARC });
           } else {
             const n = e.boss ? (5 + this.scale.players) : (A.burst || (e.leader ? 3 : 1));
             const shape = A.type === A_DRONE ? SH_ORB : SH_TRACER;
@@ -2133,7 +2256,7 @@ export class Sim {
             }
           }
           e.state = 'chase';
-          e.cd = A.cd * (e.boss ? 0.68 : 1) * (0.8 + this.R() * 0.4);
+          e.cd = A.cd * (e.boss ? 0.68 : 1) * (e.stimRush > 0 ? 0.72 : 1) * (0.8 + this.R() * 0.4);
         }
       } else {
         const los = dist < 18 && (e.losT = (e.losT || 0) - dt) <= 0 ? (e.losT = 0.25, e.los = nav.los(e.x, e.z, targetP.x, targetP.z, 0.05)) : e.los;
@@ -2158,6 +2281,12 @@ export class Sim {
           }
         } else if (los && dist < 7) {
           mx = dx / dist; mz = dz / dist;
+          if (A.junkie && dist > 1.8) {
+            // Erratic wired zig-zag rush!
+            const zig = Math.sin(this.time * (e.stimRush > 0 ? 8.5 : 5.4) + e.zigPhase) * 0.62;
+            mx += (dz / dist) * zig;
+            mz -= (dx / dist) * zig;
+          }
         } else {
           const f = this.flowDir(e.x, e.z);
           if (f) { mx = f[0]; mz = f[1]; }
@@ -2380,11 +2509,12 @@ export class Sim {
     const total = Math.min(54, Math.round((8 + w * 3.4) * (this.scale.countMult || 1)));
     const pool = [
       ['thug', 'Street Punk', 4],
+      ['junkie', 'Stim Junkie', 4],
       ['gunner', 'Neon Gunman', 3],
       ['drone', 'Security Drone', 2],
       ['crawler', 'Spider-Bot', 2],
     ];
-    if (w >= 2) { pool.push(['brute', 'Chrome Brute', 2], ['hacker', 'Net Hacker', 2], ['riot', 'Riot Trooper', 2]); }
+    if (w >= 2) { pool.push(['brute', 'Chrome Brute', 2], ['hacker', 'Net Hacker', 2], ['riot', 'Riot Trooper', 2], ['thinclient', 'Thin Client', 3]); }
     if (w >= 3) { pool.push(['sniper', 'Rooftop Sniper', 2], ['bomber', 'Volatile Bomber', 2]); }
     const pick = () => {
       const tot = pool.reduce((a, p) => a + p[2], 0);
@@ -2395,9 +2525,14 @@ export class Sim {
 
     const nLeaders = w >= 2 ? Math.min(4, Math.floor(w / 2) + (this.scale.players >= 3 ? 1 : 0)) : 0;
     for (let i = 0; i < nLeaders; i++) {
-      ry.pending.push({ arch: 'commander', name: 'Syndicate Captain', leader: true, pack: 500 + w * 10 + i });
+      const isAdmin = (i % 2 === 1) || (w % 2 === 0 && i === 0);
+      const packId = 500 + w * 10 + i;
+      ry.pending.push({ arch: isAdmin ? 'admin' : 'commander', name: isAdmin ? 'Server Admin' : 'Syndicate Captain', leader: true, pack: packId });
+      if (isAdmin) {
+        for (let tc = 0; tc < 3; tc++) ry.pending.push({ arch: 'thinclient', name: 'Thin Client', pack: packId });
+      }
     }
-    for (let i = nLeaders; i < total; i++) {
+    for (let i = ry.pending.length; i < total; i++) {
       const r = pick();
       const elite = w >= 2 && R() < Math.min(0.26, 0.07 + w * 0.025);
       ry.pending.push({ arch: r[0], name: r[1], elite, pack: nLeaders ? 500 + w * 10 + (i % nLeaders) : -1 });
@@ -2655,7 +2790,8 @@ export class Sim {
       put(e.x, y, e.z, A.type, e.yaw, e.phase, sc, flash, col, emit, A.bulk || 1, Math.min(0.95, e.speed01) + flag, A.br * sc, A.by * sc);
       // Leader or Gauntlet Spawner Pod ground ring!
       if ((e.leader || A.spawner) && !e.dying) {
-        put(e.x, fy, e.z, A_RING, T * (A.spawner ? 2.4 : 1.2), A.spawner ? RM_CRASH : RM_LAN, 1, 0, A.spawner ? COL_SPAWNER : (e.boss ? col : COL_LEADER_RING), A.spawner ? 4.2 : 3.0, e.r + 0.55, 1, e.r + 0.9, 0.22);
+        const ringCol = A.spawner ? COL_SPAWNER : (A.admin ? [0.06, 0.92, 1.0] : (e.boss ? col : COL_LEADER_RING));
+        put(e.x, fy, e.z, A_RING, T * (A.spawner ? 2.4 : A.admin ? 1.8 : 1.2), A.spawner ? RM_CRASH : RM_LAN, 1, 0, ringCol, A.spawner ? 4.2 : 3.2, e.r + 0.55, 1, e.r + 0.9, 0.22);
       }
     }
 

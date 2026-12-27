@@ -146,6 +146,30 @@
       "file": "assets/rigs/enemy_boss.json"
     },
     {
+      "id": "enemy_admin",
+      "name": "Server Admin (Ringleader)",
+      "category": "enemy",
+      "targetSlot": 4,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_admin.json"
+    },
+    {
+      "id": "enemy_thinclient",
+      "name": "Thin Client (Underling)",
+      "category": "enemy",
+      "targetSlot": 5,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_thinclient.json"
+    },
+    {
+      "id": "enemy_junkie",
+      "name": "Stim Junkie (Chrome Fiend)",
+      "category": "enemy",
+      "targetSlot": 6,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_junkie.json"
+    },
+    {
       "id": "gear_head_visor",
       "name": "Head: Cyber Visor",
       "category": "gear",

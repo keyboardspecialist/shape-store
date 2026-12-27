@@ -3,7 +3,7 @@
 // into the renderer's GPU storage buffer each frame (animated players + weapons + enemies).
 import {
   RIG_MAX_SLOTS, RIG_MAX_PRIMS,
-  RIG_SLOT_PLAYERS, RIG_SLOT_WEAPONS, RIG_SLOT_ENEMIES, RIG_SLOT_GEAR, RIG_SLOT_PROPS, RIG_SLOT_LOOT,
+  RIG_SLOT_PLAYERS, RIG_SLOT_WEAPONS, RIG_SLOT_ENEMIES, RIG_SLOT_ENEMIES_EXT, RIG_SLOT_GEAR, RIG_SLOT_PROPS, RIG_SLOT_LOOT,
   sampleClipPose, proceduralPose, blendPoses, packRigPrimitives,
 } from './rig.js';
 import { buildLootVisual } from './loot_sdf.js';
@@ -53,7 +53,7 @@ export function createRigRuntime() {
           const slot = rig.targetSlot | 0;
           if (rig.category === 'class' && slot >= 0 && slot <= 3) classRigs.set(slot, rig);
           else if (rig.category === 'weapon' && slot >= 1 && slot <= 10) weaponRigs.set(slot, rig);
-          else if (rig.category === 'enemy' && slot >= 0 && slot <= 3) enemyRigs.set(slot, rig);
+          else if (rig.category === 'enemy' && slot >= 0 && slot <= 6) enemyRigs.set(slot, rig);
           else if (rig.category === 'gear' && slot >= 1 && slot <= 16) gearRigs.set(slot, rig);
           else if (rig.category === 'prop' && slot >= 1 && slot <= 15) propRigs.set(slot, rig);
         } catch (_) { /* skip bad rig */ }
@@ -157,11 +157,12 @@ export function createRigRuntime() {
       cursor += res.count;
     }
 
-    // 3. Custom enemies (slots 14..17)
+    // 3. Custom enemies (slots 14..17 for ty 0..3; slots 65..67 for ty 15..17)
     for (const [ety, rig] of enemyRigs.entries()) {
       const pose = rig.clips?.idle ? sampleClipPose(rig, 'idle', simTime) : {};
       const res = packRigPrimitives(rig, pose, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
-      writeHeader(RIG_SLOT_ENEMIES + ety, cursor, res.count, res.bound);
+      const gpuSlot = ety <= 3 ? (RIG_SLOT_ENEMIES + ety) : (RIG_SLOT_ENEMIES_EXT + (ety - 4));
+      writeHeader(gpuSlot, cursor, res.count, res.bound);
       cursor += res.count;
     }
 

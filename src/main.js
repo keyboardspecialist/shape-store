@@ -408,11 +408,12 @@ function applyRules(src) {
 
 function regenerateCity() {
   weapons.clear();
-  cityLife.clear();
+  cityLife.clear(true);
   scene.lots = layoutCity(state.city, scene.grammar.types);
   // converted lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) e.l = null;
   nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+  if (cityLife.skyTraffic > 0) cityLife.populateSkyways(state.city, cityLife.skyTraffic);
   select(-1);
   dirty = true;
 }
@@ -513,7 +514,24 @@ function spawnLifeAt(target, mode = state.mode) {
   if (!target) return;
   if (mode === 'people') cityLife.spawnPerson(target, state.city);
   else if (mode === 'cars') cityLife.spawnCar(target, state.city, false);
+  else if (mode === 'flyers') cityLife.spawnFlyer(target, state.city);
   else if (mode === 'props') cityLife.spawnProp(cityLife.propKind, target);
+}
+
+function lifeTarget(ray, mode = state.mode) {
+  if (mode === 'flyers') {
+    const t = weaponTarget(ray);
+    if (t && Math.hypot(t[0] - ray.ro[0], t[1] - ray.ro[1], t[2] - ray.ro[2]) < 180) {
+      return [t[0], Math.max(18, t[1] + 5), t[2]];
+    }
+    const dist = 55;
+    return [
+      ray.ro[0] + ray.rd[0] * dist,
+      Math.max(18, Math.min(126, ray.ro[1] + ray.rd[1] * dist)),
+      ray.ro[2] + ray.rd[2] * dist,
+    ];
+  }
+  return weaponTarget(ray);
 }
 
 function weaponTarget(ray) {
@@ -648,7 +666,7 @@ canvas.addEventListener('pointerdown', (e) => {
   drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
   if (isBrush() && e.button === 0) startStroke(e);
   else if (isLife() && e.button === 0) {
-    const t = weaponTarget(rayFromScreen(e.clientX, e.clientY));
+    const t = lifeTarget(rayFromScreen(e.clientX, e.clientY));
     if (t) { spawnLifeAt(t); lifeDragLast = t.slice(); }
   } else if (isWeapon() && e.button === 0) {
     state.firing = true;
@@ -1152,17 +1170,27 @@ function buildUI() {
     b.addEventListener('click', () => setMode(t.id));
     lb.appendChild(b);
   }
-  selectBox($('#lifeOpts'), 'prop type', PROP_KINDS, () => cityLife.propKind, (x) => (cityLife.propKind = x));
+  const lo = $('#lifeOpts');
+  skyTrafficCtrl = slider(lo, 'sky traffic', 0, 56, 2, () => cityLife.skyTraffic, (x) => cityLife.setSkyTraffic(x, state.city));
+  selectBox(lo, 'prop type', PROP_KINDS, () => cityLife.propKind, (x) => (cityLife.propKind = x));
   $('#populateBtn').addEventListener('click', () => {
     cityLife.populateStreets(state.city, cam.pos);
+    if (cityLife.skyTraffic === 0) {
+      cityLife.setSkyTraffic(36, state.city);
+      skyTrafficCtrl.sync();
+    }
     const c = cityLife.countSummary();
-    flash(`populated: ${c.cars} cars · ${c.people} people · ${c.props} props`);
+    flash(`populated: ${c.flyers} flyers · ${c.cars} cars · ${c.people} people · ${c.props} props`);
   });
-  $('#clearLifeBtn').addEventListener('click', () => { cityLife.clear(); flash('cleared props & crowd'); });
+  $('#clearLifeBtn').addEventListener('click', () => {
+    cityLife.clear(false);
+    skyTrafficCtrl.sync();
+    flash('cleared props, traffic & crowd');
+  });
 
   $('#voxBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) voxelizeLot(l); });
   $('#regen').addEventListener('click', regenerateCity);
-  $('#clear').addEventListener('click', () => { weapons.clear(); cityLife.clear(); scene.lots = []; select(-1); dirty = true; });
+  $('#clear').addEventListener('click', () => { weapons.clear(); cityLife.clear(false); if (skyTrafficCtrl) skyTrafficCtrl.sync(); scene.lots = []; select(-1); dirty = true; });
   $('#reseed').addEventListener('click', () => { const l = lotById(state.selected); if (l) { l.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } });
   $('#grabBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) startGrab(l); });
   $('#focusBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) focusLot(l); });
@@ -1258,6 +1286,7 @@ const MODE_CATS = () => [
   { name: 'Living city', ids: LIFE_TOOL_IDS },
   { name: 'Brushes', ids: TOOLS.map((t) => t.id) },
 ];
+let skyTrafficCtrl = null;
 let padLifeLast = null;
 const cityPad = createCityGamepad({
   onConnect: (info) => {
@@ -1377,9 +1406,15 @@ function updateCityGamepad(dt, now) {
       for (const s of typeSelects) s.sync();
       flash(`emplace: ${state.place.type}`);
     } else if (isLife()) {
-      const ki = (PROP_KINDS.indexOf(cityLife.propKind) + step + PROP_KINDS.length) % PROP_KINDS.length;
-      cityLife.propKind = PROP_KINDS[ki];
-      flash(`prop: ${cityLife.propKind}`);
+      if (state.mode === 'flyers') {
+        cityLife.setSkyTraffic(cityLife.skyTraffic + step * 4, state.city);
+        if (skyTrafficCtrl) skyTrafficCtrl.sync();
+        flash(`sky traffic: ${cityLife.skyTraffic}`);
+      } else {
+        const ki = (PROP_KINDS.indexOf(cityLife.propKind) + step + PROP_KINDS.length) % PROP_KINDS.length;
+        cityLife.propKind = PROP_KINDS[ki];
+        flash(`prop: ${cityLife.propKind}`);
+      }
     } else if (state.selected >= 0) {
       const lot = lotById(state.selected);
       if (lot) {
@@ -1443,10 +1478,10 @@ function updateCityGamepad(dt, now) {
     }
   } else if (isLife()) {
     if (pad.fireJust) {
-      const t = weaponTarget(ray);
+      const t = lifeTarget(ray);
       if (t) { spawnLifeAt(t); padLifeLast = t.slice(); cityPad.rumble(0.2, 0.25, 60); }
     } else if (pad.fire && padLifeLast && (state.mode === 'people' || state.mode === 'props')) {
-      const t = weaponTarget(ray);
+      const t = lifeTarget(ray);
       const minD = state.mode === 'people' ? 2.4 : 3.2;
       if (t && Math.hypot(t[0] - padLifeLast[0], t[1] - padLifeLast[1], t[2] - padLifeLast[2]) >= minD) {
         spawnLifeAt(t); padLifeLast = t.slice();
@@ -1506,7 +1541,7 @@ function frame(now) {
     if (t) weapons.holdBeam(t, dt);
   }
   weapons.update(dt);
-  if (cityLife.hasActive()) cityLife.update(dt, state.city, lifeEnv);
+  if (cityLife.hasActive() || cityLife.skyTraffic > 0) cityLife.update(dt, state.city, lifeEnv);
 
   // throttle scene rebuilds slightly during rapid continuous weapon carving
   if (dirty && (!weapons.hasActive() || now - lastRebuild > 85)) rebuild();
@@ -1534,7 +1569,8 @@ function frame(now) {
       state.cursor = preview(scene.paint, state.mode, hit, state.brush, erase, P.cell, P.floor);
     }
   } else if ((isWeapon() || isLife()) && state.mouse) {
-    const t = weaponTarget(rayFromScreen(state.mouse.x, state.mouse.y));
+    const ray = rayFromScreen(state.mouse.x, state.mouse.y);
+    const t = isLife() ? lifeTarget(ray) : weaponTarget(ray);
     if (t) {
       if (isWeapon()) {
         const wp = WEAPONS.find((w) => w.id === state.mode);
@@ -1545,8 +1581,8 @@ function frame(now) {
           color: 1,
         };
       } else {
-        const r = state.mode === 'cars' ? 2.2 : state.mode === 'people' ? 0.65 : 1.0;
-        const h = state.mode === 'cars' ? 1.6 : 1.9;
+        const r = state.mode === 'flyers' ? 2.6 : state.mode === 'cars' ? 2.2 : state.mode === 'people' ? 0.65 : 1.0;
+        const h = state.mode === 'flyers' ? 1.5 : state.mode === 'cars' ? 1.6 : 1.9;
         state.cursor = {
           min: [t[0] - r, Math.max(0.05, t[1]), t[2] - r],
           max: [t[0] + r, Math.max(0.05, t[1]) + h, t[2] + r],

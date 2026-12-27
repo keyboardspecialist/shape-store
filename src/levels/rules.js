@@ -39,6 +39,7 @@ export function installLevelRules(G) {
     foundry:  [4, 0, 5, 6],
     arcology: [0, 1, 2, 7, 6],
     chapel:   [3, 4, 7, 6],
+    slums:    [5, 3, 2],
   };
   const holoSeed = (s, kinds) => {
     const pool = kinds || HOLO_BY_THEME[s.attr.themeId] || [0, 1, 2, 3, 4, 5, 6, 7];
@@ -149,6 +150,17 @@ export function installLevelRules(G) {
     s.at(-0.03, 1.7, -0.03, s.w + 0.06, 0.08, s.d + 0.06).neon('#ffb05a', { emit: 2.2 });
     s.at(-0.1, h - 0.12, -0.1, s.w + 0.2, 0.26, s.d + 0.2).box('metal', { color: L.trim });
     s.at(-0.04, h + 0.14, -0.04, s.w + 0.08, 0.52, s.d + 0.08).prism('metal', { color: '#241c2c', pattern: 'ribbed' });
+  });
+  G.rule('Pillar_slums', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'graffiti' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Patchwork corrugated tin jacket + rusty rebar collar + jury-rigged junction box & crooked neon tube
+    s.at(-0.07, 0, -0.07, s.w + 0.14, 1.35, s.d + 0.14).box('metal', { color: '#463830', pattern: 'shanty' });
+    s.at(-0.08, 2.35, -0.08, s.w + 0.16, 0.24, s.d + 0.16).box('metal', { color: '#3a2c24', pattern: 'rust' });
+    s.at(-0.1, h - 0.14, -0.1, s.w + 0.2, 0.28, s.d + 0.2).box('metal', { color: L.trim, pattern: 'rust' });
+    if (s.chance(0.55)) s.at(-0.06, 2.75, -0.06, 0.06, 1.15, 0.06).neon(neonOf(s, 1), { emit: 2.3 });
   });
 
   // wall decoration: one cell is a [T, h, 0] piece of the inner wall face (room side is -z)
@@ -295,6 +307,27 @@ export function installLevelRules(G) {
     if (c.ix % 3 === 2) c.light(c.attr.theme.light, 7, 0.5, [c.w / 2, 3, -1]);
   });
 
+  // SLUMS: graffiti cinderblock + patched tin sheets, tangled overhead power wires, busted junction boxes & bare sodium/neon tubes
+  G.rule('WallDeco_slums', (c) => {
+    // Sagging tangled black power cables across the upper alley wall
+    inner(c, 0, 3.85, c.w, 0.07, 0.07).cyl('dark', { axis: 'x' });
+    inner(c, 0, 3.62, c.w, 0.05, 0.05).cyl('dark', { axis: 'x' });
+    if (c.chance(0.45)) {
+      // Patchwork corrugated tin repair sheet bolted onto the cinderblock wall
+      inner(c, 0.18, 0.05, c.w - 0.36, 2.15, 0.1).box('metal', { color: '#4a3d35', pattern: 'shanty' });
+    } else if (c.chance(0.42)) {
+      // Rusty breaker box + vertical conduit + jury-rigged glowing neon tube
+      inner(c, 0.35, 1.25, 0.68, 0.92, 0.22).box('metal', { color: '#38302c', pattern: 'rust' });
+      inner(c, 0.66, 0.0, 0.08, 3.85, 0.12).cyl('metal', { color: '#4c3e36', pattern: 'rust' });
+      inner(c, 1.25, 2.55, 1.35, 0.08, 0.08).neon(neonOf(c), { emit: 2.6 });
+    } else if (c.chance(0.32)) {
+      // Makeshift corrugated rain overhang awning + warm bare sodium bulb
+      inner(c, 0.08, 2.95, c.w - 0.16, 0.14, 0.68).box('metal', { color: '#3e3a38', pattern: 'shanty' });
+      inner(c, c.w * 0.5 - 0.08, 2.78, 0.16, 0.16, 0.16).sphere('neon', { color: '#ff9a38', emit: 3.0 });
+    }
+    if (c.ix % 3 === 1) c.light(c.attr.theme.light, 7.5, 0.55, [c.w / 2, 2.8, -1.1]);
+  });
+
   // ------------------------------------------------------------- doors (themed per area)
   G.rule('Door', (s) => themed('Door', s));
   G.rule('Door_default', (s) => {
@@ -364,6 +397,30 @@ export function installLevelRules(G) {
       if (vault) s.at(0, WALL - 0.82, -0.46, s.w, 0.2, 0.05).box('metal', { pattern: 'hazard' });
     }
     s.light(col, 6.5, vault ? 1.2 : 0.7, [s.w / 2, 2.3, -0.8]);
+  });
+
+  // SLUMS: jury-rigged alley gate with rusted I-beam posts, patched corrugated lintel, sagging wire & naked sodium bulb
+  G.rule('Door_slums', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Mismatched rusty steel & cinderblock jambs
+    s.at(-0.46, 0, -0.34, 0.46, h, 0.68).box('metal', { color: '#382c26', pattern: 'rust' });
+    s.at(s.w, 0, -0.34, 0.46, h, 0.68).box('metal', { color: '#3c3430', pattern: 'shanty' });
+    s.at(-0.14, 0.25, -0.38, 0.06, h - 0.6, 0.06).neon(col, { emit: 2.2 });
+    s.at(s.w + 0.08, 0.25, -0.38, 0.06, h - 0.6, 0.06).neon(neonOf(s, 1), { emit: 2.0 });
+    if (!cut) {
+      // Patched corrugated steel header + crooked overhead pipe + hazard warning stencil
+      s.at(-0.5, WALL - 0.88, -0.44, s.w + 1.0, 0.88, 0.88).box('metal', { color: '#463830', pattern: 'shanty' });
+      s.at(-0.4, WALL - 0.98, -0.22, s.w + 0.8, 0.12, 0.44).box('metal', { color: '#2b2420', pattern: 'rust' });
+      // Bare dangling sodium cage-bulb + crooked spray sign
+      s.at(s.w / 2 - 0.1, WALL - 1.16, -0.38, 0.2, 0.2, 0.2).sphere('neon', { color: '#ff9a38', emit: 3.2 });
+      s.at(s.w * 0.2, WALL - 0.62, -0.48, s.w * 0.6, 0.34, 0.06).box('sign', { color: col, emit: 2.6 });
+      if (vault) s.at(0, WALL - 0.92, -0.46, s.w, 0.22, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(vault ? L.accent : '#ff9a38', 7, vault ? 1.2 : 0.75, [s.w / 2, 2.3, -0.8]);
   });
 
   // VAULT: beveled security bulkhead doorway with fiber-optic lock strips & keypad
@@ -467,6 +524,30 @@ export function installLevelRules(G) {
       if (vault) s.at(0, WALL - 0.88, -0.4, s.w, 0.2, 0.05).neon(L.accent, { emit: 3.0 });
     }
     s.light(col, 6.5, vault ? 1.2 : 0.7, [s.w / 2, 2.3, -0.8]);
+  });
+
+  // SLUMS: jury-rigged alley gate with rusted I-beam posts, patched corrugated lintel, sagging wire & naked sodium bulb
+  G.rule('Door_slums', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Mismatched rusty steel & cinderblock jambs
+    s.at(-0.46, 0, -0.34, 0.46, h, 0.68).box('metal', { color: '#382c26', pattern: 'rust' });
+    s.at(s.w, 0, -0.34, 0.46, h, 0.68).box('metal', { color: '#3c3430', pattern: 'shanty' });
+    s.at(-0.14, 0.25, -0.38, 0.06, h - 0.6, 0.06).neon(col, { emit: 2.2 });
+    s.at(s.w + 0.08, 0.25, -0.38, 0.06, h - 0.6, 0.06).neon(neonOf(s, 1), { emit: 2.0 });
+    if (!cut) {
+      // Patched corrugated steel header + crooked overhead pipe + hazard warning stencil
+      s.at(-0.5, WALL - 0.88, -0.44, s.w + 1.0, 0.88, 0.88).box('metal', { color: '#463830', pattern: 'shanty' });
+      s.at(-0.4, WALL - 0.98, -0.22, s.w + 0.8, 0.12, 0.44).box('metal', { color: '#2b2420', pattern: 'rust' });
+      // Bare dangling sodium cage-bulb + crooked spray sign
+      s.at(s.w / 2 - 0.1, WALL - 1.16, -0.38, 0.2, 0.2, 0.2).sphere('neon', { color: '#ff9a38', emit: 3.2 });
+      s.at(s.w * 0.2, WALL - 0.62, -0.48, s.w * 0.6, 0.34, 0.06).box('sign', { color: col, emit: 2.6 });
+      if (vault) s.at(0, WALL - 0.92, -0.46, s.w, 0.22, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(vault ? L.accent : '#ff9a38', 7, vault ? 1.2 : 0.75, [s.w / 2, 2.3, -0.8]);
   });
 
   // ------------------------------------------------------------- rooms
@@ -850,6 +931,14 @@ export function installLevelRules(G) {
       else s.at(x, 0, z, 0.6, 0.55, 0.6).body('crate', { color: '#4a3424' });
     }
   });
+  G.rule('Clutter_slums', (s) => {
+    const pick = s.choose([[4, 'barrel'], [3, 'crate'], [2, 'explosive'], [2, 'terminal'], [2, 'toxic']]);
+    if (pick === 'terminal') { s.at(0.7, 0, T - 1.1, 0.95, 1.2, 0.7).body('terminal', { color: s.choose(['#a8ff1a', '#ff3b6b', '#05d9e8']) }); return; }
+    for (const [x, z] of along(s, s.randi(1, 3), 0.75, 0.75)) {
+      if (pick === 'crate') s.at(x, 0, z, 0.75, 0.65, 0.75).body('crate', { color: s.choose(['#5a4430', '#44483a', '#4a342c']) });
+      else s.at(x, 0, z, 0.72, pick === 'explosive' ? 1.0 : 1.05, 0.72).body(pick, { color: s.choose(['#524034', '#3c483c', '#5a362c']) });
+    }
+  });
   G.rule('RobotArm', (s) => {
     const h = s.attr.cut ? 1.2 : 2.6;
     s.at(1.0, 0, 1.4, 1.0, 0.5, 1.0).cyl('metal', { color: '#d08a1a', pattern: 'hazard' });
@@ -1176,6 +1265,139 @@ export function installLevelRules(G) {
     s.at(0.75, 1.0, 0.95, 1.5, 0.25, 1.1).box('metal', { color: '#2a2622' });
     s.at(0.78, 0.92, 0.93, 1.44, 0.06, 0.04).neon(L.accent, { emit: 3.5 });
     s.light(L.accent, 8, 1.6, [T / 2, 1.5, T / 2]);
+  });
+
+  // ------------------------------------------------------------- slum / back-alley dystopia props
+  G.rule('ShantyLeanTo', (s) => {
+    const h = tall(s, 2.75);
+    const col = neonOf(s);
+    // Patched corrugated tin lean-to shack against alley wall
+    s.at(0.15, 0, T - 1.55, 2.7, h - 0.25, 1.45).box('metal', { color: '#4a3b33', pattern: 'shanty' });
+    // Overhanging slanted corrugated awning roof + rusted rebar poles
+    s.at(0.05, h - 0.25, T - 2.2, 2.9, 0.16, 2.15).box('metal', { color: '#3c4442', pattern: 'corrugated' });
+    s.at(0.14, 0, T - 2.12, 0.1, h - 0.25, 0.1).cyl('metal', { color: '#4a362c', pattern: 'rust' });
+    s.at(2.76, 0, T - 2.12, 0.1, h - 0.25, 0.1).cyl('metal', { color: '#4a362c', pattern: 'rust' });
+    // Flickering interior TV slit & buzzing exterior AC box
+    s.at(0.65, 1.1, T - 1.62, 1.0, 0.62, 0.08).box('screen', { color: col, emit: 2.2 });
+    s.at(1.9, 1.25, T - 1.85, 0.68, 0.46, 0.34).box('metal', { color: '#585450', pattern: 'rust' });
+    s.at(0.45, h - 0.42, T - 2.16, 2.1, 0.06, 0.06).neon('#ff9a38', { emit: 2.4 });
+    s.light('#ff9a38', 7, 0.75, [1.5, 2.1, T - 2.2]);
+  });
+
+  G.rule('DumpsterBay', (s) => {
+    // Heavy rusted green/teal steel back-alley dumpster with propped lid & overflowing garbage bags
+    s.at(0.3, 0, T - 1.65, 2.4, 1.22, 1.35).box('metal', { color: '#264034', pattern: 'rust' });
+    s.at(0.24, 1.18, T - 1.7, 2.52, 0.1, 1.44).box('metal', { color: '#1e3028', pattern: 'rust' });
+    // Propped-open rear lid flap
+    s.at(0.32, 1.28, T - 0.6, 2.36, 0.75, 0.12).box('metal', { color: '#1c2a24', pattern: 'corrugated' });
+    // Overflowing trash sacks & tossed junk inside/beside dumpster
+    s.at(0.65, 1.15, T - 1.35, 0.62, 0.48, 0.56).sphere('dark');
+    s.at(1.35, 1.12, T - 1.25, 0.68, 0.52, 0.62).sphere('metal', { color: '#222624', pattern: 'shanty' });
+    s.at(2.0, 0, T - 1.9, 0.55, 0.48, 0.52).sphere('dark');
+    s.at(0.4, 0, T - 2.0, 0.52, 0.42, 0.46).box('metal', { color: '#5a4430' });
+  });
+
+  G.rule('BarrelFire', (s) => {
+    // Rusted 55-gallon burn barrel with glowing hot embers, flame core & makeshift milk-crate seats
+    s.at(1.05, 0, 1.05, 0.9, 1.15, 0.9).cyl('metal', { color: '#4a2e22', pattern: 'rust' });
+    s.at(1.13, 1.05, 1.13, 0.74, 0.18, 0.74).cyl('neon', { color: '#ff5a14', emit: 4.5 });
+    s.at(1.26, 1.18, 1.26, 0.48, 0.58, 0.48).prism('neon', { color: '#ffb82a', emit: 5.0 });
+    // Punched glow vent holes on barrel side
+    s.at(1.02, 0.62, 1.35, 0.96, 0.12, 0.22).neon('#ff4a10', { emit: 3.2 });
+    // Makeshift milk-crate stools beside the fire
+    s.at(0.28, 0, 1.22, 0.46, 0.42, 0.46).box('metal', { color: '#304458', pattern: 'panels' });
+    s.at(2.26, 0, 1.28, 0.46, 0.42, 0.46).box('metal', { color: '#5a3228', pattern: 'panels' });
+    s.light('#ff7a24', 10, 1.5, [1.5, 1.9, 1.5]);
+  });
+
+  G.rule('StimClinic', (s) => {
+    // Sketchy back-alley stim-dealer & ripper booth with flickering acid-green neon cross & glowing vials
+    const h = tall(s, 2.8);
+    s.at(0.25, 0, T - 1.35, 2.5, 1.05, 1.15).box('metal', { color: '#323632', pattern: 'shanty' });
+    s.at(0.2, 1.05, T - 1.48, 2.6, 0.1, 1.3).box('metal', { color: '#585c54', pattern: 'rust' });
+    // Glowing acid-green & magenta stim-vial racks on counter
+    for (let i = 0; i < 4; i++) {
+      const vc = i % 2 === 0 ? '#a8ff1a' : '#ff3b6b';
+      s.at(0.5 + i * 0.52, 1.15, T - 1.25, 0.16, 0.42, 0.16).cyl('neon', { color: vc, emit: 3.4 });
+    }
+    // Crooked overhead canopy + acid-green clinic neon cross
+    s.at(0.24, 0, T - 1.32, 0.12, h, 0.12).cyl('metal', { color: '#463830', pattern: 'rust' });
+    s.at(2.64, 0, T - 1.32, 0.12, h, 0.12).cyl('metal', { color: '#463830', pattern: 'rust' });
+    s.at(0.15, h - 0.25, T - 1.65, 2.7, 0.22, 1.5).box('metal', { color: '#2a362e', pattern: 'corrugated' });
+    s.at(1.42, h - 0.04, T - 1.68, 0.16, 0.58, 0.08).neon('#a8ff1a', { emit: 3.5 });
+    s.at(1.21, h + 0.17, T - 1.68, 0.58, 0.16, 0.08).neon('#a8ff1a', { emit: 3.5 });
+    s.light('#a8ff1a', 8.5, 1.1, [1.5, 2.2, T - 1.9]);
+  });
+
+  G.rule('ShippingShack', (s) => {
+    // Converted corrugated shipping-container micro-dwelling in a slum courtyard
+    const h = tall(s, 2.55);
+    const col = s.choose(['#4e2a24', '#263a44', '#3e4228']);
+    s.at(0.2, 0, 0.35, 2.6, h, 2.3).box('metal', { color: col, pattern: 'corrugated' });
+    s.at(0.16, 0, 0.31, 2.68, 0.14, 2.38).box('metal', { color: '#2a2420', pattern: 'rust' });
+    s.at(0.16, h - 0.12, 0.31, 2.68, 0.14, 2.38).box('metal', { color: '#2a2420', pattern: 'rust' });
+    // Welded cutout window slit + makeshift exhaust chimney & satellite dish on roof
+    s.at(0.75, 1.25, 0.3, 1.5, 0.45, 0.08).box('screen', { color: neonOf(s), emit: 2.0 });
+    if (!s.attr.cut) {
+      s.at(2.15, h, 1.85, 0.24, 0.95, 0.24).cyl('metal', { color: '#463830', pattern: 'rust' });
+      s.at(0.65, h, 0.95, 0.72, 0.12, 0.72).cyl('metal', { color: '#686c70' });
+    }
+  });
+
+  G.rule('ScrapHeap', (s) => {
+    // Jagged mound of salvaged server racks, busted CRT monitors, pipes & cinderblocks
+    s.at(0.3, 0, 0.5, 2.35, 0.65, 1.9).box('metal', { color: '#3c322c', pattern: 'rust' });
+    s.at(0.55, 0.65, 0.72, 1.45, 0.62, 1.25).box('metal', { color: '#48403c', pattern: 'shanty' });
+    s.at(1.25, 1.25, 1.0, 0.68, 0.52, 0.56).box('metal', { color: '#2c3036' });
+    // Cracked still-glowing salvage screen jutting from the scrap
+    s.at(1.3, 1.32, 0.96, 0.56, 0.38, 0.06).box('screen', { color: '#05d9e8', emit: 2.2 });
+    s.seg([0.4, 0.2, 2.1], [2.45, 1.55, 0.7], 0.09, 'metal', { color: '#584438', pattern: 'rust' });
+    s.seg([2.5, 0.15, 2.0], [0.8, 1.35, 0.9], 0.07, 'metal', { color: '#4a382c', pattern: 'rust' });
+  });
+
+  G.rule('WireNest', (s) => {
+    // Bootleg power-theft junction pole with tangled wire loops & sparking transformer box
+    const h = tall(s, 3.6);
+    s.at(1.36, 0, T - 0.75, 0.28, h, 0.28).cyl('metal', { color: '#38302c', pattern: 'rust' });
+    s.at(0.95, 1.4, T - 0.95, 1.1, 0.95, 0.42).box('metal', { color: '#3c3834', pattern: 'rust' });
+    s.at(1.02, 1.95, T - 0.98, 0.96, 0.12, 0.06).neon('#ff8c1a', { emit: 2.6 });
+    s.at(0.65, h - 0.4, T - 0.75, 1.7, 0.14, 0.2).box('metal', { color: '#2b2420' });
+    s.seg([0.75, h - 0.4, T - 0.7], [1.45, 2.2, T - 0.9], 0.04, 'dark');
+    s.seg([2.25, h - 0.4, T - 0.7], [1.55, 2.2, T - 0.9], 0.04, 'dark');
+    s.light('#ff8c1a', 7, 0.7, [1.5, 2.2, T - 1.2]);
+  });
+
+  G.rule('JunkieMattress', (s) => {
+    // Back-alley crash pad: wooden pallet, soiled mattress, spent glowing stim vials & busted boombox
+    s.at(0.45, 0, 0.55, 2.1, 0.14, 1.85).box('metal', { color: '#4a3624' });
+    s.at(0.55, 0.14, 0.65, 1.9, 0.24, 1.55).box('metal', { color: '#58524a', pattern: 'shanty' });
+    s.at(0.62, 0.36, 1.72, 0.68, 0.16, 0.38).box('metal', { color: '#6e6458' });
+    // Scattered spent glowing stim canisters & flickering cracked CRT beside the pad
+    s.at(0.22, 0, 1.1, 0.12, 0.28, 0.12).cyl('neon', { color: '#a8ff1a', emit: 3.0 });
+    s.at(0.32, 0, 0.82, 0.12, 0.24, 0.12).cyl('neon', { color: '#ff3b6b', emit: 2.8 });
+    s.at(2.38, 0, 1.55, 0.52, 0.46, 0.44).box('metal', { color: '#2a2c30' });
+    s.at(2.34, 0.08, 1.62, 0.06, 0.3, 0.3).box('screen', { color: '#05d9e8', emit: 2.0 });
+  });
+
+  G.rule('ChopShop', (s) => {
+    // Hall centerpiece: dystopian underground cyberware chop-shop & bootleg server den
+    const h = tall(s, 3.6);
+    // Rusted scaffold gantry frame around operating rig
+    for (const [x, z] of [[0.18, 0.18], [2.66, 0.18], [0.18, 2.66], [2.66, 2.66]]) {
+      s.at(x, 0, z, 0.16, h, 0.16).cyl('metal', { color: '#443228', pattern: 'rust' });
+    }
+    s.at(0.18, h - 0.18, 0.18, 2.64, 0.18, 2.64).box('metal', { color: '#382a24', pattern: 'shanty' });
+    // Flickering surgical lamp bar & suspended diagnostic monitors
+    s.at(0.75, h - 0.34, 1.32, 1.5, 0.14, 0.36).neon('#a8ff1a', { emit: 3.4 });
+    // Rigged stainless cyber-chair / operating bench with blood-red & neon monitors
+    s.at(0.65, 0, 0.95, 1.7, 0.82, 1.05).box('metal', { color: '#3a3e42', pattern: 'panels' });
+    s.at(0.72, 0.82, 1.02, 1.56, 0.16, 0.9).box('metal', { color: '#582228' });
+    s.at(0.55, 0.82, 0.42, 0.9, 0.95, 0.34).box('metal', { color: '#22262c' });
+    s.at(0.62, 1.08, 0.74, 0.76, 0.52, 0.06).box('screen', { color: '#ff3b6b', emit: 2.6 });
+    // Glowing stim-supply cryo tank beside the table
+    s.at(2.15, 0, 0.45, 0.42, 1.35, 0.42).cyl('neon', { color: '#a8ff1a', emit: 3.0 });
+    s.light('#a8ff1a', 12, 1.4, [1.5, 2.6, 1.5]);
+    s.light('#ff3b6b', 9, 1.0, [1.5, 1.5, 0.6]);
   });
 
   // ------------------------------------------------------------- entrance / exit (3x3 tiles, centered on the marker)

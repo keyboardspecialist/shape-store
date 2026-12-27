@@ -1,0 +1,20 @@
+{
+  "id": "enemy_thinclient",
+  "name": "Thin Client (Underling)",
+  "category": "enemy",
+  "targetSlot": 5,
+  "overrideGame": false,
+  "bones": [
+    { "id": "root", "name": "Root", "parent": -1, "pos": [0, 0, 0] }
+  ],
+  "prims": [
+    { "id": "crt", "name": "CRT Monitor Head", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.02, "mirrorX": false, "pos": [0, 1.28, 0.05], "rot": [8, 0, 0], "size": [0.23, 0.19, 0.18], "round": 0.035, "slot": 1, "color": [0.24, 0.25, 0.23], "metal": 0.22, "rough": 0.54, "pattern": "panels", "emit": 0, "emitColor": [0.18, 0.96, 0.72], "useClassTint": false },
+    { "id": "screen", "name": "Terminal Screen Face", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [0, 1.28, 0.21], "rot": [8, 0, 0], "size": [0.18, 0.13, 0.028], "round": 0.01, "slot": 1, "color": [0.12, 0.96, 0.74], "metal": 0.1, "rough": 0.08, "pattern": "circuit", "emit": 3.4, "emitColor": [0.18, 0.96, 0.72], "useClassTint": true },
+    { "id": "chassis", "name": "Dongle Torso Chassis", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.02, "mirrorX": false, "pos": [0, 0.84, 0], "rot": [0, 0, 0], "size": [0.15, 0.22, 0.11], "round": 0.03, "slot": 0, "color": [0.14, 0.15, 0.17], "metal": 0.55, "rough": 0.42, "emit": 0, "emitColor": [0.18, 0.96, 0.72], "useClassTint": false },
+    { "id": "dongle", "name": "Network Link LED", "bone": 0, "shape": "box", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [0, 0.86, 0.10], "rot": [0, 0, 0], "size": [0.08, 0.05, 0.03], "round": 0.01, "slot": 7, "color": [0.18, 0.96, 0.72], "metal": 0.2, "rough": 0.15, "emit": 3.0, "emitColor": [0.18, 0.96, 0.72], "useClassTint": true },
+    { "id": "arm", "name": "Frame Arms", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": true, "pos": [0.21, 0.80, 0.07], "rot": [22, 0, -10], "size": [0.042, 0.22, 0.042], "round": 0, "slot": 3, "color": [0.16, 0.17, 0.19], "metal": 0.65, "rough": 0.4, "emit": 0, "emitColor": [0.18, 0.96, 0.72], "useClassTint": false },
+    { "id": "leg", "name": "Frame Legs", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": true, "pos": [0.10, 0.34, 0], "rot": [0, 0, 0], "size": [0.048, 0.30, 0.048], "round": 0, "slot": 4, "color": [0.14, 0.15, 0.17], "metal": 0.65, "rough": 0.42, "emit": 0, "emitColor": [0.18, 0.96, 0.72], "useClassTint": false },
+    { "id": "whip", "name": "Uplink Whip Antenna", "bone": 0, "shape": "capsule", "op": "union", "scope": "all", "smoothK": 0.01, "mirrorX": false, "pos": [-0.14, 1.68, -0.10], "rot": [-14, 0, 8], "size": [0.016, 0.24, 0.016], "round": 0, "slot": 7, "color": [0.2, 0.22, 0.25], "metal": 0.85, "rough": 0.25, "emit": 0.9, "emitColor": [0.18, 0.96, 0.72], "useClassTint": true }
+  ],
+  "clips": {}
+}
