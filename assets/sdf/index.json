@@ -1,4 +1,10 @@
 {
   "version": 1,
-  "volumes": []
+  "volumes": [
+    {
+      "id": "ar-181",
+      "file": "assets/sdf/ar-181.sdf3d",
+      "size": 1310752
+    }
+  ]
 }
