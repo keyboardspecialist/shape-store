@@ -2,6 +2,7 @@
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
 import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
+import { createRigRuntime } from '../sdf/runtime.js';
 import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
 import { newHero, newArcadeHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
 import { drawOverlay, drawSplitChrome, renderSplitPane, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
@@ -22,7 +23,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.14';
+const BUILD_VERSION = 'v0.9.15';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -250,7 +251,7 @@ function enterLevel(i, savedPartySize) {
   const en = L.entrance.tile, ex = L.exit.tile;
   // spawn on the lift, facing into the room
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
-  audio.setAmbience('level', false);
+  audio.setAmbience(game.level.theme || 'level', false);
   audio.setMusic(game.level.theme);
   audio.play('descend');
   persist();
@@ -365,7 +366,7 @@ function enterArcadeFloor(i, carry) {
   const L = game.layout, T = LV.T;
   const en = L.entrance.tile;
   placeParty([(en[0] + 0.5) * T, (en[1] + 0.5) * T], 0);
-  audio.setAmbience('level', false);
+  audio.setAmbience(game.level.theme || 'level', false);
   audio.setMusic(game.level.theme);
   audio.play('descend');
   const th = THEME_BY_ID[game.level.theme];
@@ -415,7 +416,7 @@ function enterRoyale(seed) {
   game.stockSeed = game.seed;
   game.stock = vendorStock((game.seed ^ 0x99) >>> 0, 1, game.hero.cls);
   placeParty(arena.spawn, Math.PI);
-  audio.setAmbience('hub', opts.rain);
+  audio.setAmbience('royale', opts.rain);
   const tracks = ['market', 'vault', 'foundry', 'arcology', 'chapel'];
   audio.setMusic(tracks[game.seed % tracks.length]);
   audio.play('descend');
@@ -433,54 +434,68 @@ function startRoyale(classes) {
   game.menuStack = [];
   transition(() => enterRoyale((Math.random() * 1e9) >>> 0));
 }
-function panAt(x, z) {
-  if (typeof x !== 'number' || typeof z !== 'number') return 0;
+function spatialAt(x, z) {
+  if (typeof x !== 'number' || typeof z !== 'number') return { pan: 0, vol: 1 };
   const { right } = camBasis(cam.yaw, cam.pitch);
-  let refX = cam.target[0], refZ = cam.target[1];
+  let refX = cam.target[0], refZ = cam.target[1], dist = Math.hypot(x - refX, z - refZ);
   if (isSplitRendering() && players.length > 1) {
-    let bestD = 1e9;
+    dist = 1e9;
     for (const pl of players) {
       const d = Math.hypot(x - pl.x, z - pl.z);
-      if (d < bestD) { bestD = d; refX = pl.x; refZ = pl.z; }
+      if (d < dist) { dist = d; refX = pl.x; refZ = pl.z; }
     }
   }
   const dx = x - refX, dz = z - refZ;
-  return Math.max(-0.8, Math.min(0.8, (dx * right[0] + dz * right[2]) / 16));
+  const pan = Math.max(-0.8, Math.min(0.8, (dx * right[0] + dz * right[2]) / 16));
+  const vol = dist <= 12 ? 1 : Math.max(0.22, 1 - (dist - 12) / 34);
+  return { pan, vol };
 }
+function panAt(x, z) { return spatialAt(x, z).pan; }
 function onSimEvent(type, d) {
-  const pan = d && typeof d.x === 'number' ? panAt(d.x, d.z) : 0;
-  if (type === 'attack') { audio.play(d.kind || 'blade', { pan }); return; }
+  const sp = d && typeof d.x === 'number' ? spatialAt(d.x, d.z) : { pan: 0, vol: 1 };
+  const pan = sp.pan, vol = sp.vol;
+  if (type === 'attack') { audio.play(d.kind || 'blade', { pan, vol }); return; }
   if (type === 'skill') {
-    const sid = d.lan ? 'lan'
-      : (d.id === 'lockdown' || d.id === 'stasis' || d.id === 'staticcloud') ? 'ice'
-      : (d.id === 'railslug' || d.id === 'painter' || d.id === 'orbital') ? 'rail'
-      : (d.id === 'nanitepatch' || d.id === 'meddrone' || d.id === 'quarantine' || d.id === 'virusscan' || d.id === 'packettrace') ? 'heal'
-      : (d.id === 'whirlwind' || d.id === 'execute' || d.id === 'shuriken' || d.id === 'deflect') ? 'wave'
-      : (d.id === 'malware' || d.id === 'blackwall') ? 'circuit'
-      : (d.id === 'missiles' || d.id === 'bullettime' || d.id === 'turret') ? 'scatter'
-      : (d.id === 'tempest' || d.id === 'emppurge') ? 'crash'
+    if (d.lan) { audio.play('lan', { pan, vol, off: !!d.off }); return; }
+    const sid = (d.id === 'lockdown' || d.id === 'stasis' || d.id === 'staticcloud') ? 'lockdown'
+      : (d.id === 'railslug' || d.id === 'painter') ? 'railslug'
+      : (d.id === 'nanitepatch' || d.id === 'meddrone') ? 'heal'
+      : (d.id === 'virusscan' || d.id === 'packettrace') ? 'virusscan'
+      : (d.id === 'deflect') ? 'block'
       : d.id;
-    audio.play(sid, { pan });
+    audio.play(sid, { pan, vol });
     return;
   }
   if (type === 'nova') {
-    const nid = (d.id === 'emppurge' || d.id === 'crash') ? 'crash'
-      : (d.id === 'orbital') ? 'rail'
-      : (d.id === 'napalm' || d.id === 'frag' || d.id === 'barrel') ? 'frag'
+    const nid = (d.id === 'emppurge') ? 'emppurge'
+      : (d.id === 'crash') ? 'crash'
+      : (d.id === 'blackwall') ? 'blackwall'
+      : (d.id === 'orbital') ? 'orbital'
+      : (d.id === 'napalm') ? 'napalm'
+      : (d.id === 'frag' || d.id === 'barrel') ? 'frag'
       : 'slam';
-    audio.play(nid, { pan });
+    audio.play(nid, { pan, vol });
     return;
   }
-  if (type === 'dmg') { audio.play('hit', { crit: d.crit, wt: d.wt, shield: d.shield, pan }); return; }
-  if (type === 'kill') { audio.play('kill', { elite: d.e && d.e.elite, boss: d.e && d.e.boss, pan }); return; }
-  if (type === 'hurt') { audio.play('hurt', { pan }); return; }
-  if (type === 'block') { audio.play('block', { pan }); return; }
-  if (type === 'dodge') { audio.play('dodge', { pan }); return; }
-  if (type === 'stim') { audio.play('stim', { pan }); return; }
-  if (type === 'credits') { audio.play('credits', { pan }); return; }
-  if (type === 'pickup_stim') { audio.play('pickup_stim', { pan }); return; }
-  if (type === 'explode') { audio.play('explode', { pan }); return; }
-  if (type === 'prop_break') { audio.play('prop_break', { pan }); return; }
+  if (type === 'dmg') { audio.play('hit', { crit: d.crit, wt: d.wt, shield: d.shield, pan, vol }); return; }
+  if (type === 'kill') { audio.play('kill', { elite: d.e && d.e.elite, boss: d.e && d.e.boss, pan, vol }); return; }
+  if (type === 'squad_broken') { audio.play('squad_broken', { pan, vol }); return; }
+  if (type === 'shield_break') { audio.play('shield_break', { pan, vol }); return; }
+  if (type === 'spawner_break') { audio.play('spawner_break', { pan, vol }); return; }
+  if (type === 'arcade_overdrive') { audio.play('arcade_overdrive', { pan, vol }); return; }
+  if (type === 'arcade_bomb') { audio.play('arcade_bomb', { pan, vol }); return; }
+  if (type === 'arcade_combo') { audio.play('arcade_combo', { mult: d.mult, pan, vol }); return; }
+  if (type === 'enemy_sniper') { audio.play('enemy_sniper', { pan, vol }); return; }
+  if (type === 'enemy_beep') { audio.play('enemy_beep', { pan, vol }); return; }
+  if (type === 'enemy_fire') { audio.play('enemy_fire', { sniper: d.sniper, hacker: d.hacker, pan, vol }); return; }
+  if (type === 'hurt') { audio.play('hurt', { pan, vol }); return; }
+  if (type === 'block') { audio.play('block', { pan, vol }); return; }
+  if (type === 'dodge') { audio.play('dodge', { pan, vol }); return; }
+  if (type === 'stim') { audio.play('stim', { pan, vol }); return; }
+  if (type === 'credits') { audio.play('credits', { pan, vol }); return; }
+  if (type === 'pickup_stim') { audio.play('pickup_stim', { pan, vol }); return; }
+  if (type === 'explode') { audio.play('explode', { pan, vol }); return; }
+  if (type === 'prop_break') { audio.play('prop_break', { pan, vol }); return; }
   if (type === 'levelup') {
     actorsDirty = true;
     audio.play('levelup');
@@ -519,7 +534,7 @@ function onSimEvent(type, d) {
   else if (type === 'boss') { audio.play('boss_kill'); card('ACT CLEARED', d.e.name + ' FALLS', 'the exit is unsealed', THEME_BY_ID[game.level.theme].look.neon[0]); persist(); }
   else if (type === 'royale_boss') { audio.play('boss_kill'); card(`WAVE ${d.wave} BOSS`, d.e.name + ' ELIMINATED', 'high-grade loot dropped on the street', '#ffd02a'); }
   else if (type === 'wave_start') {
-    audio.play(d.bossWave ? 'slam' : 'descend');
+    audio.play(d.bossWave ? 'royale_siren' : 'descend');
     card(d.bossWave ? 'BOSS WAVE' : 'STREET ROYALE', `WAVE ${d.wave}`, d.bossWave ? `boss incoming · ${d.count} hostiles converging` : `${d.count} hostiles converging from surrounding blocks`, d.bossWave ? '#ff2a6d' : '#05d9e8');
   } else if (type === 'wave_clear') {
     audio.play('levelup');
@@ -4719,14 +4734,30 @@ function frame(now) {
     renderer.setCraters(sim.craterBuf, sim.nCraters);
     sim.craterDirty = false;
   }
+  if (rigRuntime) {
+    rigPlayers.length = 1 + nCoop;
+    const p0 = rigPlayers[0] || (rigPlayers[0] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0 });
+    p0.phase = U[61]; p0.speed = U[62]; p0.weaponLook = U[68]; p0.swing = U[70]; p0.cls = U[71];
+    for (let i = 0; i < nCoop; i++) {
+      const o = i * 24;
+      const pk = rigPlayers[i + 1] || (rigPlayers[i + 1] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0 });
+      pk.phase = coopPlayerBuf[o + 5]; pk.speed = coopPlayerBuf[o + 6];
+      pk.weaponLook = coopPlayerBuf[o + 12]; pk.swing = coopPlayerBuf[o + 14]; pk.cls = coopPlayerBuf[o + 15];
+    }
+    rigRuntime.update(renderer, rigPlayers, U[3]);
+  }
   renderer.render(U, null);
   requestAnimationFrame(frame);
 }
+
+const rigRuntime = createRigRuntime();
+const rigPlayers = [];
 
 async function main() {
   try { renderer = await createRenderer(canvas); } catch (e) {
     $('#fatal').style.display = 'block'; $('#fatal').textContent = 'SHAPE//DESCENT needs WebGPU (Chrome, Edge or Safari).\n\n' + e.message; console.error(e); return;
   }
+  rigRuntime.load();
   await loadCityGrammar();
   bindMenus();
   bindTouchUI();

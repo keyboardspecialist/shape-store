@@ -67,10 +67,33 @@ export const WEAPONS = [
 
 export const WEAPON_IDS = WEAPONS.map((w) => w.id);
 
-// ------------------------------------------------------------------ procedural Web Audio SFX
+// ------------------------------------------------------------------ hybrid Stable Audio 3 + procedural Web Audio SFX
+const CITY_SFX_FILES = [
+  'city_ion', 'railslug', 'missiles', 'city_singularity',
+  'city_thermite', 'city_nuke', 'city_collapse', 'frag', 'prop_break',
+];
+
 function createAudio() {
   let ctx = null;
+  let bus = null;
+  let revBus = null;
   let noiseBuf = null;
+  const cache = new Map();
+  const loading = new Set();
+  const lastAt = new Map();
+  let preloaded = false;
+
+  function loadClip(id) {
+    if (!ctx || cache.has(id) || loading.has(id) || typeof fetch === 'undefined') return;
+    loading.add(id);
+    fetch(`assets/sfx/${id}.wav`)
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((ab) => (ab && ctx ? ctx.decodeAudioData(ab) : null))
+      .then((buf) => { if (buf) cache.set(id, buf); })
+      .catch(() => { /* procedural fallback */ })
+      .finally(() => { loading.delete(id); });
+  }
+
   function ensure() {
     if (ctx) {
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
@@ -80,18 +103,95 @@ function createAudio() {
     if (!AC) return null;
     try {
       ctx = new AC();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 14;
+      comp.ratio.value = 8;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.12;
+
+      const drive = ctx.createWaveShaper();
+      const curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++) {
+        const x = (i * 2) / 255 - 1;
+        curve[i] = Math.tanh(x * 2.0) / Math.tanh(2.0);
+      }
+      drive.curve = curve;
+      drive.oversample = '2x';
+      bus = ctx.createGain();
+      bus.gain.value = 0.85;
+      bus.connect(drive);
+      drive.connect(comp);
+      comp.connect(ctx.destination);
+
+      // Wide skyscraper canyon slapback reverb
+      if (ctx.createConvolver) {
+        const irLen = Math.floor(ctx.sampleRate * 1.35);
+        const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const d = ir.getChannelData(ch);
+          let lp = 0;
+          for (let i = 0; i < irLen; i++) {
+            const t = i / ctx.sampleRate;
+            lp += ((Math.random() * 2 - 1) - lp) * 0.22;
+            d[i] = lp * Math.exp(-t * 2.8) * 0.6;
+          }
+          for (const [sec, amp] of [[0.075, 0.36], [0.165, 0.24], [0.28, 0.14]]) {
+            const idx = Math.floor((sec + ch * 0.005) * ctx.sampleRate);
+            if (idx > 0 && idx < irLen) d[idx] += (ch ? -amp : amp) * 0.5;
+          }
+        }
+        const conv = ctx.createConvolver();
+        conv.buffer = ir;
+        revBus = ctx.createGain();
+        revBus.gain.value = 0.45;
+        revBus.connect(conv);
+        conv.connect(comp);
+      }
+
       const len = Math.floor(ctx.sampleRate * 1.5);
       noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       const ch = noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+
+      if (!preloaded) {
+        preloaded = true;
+        for (const id of CITY_SFX_FILES) loadClip(id);
+      }
       return ctx;
     } catch (_) {
       return null;
     }
   }
+
+  function sample(id, vol = 0.85, rev = 0.35, rate = 1.0, minMs = 80) {
+    const c = ensure();
+    if (!c || !bus) return false;
+    const now = performance.now();
+    if (now - (lastAt.get(id) || 0) < minMs) return true;
+    const buf = cache.get(id);
+    if (!buf) { loadClip(id); return false; }
+    lastAt.set(id, now);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.max(0.7, Math.min(1.35, rate * (0.95 + Math.random() * 0.10)));
+    const g = c.createGain();
+    g.gain.value = Math.max(0.05, Math.min(1.2, vol));
+    src.connect(g);
+    g.connect(bus);
+    if (revBus && rev > 0.01) {
+      const rg = c.createGain();
+      rg.gain.value = vol * rev;
+      src.connect(rg);
+      rg.connect(revBus);
+    }
+    src.start(c.currentTime);
+    return true;
+  }
+
   function boom(vol = 0.28, dur = 0.7, freq = 140) {
     const c = ensure();
-    if (!c || !noiseBuf) return;
+    if (!c || !noiseBuf || !bus) return;
     const t = c.currentTime;
     const src = c.createBufferSource();
     src.buffer = noiseBuf;
@@ -103,7 +203,8 @@ function createAudio() {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(vol, t + 0.015);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(flt).connect(g).connect(c.destination);
+    src.connect(flt).connect(g).connect(bus);
+    if (revBus) g.connect(revBus);
     src.start(t); src.stop(t + dur + 0.05);
 
     const osc = c.createOscillator();
@@ -113,12 +214,12 @@ function createAudio() {
     const og = c.createGain();
     og.gain.setValueAtTime(vol * 0.85, t);
     og.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.85);
-    osc.connect(og).connect(c.destination);
+    osc.connect(og).connect(bus);
     osc.start(t); osc.stop(t + dur);
   }
   function zap(f0 = 920, f1 = 110, dur = 0.42, vol = 0.2) {
     const c = ensure();
-    if (!c) return;
+    if (!c || !bus) return;
     const t = c.currentTime;
     const osc = c.createOscillator();
     osc.type = 'sawtooth';
@@ -131,12 +232,12 @@ function createAudio() {
     const g = c.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(flt).connect(g).connect(c.destination);
+    osc.connect(flt).connect(g).connect(bus);
     osc.start(t); osc.stop(t + dur + 0.04);
   }
   function whoosh(vol = 0.12, dur = 0.32) {
     const c = ensure();
-    if (!c || !noiseBuf) return;
+    if (!c || !noiseBuf || !bus) return;
     const t = c.currentTime;
     const src = c.createBufferSource();
     src.buffer = noiseBuf;
@@ -150,10 +251,10 @@ function createAudio() {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(vol, t + 0.05);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(flt).connect(g).connect(c.destination);
+    src.connect(flt).connect(g).connect(bus);
     src.start(t); src.stop(t + dur + 0.04);
   }
-  return { boom, zap, whoosh };
+  return { sample, boom, zap, whoosh };
 }
 
 // ------------------------------------------------------------------ math helpers
@@ -342,7 +443,9 @@ export class WeaponSim {
     if (this.onCarve) this.onCarve([x, y, z], r * 0.7, 'sphere');
     this.addCrater(x, Math.max(0.1, y), z, r * 0.72);
     this.addShake(isCar ? 1.35 : 0.9);
-    if (this.sound) this._audio.boom(isCar ? 0.3 : 0.22, 0.7, isCar ? 95 : 140);
+    if (this.sound && !this._audio.sample('frag', isCar ? 0.88 : 0.65, 0.35, isCar ? 0.94 : 1.08, 70)) {
+      this._audio.boom(isCar ? 0.3 : 0.22, 0.7, isCar ? 95 : 140);
+    }
     this.spawnFireball(x, y + 0.8, z, 1.2, r * 0.95, [1.0, 0.45, 0.1], 6.0, 0.65);
     this.spawnRing(x, Math.max(0.4, y), z, 1.0, r * 2.1, [1.0, 0.62, 0.16], 4.4, 0.55, 1.3);
     this.addFlash(x, y + 2.0, z, 42, [1.0, 0.52, 0.14], 6.0, 0.55);
@@ -472,7 +575,9 @@ export class WeaponSim {
     const botY = Math.max(0.5, com[1] - maxR * 0.45);
     this.spawnSmoke(com[0], botY, com[2], 2.5, Math.min(13, maxR * 0.85), 0.17, rand(2.0, 4.5), rand(3.5, 5.5), [0.22, 0.2, 0.24], 0.18);
     this.spawnBurst(com[0], botY, com[2], true, 8, 16, 0.14, [1.0, 0.72, 0.28], 5.5, 0.9);
-    if (this.sound && piece.voxCount >= 12) this._audio.boom(0.28, 0.85, 68);
+    if (this.sound && piece.voxCount >= 12 && !this._audio.sample('city_collapse', 0.85, 0.45, 0.96, 260)) {
+      this._audio.boom(0.28, 0.85, 68);
+    }
   }
 
   _shatterChunk(c, impactPos, impactSpeed) {
@@ -662,7 +767,7 @@ export class WeaponSim {
         phase: Math.random() * 10, age: 0, life: 1.25,
       });
       this.addShake(1.45 * Math.sqrt(p));
-      if (this.sound) {
+      if (this.sound && !this._audio.sample('railslug', 0.95, 0.40, 0.92, 60)) {
         this._audio.zap(1400, 95, 0.45, 0.24);
         this._audio.boom(0.32, 0.65, 160);
       }
@@ -692,7 +797,7 @@ export class WeaponSim {
 
     if (weaponId === 'missiles') {
       const count = 6;
-      if (this.sound) this._audio.whoosh(0.18, 0.38);
+      if (this.sound && !this._audio.sample('missiles', 0.88, 0.30, 1.0, 90)) this._audio.whoosh(0.18, 0.38);
       for (let i = 0; i < count; i++) {
         const side = i % 2 === 0 ? 1 : -1;
         const spread = 12 * p;
@@ -820,8 +925,10 @@ export class WeaponSim {
       this._beamCarveT = 0.11;
     }
     if (this._beamSfxT <= 0 && this.sound) {
-      this._audio.zap(420 + Math.random() * 140, 130, 0.26, 0.14);
-      this._beamSfxT = 0.24;
+      if (!this._audio.sample('city_ion', 0.62, 0.35, 1.0, 680)) {
+        this._audio.zap(420 + Math.random() * 140, 130, 0.26, 0.14);
+      }
+      this._beamSfxT = 0.72;
     }
   }
 
@@ -863,7 +970,7 @@ export class WeaponSim {
     this.spawnBurst(tx, ty + 1.0, tz, true, 10, 30, 0.18, [0.5, 0.98, 1.0], 6.0, 0.95);
     this.spawnRubble(tx, ty + 2.0, tz, initial ? 8 : 3, 22 * Math.sqrt(p), 1.0 * Math.sqrt(p));
     this.spawnSmoke(tx + rand(-2, 2), ty + 2.5, tz + rand(-2, 2), 2.8, 10.5 * p, 0.16, rand(5.5, 9.5), rand(3.5, 5.5), [0.16, 0.22, 0.28], 0.45);
-    if (initial && this.sound) {
+    if (initial && this.sound && !this._audio.sample('city_ion', 0.92, 0.42, 0.95, 120)) {
       this._audio.zap(760, 72, 0.65, 0.24);
       this._audio.boom(0.36, 0.9, 110);
     }
@@ -877,7 +984,9 @@ export class WeaponSim {
     this.addCrater(x, y, z, r * 0.85);
     if (this.onBlast) this.onBlast([x, y, z], r * 1.9, 26 * Math.sqrt(p), false);
     this.addShake(1.25 * Math.sqrt(p));
-    if (this.sound) this._audio.boom(0.24, 0.65, rand(105, 155));
+    if (this.sound && !this._audio.sample('frag', 0.78, 0.38, rand(0.92, 1.08), 55)) {
+      this._audio.boom(0.24, 0.65, rand(105, 155));
+    }
 
     this.spawnFireball(x, y + 0.8, z, 1.5, r * 0.92, [1.0, 0.44, 0.1], 5.6, 0.65);
     this.spawnRing(x, Math.max(0.4, y), z, 1.2, r * 2.1, [1.0, 0.6, 0.18], 4.2, 0.55, 1.35);
@@ -900,7 +1009,9 @@ export class WeaponSim {
       ripT: 0,
     });
     this.addShake(0.6);
-    if (this.sound) this._audio.zap(95, 360, 1.35, 0.22);
+    if (this.sound && !this._audio.sample('city_singularity', 0.96, 0.48, 1.0, 200)) {
+      this._audio.zap(95, 360, 1.35, 0.22);
+    }
     // Rip an initial halo of masonry chunks to swirl into the gravity well
     this.spawnRubble(x, Math.max(2.0, y), z, 14, 18 * Math.sqrt(p), 1.05 * Math.sqrt(p));
   }
@@ -912,7 +1023,7 @@ export class WeaponSim {
     this.addCrater(x, y, z, radius * 0.95);
     if (this.onBlast) this.onBlast([x, y, z], radius * 2.2, 42 * Math.sqrt(p), false);
     this.addShake(2.6 * Math.sqrt(p));
-    if (this.sound) {
+    if (this.sound && !this._audio.sample('frag', 0.95, 0.48, 0.78, 120)) {
       this._audio.boom(0.45, 1.25, 72);
       this._audio.zap(1100, 48, 0.75, 0.25);
     }
@@ -950,7 +1061,9 @@ export class WeaponSim {
     this.addCrater(x, y, z, r * 0.9);
     if (this.onBlast) this.onBlast([x, y, z], r * 1.6, 15 * Math.sqrt(p), false);
     this.addShake(0.65 * Math.sqrt(p));
-    if (this.sound) this._audio.boom(0.18, 0.45, 180);
+    if (this.sound && !this._audio.sample('city_thermite', 0.85, 0.32, 1.0, 120)) {
+      this._audio.boom(0.18, 0.45, 180);
+    }
 
     this.spawnFireball(x, y + 0.5, z, 1.0, r * 0.7, [1.0, 0.72, 0.25], 6.0, 0.5);
     this.addFlash(x, y + 2.0, z, 36 * p, [1.0, 0.58, 0.16], 5.5, 0.65);
@@ -980,7 +1093,7 @@ export class WeaponSim {
     this.removeBlocks = prevRemove;
 
     this.addShake(3.5);
-    if (this.sound) {
+    if (this.sound && !this._audio.sample('city_nuke', 1.05, 0.55, 1.0, 250)) {
       this._audio.boom(0.55, 1.8, 48);
       this._audio.boom(0.42, 1.3, 110);
       this._audio.zap(880, 32, 1.2, 0.28);
@@ -1254,7 +1367,9 @@ export class WeaponSim {
             c.em *= 0.55;
             c.dmg = clamp(c.dmg + 0.3, 0, 0.95);
             this.addShake(clamp(imp * Math.sqrt(c.mass) * 0.015, 0.35, 2.2));
-            if (this.sound) this._audio.boom(clamp(imp * 0.018, 0.16, 0.44), 0.95, rand(55, 88));
+            if (this.sound && !this._audio.sample('city_collapse', clamp(imp * 0.032, 0.45, 0.95), 0.45, rand(0.86, 1.06), 180)) {
+              this._audio.boom(clamp(imp * 0.018, 0.16, 0.44), 0.95, rand(55, 88));
+            }
             const dustR = clamp(c.radius * 0.95, 5.0, 16.0);
             this.spawnRing(hitPos[0], 0.4, hitPos[2], 1.5, dustR * 1.9, [0.85, 0.62, 0.38], 2.4, 0.75, 1.5);
             if (this.onBlast) this.onBlast(hitPos, dustR * 1.5, clamp(imp * 1.3, 12, 32), false);

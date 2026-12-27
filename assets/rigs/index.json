@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "rigs": [
+    {
+      "id": "class_ronin",
+      "name": "Ronin",
+      "category": "class",
+      "targetSlot": 0,
+      "overrideGame": false,
+      "file": "assets/rigs/class_ronin.json"
+    },
+    {
+      "id": "class_netrunner",
+      "name": "Netrunner",
+      "category": "class",
+      "targetSlot": 1,
+      "overrideGame": false,
+      "file": "assets/rigs/class_netrunner.json"
+    },
+    {
+      "id": "class_gunslinger",
+      "name": "Gunslinger",
+      "category": "class",
+      "targetSlot": 2,
+      "overrideGame": false,
+      "file": "assets/rigs/class_gunslinger.json"
+    },
+    {
+      "id": "class_netsec",
+      "name": "NetSec",
+      "category": "class",
+      "targetSlot": 3,
+      "overrideGame": false,
+      "file": "assets/rigs/class_netsec.json"
+    },
+    {
+      "id": "weapon_katana",
+      "name": "Mono-Katana",
+      "category": "weapon",
+      "targetSlot": 1,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_katana.json"
+    },
+    {
+      "id": "weapon_shotgun",
+      "name": "Cyber Scattergun",
+      "category": "weapon",
+      "targetSlot": 8,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_shotgun.json"
+    },
+    {
+      "id": "enemy_sentinel",
+      "name": "Chrome Sentinel",
+      "category": "enemy",
+      "targetSlot": 0,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_sentinel.json"
+    }
+  ]
+}

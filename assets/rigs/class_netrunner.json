@@ -1,0 +1,1870 @@
+{
+  "id": "class_netrunner",
+  "name": "Netrunner",
+  "category": "class",
+  "targetSlot": 1,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "chest",
+      "name": "Chest",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.04,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.04,
+        0.01
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.16720000000000002,
+        0.16,
+        0.11
+      ],
+      "round": 0.035,
+      "slot": 2,
+      "color": [
+        0.09,
+        0.1,
+        0.13
+      ],
+      "metal": 0.55,
+      "rough": 0.34,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "waist",
+      "name": "Waist",
+      "bone": 1,
+      "shape": "box",
+      "op": "smooth",
+      "smoothK": 0.04,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.13,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.1188,
+        0.11,
+        0.08800000000000001
+      ],
+      "round": 0.03,
+      "slot": 0,
+      "color": [
+        0.06,
+        0.065,
+        0.08
+      ],
+      "metal": 0.3,
+      "rough": 0.48,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "bone": 1,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.03,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.1364,
+        0.075,
+        0.0968
+      ],
+      "round": 0.03,
+      "slot": 0,
+      "color": [
+        0.07,
+        0.075,
+        0.095
+      ],
+      "metal": 0.4,
+      "rough": 0.42,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "neck",
+      "name": "Neck",
+      "bone": 3,
+      "shape": "cylinder",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.14,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.056,
+        0.06,
+        0.056
+      ],
+      "round": 0.01,
+      "slot": 0,
+      "color": [
+        0.06,
+        0.06,
+        0.07
+      ],
+      "metal": 0.2,
+      "rough": 0.5,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "head",
+      "name": "Cranium",
+      "bone": 3,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.03,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.02,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.105,
+        0.12,
+        0.115
+      ],
+      "round": 0.045,
+      "slot": 1,
+      "color": [
+        0.08,
+        0.09,
+        0.11
+      ],
+      "metal": 0.5,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "visor",
+      "name": "Cyber Visor",
+      "bone": 3,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.02,
+        0.11
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.095,
+        0.026,
+        0.03
+      ],
+      "round": 0.012,
+      "slot": 1,
+      "color": [
+        0.02,
+        0.03,
+        0.04
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.4,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "chest_trim",
+      "name": "Chest Glow Strip",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.01,
+      "mirrorX": true,
+      "pos": [
+        0.066,
+        0.02,
+        0.1188
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.014,
+        0.11,
+        0.012
+      ],
+      "round": 0.005,
+      "slot": 7,
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "metal": 0.2,
+      "rough": 0.2,
+      "emit": 1.8,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "arm_uL",
+      "name": "Upper Arm L",
+      "bone": 4,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.015,
+        -0.13,
+        -0.02
+      ],
+      "rot": [
+        8,
+        0,
+        -6
+      ],
+      "size": [
+        0.04752,
+        0.13,
+        0.054
+      ],
+      "round": 0,
+      "slot": 3,
+      "color": [
+        0.07,
+        0.075,
+        0.09
+      ],
+      "metal": 0.35,
+      "rough": 0.45,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "arm_lL",
+      "name": "Forearm L",
+      "bone": 5,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.01,
+        -0.13,
+        0.05
+      ],
+      "rot": [
+        -20,
+        0,
+        -4
+      ],
+      "size": [
+        0.04224,
+        0.13,
+        0.048
+      ],
+      "round": 0,
+      "slot": 3,
+      "color": [
+        0.09,
+        0.1,
+        0.12
+      ],
+      "metal": 0.5,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "arm_uR",
+      "name": "Upper Arm R",
+      "bone": 7,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0.015,
+        -0.13,
+        -0.02
+      ],
+      "rot": [
+        8,
+        0,
+        6
+      ],
+      "size": [
+        0.04752,
+        0.13,
+        0.054
+      ],
+      "round": 0,
+      "slot": 3,
+      "color": [
+        0.07,
+        0.075,
+        0.09
+      ],
+      "metal": 0.35,
+      "rough": 0.45,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "arm_lR",
+      "name": "Forearm R",
+      "bone": 8,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0.01,
+        -0.13,
+        0.05
+      ],
+      "rot": [
+        -20,
+        0,
+        4
+      ],
+      "size": [
+        0.04224,
+        0.13,
+        0.048
+      ],
+      "round": 0,
+      "slot": 3,
+      "color": [
+        0.09,
+        0.1,
+        0.12
+      ],
+      "metal": 0.5,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "thighL",
+      "name": "Thigh L",
+      "bone": 10,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.21,
+        0.02
+      ],
+      "rot": [
+        -8,
+        0,
+        0
+      ],
+      "size": [
+        0.059840000000000004,
+        0.21,
+        0.068
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.06,
+        0.065,
+        0.08
+      ],
+      "metal": 0.3,
+      "rough": 0.48,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "shinL",
+      "name": "Shin L",
+      "bone": 11,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.005,
+        -0.21,
+        -0.02
+      ],
+      "rot": [
+        8,
+        0,
+        0
+      ],
+      "size": [
+        0.049280000000000004,
+        0.21,
+        0.056
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.08,
+        0.09,
+        0.11
+      ],
+      "metal": 0.45,
+      "rough": 0.38,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "bootL",
+      "name": "Boot L",
+      "bone": 12,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.02,
+        0.045
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.064,
+        0.056,
+        0.115
+      ],
+      "round": 0.02,
+      "slot": 4,
+      "color": [
+        0.05,
+        0.055,
+        0.07
+      ],
+      "metal": 0.5,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "thighR",
+      "name": "Thigh R",
+      "bone": 13,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.21,
+        0.02
+      ],
+      "rot": [
+        -8,
+        0,
+        0
+      ],
+      "size": [
+        0.059840000000000004,
+        0.21,
+        0.068
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.06,
+        0.065,
+        0.08
+      ],
+      "metal": 0.3,
+      "rough": 0.48,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "shinR",
+      "name": "Shin R",
+      "bone": 14,
+      "shape": "capsule",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0.005,
+        -0.21,
+        -0.02
+      ],
+      "rot": [
+        8,
+        0,
+        0
+      ],
+      "size": [
+        0.049280000000000004,
+        0.21,
+        0.056
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.08,
+        0.09,
+        0.11
+      ],
+      "metal": 0.45,
+      "rough": 0.38,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "bootR",
+      "name": "Boot R",
+      "bone": 15,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.02,
+        0.045
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.064,
+        0.056,
+        0.115
+      ],
+      "round": 0.02,
+      "slot": 4,
+      "color": [
+        0.05,
+        0.055,
+        0.07
+      ],
+      "metal": 0.5,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "collar",
+      "name": "High Collar Outer",
+      "bone": 2,
+      "shape": "cylinder",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.28,
+        -0.02
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.185,
+        0.11,
+        0.185
+      ],
+      "round": 0.01,
+      "slot": 7,
+      "color": [
+        0.06,
+        0.09,
+        0.12
+      ],
+      "metal": 0.55,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "collar_cut",
+      "name": "Collar Hollow",
+      "bone": 2,
+      "shape": "cylinder",
+      "op": "smoothSub",
+      "smoothK": 0.015,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.29,
+        0.03
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.145,
+        0.14,
+        0.145
+      ],
+      "round": 0,
+      "slot": 7,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 0.5,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false,
+      "scope": "prev"
+    },
+    {
+      "id": "halo",
+      "name": "Neural Halo",
+      "bone": 3,
+      "shape": "torus",
+      "op": "union",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.07,
+        -0.14
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.25,
+        0.018,
+        0.018
+      ],
+      "round": 0,
+      "slot": 7,
+      "color": [
+        0.05,
+        0.14,
+        0.18
+      ],
+      "metal": 0.4,
+      "rough": 0.2,
+      "emit": 2.6,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "mantle",
+      "name": "Split Tech Mantle",
+      "bone": 1,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.12,
+        -0.22,
+        -0.15
+      ],
+      "rot": [
+        6,
+        0,
+        0
+      ],
+      "size": [
+        0.082,
+        0.34,
+        0.024
+      ],
+      "round": 0.012,
+      "slot": 7,
+      "color": [
+        0.05,
+        0.07,
+        0.1
+      ],
+      "metal": 0.45,
+      "rough": 0.36,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 2,
+      "loop": true,
+      "keys": [
+        {
+          "t": 0,
+          "ease": "smooth",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                4,
+                0,
+                -4
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                4,
+                0,
+                4
+              ]
+            }
+          }
+        },
+        {
+          "t": 1,
+          "ease": "smooth",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0.025,
+                0
+              ],
+              "rot": [
+                2,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0.01,
+                0
+              ],
+              "rot": [
+                -3,
+                0,
+                -7
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0.01,
+                0
+              ],
+              "rot": [
+                -3,
+                0,
+                7
+              ]
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    "walk": {
+      "dur": 0.72,
+      "loop": true,
+      "keys": [
+        {
+          "t": 0,
+          "ease": "smooth",
+          "bones": {
+            "pelvis": {
+              "pos": [
+                0,
+                0.02,
+                0
+              ],
+              "rot": [
+                4,
+                6,
+                0
+              ]
+            },
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                6,
+                -8,
+                0
+              ]
+            },
+            "hipL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -32,
+                0,
+                0
+              ]
+            },
+            "kneeL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                12,
+                0,
+                0
+              ]
+            },
+            "hipR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                28,
+                0,
+                0
+              ]
+            },
+            "kneeR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                36,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                24,
+                0,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -26,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.18,
+          "ease": "smooth",
+          "bones": {
+            "pelvis": {
+              "pos": [
+                0,
+                -0.02,
+                0
+              ],
+              "rot": [
+                3,
+                0,
+                0
+              ]
+            },
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                5,
+                0,
+                0
+              ]
+            },
+            "hipL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -6,
+                0,
+                0
+              ]
+            },
+            "kneeL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                18,
+                0,
+                0
+              ]
+            },
+            "hipR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                6,
+                0,
+                0
+              ]
+            },
+            "kneeR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                24,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.36,
+          "ease": "smooth",
+          "bones": {
+            "pelvis": {
+              "pos": [
+                0,
+                0.02,
+                0
+              ],
+              "rot": [
+                4,
+                -6,
+                0
+              ]
+            },
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                6,
+                8,
+                0
+              ]
+            },
+            "hipL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                28,
+                0,
+                0
+              ]
+            },
+            "kneeL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                36,
+                0,
+                0
+              ]
+            },
+            "hipR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -32,
+                0,
+                0
+              ]
+            },
+            "kneeR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                12,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -26,
+                0,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                24,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.54,
+          "ease": "smooth",
+          "bones": {
+            "pelvis": {
+              "pos": [
+                0,
+                -0.02,
+                0
+              ],
+              "rot": [
+                3,
+                0,
+                0
+              ]
+            },
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                5,
+                0,
+                0
+              ]
+            },
+            "hipL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                6,
+                0,
+                0
+              ]
+            },
+            "kneeL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                24,
+                0,
+                0
+              ]
+            },
+            "hipR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -6,
+                0,
+                0
+              ]
+            },
+            "kneeR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                18,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    "attack": {
+      "dur": 0.44,
+      "loop": true,
+      "keys": [
+        {
+          "t": 0,
+          "ease": "snap",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                6,
+                -34,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -110,
+                -45,
+                -18
+              ]
+            },
+            "elbowR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -35,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                24,
+                15,
+                -12
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.14,
+          "ease": "snap",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                -0.03,
+                0.05
+              ],
+              "rot": [
+                14,
+                38,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -62,
+                58,
+                -10
+              ]
+            },
+            "elbowR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -10,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -30,
+                -18,
+                -8
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.34,
+          "ease": "smooth",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                4,
+                12,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -20,
+                12,
+                0
+              ]
+            },
+            "elbowR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -15,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "t": 0.12,
+          "sfx": "blade_1",
+          "label": "Slash Impact"
+        }
+      ]
+    },
+    "cast": {
+      "dur": 0.7,
+      "loop": true,
+      "keys": [
+        {
+          "t": 0,
+          "ease": "smooth",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -6,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -68,
+                -22,
+                -16
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -68,
+                22,
+                16
+              ]
+            },
+            "elbowL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -45,
+                0,
+                0
+              ]
+            },
+            "elbowR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -45,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.32,
+          "ease": "snap",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0.04,
+                0.05
+              ],
+              "rot": [
+                12,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -92,
+                14,
+                -6
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -92,
+                -14,
+                6
+              ]
+            },
+            "elbowL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -8,
+                0,
+                0
+              ]
+            },
+            "elbowR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -8,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.62,
+          "ease": "smooth",
+          "bones": {
+            "torso": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            },
+            "shoulderL": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -15,
+                0,
+                0
+              ]
+            },
+            "shoulderR": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                -15,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "t": 0.3,
+          "sfx": "crash",
+          "label": "Packet Burst"
+        }
+      ]
+    }
+  }
+}

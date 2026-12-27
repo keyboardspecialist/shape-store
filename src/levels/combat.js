@@ -883,7 +883,13 @@ export class Sim {
         });
       }
       this.fx.push({ kind: 'spark', x: player.x + fx * 0.7, z: player.z + fz * 0.7, y: 1.25, r: W.splash ? 0.22 : 0.12, t: 0, life: 0.09, col: shotCol, emit: 6 });
-      const snd = (pellets > 1 && !scan) ? 'scatter' : W.chains ? 'circuit' : W.splash && !scan ? 'frag_throw' : (deck || scan) ? 'deck' : 'gun';
+      const snd = (pellets > 1 && !scan) ? 'shotgun'
+        : (pellets > 1 && scan) ? 'wideband'
+        : W.chains ? 'arc_chain'
+        : (W.splash && !scan) ? 'plasma'
+        : scan ? 'scan'
+        : deck ? 'deck'
+        : 'gun';
       this.events('attack', { kind: snd, x: player.x, z: player.z, idx: st.idx });
       return true;
     }
@@ -893,10 +899,10 @@ export class Sim {
     const arcCol = st.idx > 0 ? PLAYER_RGB[st.idx] : (is360 ? [1, 0.72, 0.25] : [0.6, 0.95, 1]);
     if (is360) {
       this.fx.push({ kind: 'nova', mode: RM_WAVE, x: player.x, z: player.z, yaw: 0, r: 0.4, t: 0, life: 0.26, col: arcCol, emit: 6, max: reach });
-      this.events('attack', { kind: 'slam', x: player.x, z: player.z, idx: st.idx });
+      this.events('attack', { kind: 'grav_maul', x: player.x, z: player.z, idx: st.idx });
     } else {
       this.fx.push({ kind: 'arc', mode: RM_WAVE, x: player.x, z: player.z, yaw, r: 1.9 * reach / 2.5, arc: 0.36 * cone / 1.15, t: 0, life: 0.16, col: arcCol, emit: 5, y: 0 });
-      this.events('attack', { kind: 'blade', x: player.x, z: player.z, idx: st.idx });
+      this.events('attack', { kind: W.wt === 'blunt' ? 'blunt' : 'blade', x: player.x, z: player.z, idx: st.idx });
     }
     let hit = 0;
     for (const e of this.enemies) {
@@ -976,7 +982,7 @@ export class Sim {
           st.reservedLan = null;
           this.lanAuras = this.lanAuras.filter((a) => !(a.reserved && a.ownerIdx === st.idx));
           this.floaters.push({ x: player.x, y: 2.45, z: player.z, text: `LAN OFF: ${ab.name.toUpperCase()}`, col: '#8aa0b8', t: 0 });
-          this.events('skill', { id: ab.id, lan: true, x: player.x, z: player.z, idx: st.idx });
+          this.events('skill', { id: ab.id, lan: true, off: true, x: player.x, z: player.z, idx: st.idx });
           return true;
         }
         st.reservedLan = ab.id;
@@ -1408,7 +1414,11 @@ export class Sim {
       ar.combo++;
       ar.comboT = 4.6;
       if (ar.combo > ar.bestCombo) ar.bestCombo = ar.combo;
+      const prevMult = 1 + Math.min(7, Math.floor((ar.combo - 1) / 4));
       const mult = 1 + Math.min(7, Math.floor(ar.combo / 4));
+      if (mult > prevMult && (mult === 2 || mult === 4 || mult === 6 || mult === 8)) {
+        this.events('arcade_combo', { mult, x: e.x, z: e.z, idx: st.idx });
+      }
       const basePts = e.boss ? 2500 : e.A.spawner ? 500 : e.elite ? 250 : e.leader ? 200 : 100;
       const pts = basePts * mult;
       ar.score += pts;
@@ -1417,7 +1427,7 @@ export class Sim {
         this.fx.push({ kind: 'nova', mode: RM_CRASH, x: e.x, z: e.z, yaw: 0, r: 0.4, t: 0, life: 0.48, col: [0.95, 0.2, 1.0], emit: 7, max: 5.5 });
         this.shake = Math.max(this.shake, 0.45);
         this.floaters.push({ x: e.x, y: 2.6, z: e.z, text: `POD SMASHED +${pts}`, col: '#ff52f0', big: true, t: 0 });
-        this.events('explode', { x: e.x, z: e.z, idx: st.idx });
+        this.events('spawner_break', { x: e.x, z: e.z, idx: st.idx });
       } else if (e.boss || mult >= 3) {
         this.floaters.push({ x: e.x, y: 2.3, z: e.z, text: `+${pts} (×${mult})`, col: '#ffd02a', big: e.boss, t: 0 });
       }
@@ -1454,6 +1464,7 @@ export class Sim {
     if (e.leader && !e.boss) {
       this.fx.push({ kind: 'nova', mode: RM_CRASH, x: e.x, z: e.z, yaw: 0, r: 0.5, t: 0, life: 0.45, col: [1, 0.78, 0.2], emit: 5, max: 7 });
       this.floaters.push({ x: e.x, y: 2.5, z: e.z, text: 'SQUAD BROKEN!', col: '#ffd02a', big: true, t: 0 });
+      this.events('squad_broken', { x: e.x, z: e.z, idx: st.idx });
       for (const o of this.enemies) {
         if (!o.dying && o.pack === e.pack) { o.stun = Math.max(o.stun || 0, 1.0); o.leaderBuffed = false; }
       }
@@ -1580,9 +1591,13 @@ export class Sim {
     // Energy Shield absorbs damage before Integrity!
     st.shieldDelay = 3.5;
     if (st.shield > 0) {
+      const hadShield = st.shield;
       const absorb = Math.min(st.shield, dmg);
       st.shield -= absorb;
       dmg -= absorb;
+      if (hadShield > 0 && st.shield <= 0.1) {
+        this.events('shield_break', { x: player.x, z: player.z, idx: st.idx });
+      }
       if (dmg <= 0.5) {
         this.floaters.push({ x: player.x, y: 2.3, z: player.z, text: `-${Math.round(absorb)} SH`, col: '#40e8ff', t: 0 });
         this.events('block', { dmg: Math.round(absorb), x: player.x, z: player.z, idx: st.idx });
@@ -1649,13 +1664,13 @@ export class Sim {
         this.addBuff(st, { id: 'overdrive', name: 'OVERDRIVE', left: 10, col: [0.1, 0.95, 1.0], haste: 45, move: 25, dmgBoost: 40 });
         this.fx.push({ kind: 'nova', mode: RM_LAN, x: player.x, z: player.z, yaw: 0, r: 0.4, t: 0, life: 0.4, col: [0.1, 0.95, 1.0], emit: 6, max: 3.5 });
         this.floaters.push({ x: l.x, y: 2.1, z: l.z, text: 'OVERDRIVE!', col: '#05d9e8', big: true, t: 0 });
-        this.events('levelup', { lvl: st.hero.lvl, x: l.x, z: l.z, idx: st.idx });
+        this.events('arcade_overdrive', { x: l.x, z: l.z, idx: st.idx });
       } else if (l.kind === 'bomb') {
         const R = 15;
         this.fx.push({ kind: 'nova', mode: RM_CRASH, x: player.x, z: player.z, yaw: 0, r: 0.6, t: 0, life: 0.55, col: [1, 0.18, 0.65], emit: 8, max: R });
         this.shake = Math.max(this.shake, 0.9);
         this.floaters.push({ x: player.x, y: 2.5, z: player.z, text: 'SMART BOMB!', col: '#ff2a6d', big: true, t: 0 });
-        this.events('explode', { x: player.x, z: player.z, idx: st.idx });
+        this.events('arcade_bomb', { x: player.x, z: player.z, idx: st.idx });
         const bDmg = Math.round((st.stats.dmgRange[1] * 4.5) * (1 + this.depth * 0.2));
         for (const e of this.enemies) {
           if (e.dying) continue;
@@ -2094,6 +2109,7 @@ export class Sim {
             const a = Math.atan2(dx, dz);
             this.shots.push({ x: e.x + Math.sin(a) * e.r, z: e.z + Math.cos(a) * e.r, y: 1.25 * e.scale, vx: Math.sin(a) * 11, vz: Math.cos(a) * 11, life: 2.3, dmg: effDmg, mine: false, col: [0.75, 0.28, 1.0], shape: SH_VIRUS, debuff: 'slow' });
             this.fx.push({ kind: 'nova', mode: RM_CRASH, x: targetP.x, z: targetP.z, yaw: 0, r: 0.4, t: 0, life: 0.45, col: [0.75, 0.25, 1.0], emit: 5, max: 3.0 });
+            this.events('enemy_fire', { hacker: true, x: e.x, z: e.z });
             for (const p of alivePlayers) {
               if (Math.hypot(p.x - targetP.x, p.z - targetP.z) < 3.0) {
                 this.addBuff(this.stateOf(p), { id: 'eslow', name: 'Hacked', left: 2.5, col: [0.75, 0.25, 1], slow: 0.3, weaken: 18 });
@@ -2103,9 +2119,11 @@ export class Sim {
             const a = e.yaw;
             this.shots.push({ x: e.x + Math.sin(a) * e.r, z: e.z + Math.cos(a) * e.r, y: 1.3 * e.scale, vx: Math.sin(a) * 28, vz: Math.cos(a) * 28, life: 1.2, dmg: effDmg, mine: false, col: [1, 0.15, 0.18], shape: SH_RAIL });
             this.addBeam(e.x, this.floorY + 1.3 * e.scale, e.z, e.x + Math.sin(a) * 15, this.floorY + 1.3, e.z + Math.cos(a) * 15, [1, 0.2, 0.2], 0.06, 0.18, 9);
+            this.events('enemy_fire', { sniper: true, x: e.x, z: e.z });
           } else {
             const n = e.boss ? (5 + this.scale.players) : (A.burst || (e.leader ? 3 : 1));
             const shape = A.type === A_DRONE ? SH_ORB : SH_TRACER;
+            this.events('enemy_fire', { x: e.x, z: e.z });
             for (let i = 0; i < n; i++) {
               const spread = e.boss ? 0.2 : 0.14;
               const a = Math.atan2(dx, dz) + (i - (n - 1) / 2) * spread + (this.R() - 0.5) * 0.06;
@@ -2125,13 +2143,19 @@ export class Sim {
             mx = (dx / dist) * want + (dz / dist) * e.strafe * 0.6;
             mz = (dz / dist) * want - (dx / dist) * e.strafe * 0.6;
             if (this.R() < dt * 0.4) e.strafe *= -1;
-            if (e.cd <= 0 && e.stun <= 0) { e.state = 'wind'; e.windKind = 'shot'; e.t = A.wind; }
+            if (e.cd <= 0 && e.stun <= 0) {
+              e.state = 'wind'; e.windKind = 'shot'; e.t = A.wind;
+              if (A.sniper) this.events('enemy_sniper', { x: e.x, z: e.z });
+            }
           } else {
             const f = this.flowDir(e.x, e.z);
             if (f) { mx = f[0]; mz = f[1]; }
           }
         } else if (dist < reach) {
-          if (e.cd <= 0 && e.stun <= 0) { e.state = 'wind'; e.windKind = 'melee'; e.t = A.wind * (e.boss ? 1.15 : 1); }
+          if (e.cd <= 0 && e.stun <= 0) {
+            e.state = 'wind'; e.windKind = 'melee'; e.t = A.wind * (e.boss ? 1.15 : 1);
+            if (A.bomber) this.events('enemy_beep', { x: e.x, z: e.z });
+          }
         } else if (los && dist < 7) {
           mx = dx / dist; mz = dz / dist;
         } else {

@@ -25,7 +25,9 @@ const GRID_V4 = 32; // 64 cells x 2 u32 = 32 vec4f
 const COOP_V4 = MAX_COOP_EXTRA * 6;
 const ACGRID_V4_COUNT = 128; // 64 cells x 8 u32 (256-bit mask per cell) = 128 vec4f
 const SHMASK_V4_COUNT = 2;   // 8 u32 (256-bit shadow-caster mask) = 2 vec4f
-const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT;
+const RIG_HDR_V4_COUNT = 96;   // 48 runtime SDF rig slots x 2 vec4f
+const RIG_PRIM_V4_COUNT = 2048; // 512 runtime SDF primitives x 4 vec4f (64B each)
+const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT + RIG_HDR_V4_COUNT + RIG_PRIM_V4_COUNT;
 
 // Bitmask for non-shadow actor types [4, 5, 6, 7, 9, 11, 12, 14] (16+32+64+128+512+2048+4096+16384 = 0x5AF0)
 const NO_SHADOW_MASK = 0x5AF0;
@@ -166,6 +168,8 @@ export async function createRenderer(canvas) {
   const CRGRID_OFF = DLGRID_OFF + GRID_V4 * 16;
   const COOP_OFF = CRGRID_OFF + GRID_V4 * 16;
   const ACGRID_OFF = COOP_OFF + COOP_V4 * 16;
+  const RIG_HDR_OFF = ACGRID_OFF + (ACGRID_V4_COUNT + SHMASK_V4_COUNT) * 16;
+  const RIG_PRIM_OFF = RIG_HDR_OFF + RIG_HDR_V4_COUNT * 16;
   const actorBuf = device.createBuffer({ size: TOTAL_V4 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
   const boundsStaging = new Float32Array(MAX_ACTORS * 4);
@@ -369,6 +373,17 @@ export async function createRenderer(canvas) {
     const nc = Math.max(0, Math.min(MAX_COOP_EXTRA, n | 0));
     if (nc > 0 && f32) {
       device.queue.writeBuffer(actorBuf, COOP_OFF, f32.buffer, f32.byteOffset, nc * 24 * 4);
+    }
+  }
+
+  function setRigBuffer(hdrF32, primF32, primCount) {
+    if (hdrF32) {
+      const nHdr = Math.min(hdrF32.byteLength, RIG_HDR_V4_COUNT * 16);
+      device.queue.writeBuffer(actorBuf, RIG_HDR_OFF, hdrF32.buffer, hdrF32.byteOffset, nHdr);
+    }
+    const np = Math.max(0, Math.min(512, primCount | 0));
+    if (np > 0 && primF32) {
+      device.queue.writeBuffer(actorBuf, RIG_PRIM_OFF, primF32.buffer, primF32.byteOffset, np * 64);
     }
   }
 
@@ -613,7 +628,7 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, render,
+    device, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
