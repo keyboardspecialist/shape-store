@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SHAPE//FORGE — WebGPU SDF Character, Item &amp; Animation Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2305070e'/%3E%3Cpolygon points='16,4 28,11 28,21 16,28 4,21 4,11' fill='none' stroke='%2305d9e8' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ff2a6d'/%3E%3C/svg%3E" />
+<script>
+  (function () {
+    var h = location.hostname;
+    var ok = location.protocol === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '::1' ||
+      /^(10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /\.(local|ts\.net)$/.test(h);
+    if (!ok) {
+      document.documentElement.innerHTML = '<body style="background:#05070e;color:#ff2a6d;font-family:monospace;display:grid;place-items:center;height:100vh;margin:0;text-align:center;"><div><h2>SHAPE//FORGE — Local Dev Only</h2><p style="color:#7c92b0;">Studio tools are disabled on deployed builds.</p></div></body>';
+      throw new Error('SHAPE//FORGE is local-only');
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: #0a0f1c;
+    --panel2: #0e1526;
+    --line: #1b2840;
+    --line2: #283c5e;
+    --fg: #e2ecf8;
+    --dim: #7c92b0;
+    --cyan: #05d9e8;
+    --hot: #ff2a6d;
+    --gold: #ffd02a;
+    --green: #39ff8a;
+    --violet: #a855f7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--mono); font-size: 12px;
+    user-select: none;
+  }
+  .topbar {
+    height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; background: #070b16; border-bottom: 1px solid var(--line);
+    gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 {
+    margin: 0; font-size: 14px; letter-spacing: 0.14em;
+    background: linear-gradient(90deg, var(--cyan), var(--hot));
+    -webkit-background-clip: text; color: transparent; font-weight: 800;
+  }
+  .brand .sub { color: var(--dim); font-size: 10px; letter-spacing: 0.08em; white-space: nowrap; }
+  @media (max-width: 1440px) { .brand .sub { display: none; } }
+  .nav-links { display: flex; gap: 5px; margin-left: 6px; white-space: nowrap; }
+  .nav-links a {
+    color: var(--dim); text-decoration: none; font-size: 11px;
+    padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px;
+  }
+  .nav-links a:hover { color: var(--cyan); border-color: var(--cyan); }
+  .mode-tabs { display: flex; gap: 4px; background: #04070f; padding: 3px; border-radius: 6px; border: 1px solid var(--line); }
+  .mode-btn {
+    background: transparent; color: var(--dim); border: none; border-radius: 4px;
+    padding: 4px 12px; font-family: inherit; font-size: 11px; font-weight: 700;
+    cursor: pointer; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .mode-btn.active { background: rgba(5,217,232,0.16); color: var(--cyan); }
+  .top-actions { display: flex; align-items: center; gap: 6px; }
+
+  .btn {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 5px; padding: 5px 9px; font-family: inherit; font-size: 11px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: border-color 0.12s, background 0.12s, color 0.12s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--cyan); color: #fff; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary { background: rgba(5,217,232,0.14); border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+  .btn.hot { background: rgba(255,42,109,0.14); border-color: var(--hot); color: #ff8fb3; font-weight: 700; }
+  .btn.green { background: rgba(57,255,138,0.14); border-color: var(--green); color: var(--green); font-weight: 700; }
+  .btn.gold { background: rgba(255,208,42,0.12); border-color: var(--gold); color: var(--gold); font-weight: 700; }
+  .btn.active { background: rgba(5,217,232,0.22); border-color: var(--cyan); color: var(--cyan); }
+  .btn.sm { padding: 3px 6px; font-size: 10px; }
+
+  .live-toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+    border-radius: 99px; border: 1px solid var(--line2); background: var(--panel2);
+    color: var(--fg); font-family: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .live-toggle.on { border-color: var(--green); background: rgba(57,255,138,0.12); color: var(--green); }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+  .live-toggle.on .live-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  .layout {
+    display: grid; grid-template-columns: 268px 1fr 312px;
+    height: calc(100vh - 46px);
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sec-head {
+    padding: 7px 10px; background: #080d19; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .filter-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .pill {
+    padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line);
+    background: transparent; color: var(--dim); font-family: inherit; font-size: 10px; cursor: pointer;
+  }
+  .pill.active { border-color: var(--hot); color: #fff; background: rgba(255,42,109,0.18); }
+
+  .rig-list { max-height: 36%; overflow-y: auto; padding: 5px; border-bottom: 1px solid var(--line); }
+  .rig-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px; border-radius: 5px; border: 1px solid transparent;
+    cursor: pointer; margin-bottom: 2px; gap: 6px;
+  }
+  .rig-row:hover { background: rgba(255,255,255,0.03); border-color: var(--line); }
+  .rig-row.active { background: rgba(5,217,232,0.12); border-color: var(--cyan); }
+  .rig-name { font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rig-sub { font-size: 10px; color: var(--dim); }
+  .badge {
+    font-size: 9px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--line2);
+    color: var(--dim); text-transform: uppercase; flex-shrink: 0;
+  }
+  .badge.live { border-color: var(--green); color: var(--green); background: rgba(57,255,138,0.12); }
+
+  .add-bar {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
+    border-bottom: 1px solid var(--line); background: #070c17;
+  }
+  .outliner { flex: 1; overflow-y: auto; padding: 5px; }
+  .prim-row {
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px;
+    padding: 5px 7px; border-radius: 5px; border: 1px solid transparent;
+    cursor: pointer; margin-bottom: 2px;
+  }
+  .prim-row:hover { background: rgba(255,255,255,0.03); border-color: var(--line); }
+  .prim-row.active { background: rgba(5,217,232,0.13); border-color: var(--cyan); }
+  .prim-row.hidden-item { opacity: 0.45; }
+  .prim-title { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prim-meta { font-size: 9px; color: var(--dim); display: flex; gap: 5px; }
+  .icon-btn {
+    background: transparent; border: none; color: var(--dim); cursor: pointer;
+    padding: 2px 4px; font-size: 11px; border-radius: 3px;
+  }
+  .icon-btn:hover { color: #fff; background: rgba(255,255,255,0.08); }
+
+  /* Center Column: 3D Viewport + Timeline */
+  .center { display: flex; flex-direction: column; overflow: hidden; position: relative; background: #03050a; }
+  .vp-wrap { flex: 1; position: relative; overflow: hidden; min-height: 220px; }
+  #gpuCanvas, #overlayCanvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  }
+  #overlayCanvas { pointer-events: auto; cursor: grab; }
+  #overlayCanvas.dragging { cursor: grabbing; }
+  .vp-bar {
+    position: absolute; top: 8px; left: 8px; right: 8px; z-index: 5;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 6px; pointer-events: none;
+  }
+  .vp-group {
+    display: inline-flex; align-items: center; gap: 4px; pointer-events: auto;
+    background: rgba(7,11,22,0.82); backdrop-filter: blur(6px);
+    padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
+  }
+  .vp-select {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 3px 6px; font-family: inherit; font-size: 10px;
+  }
+  .vp-hint {
+    position: absolute; bottom: 8px; left: 10px; z-index: 4; pointer-events: none;
+    font-size: 10px; color: rgba(226,236,248,0.62);
+    background: rgba(5,7,14,0.68); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(27,40,64,0.7);
+  }
+  .vp-fatal {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(5,7,14,0.92); color: var(--hot); padding: 24px; text-align: center; z-index: 20;
+  }
+
+  /* Bottom Timeline */
+  .timeline {
+    height: 168px; background: var(--panel); border-top: 1px solid var(--line);
+    display: flex; flex-direction: column;
+  }
+  .tl-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; border-bottom: 1px solid var(--line); background: #080d19;
+    flex-wrap: wrap;
+  }
+  .tl-group { display: flex; align-items: center; gap: 6px; }
+  .tl-body { flex: 1; padding: 10px 14px; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+  .tl-track-wrap { position: relative; height: 64px; background: #04070f; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
+  .tl-ruler { position: absolute; top: 0; left: 0; right: 0; height: 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; padding: 2px 6px; font-size: 9px; color: var(--dim); pointer-events: none; }
+  .tl-playhead {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: var(--hot);
+    box-shadow: 0 0 8px var(--hot); pointer-events: none; z-index: 4;
+  }
+  .tl-key {
+    position: absolute; top: 26px; width: 12px; height: 12px;
+    background: var(--gold); border: 1.5px solid #05070e; transform: translateX(-6px) rotate(45deg);
+    cursor: pointer; z-index: 3;
+  }
+  .tl-key.active { background: #fff; box-shadow: 0 0 8px var(--gold); }
+  .tl-evt {
+    position: absolute; bottom: 5px; padding: 1px 5px; border-radius: 3px;
+    background: rgba(5,217,232,0.2); border: 1px solid var(--cyan); color: var(--cyan);
+    font-size: 9px; transform: translateX(-50%); cursor: pointer; z-index: 3; white-space: nowrap;
+  }
+  .tl-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: var(--dim); gap: 8px; }
+
+  /* Right Inspector */
+  .inspector {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .insp-scroll { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 9px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .card-title { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--cyan); text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  label.fld { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim); }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%; background: #050811; color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 4px 6px; font-family: inherit; font-size: 11px;
+  }
+  input[type="color"] { width: 100%; height: 26px; padding: 1px; background: #050811; border: 1px solid var(--line2); border-radius: 4px; cursor: pointer; }
+  .slider-row { display: grid; grid-template-columns: 20px 1fr 64px; align-items: center; gap: 5px; }
+  .slider-row .ax { font-weight: 700; font-size: 10px; text-align: center; }
+  .ax-x { color: #ff5c7a; } .ax-y { color: #4dff9b; } .ax-z { color: #4da6ff; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin: 0; }
+  .chk-row { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--fg); cursor: pointer; }
+  .chk-row input { accent-color: var(--cyan); }
+
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; z-index: 99;
+    background: #0b1426; border: 1px solid var(--cyan); color: var(--fg);
+    padding: 8px 13px; border-radius: 6px; box-shadow: 0 8px 26px rgba(0,0,0,0.65);
+    opacity: 0; transform: translateY(8px); transition: opacity 0.16s, transform 0.16s;
+    pointer-events: none; font-size: 11px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-color: var(--green); color: var(--green); }
+  .toast.err { border-color: var(--hot); color: #ff94b7; }
+
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(2,4,10,0.78);
+    display: none; align-items: center; justify-content: center; z-index: 60;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 560px; max-width: 92vw; background: var(--panel);
+    border: 1px solid var(--cyan); border-radius: 8px; padding: 14px;
+    box-shadow: 0 12px 44px rgba(0,0,0,0.8);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal h3 { margin: 0; font-size: 13px; color: var(--cyan); letter-spacing: 0.08em; }
+  .modal pre {
+    margin: 0; max-height: 360px; overflow: auto; background: #04070f;
+    border: 1px solid var(--line); border-radius: 5px; padding: 10px;
+    font-size: 11px; color: #b7e8ff; user-select: text;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>SHAPE//FORGE</h1>
+      <span class="sub">WEBGPU SDF CHARACTER, ITEM &amp; ANIMATION STUDIO</span>
+      <div class="nav-links">
+        <a href="studio.html">Audio Studio ↗</a>
+        <a href="levels.html">Descent ↗</a>
+        <a href="index.html">City Builder ↗</a>
+      </div>
+    </div>
+
+    <div class="mode-tabs">
+      <button id="modeSculpt" class="mode-btn active" type="button">Sculpt</button>
+      <button id="modeAnimate" class="mode-btn" type="button">Rig &amp; Animate</button>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnUndo" class="btn sm" type="button" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+      <button id="btnRedo" class="btn sm" type="button" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+      <button id="btnExportWgsl" class="btn sm" type="button" title="Export standalone WGSL snippet">WGSL</button>
+      <button id="btnLiveOverride" class="live-toggle" type="button" title="When ON, saving this rig overrides the corresponding slot live in SHAPE//DESCENT">
+        <span class="live-dot"></span><span id="liveLabel">Live in Descent: OFF</span>
+      </button>
+      <button id="btnSaveRig" class="btn green" type="button">Save Rig</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- Left Sidebar: Rig Library + Outliner -->
+    <aside class="sidebar">
+      <div class="sec-head">
+        <span>Rig Library (<span id="rigCount">0</span>)</span>
+        <button id="btnNewRig" class="btn sm primary" type="button">+ New</button>
+      </div>
+      <div id="rigFilters" class="filter-pills">
+        <button class="pill active" data-cat="all" type="button">All</button>
+        <button class="pill" data-cat="class" type="button">Classes</button>
+        <button class="pill" data-cat="weapon" type="button">Weapons</button>
+        <button class="pill" data-cat="enemy" type="button">Enemies</button>
+      </div>
+      <div id="rigList" class="rig-list"></div>
+
+      <div class="sec-head">
+        <span id="outlinerTitle">Primitives (<span id="primCount">0</span>)</span>
+        <button id="btnDupPrim" class="btn sm" type="button" title="Duplicate selected (D)">Dup</button>
+      </div>
+      <div id="addShapeBar" class="add-bar">
+        <button class="btn sm" data-add="box" type="button">+Box</button>
+        <button class="btn sm" data-add="sphere" type="button">+Sph</button>
+        <button class="btn sm" data-add="capsule" type="button">+Cap</button>
+        <button class="btn sm" data-add="cylinder" type="button">+Cyl</button>
+        <button class="btn sm" data-add="torus" type="button">+Tor</button>
+        <button class="btn sm" data-add="cone" type="button">+Cone</button>
+        <button class="btn sm" data-add="prism" type="button">+Prm</button>
+        <button class="btn sm hot" data-cut="box" type="button" title="Add Smooth Subtract box cutter on selected part">−Cut Box</button>
+        <button class="btn sm hot" data-cut="cylinder" type="button" title="Add Smooth Subtract cylinder cutter on selected part">−Cut Cyl</button>
+      </div>
+      <div id="outliner" class="outliner"></div>
+    </aside>
+
+    <!-- Center: WebGPU Viewport + Bottom Animation Timeline -->
+    <main class="center">
+      <div class="vp-wrap" id="vpWrap">
+        <canvas id="gpuCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+
+        <div class="vp-bar">
+          <div class="vp-group">
+            <button id="gizMove" class="btn sm active" type="button" title="Translate (W)">Move</button>
+            <button id="gizRot" class="btn sm" type="button" title="Rotate (E)">Rot</button>
+            <button id="gizScale" class="btn sm" type="button" title="Scale (R)">Scale</button>
+            <button id="btnToggleBones" class="btn sm active" type="button" title="Show/hide bone skeleton overlay">Bones</button>
+            <button id="btnToggleGrid" class="btn sm active" type="button">Grid</button>
+            <button id="btnSpin" class="btn sm" type="button" title="Turntable preview">Spin</button>
+          </div>
+          <div class="vp-group">
+            <button class="btn sm" data-cam="34" type="button">3/4</button>
+            <button class="btn sm" data-cam="front" type="button">Front</button>
+            <button class="btn sm" data-cam="side" type="button">Side</button>
+            <button class="btn sm" data-cam="back" type="button">Back</button>
+            <select id="selLighting" class="vp-select" title="Studio lighting preset">
+              <option value="0">Neon Rim</option>
+              <option value="1">Studio Neutral</option>
+              <option value="2">Foundry Warm</option>
+            </select>
+            <select id="selTint" class="vp-select" title="Class / Gear rarity tint preview">
+              <option value="class">Tint: Class</option>
+              <option value="0">Common</option>
+              <option value="1">Uncommon</option>
+              <option value="2">Rare</option>
+              <option value="3">Epic</option>
+              <option value="4">Legendary</option>
+              <option value="5">Mythic</option>
+            </select>
+            <select id="selPreviewWep" class="vp-select" title="Attach a weapon rig to Hand R for live preview">
+              <option value="">No Preview Weapon</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="vp-hint">L-Drag: Orbit · Shift/R-Drag: Pan · Wheel: Zoom · Click part: Pick · Drag Gizmo: Transform · W/E/R: Tool · Space: Play</div>
+        <div id="vpFatal" class="vp-fatal"></div>
+      </div>
+
+      <!-- Bottom Animation Timeline -->
+      <section class="timeline">
+        <div class="tl-head">
+          <div class="tl-group">
+            <span style="color:var(--cyan);font-weight:700;font-size:10px;letter-spacing:0.08em;">ANIMATION</span>
+            <select id="selClip" class="vp-select" style="min-width:96px;"></select>
+            <button id="btnNewClip" class="btn sm" type="button">+ Clip</button>
+            <button id="btnPlayAnim" class="btn sm primary" type="button">▶ Play</button>
+            <button id="btnLoopAnim" class="btn sm active" type="button">⟳ Loop</button>
+            <select id="selSpeed" class="vp-select">
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1.0x</option>
+              <option value="1.5">1.5x</option>
+            </select>
+            <span style="font-size:10px;color:var(--dim);">Dur:</span>
+            <input id="inpClipDur" type="number" step="0.05" min="0.1" max="10" value="1.0" style="width:56px;" />
+          </div>
+          <div class="tl-group">
+            <button id="btnAddKey" class="btn sm gold" type="button">◆ Set Keyframe</button>
+            <button id="btnDelKey" class="btn sm hot" type="button">✕ Del Key</button>
+            <button id="btnAddSfx" class="btn sm" type="button">+ SFX Marker</button>
+          </div>
+        </div>
+        <div class="tl-body">
+          <div id="tlTrack" class="tl-track-wrap">
+            <div id="tlRuler" class="tl-ruler"></div>
+            <div id="tlKeys"></div>
+            <div id="tlEvents"></div>
+            <div id="tlPlayhead" class="tl-playhead" style="left:0%;"></div>
+          </div>
+          <div class="tl-foot">
+            <span id="tlTimeText">Time: 0.00s / 2.00s</span>
+            <span id="tlInfoText">Click track to scrub · ◆ Diamonds = bone pose keyframes · Cyan tags = synced assets/sfx/ triggers</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right Inspector -->
+    <aside class="inspector">
+      <div class="sec-head">
+        <span id="inspHeader">Primitive Inspector</span>
+        <span id="inspSub" style="color:var(--dim);font-weight:400;"></span>
+      </div>
+      <div id="inspBody" class="insp-scroll"></div>
+    </aside>
+  </div>
+
+  <!-- New Rig Modal -->
+  <div id="modalNew" class="modal-bg">
+    <div class="modal" style="width:420px;">
+      <h3>CREATE NEW SDF RIG</h3>
+      <div class="row2">
+        <label class="fld">Rig ID (filename)<input id="newRigId" type="text" placeholder="weapon_plasma_blade" /></label>
+        <label class="fld">Display Name<input id="newRigName" type="text" placeholder="Plasma Blade" /></label>
+      </div>
+      <div class="row2">
+        <label class="fld">Category
+          <select id="newRigCat">
+            <option value="class">Class Character</option>
+            <option value="weapon">Weapon</option>
+            <option value="enemy">Enemy / Boss</option>
+          </select>
+        </label>
+        <label class="fld">Target Game Slot #
+          <input id="newRigSlot" type="number" min="0" max="15" value="1" />
+        </label>
+      </div>
+      <div style="font-size:10px;color:var(--dim);">
+        Slots: Classes `0=Ronin, 1=Netrunner, 2=Gunslinger, 3=NetSec` · Weapons `1..10` (`1=Katana, 8=Shotgun`) · Enemies `0=Humanoid, 1=Drone, 2=Spider, 3=Boss`
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button id="btnCancelNew" class="btn" type="button">Cancel</button>
+        <button id="btnConfirmNew" class="btn primary" type="button">Create Rig</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WGSL Export Modal -->
+  <div id="modalWgsl" class="modal-bg">
+    <div class="modal">
+      <h3>WGSL SHADER SNIPPET EXPORT</h3>
+      <pre id="wgslCode"></pre>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="btnCopyWgsl" class="btn primary" type="button">Copy WGSL</button>
+        <button id="btnCloseWgsl" class="btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="src/studio/sdf_app.js"></script>
+</body>
+</html>

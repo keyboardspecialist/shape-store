@@ -4,6 +4,3 @@ __pycache__/
 *.pyc
 assets/.studio_backup/
 assets/.studio_config.json
-studio.html
-sdf-studio.html
-src/studio/

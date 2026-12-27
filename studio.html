@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SHAPE//STUDIO — Audio Asset Manager</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2305070e'/%3E%3Cpath d='M4 16h4l3-9 4 18 4-14 3 5h6' fill='none' stroke='%2305d9e8' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+<script>
+  (function () {
+    var h = location.hostname;
+    var ok = location.protocol === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '::1' ||
+      /^(10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /\.(local|ts\.net)$/.test(h);
+    if (!ok) {
+      document.documentElement.innerHTML = '<body style="background:#05070e;color:#ff2a6d;font-family:monospace;display:grid;place-items:center;height:100vh;margin:0;text-align:center;"><div><h2>SHAPE//STUDIO — Local Dev Only</h2><p style="color:#7c92b0;">Studio tools are disabled on deployed builds.</p></div></body>';
+      throw new Error('SHAPE//STUDIO is local-only');
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: #0a0f1c;
+    --panel2: #0e1526;
+    --line: #1b2840;
+    --line2: #283c5e;
+    --fg: #e2ecf8;
+    --dim: #7c92b0;
+    --cyan: #05d9e8;
+    --hot: #ff2a6d;
+    --gold: #ffd02a;
+    --green: #39ff8a;
+    --violet: #a855f7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--mono); font-size: 12.5px;
+  }
+  button, input, select, textarea {
+    font-family: var(--mono); color: var(--fg);
+  }
+
+  /* ---- Topbar */
+  .topbar {
+    height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px; background: #070b14; border-bottom: 1px solid var(--line);
+    gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 {
+    margin: 0; font-size: 14px; letter-spacing: 0.16em; color: var(--hot);
+    text-shadow: 0 0 14px rgba(255,42,109,0.45);
+  }
+  .brand .sub { color: var(--dim); font-size: 11px; letter-spacing: 0.06em; }
+  .nav-links { display: flex; align-items: center; gap: 8px; }
+  .nav-links a {
+    color: var(--dim); text-decoration: none; font-size: 11px;
+    padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px;
+    transition: all 0.12s;
+  }
+  .nav-links a:hover { color: var(--cyan); border-color: var(--cyan); }
+
+  .sa3-bar { display: flex; align-items: center; gap: 8px; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 999px; font-size: 11px;
+    border: 1px solid var(--line2); background: var(--panel);
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+  .status-pill.ok { border-color: rgba(57,255,138,0.45); color: var(--green); }
+  .status-pill.ok .status-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .status-pill.err { border-color: rgba(255,42,109,0.5); color: var(--hot); }
+  .status-pill.err .status-dot { background: var(--hot); }
+  .sa3-url {
+    width: 210px; background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 5px; padding: 4px 8px; font-size: 11px;
+  }
+  .sa3-url:focus { outline: none; border-color: var(--cyan); }
+
+  /* ---- Main 3-pane layout */
+  .layout {
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    height: calc(100vh - 46px);
+  }
+
+  /* ---- Left sidebar */
+  .sidebar {
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--panel); border-right: 1px solid var(--line);
+  }
+  .sb-tabs {
+    display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px;
+    padding: 10px 10px 8px; border-bottom: 1px solid var(--line);
+  }
+  .tab-btn {
+    padding: 6px 8px; border: 1px solid var(--line2); border-radius: 6px;
+    background: var(--panel2); color: var(--dim); cursor: pointer;
+    font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .tab-btn.active {
+    border-color: var(--cyan); color: #fff;
+    background: rgba(5,217,232,0.14);
+    box-shadow: inset 0 0 12px rgba(5,217,232,0.18);
+  }
+  .sb-search { padding: 8px 10px 6px; }
+  .sb-search input {
+    width: 100%; background: #070b14; border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 9px; font-size: 12px;
+  }
+  .sb-search input:focus { outline: none; border-color: var(--cyan); }
+  .cat-pills {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .cat-pill {
+    padding: 3px 7px; border-radius: 999px; font-size: 10.5px;
+    border: 1px solid var(--line); background: transparent; color: var(--dim);
+    cursor: pointer;
+  }
+  .cat-pill.active { border-color: var(--hot); color: #fff; background: rgba(255,42,109,0.16); }
+
+  .asset-list {
+    flex: 1; overflow-y: auto; padding: 6px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .asset-row {
+    display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 7px;
+    padding: 7px 8px; border-radius: 6px; border: 1px solid transparent;
+    background: rgba(14, 21, 38, 0.55); cursor: pointer; transition: all 0.1s;
+  }
+  .asset-row:hover { border-color: var(--line2); background: var(--panel2); }
+  .asset-row.active {
+    border-color: var(--cyan); background: rgba(5,217,232,0.12);
+    box-shadow: inset 3px 0 0 var(--cyan);
+  }
+  .row-play {
+    width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line2);
+    background: #070b14; color: var(--cyan); cursor: pointer; font-size: 10px;
+    display: flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .row-play:hover { background: var(--cyan); color: #04070e; }
+  .row-info { min-width: 0; }
+  .row-title { font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-meta { font-size: 10.5px; color: var(--dim); display: flex; gap: 6px; }
+  .row-badge {
+    font-size: 9.5px; padding: 2px 5px; border-radius: 4px;
+    border: 1px solid var(--line2); color: var(--dim);
+  }
+  .row-badge.missing { border-color: var(--hot); color: var(--hot); }
+  .row-badge.dirty { border-color: var(--gold); color: var(--gold); }
+
+  /* ---- Main Workspace */
+  .main {
+    display: flex; flex-direction: column; overflow-y: auto; padding: 14px 18px 24px;
+    gap: 14px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 13px 15px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .card-title {
+    font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--cyan); display: flex; align-items: center; gap: 8px;
+  }
+  .asset-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .asset-heading h2 { margin: 0; font-size: 18px; color: #fff; }
+  .asset-path { color: var(--dim); font-size: 11.5px; }
+  .stats-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    font-size: 11px; padding: 3px 8px; border-radius: 5px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--dim);
+  }
+  .chip b { color: #fff; font-weight: 600; }
+
+  /* ---- Take switcher */
+  .takes-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .take-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .take-pill {
+    padding: 5px 10px; border-radius: 6px; font-size: 11.5px; cursor: pointer;
+    border: 1px solid var(--line2); background: var(--panel2); color: var(--dim);
+  }
+  .take-pill.active {
+    border-color: var(--cyan); color: #fff; background: rgba(5,217,232,0.18);
+  }
+  .take-pill.cand.active {
+    border-color: var(--gold); color: #fff; background: rgba(255,208,42,0.16);
+  }
+
+  /* ---- Waveform Canvas */
+  .wave-wrap {
+    position: relative; height: 156px; background: #050811;
+    border: 1px solid var(--line2); border-radius: 8px; overflow: hidden;
+    user-select: none; cursor: crosshair;
+  }
+  canvas#waveCanvas { width: 100%; height: 100%; display: block; }
+  .wave-hint {
+    position: absolute; bottom: 6px; right: 10px; font-size: 10px;
+    color: rgba(150, 175, 210, 0.72); pointer-events: none;
+  }
+  .transport {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-top: 10px; flex-wrap: wrap;
+  }
+  .transport-left, .transport-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* ---- Buttons */
+  .btn {
+    padding: 6px 11px; border-radius: 6px; border: 1px solid var(--line2);
+    background: var(--panel2); color: var(--fg); cursor: pointer;
+    font-size: 11.5px; transition: all 0.12s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--cyan); color: #fff; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.primary {
+    border-color: var(--cyan); background: rgba(5,217,232,0.16); color: #fff;
+  }
+  .btn.primary:hover:not(:disabled) { background: rgba(5,217,232,0.28); }
+  .btn.hot {
+    border-color: var(--hot); background: rgba(255,42,109,0.18); color: #fff;
+  }
+  .btn.hot:hover:not(:disabled) { background: rgba(255,42,109,0.32); }
+  .btn.green {
+    border-color: var(--green); background: rgba(57,255,138,0.14); color: var(--green);
+  }
+  .btn.green:hover:not(:disabled) { background: rgba(57,255,138,0.26); color: #fff; }
+  .btn.gold {
+    border-color: var(--gold); background: rgba(255,208,42,0.14); color: var(--gold);
+  }
+  .btn.active { border-color: var(--cyan); background: rgba(5,217,232,0.26); color: #fff; }
+
+  /* ---- 2-column grid for Editor & Generator */
+  .split-grid {
+    display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px;
+  }
+  @media (max-width: 1120px) { .split-grid { grid-template-columns: 1fr; } }
+
+  .ctrl-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px;
+  }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl.full { grid-column: 1 / -1; }
+  .ctrl label {
+    display: flex; justify-content: space-between; font-size: 11px; color: var(--dim);
+  }
+  .ctrl label b { color: var(--fg); font-weight: 600; }
+  .ctrl input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+  .ctrl input[type="number"], .ctrl input[type="text"], .ctrl select, .ctrl textarea {
+    width: 100%; background: #060a13; border: 1px solid var(--line2);
+    border-radius: 6px; padding: 6px 8px; font-size: 12px;
+  }
+  .ctrl textarea { resize: vertical; line-height: 1.45; }
+  .ctrl textarea:focus, .ctrl input:focus, .ctrl select:focus {
+    outline: none; border-color: var(--cyan);
+  }
+  .check-row {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding-top: 4px; font-size: 11.5px; color: var(--fg);
+  }
+  .check-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .check-row input { accent-color: var(--cyan); }
+
+  .seed-row { display: flex; gap: 6px; }
+  .gen-actions {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center;
+  }
+  .gen-status { font-size: 11.5px; color: var(--gold); }
+
+  /* ---- Toast */
+  #toast {
+    position: fixed; bottom: 16px; right: 18px; z-index: 50;
+    padding: 9px 14px; border-radius: 8px; font-size: 12px;
+    background: rgba(8, 14, 26, 0.96); border: 1px solid var(--cyan);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.65); opacity: 0; pointer-events: none;
+    transform: translateY(8px); transition: all 0.18s;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ---- Modal */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(2, 4, 10, 0.78); z-index: 60;
+    display: none; align-items: center; justify-content: center;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 440px; max-width: 92vw; background: var(--panel);
+    border: 1px solid var(--cyan); border-radius: 10px; padding: 16px;
+    box-shadow: 0 12px 44px rgba(0,0,0,0.8);
+  }
+  .modal h3 { margin: 0 0 12px; font-size: 14px; letter-spacing: 0.1em; color: var(--cyan); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>SHAPE//STUDIO</h1>
+      <span class="sub">SFX &amp; MUSIC ASSET MANAGER</span>
+      <div class="nav-links">
+        <a href="sdf-studio.html" style="border-color:rgba(5,217,232,0.5);color:var(--cyan);">SDF Forge ↗</a>
+        <a href="levels.html">Descent ↗</a>
+        <a href="index.html">City Builder ↗</a>
+      </div>
+    </div>
+    <div class="sa3-bar">
+      <div id="sa3Status" class="status-pill"><span class="status-dot"></span><span id="sa3StatusText">Checking SA3…</span></div>
+      <input id="sa3Url" class="sa3-url" type="text" value="http://127.0.0.1:8188" title="Stable Audio 3 server URL" />
+      <button id="btnPingSa3" class="btn" type="button">Ping</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sb-tabs">
+        <button id="tabSfx" class="tab-btn active" type="button">SFX (<span id="countSfx">0</span>)</button>
+        <button id="tabMusic" class="tab-btn" type="button">Music (<span id="countMusic">0</span>)</button>
+        <button id="btnNewAsset" class="btn primary" type="button" title="Add new SFX or Music slot">+ New</button>
+      </div>
+      <div class="sb-search">
+        <input id="searchInput" type="search" placeholder="Filter by id, category, or prompt…" />
+      </div>
+      <div id="catPills" class="cat-pills"></div>
+      <div id="assetList" class="asset-list"></div>
+    </aside>
+
+    <main class="main">
+      <!-- Header + Waveform + Transport -->
+      <section class="card">
+        <div class="card-head">
+          <div class="asset-heading">
+            <h2 id="curTitle">Select an asset</h2>
+            <span id="curPath" class="asset-path"></span>
+          </div>
+          <div id="curChips" class="stats-chips"></div>
+        </div>
+
+        <div class="takes-bar">
+          <div id="takePills" class="take-pills"></div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button id="btnRevert" class="btn" type="button" disabled title="Restore previous saved take from backup">↺ Revert Backup</button>
+            <button id="btnSaveAll" class="btn green" type="button">Save Audio + Prompt</button>
+          </div>
+        </div>
+
+        <div id="waveWrap" class="wave-wrap">
+          <canvas id="waveCanvas"></canvas>
+          <div class="wave-hint">Drag cyan/pink handles to trim · Click waveform to seek · Space to play/stop</div>
+        </div>
+
+        <div class="transport">
+          <div class="transport-left">
+            <button id="btnPlay" class="btn primary" type="button">▶ Play Edited (Space)</button>
+            <button id="btnPlayRaw" class="btn" type="button" title="Play raw unedited active take">▶ Raw</button>
+            <button id="btnStop" class="btn" type="button">■ Stop</button>
+            <button id="btnLoop" class="btn" type="button">⟳ Loop</button>
+          </div>
+          <div class="transport-right">
+            <span id="trimReadout" class="chip">Trim: <b>0.000s → 0.000s</b></span>
+            <button id="btnAutoTrim" class="btn gold" type="button" title="Snap start to 2ms before transient onset and trim dead tail">⚡ Auto-Trim Silence</button>
+            <button id="btnResetEdits" class="btn" type="button">Reset Edits</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Split: Stable Audio 3 Prompt/Gen + Audio DSP Editor -->
+      <div class="split-grid">
+        <!-- Generator Panel -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">✦ Stable Audio 3 Prompt &amp; Regen</div>
+            <button id="btnSaveMeta" class="btn" type="button" title="Save prompt & params to manifest without changing audio file">Save Prompt Only</button>
+          </div>
+          <div class="ctrl-grid">
+            <div class="ctrl full">
+              <label>Prompt</label>
+              <textarea id="inPrompt" rows="4" placeholder="Describe the sound effect or music track…"></textarea>
+            </div>
+            <div class="ctrl full">
+              <label>Negative Prompt</label>
+              <input id="inNegPrompt" type="text" placeholder="music, vocals, hiss…" />
+            </div>
+            <div class="ctrl">
+              <label><span>Generate Duration (s)</span><b id="valDur">1.5s</b></label>
+              <input id="inDur" type="number" min="0.5" max="180" step="0.1" value="1.5" />
+            </div>
+            <div class="ctrl">
+              <label><span>Steps / CFG Scale</span></label>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                <input id="inSteps" type="number" min="4" max="50" step="1" value="8" title="Diffusion steps" />
+                <input id="inCfg" type="number" min="0.5" max="12" step="0.5" value="1.0" title="CFG scale" />
+              </div>
+            </div>
+            <div class="ctrl full">
+              <label><span>Seed (-1 = random)</span></label>
+              <div class="seed-row">
+                <input id="inSeed" type="number" step="1" value="101" />
+                <button id="btnRandSeed" class="btn" type="button">🎲 Random</button>
+              </div>
+            </div>
+          </div>
+          <div class="gen-actions">
+            <button id="btnGenOne" class="btn hot" type="button">⚡ Generate New Take</button>
+            <button id="btnGenThree" class="btn primary" type="button">✦ Generate 3 Variations</button>
+            <span id="genStatus" class="gen-status"></span>
+          </div>
+        </section>
+
+        <!-- Non-Destructive Audio Editor -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">◈ Quick Audio Editor (Non-Destructive)</div>
+            <span class="chip">Applied live on Play &amp; baked on Save</span>
+          </div>
+          <div class="ctrl-grid">
+            <div class="ctrl">
+              <label><span>Trim Start</span><b id="valTrimStart">0.000s</b></label>
+              <input id="edTrimStart" type="range" min="0" max="1" step="0.001" value="0" />
+            </div>
+            <div class="ctrl">
+              <label><span>Trim End</span><b id="valTrimEnd">1.000s</b></label>
+              <input id="edTrimEnd" type="range" min="0" max="1" step="0.001" value="1" />
+            </div>
+            <div class="ctrl">
+              <label><span>Fade In</span><b id="valFadeIn">2 ms</b></label>
+              <input id="edFadeIn" type="range" min="0" max="500" step="1" value="2" />
+            </div>
+            <div class="ctrl">
+              <label><span>Fade Out</span><b id="valFadeOut">35 ms</b></label>
+              <input id="edFadeOut" type="range" min="0" max="1000" step="5" value="35" />
+            </div>
+            <div class="ctrl">
+              <label><span>Gain</span><b id="valGain">0.0 dB</b></label>
+              <input id="edGain" type="range" min="-18" max="18" step="0.5" value="0" />
+            </div>
+            <div class="ctrl">
+              <label><span>Pitch / Speed</span><b id="valPitch">1.00×</b></label>
+              <input id="edPitch" type="range" min="0.6" max="1.5" step="0.01" value="1.0" />
+            </div>
+            <div class="ctrl">
+              <label><span>High-Pass (Low Cut)</span><b id="valHpf">Off</b></label>
+              <input id="edHpf" type="range" min="0" max="1200" step="10" value="0" />
+            </div>
+            <div class="ctrl">
+              <label><span>Low-Pass (High Cut)</span><b id="valLpf">Off</b></label>
+              <input id="edLpf" type="range" min="800" max="20000" step="100" value="20000" />
+            </div>
+            <div class="ctrl">
+              <label>Export Sample Rate</label>
+              <select id="edSr">
+                <option value="24000">24 kHz (compact SFX)</option>
+                <option value="32000">32 kHz (crisp SFX)</option>
+                <option value="44100">44.1 kHz (music / studio)</option>
+              </select>
+            </div>
+            <div class="ctrl">
+              <label>Export Channels</label>
+              <select id="edChannels">
+                <option value="mono">Mono (spatialized SFX)</option>
+                <option value="stereo">Stereo (wide / music)</option>
+              </select>
+            </div>
+            <div class="ctrl full">
+              <div class="check-row">
+                <label><input id="edNormalize" type="checkbox" checked /> Peak Normalize (-1 dBFS)</label>
+                <label><input id="edReverse" type="checkbox" /> Reverse Audio</label>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- New Asset Modal -->
+  <div id="newModal" class="modal-bg">
+    <div class="modal">
+      <h3>+ CREATE NEW AUDIO ASSET</h3>
+      <div class="ctrl-grid">
+        <div class="ctrl">
+          <label>Type</label>
+          <select id="newType">
+            <option value="sfx">SFX (assets/sfx/*.wav)</option>
+            <option value="music">Music (assets/music/*.wav)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label>Category</label>
+          <input id="newCat" type="text" value="Custom" />
+        </div>
+        <div class="ctrl full">
+          <label>ID (filename without extension)</label>
+          <input id="newId" type="text" placeholder="e.g. cyber_sword_combo3" />
+        </div>
+        <div class="ctrl full">
+          <label>Initial Prompt</label>
+          <textarea id="newPrompt" rows="3" placeholder="Describe the sound to generate…"></textarea>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button id="btnNewCancel" class="btn" type="button">Cancel</button>
+        <button id="btnNewCreate" class="btn primary" type="button">Create Asset</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+  <script type="module" src="src/studio/app.js"></script>
+</body>
+</html>
