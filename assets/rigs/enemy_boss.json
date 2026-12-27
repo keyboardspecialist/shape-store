@@ -1,8 +1,8 @@
 {
-  "id": "enemy_sentinel",
-  "name": "Chrome Sentinel",
+  "id": "enemy_boss",
+  "name": "Chrome Sentinel Boss",
   "category": "enemy",
-  "targetSlot": 0,
+  "targetSlot": 3,
   "overrideGame": false,
   "bones": [
     {
@@ -166,6 +166,20 @@
       ]
     }
   ],
+  "grammar": {
+    "id": "character",
+    "params": {
+      "style": "juggernaut",
+      "palette": "crimson",
+      "archetype": "humanoid",
+      "bulk": 1.42,
+      "shoulderStyle": "heavy",
+      "headKit": "horns",
+      "backKit": "pack",
+      "glow": 3,
+      "useClassTint": false
+    }
+  },
   "prims": [
     {
       "id": "chest",
@@ -173,7 +187,8 @@
       "bone": 2,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.04,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
@@ -186,24 +201,24 @@
         0
       ],
       "size": [
-        0.2318,
+        0.2698,
         0.16,
-        0.1525
+        0.1775
       ],
       "round": 0.035,
       "slot": 2,
       "color": [
-        0.09,
-        0.1,
-        0.13
+        0.08,
+        0.06,
+        0.08
       ],
-      "metal": 0.55,
+      "metal": 0.6,
       "rough": 0.34,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -213,6 +228,7 @@
       "bone": 1,
       "shape": "box",
       "op": "smooth",
+      "scope": "all",
       "smoothK": 0.04,
       "mirrorX": false,
       "pos": [
@@ -226,24 +242,24 @@
         0
       ],
       "size": [
-        0.1647,
+        0.1917,
         0.11,
-        0.122
+        0.142
       ],
       "round": 0.03,
       "slot": 0,
       "color": [
-        0.06,
-        0.065,
-        0.08
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.3,
+      "metal": 0.35,
       "rough": 0.48,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -253,51 +269,12 @@
       "bone": 1,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.03,
-      "mirrorX": false,
-      "pos": [
-        0,
-        0,
-        0
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.1891,
-        0.075,
-        0.13419999999999999
-      ],
-      "round": 0.03,
-      "slot": 0,
-      "color": [
-        0.07,
-        0.075,
-        0.095
-      ],
-      "metal": 0.4,
-      "rough": 0.42,
-      "emit": 0,
-      "emitColor": [
-        1,
-        0.16,
-        0.28
-      ],
-      "useClassTint": false
-    },
-    {
-      "id": "neck",
-      "name": "Neck",
-      "bone": 3,
-      "shape": "cylinder",
-      "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        -0.14,
+        0,
         0
       ],
       "rot": [
@@ -306,24 +283,24 @@
         0
       ],
       "size": [
-        0.056,
-        0.06,
-        0.056
+        0.2201,
+        0.075,
+        0.1562
       ],
-      "round": 0.01,
+      "round": 0.03,
       "slot": 0,
       "color": [
+        0.08,
         0.06,
-        0.06,
-        0.07
+        0.08
       ],
-      "metal": 0.2,
-      "rough": 0.5,
+      "metal": 0.45,
+      "rough": 0.42,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -333,7 +310,8 @@
       "bone": 3,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.03,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
@@ -346,33 +324,34 @@
         0
       ],
       "size": [
-        0.105,
-        0.12,
-        0.115
+        0.108,
+        0.122,
+        0.118
       ],
       "round": 0.045,
       "slot": 1,
       "color": [
         0.08,
-        0.09,
-        0.11
+        0.06,
+        0.08
       ],
-      "metal": 0.5,
+      "metal": 0.55,
       "rough": 0.3,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
       "id": "visor",
-      "name": "Cyber Visor",
+      "name": "Visor",
       "bone": 3,
       "shape": "box",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -393,59 +372,19 @@
       "round": 0.012,
       "slot": 1,
       "color": [
-        0.02,
-        0.03,
-        0.04
+        0.08,
+        0.06,
+        0.08
       ],
-      "metal": 0.2,
-      "rough": 0.15,
-      "emit": 2.4,
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 3,
       "emitColor": [
         1,
-        0.16,
-        0.28
+        0.18,
+        0.45
       ],
-      "useClassTint": true
-    },
-    {
-      "id": "chest_trim",
-      "name": "Chest Glow Strip",
-      "bone": 2,
-      "shape": "box",
-      "op": "union",
-      "smoothK": 0.01,
-      "mirrorX": true,
-      "pos": [
-        0.0915,
-        0.02,
-        0.1647
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.014,
-        0.11,
-        0.012
-      ],
-      "round": 0.005,
-      "slot": 7,
-      "color": [
-        0.05,
-        0.05,
-        0.06
-      ],
-      "metal": 0.2,
-      "rough": 0.2,
-      "emit": 1.8,
-      "emitColor": [
-        1,
-        0.16,
-        0.28
-      ],
-      "useClassTint": true
+      "useClassTint": false
     },
     {
       "id": "arm_uL",
@@ -453,6 +392,7 @@
       "bone": 4,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -466,24 +406,24 @@
         -6
       ],
       "size": [
-        0.06588,
+        0.0781,
         0.13,
-        0.054
+        0.055
       ],
       "round": 0,
       "slot": 3,
       "color": [
-        0.07,
-        0.075,
-        0.09
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.35,
-      "rough": 0.45,
+      "metal": 0.4,
+      "rough": 0.44,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -493,6 +433,7 @@
       "bone": 5,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -506,24 +447,24 @@
         -4
       ],
       "size": [
-        0.05856,
+        0.06816,
         0.13,
         0.048
       ],
       "round": 0,
       "slot": 3,
       "color": [
-        0.09,
-        0.1,
-        0.12
+        0.08,
+        0.06,
+        0.08
       ],
-      "metal": 0.5,
+      "metal": 0.55,
       "rough": 0.35,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -533,6 +474,7 @@
       "bone": 7,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -546,24 +488,24 @@
         6
       ],
       "size": [
-        0.06588,
+        0.0781,
         0.13,
-        0.054
+        0.055
       ],
       "round": 0,
       "slot": 3,
       "color": [
-        0.07,
-        0.075,
-        0.09
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.35,
-      "rough": 0.45,
+      "metal": 0.4,
+      "rough": 0.44,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -573,6 +515,7 @@
       "bone": 8,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -586,24 +529,24 @@
         4
       ],
       "size": [
-        0.05856,
+        0.06816,
         0.13,
         0.048
       ],
       "round": 0,
       "slot": 3,
       "color": [
-        0.09,
-        0.1,
-        0.12
+        0.08,
+        0.06,
+        0.08
       ],
-      "metal": 0.5,
+      "metal": 0.55,
       "rough": 0.35,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -613,6 +556,7 @@
       "bone": 10,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -626,24 +570,24 @@
         0
       ],
       "size": [
-        0.08296,
+        0.09656,
         0.21,
         0.068
       ],
       "round": 0,
       "slot": 4,
       "color": [
-        0.06,
-        0.065,
-        0.08
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.3,
-      "rough": 0.48,
+      "metal": 0.35,
+      "rough": 0.46,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -653,6 +597,7 @@
       "bone": 11,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -666,7 +611,7 @@
         0
       ],
       "size": [
-        0.06832,
+        0.07952,
         0.21,
         0.056
       ],
@@ -674,16 +619,16 @@
       "slot": 4,
       "color": [
         0.08,
-        0.09,
-        0.11
+        0.06,
+        0.08
       ],
-      "metal": 0.45,
+      "metal": 0.5,
       "rough": 0.38,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -693,6 +638,7 @@
       "bone": 12,
       "shape": "box",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -706,24 +652,24 @@
         0
       ],
       "size": [
-        0.064,
+        0.0923,
         0.056,
         0.115
       ],
       "round": 0.02,
       "slot": 4,
       "color": [
-        0.05,
-        0.055,
-        0.07
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.5,
+      "metal": 0.55,
       "rough": 0.35,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -733,6 +679,7 @@
       "bone": 13,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -746,24 +693,24 @@
         0
       ],
       "size": [
-        0.08296,
+        0.09656,
         0.21,
         0.068
       ],
       "round": 0,
       "slot": 4,
       "color": [
-        0.06,
-        0.065,
-        0.08
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.3,
-      "rough": 0.48,
+      "metal": 0.35,
+      "rough": 0.46,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -773,6 +720,7 @@
       "bone": 14,
       "shape": "capsule",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -786,7 +734,7 @@
         0
       ],
       "size": [
-        0.06832,
+        0.07952,
         0.21,
         0.056
       ],
@@ -794,16 +742,16 @@
       "slot": 4,
       "color": [
         0.08,
-        0.09,
-        0.11
+        0.06,
+        0.08
       ],
-      "metal": 0.45,
+      "metal": 0.5,
       "rough": 0.38,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
@@ -813,6 +761,7 @@
       "bone": 15,
       "shape": "box",
       "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
@@ -826,79 +775,122 @@
         0
       ],
       "size": [
-        0.064,
+        0.0923,
         0.056,
         0.115
       ],
       "round": 0.02,
       "slot": 4,
       "color": [
-        0.05,
-        0.055,
-        0.07
+        0.16,
+        0.11,
+        0.13
       ],
-      "metal": 0.5,
+      "metal": 0.55,
       "rough": 0.35,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
-      "id": "heavy_sh",
-      "name": "Heavy Shoulder Armor",
+      "id": "pauldrons",
+      "name": "Juggernaut Pauldrons",
       "bone": 2,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.03,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": true,
       "pos": [
-        0.36,
+        0.4828,
         0.17,
         0
       ],
       "rot": [
         0,
         0,
-        -10
+        0
       ],
       "size": [
-        0.14,
+        0.1988,
         0.1,
         0.15
       ],
-      "round": 0.03,
-      "slot": 2,
+      "round": 0.032,
+      "slot": 7,
       "color": [
-        0.14,
-        0.13,
-        0.16
+        0.6,
+        0.58,
+        0.62
       ],
       "metal": 0.85,
-      "rough": 0.26,
+      "rough": 0.25,
       "emit": 0,
       "emitColor": [
-        1,
-        0.16,
-        0.28
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
-      "id": "core",
-      "name": "Reactor Core",
-      "bone": 2,
-      "shape": "sphere",
+      "id": "horns",
+      "name": "Oni Horns",
+      "bone": 3,
+      "shape": "capsule",
       "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.11,
+        0.15,
+        0.01
+      ],
+      "rot": [
+        -28,
+        0,
+        -34
+      ],
+      "size": [
+        0.018,
+        0.095,
+        0.018
+      ],
+      "round": 0,
+      "slot": 7,
+      "color": [
+        0.16,
+        0.11,
+        0.13
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 3,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "pack",
+      "name": "Reactor Pack",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        0.04,
-        0.15
+        -0.02,
+        -0.3124
       ],
       "rot": [
         0,
@@ -906,24 +898,24 @@
         0
       ],
       "size": [
-        0.068,
-        0.068,
-        0.068
+        0.19,
+        0.22,
+        0.095
       ],
-      "round": 0,
+      "round": 0.025,
       "slot": 7,
       "color": [
-        0.2,
-        0.02,
-        0.04
-      ],
-      "metal": 0.2,
-      "rough": 0.15,
-      "emit": 3.2,
-      "emitColor": [
-        1,
         0.16,
-        0.28
+        0.11,
+        0.13
+      ],
+      "metal": 0.7,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     }

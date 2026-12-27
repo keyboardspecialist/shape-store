@@ -1,0 +1,166 @@
+{
+  "id": "weapon_grav_maul",
+  "name": "Grav Maul",
+  "category": "weapon",
+  "targetSlot": 5,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "heavy_melee",
+    "params": {
+      "style": "grav_maul",
+      "palette": "violet",
+      "shaftLength": 1.02,
+      "shaftRadius": 0.028,
+      "headStyle": "maul",
+      "headScale": 1.15,
+      "doubleSided": true,
+      "coreGlow": 2.8,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "shaft",
+      "name": "Reinforced Haft",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.34680000000000005
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.028,
+        0.51,
+        0.028
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.08,
+        0.06,
+        0.13
+      ],
+      "metal": 0.65,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "maul_head",
+      "name": "Kinetic Hammer Block",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.7343999999999999
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.161,
+        0.08625,
+        0.092
+      ],
+      "round": 0.018,
+      "slot": 5,
+      "color": [
+        0.18,
+        0.12,
+        0.24
+      ],
+      "metal": 0.85,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "maul_core",
+      "name": "Grav-Core Ring",
+      "bone": 0,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.7343999999999999
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.10119999999999998,
+        0.0184,
+        0.016
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.08,
+        0.06,
+        0.13
+      ],
+      "metal": 0.3,
+      "rough": 0.15,
+      "emit": 2.8,
+      "emitColor": [
+        0.76,
+        0.25,
+        1
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

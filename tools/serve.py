@@ -18,6 +18,10 @@ MANIFEST_PATH = os.path.join(ROOT, "assets", "manifest.json")
 STUDIO_CONFIG_PATH = os.path.join(ROOT, "assets", ".studio_config.json")
 RIGS_DIR = os.path.join(ROOT, "assets", "rigs")
 RIGS_INDEX = os.path.join(RIGS_DIR, "index.json")
+SDF_DIR = os.path.join(ROOT, "assets", "sdf")
+SDF_INDEX = os.path.join(SDF_DIR, "index.json")
+TEX_DIR = os.path.join(ROOT, "assets", "textures")
+TEX_INDEX = os.path.join(TEX_DIR, "index.json")
 BACKUP_DIR = os.path.join(ROOT, "assets", ".studio_backup")
 DEFAULT_SA3_URL = "http://127.0.0.1:8188"
 SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_\- ]{1,64}$")
@@ -74,6 +78,61 @@ def rebuild_rigs_index():
         json.dump({"version": 1, "rigs": idx}, f, indent=2)
     os.replace(tmp, RIGS_INDEX)
     return rigs
+
+
+def list_sdf_volumes():
+    os.makedirs(SDF_DIR, exist_ok=True)
+    vols = []
+    for fn in sorted(os.listdir(SDF_DIR)):
+        if not fn.endswith(".sdf3d"):
+            continue
+        vid = os.path.splitext(fn)[0]
+        fp = os.path.join(SDF_DIR, fn)
+        st = os.stat(fp)
+        vols.append({
+            "id": vid,
+            "file": f"assets/sdf/{fn}",
+            "size": st.st_size,
+            "mtime": int(st.st_mtime * 1000),
+        })
+    return vols
+
+
+def rebuild_sdf_index():
+    vols = list_sdf_volumes()
+    tmp = SDF_INDEX + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "volumes": vols}, f, indent=2)
+    os.replace(tmp, SDF_INDEX)
+    return vols
+
+
+def list_textures():
+    os.makedirs(TEX_DIR, exist_ok=True)
+    texs = []
+    for fn in sorted(os.listdir(TEX_DIR)):
+        low = fn.lower()
+        if not (low.endswith(".png") or low.endswith(".jpg") or low.endswith(".jpeg") or low.endswith(".webp")):
+            continue
+        tid = os.path.splitext(fn)[0]
+        fp = os.path.join(TEX_DIR, fn)
+        st = os.stat(fp)
+        texs.append({
+            "id": tid,
+            "file": f"assets/textures/{fn}",
+            "size": st.st_size,
+            "mtime": int(st.st_mtime * 1000),
+        })
+    return texs
+
+
+def rebuild_textures_index():
+    texs = list_textures()
+    tmp = TEX_INDEX + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "textures": texs}, f, indent=2)
+    os.replace(tmp, TEX_INDEX)
+    return texs
 
 
 def load_manifest():
@@ -167,6 +226,12 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/rigs":
             return self._send_json(200, {"rigs": list_rigs()})
+
+        if parsed.path == "/api/sdf":
+            return self._send_json(200, {"volumes": list_sdf_volumes()})
+
+        if parsed.path == "/api/textures":
+            return self._send_json(200, {"textures": list_textures()})
 
         if parsed.path == "/api/sa3/health":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -412,6 +477,47 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
                     shutil.move(fp, backup_path_for("rig", rid, ".json"))
                 rebuild_rigs_index()
                 return self._send_json(200, {"ok": True})
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+
+        if parsed.path == "/api/sdf/save":
+            try:
+                vid = str(self.headers.get("X-Sdf-Id", "")).strip()
+                if not vid or not re.match(r"^[a-zA-Z0-9_\-]{1,64}$", vid):
+                    return self._send_json(400, {"error": "Invalid volume id"})
+                raw = self._read_body()
+                if len(raw) < 32 or raw[:4] != b"SDF3":
+                    return self._send_json(400, {"error": "Invalid .sdf3d binary payload"})
+                os.makedirs(SDF_DIR, exist_ok=True)
+                fp = os.path.join(SDF_DIR, f"{vid}.sdf3d")
+                tmp = fp + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, fp)
+                vols = rebuild_sdf_index()
+                return self._send_json(200, {"ok": True, "id": vid, "file": f"assets/sdf/{vid}.sdf3d", "size": len(raw), "volumes": vols})
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+
+        if parsed.path == "/api/textures/upload":
+            try:
+                tid = str(self.headers.get("X-Tex-Id", "")).strip()
+                ext = str(self.headers.get("X-Tex-Ext", ".png")).strip().lower()
+                if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+                    ext = ".png"
+                if not tid or not re.match(r"^[a-zA-Z0-9_\-]{1,64}$", tid):
+                    return self._send_json(400, {"error": "Invalid texture id"})
+                raw = self._read_body()
+                if len(raw) < 16 or len(raw) > 8 * 1024 * 1024:
+                    return self._send_json(400, {"error": "Invalid image size"})
+                os.makedirs(TEX_DIR, exist_ok=True)
+                fp = os.path.join(TEX_DIR, f"{tid}{ext}")
+                tmp = fp + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, fp)
+                texs = rebuild_textures_index()
+                return self._send_json(200, {"ok": True, "id": tid, "file": f"assets/textures/{tid}{ext}", "size": len(raw), "textures": texs})
             except Exception as e:
                 return self._send_json(500, {"error": str(e)})
 

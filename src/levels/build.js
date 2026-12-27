@@ -94,7 +94,7 @@ export function buildLevel(L, level, grammar, opts) {
           const px = (dx > 0 ? x + 1 : x) * T + (dx > 0 ? 0 : -THICK);
           const pz = (dz > 0 ? z + 1 : z) * T + (dz > 0 ? 0 : -THICK);
           const k = zoneKey(x, z);
-          run('Pillar', scope([px, BASE, pz], [THICK, WALL, THICK], { room: roomOf(k), cut: near(dxi) || near(dzi) }, 31));
+          run('Pillar', scope([px, BASE, pz], [THICK, WALL, THICK], { zone: k >= 0 ? 'room' : 'corridor', room: roomOf(k), cut: near(dxi) || near(dzi) }, 31));
         }
       }
     }
@@ -105,7 +105,7 @@ export function buildLevel(L, level, grammar, opts) {
     const alongZ = dr.dir < 2;
     const size = alongZ ? [T, WALL, dr.len * T] : [dr.len * T, WALL, T];
     const r = L.rooms[dr.room];
-    const strip = scope([dr.x * T, BASE, dr.z * T], size, { room: r, role: r.role, cut: near(dr.dir) }, 41);
+    const strip = scope([dr.x * T, BASE, dr.z * T], size, { room: r, role: r.role, cut: near(dr.dir), dir: dr.dir }, 41);
     const face = strip.faceScope(FACE[dr.dir]);
     face.seed = posSeed(face.center(), face.yaw, 43);
     face._ctr = 0;

@@ -1,5 +1,6 @@
 // Loot for SHAPE//DESCENT: eight gear slots, four rarities, wide numeric & affix variance,
 // and the stat pipeline that turns class + level + gear + skill tree into the hero's numbers.
+import { buildLootVisual } from '../sdf/loot_sdf.js';
 //
 // An item is plain JSON (it lives in the save):
 //   { id, slot, kind, look, rarity, ilvl, name, value, qual?,
@@ -210,7 +211,7 @@ export function makeItem(seed, ilvl, opts = {}) {
   // Wide base quality variance (0.74x..1.26x, skewed slightly low so top rolls feel great!)
   const qual = opts.starter ? 1.0 : +(0.74 + Math.pow(R(), 1.25) * 0.52).toFixed(2);
   const scale = (1 + ilvl * 0.14) * RA.mult * qual;
-  const it = { id: `i${(uid++).toString(36)}`, slot, kind: base.kind, look: base.look, rarity, ilvl, qual, imp: {}, stats: {} };
+  const it = { id: `i${(uid++).toString(36)}`, slot, kind: base.kind, look: base.look, rarity, ilvl, qual, vseed: (seed >>> 0) || 1337, imp: {}, stats: {} };
   if (base.dmg) {
     it.wt = base.wt;
     it.speed = opts.starter ? base.speed : +(base.speed * (0.92 + R() * 0.16)).toFixed(2);
@@ -258,6 +259,8 @@ export function itemLines(it) {
   if (it.armor) out.push([`${it.armor} armor${!it.dmg ? qTag : ''}`, 'base']);
   if (it.block) out.push([`${it.block}% block chance`, 'base']);
   for (const [k, v] of Object.entries(it.imp || {})) out.push([statText(k, v), 'imp']);
+  const vis = buildLootVisual(it);
+  if (vis) out.push([`${vis.frameLabel} · ${vis.finishLabel}`, 'imp']);
   for (const [k, v] of Object.entries(it.stats)) out.push([statText(k, v), 'affix']);
   return out;
 }

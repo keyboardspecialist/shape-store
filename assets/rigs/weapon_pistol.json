@@ -1,0 +1,335 @@
+{
+  "id": "weapon_pistol",
+  "name": "Smart Pistol",
+  "category": "weapon",
+  "targetSlot": 6,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "firearm",
+    "params": {
+      "style": "pistol",
+      "palette": "stealth",
+      "barrelCount": "1",
+      "barrelLength": 0.22,
+      "barrelRadius": 0.018,
+      "recLength": 0.24,
+      "recHeight": 0.044,
+      "stockStyle": "none",
+      "magStyle": "internal",
+      "opticStyle": "holo",
+      "muzzleStyle": "comp",
+      "ventCuts": false,
+      "railGlow": 2,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "grip",
+      "name": "Pistol Grip",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.055,
+        -0.01
+      ],
+      "rot": [
+        -16,
+        0,
+        0
+      ],
+      "size": [
+        0.022,
+        0.068,
+        0.03
+      ],
+      "round": 0.008,
+      "slot": 5,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.25,
+      "rough": 0.6,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "receiver",
+      "name": "Main Receiver",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0242,
+        0.0912
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.034199999999999994,
+        0.044,
+        0.12
+      ],
+      "round": 0.01,
+      "slot": 5,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.72,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "barrel",
+      "name": "Main Barrel",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.033,
+        0.302
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.018,
+        0.11,
+        0.018
+      ],
+      "round": 0.002,
+      "slot": 5,
+      "color": [
+        0.32,
+        0.34,
+        0.38
+      ],
+      "metal": 0.9,
+      "rough": 0.22,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "muzzle",
+      "name": "Muzzle Brake",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.033,
+        0.44199999999999995
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.03248999999999999,
+        0.02288,
+        0.04
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.09,
+        0.1,
+        0.12
+      ],
+      "metal": 0.85,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "optic",
+      "name": "Holo Red-Dot",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0814,
+        0.0912
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.022,
+        0.024,
+        0.048
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.09,
+        0.1,
+        0.12
+      ],
+      "metal": 0.7,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "optic_cut",
+      "name": "Optic Window",
+      "bone": 0,
+      "shape": "box",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.08271999999999999,
+        0.0912
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.015,
+        0.016,
+        0.06
+      ],
+      "round": 0.002,
+      "slot": 5,
+      "color": [
+        0.12,
+        0.14,
+        0.18
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rail",
+      "name": "Energy Charge Rail",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.07128,
+        0.16799999999999998
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.012,
+        0.011,
+        0.16099999999999998
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2,
+      "emitColor": [
+        0.85,
+        0.92,
+        1
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

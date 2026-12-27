@@ -1,0 +1,152 @@
+{
+  "id": "prop_barrel",
+  "name": "Prop: Steel Barrel",
+  "category": "prop",
+  "targetSlot": 1,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "cyl",
+      "name": "Barrel Drum",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.34,
+        0.48,
+        0.34
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.16,
+        0.2,
+        0.24
+      ],
+      "metal": 0.7,
+      "rough": 0.38,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.4,
+        0.1
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rib_t",
+      "name": "Top Rib",
+      "bone": 0,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.22,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.35,
+        0.025,
+        0.025
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.24,
+        0.28,
+        0.32
+      ],
+      "metal": 0.8,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.4,
+        0.1
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rib_b",
+      "name": "Bottom Rib",
+      "bone": 0,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.22,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.35,
+        0.025,
+        0.025
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.24,
+        0.28,
+        0.32
+      ],
+      "metal": 0.8,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.4,
+        0.1
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

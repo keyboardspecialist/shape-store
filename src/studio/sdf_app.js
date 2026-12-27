@@ -1,11 +1,20 @@
 // SHAPE//FORGE — Interactive WebGPU SDF Character, Item & Animation Editor
 import {
   SHAPES, OPS, OP_LABELS, SCOPES, SCOPE_LABELS, SLOTS, STANDARD_BONES, BONE_MIRROR_MAP,
+  PATTERNS, PATTERN_LABELS, TEX_SCALES,
   eulerToQuat, quatMul, quatRot, solveTwoBoneIK,
   getRigBones, sampleClipPose, evaluateSkeleton, packRigPrimitives,
   exportRigToWGSL, createStarterRigs,
 } from '../sdf/rig.js';
 import { createSDFViewport } from './sdf_viewport.js';
+import {
+  parseOBJ, parseGLB, createDemoOniMaskMesh,
+  bakeMeshToSDF3D, encodeSDF3D,
+} from '../sdf/mesh_baker.js';
+import {
+  GRAMMARS, GRAMMAR_LIST, GRAMMAR_PALETTES,
+  buildFromGrammar, mutateGrammarParams,
+} from '../sdf/grammar.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,7 +37,9 @@ const state = {
   rigs: [],
   curRig: null,
   catFilter: 'all',
-  mode: 'sculpt',        // 'sculpt' | 'animate'
+  rigSearch: '',
+  mode: 'sculpt',        // 'grammar' | 'sculpt' | 'animate'
+  grammarSeed: 1337,
   selPrim: 0,
   selBone: 2,            // torso
   gizmo: 'move',         // 'move' | 'rot' | 'scale'
@@ -46,6 +57,8 @@ const state = {
   speed: 1.0,
   manualPose: {},        // live edits before/after stamping keyframe
   sfxList: [],
+  volumes: [],           // baked .sdf3d volume ids from assets/sdf/
+  textures: [],          // seamless PNG/JPG/WebP triplanar texture ids from assets/textures/
   // Undo / Redo stacks
   undo: [],
   redo: [],
@@ -148,6 +161,28 @@ async function loadRigsFromServer() {
     }
   } catch (_) {}
 
+  if (vp?.atlas) {
+    try {
+      const r = await fetch('/api/sdf', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        state.volumes = (d.volumes || []).map((v) => v.id);
+        await Promise.all((d.volumes || []).map((v) => vp.atlas.loadVolumeFile(v.id, v.file).catch(() => {})));
+      }
+    } catch (_) {}
+  }
+
+  if (vp?.texAtlas) {
+    try {
+      const r = await fetch('/api/textures', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        state.textures = (d.textures || []).map((t) => t.id);
+        await Promise.all((d.textures || []).map((t) => vp.texAtlas.loadTextureFile(t.id, t.file).catch(() => {})));
+      }
+    } catch (_) {}
+  }
+
   populatePreviewWeapons();
   selectRig(state.rigs[0]);
 }
@@ -196,13 +231,25 @@ function selectRig(rig) {
   state.animTime = 0;
   state.manualPose = sampleClipPose(rig, state.clipName, 0);
 
-  // Frame camera nicely for weapons vs characters
+  // Frame camera nicely for weapons, props, gear, and characters
   if (vp) {
     if (rig.category === 'weapon') {
-      vp.cam.target = [0, 0.05, 0.28];
+      vp.cam.target = [0, 0.04, 0.34];
       vp.cam.dist = 1.65;
-      vp.cam.yaw = 0.85;
-      vp.cam.pitch = 0.25;
+      vp.cam.yaw = 0.88;
+      vp.cam.pitch = 0.24;
+    } else if (rig.category === 'prop') {
+      vp.cam.target = [0, 0.05, 0];
+      vp.cam.dist = rig.id === 'prop_car' ? 4.4 : 2.8;
+      vp.cam.yaw = 0.58;
+      vp.cam.pitch = 0.28;
+    } else if (rig.category === 'gear') {
+      const slot = rig.targetSlot | 0;
+      const ty = slot <= 5 ? 1.68 : slot <= 10 ? 1.24 : 1.05;
+      vp.cam.target = [0, ty, 0.04];
+      vp.cam.dist = slot <= 5 ? 1.15 : 1.85;
+      vp.cam.yaw = 0.45;
+      vp.cam.pitch = 0.16;
     } else {
       vp.cam.target = [0, 1.04, 0];
       vp.cam.dist = 3.65;
@@ -232,7 +279,12 @@ function updateLiveButton() {
 
 function renderRigList() {
   const list = $('rigList');
-  const filtered = state.rigs.filter((r) => state.catFilter === 'all' || r.category === state.catFilter);
+  const q = (state.rigSearch || '').trim().toLowerCase();
+  const filtered = state.rigs.filter((r) => {
+    if (state.catFilter !== 'all' && r.category !== state.catFilter) return false;
+    if (q && !(r.name || '').toLowerCase().includes(q) && !(r.id || '').toLowerCase().includes(q) && !(r.grammar?.id || '').includes(q)) return false;
+    return true;
+  });
   $('rigCount').textContent = String(filtered.length);
   list.innerHTML = '';
   for (const r of filtered) {
@@ -240,11 +292,14 @@ function renderRigList() {
     row.className = 'rig-row' + (state.curRig && state.curRig.id === r.id ? ' active' : '');
     const slotLabel = r.category === 'class' ? `Class ${r.targetSlot}`
       : r.category === 'weapon' ? `Wep #${r.targetSlot}`
+      : r.category === 'gear' ? (r.targetSlot <= 5 ? `Head #${r.targetSlot}` : r.targetSlot <= 10 ? `Body #${r.targetSlot - 5}` : `Off #${r.targetSlot - 10}`)
+      : r.category === 'prop' ? `Prop #${r.targetSlot}`
       : `Enemy #${r.targetSlot}`;
+    const gTag = r.grammar?.id ? ` · ✦${r.grammar.id}` : '';
     row.innerHTML = `
       <div style="min-width:0;">
         <div class="rig-name">${r.name || r.id}</div>
-        <div class="rig-sub">${slotLabel} · ${(r.prims || []).length} prims</div>
+        <div class="rig-sub">${slotLabel} · ${(r.prims || []).length}p${gTag}</div>
       </div>
       <span class="badge ${r.overrideGame ? 'live' : ''}">${r.overrideGame ? 'LIVE' : r.category}</span>
     `;
@@ -298,7 +353,7 @@ function renderOutliner() {
     const isScoped = p.scope === 'prev' || p.scope === 'bone';
     row.className = 'prim-row' + (state.selPrim === i ? ' active' : '') + (p.hidden ? ' hidden-item' : '');
     const bName = bones[p.bone | 0]?.name || 'Root';
-    const tags = [p.shape, bName];
+    const tags = [p.shape === 'volume' ? `vol:${p.volId || '?'}` : p.shape, bName];
     if (p.mirrorX) tags.push('⇄X');
     if (p.emit > 0.01) tags.push('✦glow');
     const ob = opBadge(p.op);
@@ -382,6 +437,10 @@ function renderInspector() {
   body.innerHTML = '';
   if (!state.curRig) return;
 
+  if (state.mode === 'grammar') {
+    renderGrammarInspector(body);
+    return;
+  }
   if (state.mode === 'animate') {
     renderBoneInspector(body);
     return;
@@ -421,6 +480,12 @@ function renderInspector() {
       <label class="fld">Shape<select id="pShape">${SHAPES.map((s) => `<option value="${s}" ${s === prim.shape ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       <label class="fld">CSG Op<select id="pOp">${OPS.map((o) => `<option value="${o}" ${o === (prim.op || 'union') ? 'selected' : ''}>${OP_LABELS[o] || o}</option>`).join('')}</select></label>
     </div>
+    ${prim.shape === 'volume' ? `
+    <label class="fld">Baked 3D Volume (.sdf3d)
+      <select id="pVolId">${state.volumes.length
+        ? state.volumes.map((v) => `<option value="${v}" ${v === prim.volId ? 'selected' : ''}>${v}</option>`).join('')
+        : '<option value="">(None — click Import Mesh)</option>'}</select>
+    </label>` : ''}
     <div class="row2">
       <label class="fld">Boolean Scope<select id="pScope">${SCOPES.map((sc) => `<option value="${sc}" ${sc === (prim.scope || 'all') ? 'selected' : ''}>${SCOPE_LABELS[sc]}</option>`).join('')}</select></label>
       <label class="fld">Smooth K<input id="pSmooth" type="number" step="0.005" min="0.001" max="0.4" value="${(prim.smoothK ?? 0.04).toFixed(3)}" /></label>
@@ -429,7 +494,14 @@ function renderInspector() {
   `;
   c1.querySelector('#pName').onchange = (e) => { pushUndo(); prim.name = e.target.value; renderOutliner(); };
   c1.querySelector('#pBone').onchange = (e) => { pushUndo(); prim.bone = parseInt(e.target.value, 10) || 0; renderOutliner(); };
-  c1.querySelector('#pShape').onchange = (e) => { pushUndo(); prim.shape = e.target.value; renderOutliner(); $('inspSub').textContent = `#${state.selPrim} · ${prim.shape}`; };
+  c1.querySelector('#pShape').onchange = (e) => {
+    pushUndo();
+    prim.shape = e.target.value;
+    if (prim.shape === 'volume' && !prim.volId && state.volumes.length) prim.volId = state.volumes[0];
+    renderOutliner(); renderInspector();
+  };
+  const volSel = c1.querySelector('#pVolId');
+  if (volSel) volSel.onchange = (e) => { pushUndo(); prim.volId = e.target.value; renderOutliner(); };
   c1.querySelector('#pOp').onchange = (e) => {
     pushUndo();
     const prevOp = prim.op || 'union';
@@ -473,26 +545,235 @@ function renderInspector() {
   c2.appendChild(makeSlider('R', '', prim.round || 0, 0, 0.18, 0.002, (v) => { prim.round = v; }, pushUndo));
   body.appendChild(c2);
 
-  // Material & Emissive Glow card
+  // Material, Surface Pattern & Triplanar Image Texture card
   const c3 = document.createElement('div');
   c3.className = 'card';
   c3.innerHTML = `
-    <div class="card-title"><span>Material &amp; Neon Glow</span></div>
+    <div class="card-title"><span>Material, Texture &amp; Glow</span></div>
     <div class="row3">
       <label class="fld">Slot<select id="pSlot">${SLOTS.map((s, i) => `<option value="${i}" ${i === (prim.slot | 0) ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       <label class="fld">Albedo<input id="pCol" type="color" value="${rgbToHex(prim.color)}" /></label>
       <label class="fld">Glow Color<input id="pECol" type="color" value="${rgbToHex(prim.emitColor)}" /></label>
+    </div>
+    <div class="row2">
+      <label class="fld">Procedural Pattern
+        <select id="pPat">${PATTERNS.map((pt) => `<option value="${pt}" ${pt === (prim.pattern || 'none') ? 'selected' : ''}>${PATTERN_LABELS[pt] || pt}</option>`).join('')}</select>
+      </label>
+      <label class="fld">Tiling Scale
+        <select id="pTexScale">${TEX_SCALES.map((sc) => `<option value="${sc}" ${Math.abs(sc - (prim.texScale ?? 5.0)) < 0.4 ? 'selected' : ''}>${sc}x</option>`).join('')}</select>
+      </label>
+    </div>
+    <div style="display:flex;gap:5px;align-items:flex-end;">
+      <label class="fld" style="flex:1;">Triplanar Image (PNG/JPG)
+        <select id="pTexId">
+          <option value="">None</option>
+          ${state.textures.map((t) => `<option value="${t}" ${t === (prim.texId || '') ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </label>
+      <button id="btnUpTex" class="btn sm primary" type="button" title="Upload a seamless PNG/JPG/WebP texture to assets/textures/">⬆ PNG</button>
+      <input id="inpUpTex" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
     </div>
     <label class="chk-row"><input id="pTint" type="checkbox" ${prim.useClassTint ? 'checked' : ''}/> Auto-tint glow by Class / Rarity</label>
   `;
   c3.querySelector('#pSlot').onchange = (e) => { pushUndo(); prim.slot = parseInt(e.target.value, 10) || 0; };
   c3.querySelector('#pCol').oninput = (e) => { prim.color = hexToRgb(e.target.value); };
   c3.querySelector('#pECol').oninput = (e) => { prim.emitColor = hexToRgb(e.target.value); };
+  c3.querySelector('#pPat').onchange = (e) => { pushUndo(); prim.pattern = e.target.value; };
+  c3.querySelector('#pTexScale').onchange = (e) => { pushUndo(); prim.texScale = parseFloat(e.target.value) || 5.0; };
+  c3.querySelector('#pTexId').onchange = (e) => { pushUndo(); prim.texId = e.target.value || ''; };
+  const upInp = c3.querySelector('#inpUpTex');
+  c3.querySelector('#btnUpTex').onclick = () => upInp.click();
+  upInp.onchange = async () => {
+    const f = upInp.files?.[0];
+    if (!f || !vp?.texAtlas) return;
+    const ext = (f.name.match(/\.(png|jpg|jpeg|webp)$/i)?.[0] || '.png').toLowerCase();
+    const tid = f.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_').toLowerCase() || ('tex_' + (Date.now() % 10000));
+    try {
+      const ab = await f.arrayBuffer();
+      const resp = await fetch('/api/textures/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Tex-Id': tid, 'X-Tex-Ext': ext },
+        body: ab,
+      });
+      if (!resp.ok) throw new Error('Upload failed');
+      const rgba = await vp.texAtlas.imageToRGBA(new Blob([ab], { type: f.type || 'image/png' }));
+      vp.texAtlas.setTexturePixels(tid, rgba);
+      if (!state.textures.includes(tid)) state.textures.push(tid);
+      pushUndo();
+      prim.texId = tid;
+      renderInspector();
+      toast(`Uploaded triplanar texture "${tid}"!`, 'ok');
+    } catch (err) {
+      toast('Texture upload failed: ' + err.message, 'err');
+    }
+  };
   c3.querySelector('#pTint').onchange = (e) => { pushUndo(); prim.useClassTint = e.target.checked; };
   c3.appendChild(makeSlider('M', '', prim.metal ?? 0.4, 0, 1, 0.02, (v) => { prim.metal = v; }, pushUndo));
   c3.appendChild(makeSlider('Rg', '', prim.rough ?? 0.35, 0.08, 0.95, 0.02, (v) => { prim.rough = v; }, pushUndo));
   c3.appendChild(makeSlider('Em', '', prim.emit ?? 0, 0, 4.5, 0.05, (v) => { prim.emit = v; renderOutliner(); }, pushUndo));
   body.appendChild(c3);
+}
+
+function defaultGrammarForRig(rig) {
+  if (rig.grammar?.id && GRAMMARS[rig.grammar.id]) return rig.grammar;
+  if (rig.category === 'weapon') return { id: 'blade', params: { ...GRAMMARS.blade.defaults } };
+  if (rig.category === 'gear') return { id: (rig.targetSlot | 0) <= 5 ? 'helmet' : 'armor', params: { ...(rig.targetSlot <= 5 ? GRAMMARS.helmet.defaults : GRAMMARS.armor.defaults) } };
+  if (rig.category === 'prop') return { id: 'prop', params: { ...GRAMMARS.prop.defaults } };
+  return { id: 'character', params: { ...GRAMMARS.character.defaults } };
+}
+
+function applyGrammarNow(rig, gId, params, recordUndo = false) {
+  if (recordUndo) pushUndo();
+  rig.grammar = { id: gId, params: { ...params } };
+  rig.prims = buildFromGrammar(gId, rig.grammar.params);
+  state.selPrim = Math.min(state.selPrim, Math.max(0, rig.prims.length - 1));
+  renderOutliner();
+  renderRigList();
+}
+
+function renderGrammarInspector(body) {
+  const rig = state.curRig;
+  const active = defaultGrammarForRig(rig);
+  const g = GRAMMARS[active.id] || GRAMMARS.blade;
+  const params = { ...g.defaults, ...(active.params || {}) };
+
+  $('inspHeader').textContent = 'Shape Grammar Studio';
+  $('inspSub').textContent = g.name;
+
+  // Card 1: Grammar Class + Style Presets + Seeded Randomizer
+  const cTop = document.createElement('div');
+  cTop.className = 'card';
+  cTop.innerHTML = `
+    <div class="card-title"><span>Item Grammar Class</span><span style="color:var(--gold);">${rig.grammar ? 'PARAMETRIC' : 'READY'}</span></div>
+    <label class="fld">Grammar Class
+      <select id="gClass">${GRAMMAR_LIST.map((gr) => `<option value="${gr.id}" ${gr.id === g.id ? 'selected' : ''}>${gr.name} (${gr.category})</option>`).join('')}</select>
+    </label>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;" id="gStylePills">
+      ${g.styles.map((st) => `<button type="button" class="pill ${params.style === st ? 'active' : ''}" data-st="${st}">${st}</button>`).join('')}
+    </div>
+    <div style="display:flex;gap:5px;align-items:center;margin-top:2px;">
+      <input id="gSeed" type="number" value="${state.grammarSeed}" style="width:74px;" title="Deterministic mutation seed" />
+      <button id="gMutate" class="btn sm gold" type="button" style="flex:1;">🎲 Mutate Style</button>
+      <button id="gRandAll" class="btn sm primary" type="button" style="flex:1;">🎲 Randomize</button>
+    </div>
+  `;
+  cTop.querySelector('#gClass').onchange = (e) => {
+    const nid = e.target.value;
+    const ng = GRAMMARS[nid];
+    if (!ng) return;
+    applyGrammarNow(rig, nid, { ...ng.defaults }, true);
+    renderInspector();
+  };
+  cTop.querySelector('#gStylePills').onclick = (e) => {
+    const st = e.target?.dataset?.st;
+    if (!st) return;
+    const next = g.applyStyle(params, st);
+    applyGrammarNow(rig, g.id, next, true);
+    renderInspector();
+  };
+  cTop.querySelector('#gSeed').onchange = (e) => { state.grammarSeed = parseInt(e.target.value, 10) || 1337; };
+  cTop.querySelector('#gMutate').onclick = () => {
+    state.grammarSeed = (state.grammarSeed * 1664525 + 1013904223) % 99999;
+    const next = mutateGrammarParams(g.id, state.grammarSeed, params.style);
+    applyGrammarNow(rig, g.id, next, true);
+    renderInspector();
+  };
+  cTop.querySelector('#gRandAll').onclick = () => {
+    state.grammarSeed = (state.grammarSeed * 1664525 + 1013904223) % 99999;
+    const next = mutateGrammarParams(g.id, state.grammarSeed, null);
+    applyGrammarNow(rig, g.id, next, true);
+    renderInspector();
+  };
+  body.appendChild(cTop);
+
+  // Card 2: Color Palette Swatches
+  const cPal = document.createElement('div');
+  cPal.className = 'card';
+  cPal.innerHTML = `<div class="card-title"><span>Material Palette</span></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;" id="gPalGrid"></div>`;
+  const palGrid = cPal.querySelector('#gPalGrid');
+  for (const pal of GRAMMAR_PALETTES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn sm' + (params.palette === pal.id ? ' active' : '');
+    btn.style.justifyContent = 'flex-start';
+    btn.innerHTML = `<span style="width:10px;height:10px;border-radius:50%;background:${rgbToHex(pal.glow)};box-shadow:0 0 6px ${rgbToHex(pal.glow)};flex-shrink:0;"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${pal.id}</span>`;
+    btn.onclick = () => {
+      params.palette = pal.id;
+      applyGrammarNow(rig, g.id, params, true);
+      renderInspector();
+    };
+    palGrid.appendChild(btn);
+  }
+  body.appendChild(cPal);
+
+  // Card 3: Parametric Rule Controls (live 60fps regeneration!)
+  const cParams = document.createElement('div');
+  cParams.className = 'card';
+  cParams.innerHTML = `<div class="card-title"><span>Parametric Rules</span><span style="color:var(--dim);">${rig.prims?.length || 0} prims</span></div>`;
+
+  for (const field of g.schema) {
+    if (field.key === 'style' || field.key === 'palette') continue;
+    if (field.type === 'select') {
+      const lbl = document.createElement('label');
+      lbl.className = 'fld';
+      lbl.innerHTML = `${field.label}<select>${field.options.map((o) => `<option value="${o}" ${params[field.key] === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+      lbl.querySelector('select').onchange = (e) => {
+        params[field.key] = e.target.value;
+        applyGrammarNow(rig, g.id, params, true);
+      };
+      cParams.appendChild(lbl);
+    } else if (field.type === 'toggle') {
+      const lbl = document.createElement('label');
+      lbl.className = 'chk-row';
+      lbl.innerHTML = `<input type="checkbox" ${params[field.key] ? 'checked' : ''} /> ${field.label}`;
+      lbl.querySelector('input').onchange = (e) => {
+        params[field.key] = e.target.checked;
+        applyGrammarNow(rig, g.id, params, true);
+      };
+      cParams.appendChild(lbl);
+    } else if (field.type === 'range') {
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; wrap.style.gap = '2px';
+      const cap = document.createElement('div');
+      cap.style.cssText = 'font-size:10px;color:var(--dim);';
+      cap.textContent = field.label;
+      wrap.appendChild(cap);
+      wrap.appendChild(makeSlider('•', '', params[field.key] ?? field.min, field.min, field.max, field.step, (v) => {
+        params[field.key] = v;
+        applyGrammarNow(rig, g.id, params, false);
+      }, pushUndo));
+      cParams.appendChild(wrap);
+    }
+  }
+  body.appendChild(cParams);
+
+  // Card 4: Workflow Actions + Recipe JSON
+  const cAct = document.createElement('div');
+  cAct.className = 'card';
+  cAct.innerHTML = `
+    <div class="card-title"><span>Edit / Recipe</span></div>
+    <button id="gGoSculpt" class="btn primary" type="button">→ Fine-Tune Primitives in Sculpt</button>
+    <textarea id="gJson" rows="5" style="font-size:10px;">${JSON.stringify(params, null, 2)}</textarea>
+    <button id="gApplyJson" class="btn sm" type="button">Apply JSON Recipe</button>
+  `;
+  cAct.querySelector('#gGoSculpt').onclick = () => {
+    if (!rig.grammar) applyGrammarNow(rig, g.id, params, true);
+    state.mode = 'sculpt';
+    syncModeButtons();
+    renderOutliner();
+    renderInspector();
+  };
+  cAct.querySelector('#gApplyJson').onclick = () => {
+    try {
+      const parsed = JSON.parse(cAct.querySelector('#gJson').value);
+      applyGrammarNow(rig, g.id, { ...g.defaults, ...parsed }, true);
+      renderInspector();
+      toast('Applied grammar recipe!', 'ok');
+    } catch (e) {
+      toast('Invalid JSON: ' + e.message, 'err');
+    }
+  };
+  body.appendChild(cAct);
 }
 
 function renderBoneInspector(body) {
@@ -1002,7 +1283,7 @@ function getRenderOpts(timeSec) {
     selectedIdx: state.mode === 'sculpt' ? state.selPrim : -1,
     lighting: state.lighting,
     showGrid: state.showGrid,
-    showFloor: state.curRig?.category !== 'weapon',
+    showFloor: state.curRig?.category !== 'weapon' && state.curRig?.category !== 'gear',
     tint,
     glowScale,
   };
@@ -1049,7 +1330,7 @@ function tick(now) {
       ? sampleClipPose(state.curRig, state.clipName, state.animTime)
       : state.manualPose;
 
-    const res = packRigPrimitives(state.curRig, pose, packBuf, 0, 220);
+    const res = packRigPrimitives(state.curRig, pose, packBuf, 0, 220, vp.atlas?.slotMap, vp.texAtlas?.slotMap);
     lastBonesWorld = res.bones;
 
     // Record world centers of each primitive for gizmo placement
@@ -1079,7 +1360,7 @@ function tick(now) {
             pos: quatRot(handBone.quat, wp.pos || [0, 0, 0]),
           })),
         };
-        const wRes = packRigPrimitives(wepRig, {}, packBuf, totalPrims * 16, 256 - totalPrims);
+        const wRes = packRigPrimitives(wepRig, {}, packBuf, totalPrims * 16, 256 - totalPrims, vp.atlas?.slotMap, vp.texAtlas?.slotMap);
         totalPrims += wRes.count;
         bound = [bound[0], bound[1], bound[2], Math.max(bound[3], 2.2)];
       }
@@ -1094,6 +1375,7 @@ function tick(now) {
 
 // ---- Wire Controls & Hotkeys ----
 function syncModeButtons() {
+  $('modeGrammar').classList.toggle('active', state.mode === 'grammar');
   $('modeSculpt').classList.toggle('active', state.mode === 'sculpt');
   $('modeAnimate').classList.toggle('active', state.mode === 'animate');
 }
@@ -1104,8 +1386,10 @@ function syncGizmoButtons() {
 }
 
 function bindUI() {
+  $('modeGrammar').onclick = () => { state.mode = 'grammar'; syncModeButtons(); renderOutliner(); renderInspector(); };
   $('modeSculpt').onclick = () => { state.mode = 'sculpt'; syncModeButtons(); renderOutliner(); renderInspector(); };
   $('modeAnimate').onclick = () => { state.mode = 'animate'; syncModeButtons(); renderOutliner(); renderInspector(); };
+  $('rigSearch').oninput = (e) => { state.rigSearch = e.target.value; renderRigList(); };
 
   $('btnUndo').onclick = doUndo;
   $('btnRedo').onclick = doRedo;
@@ -1144,6 +1428,12 @@ function bindUI() {
     if (sh) addPrimitive(sh, false);
     else if (cut) addPrimitive(cut, true);
   };
+  $('btnAddVol').onclick = () => {
+    if (!state.volumes.length) { openMeshModal(); return; }
+    addVolumePrimitive(state.volumes[0], 0.32, state.curRig?.category === 'weapon' ? 0 : state.selBone);
+  };
+  $('btnImportMesh').onclick = () => openMeshModal();
+  bindMeshImporter();
   $('btnDupPrim').onclick = duplicateSelectedPrim;
 
   // Viewport toolbar
@@ -1249,19 +1539,25 @@ function bindUI() {
     const name = $('newRigName').value.trim() || id;
     const cat = $('newRigCat').value;
     const slot = parseInt($('newRigSlot').value, 10) || 0;
+    const gId = $('newRigGrammar').value;
     if (!id) { toast('Enter a Rig ID', 'err'); return; }
+    const needsSkel = cat === 'class' || cat === 'enemy' || cat === 'gear';
+    const gObj = gId && GRAMMARS[gId] ? { id: gId, params: { ...GRAMMARS[gId].defaults } } : null;
+    const prims = gObj ? buildFromGrammar(gObj.id, gObj.params) : [{
+      id: 'core', name: 'Core Block', bone: needsSkel ? 2 : 0, shape: 'box', op: 'union', scope: 'all',
+      smoothK: 0.04, mirrorX: false, pos: [0, 0, 0], rot: [0, 0, 0], size: [0.15, 0.15, 0.15], round: 0.02,
+      slot: cat === 'weapon' ? 5 : 2, color: [0.14, 0.17, 0.22], metal: 0.6, rough: 0.3, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false,
+    }];
     const rig = {
       id, name, category: cat, targetSlot: slot, overrideGame: false,
-      bones: cat === 'weapon' ? [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }] : structuredClone(STANDARD_BONES),
-      prims: [{
-        id: 'core', name: 'Core Block', bone: cat === 'weapon' ? 0 : 2, shape: 'box', op: 'union',
-        smoothK: 0.04, mirrorX: false, pos: [0, 0, 0], rot: [0, 0, 0], size: [0.15, 0.15, 0.15], round: 0.02,
-        slot: cat === 'weapon' ? 5 : 2, color: [0.14, 0.17, 0.22], metal: 0.6, rough: 0.3, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false,
-      }],
+      bones: needsSkel ? structuredClone(STANDARD_BONES) : [{ id: 'root', name: 'Origin', parent: -1, pos: [0, 0, 0] }],
+      ...(gObj ? { grammar: gObj } : {}),
+      prims,
       clips: { idle: { dur: 1.5, loop: true, keys: [], events: [] } },
     };
     state.rigs.push(rig);
     populatePreviewWeapons();
+    if (gObj) { state.mode = 'grammar'; syncModeButtons(); }
     selectRig(rig);
     $('modalNew').classList.remove('open');
     toast(`Created rig "${name}"`, 'ok');
@@ -1306,6 +1602,157 @@ function bindUI() {
       renderOutliner(); renderInspector();
     }
   });
+}
+
+// ---- Mesh -> 3D SDF Volume Importer ----
+let pendingMeshTris = null;
+
+function addVolumePrimitive(volId, scaleM = 0.32, boneIdx = 2) {
+  if (!state.curRig) return;
+  pushUndo();
+  const isWep = state.curRig.category === 'weapon';
+  const bIdx = isWep ? 0 : Math.max(0, Math.min(getRigBones(state.curRig).length - 1, boneIdx | 0));
+  const pr = {
+    id: `vol_${volId}_${Date.now() % 1000}`,
+    name: volId,
+    bone: bIdx,
+    shape: 'volume',
+    volId,
+    op: 'union',
+    scope: 'all',
+    smoothK: 0.03,
+    mirrorX: false,
+    pos: isWep ? [0, 0.04, 0.28] : [0, 0.04, 0.04],
+    rot: [0, 0, 0],
+    size: [scaleM, scaleM, scaleM],
+    round: 0,
+    slot: isWep ? 5 : 7,
+    color: [1.0, 1.0, 1.0], // white multiplier preserves baked mesh colors 1:1
+    metal: 0.45,
+    rough: 0.35,
+    emit: 0,
+    emitColor: [0.02, 0.85, 0.91],
+    useClassTint: false,
+  };
+  state.curRig.prims.push(pr);
+  state.selPrim = state.curRig.prims.length - 1;
+  state.mode = 'sculpt';
+  syncModeButtons();
+  renderAllUI();
+}
+
+function openMeshModal() {
+  const bones = getRigBones(state.curRig);
+  const sel = $('meshBone');
+  sel.innerHTML = bones.map((b, i) => `<option value="${i}" ${i === state.selBone ? 'selected' : ''}>${b.name}</option>`).join('');
+  $('meshProgBar').style.width = '0%';
+  $('modalMesh').classList.add('open');
+}
+
+async function loadMeshFileObj(file) {
+  if (!file) return;
+  const name = file.name || 'mesh';
+  const cleanId = name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_').toLowerCase() || 'mesh_sdf';
+  $('meshVolId').value = cleanId;
+  $('meshFileLabel').textContent = `Loaded: ${name} (${Math.round(file.size / 1024)} KB) — parsing…`;
+  $('btnBakeMesh').disabled = true;
+  try {
+    if (name.toLowerCase().endsWith('.glb')) {
+      const ab = await file.arrayBuffer();
+      pendingMeshTris = await parseGLB(ab);
+    } else {
+      const txt = await file.text();
+      pendingMeshTris = parseOBJ(txt);
+    }
+    const nTris = Math.floor(pendingMeshTris.length / 12);
+    $('meshFileLabel').textContent = `${name} · ${nTris.toLocaleString()} triangles ready`;
+    $('meshStatus').textContent = `Ready to bake ${nTris.toLocaleString()} triangles on WebGPU.`;
+    $('btnBakeMesh').disabled = false;
+  } catch (e) {
+    pendingMeshTris = null;
+    $('meshStatus').textContent = 'Parse error: ' + e.message;
+    toast('Mesh parse error: ' + e.message, 'err');
+  }
+}
+
+function bindMeshImporter() {
+  const drop = $('meshDropZone');
+  const inp = $('meshFileInput');
+  drop.onclick = () => inp.click();
+  inp.onchange = () => { if (inp.files?.[0]) loadMeshFileObj(inp.files[0]); };
+  drop.ondragover = (e) => { e.preventDefault(); drop.style.background = 'rgba(5,217,232,0.12)'; };
+  drop.ondragleave = () => { drop.style.background = '#040812'; };
+  drop.ondrop = (e) => {
+    e.preventDefault(); drop.style.background = '#040812';
+    if (e.dataTransfer?.files?.[0]) loadMeshFileObj(e.dataTransfer.files[0]);
+  };
+
+  // Also allow dragging .obj/.glb straight onto the 3D viewport!
+  const vpWrap = $('vpWrap');
+  vpWrap.ondragover = (e) => { e.preventDefault(); };
+  vpWrap.ondrop = (e) => {
+    const f = e.dataTransfer?.files?.[0];
+    if (f && /\.(obj|glb)$/i.test(f.name)) {
+      e.preventDefault();
+      openMeshModal();
+      loadMeshFileObj(f);
+    }
+  };
+
+  $('btnDemoMesh').onclick = () => {
+    pendingMeshTris = createDemoOniMaskMesh();
+    const nTris = Math.floor(pendingMeshTris.length / 12);
+    $('meshVolId').value = 'demo_cyber_knot';
+    $('meshFileLabel').textContent = `Built-in Demo Mesh · ${nTris.toLocaleString()} triangles`;
+    $('meshStatus').textContent = 'Ready to bake on WebGPU Compute.';
+    $('btnBakeMesh').disabled = false;
+  };
+
+  $('btnCancelMesh').onclick = () => $('modalMesh').classList.remove('open');
+
+  $('btnBakeMesh').onclick = async () => {
+    if (!pendingMeshTris || !vp?.device || !vp?.atlas) return;
+    const volId = ($('meshVolId').value || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+    if (!volId) { toast('Enter a Volume ID', 'err'); return; }
+    const res = parseInt($('meshRes').value, 10) || 64;
+    const boneIdx = parseInt($('meshBone').value, 10) || 0;
+    const scaleM = Math.max(0.05, parseFloat($('meshScale').value) || 0.32);
+
+    $('btnBakeMesh').disabled = true;
+    const t0 = performance.now();
+    $('meshStatus').textContent = `Baking ${res}³ SDF on WebGPU… 0%`;
+    try {
+      const baked = await bakeMeshToSDF3D(vp.device, pendingMeshTris, {
+        res,
+        onProgress: (p) => {
+          const pct = Math.round(p * 100);
+          $('meshProgBar').style.width = pct + '%';
+          $('meshStatus').textContent = `Baking ${res}³ SDF on WebGPU… ${pct}%`;
+        },
+      });
+      const dtSec = ((performance.now() - t0) / 1000).toFixed(2);
+      const bin = encodeSDF3D(baked);
+      // Save .sdf3d binary to assets/sdf/ via local dev server
+      const resp = await fetch('/api/sdf/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Sdf-Id': volId },
+        body: bin,
+      });
+      if (!resp.ok) throw new Error('Server save failed');
+
+      vp.atlas.setVolume(volId, baked);
+      if (!state.volumes.includes(volId)) state.volumes.push(volId);
+      addVolumePrimitive(volId, scaleM, boneIdx);
+      $('meshStatus').textContent = `Baked ${baked.triCount.toLocaleString()} tris → ${res}³ SDF in ${dtSec}s (${Math.round(bin.byteLength / 1024)} KB)!`;
+      $('modalMesh').classList.remove('open');
+      toast(`Baked "${volId}" (${res}³) in ${dtSec}s!`, 'ok');
+    } catch (e) {
+      $('meshStatus').textContent = 'Bake error: ' + e.message;
+      toast('Bake error: ' + e.message, 'err');
+    } finally {
+      $('btnBakeMesh').disabled = false;
+    }
+  };
 }
 
 // ---- Boot ----

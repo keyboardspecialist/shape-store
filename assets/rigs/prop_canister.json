@@ -1,0 +1,152 @@
+{
+  "id": "prop_canister",
+  "name": "Prop: Hazard Canister",
+  "category": "prop",
+  "targetSlot": 2,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "body",
+      "name": "Gas Tank",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.06,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.24,
+        0.46,
+        0.24
+      ],
+      "round": 0.03,
+      "slot": 0,
+      "color": [
+        0.55,
+        0.07,
+        0.05
+      ],
+      "metal": 0.55,
+      "rough": 0.34,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.15,
+        0.08
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "dome",
+      "name": "Tank Dome",
+      "bone": 0,
+      "shape": "sphere",
+      "op": "smooth",
+      "scope": "prev",
+      "smoothK": 0.03,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.36,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        0.22
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.68,
+        0.7,
+        0.72
+      ],
+      "metal": 0.75,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.15,
+        0.08
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "valve",
+      "name": "Warning Valve",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.58,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.06,
+        0.08,
+        0.06
+      ],
+      "round": 0.01,
+      "slot": 7,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "metal": 0.8,
+      "rough": 0.25,
+      "emit": 2.4,
+      "emitColor": [
+        1,
+        0.12,
+        0.08
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

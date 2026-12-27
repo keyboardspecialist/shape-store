@@ -1,0 +1,275 @@
+{
+  "id": "gear_off_buckler",
+  "name": "Offhand: Holo Buckler",
+  "category": "gear",
+  "targetSlot": 12,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "armor",
+    "params": {
+      "style": "buckler",
+      "palette": "violet",
+      "kind": "buckler",
+      "bulk": 1,
+      "shoulderStyle": "none",
+      "coatTail": 0,
+      "packStyle": "none",
+      "glow": 2.6,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "buckler",
+      "name": "Holo Buckler Disc",
+      "bone": 6,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.08,
+        0.12,
+        0.06
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.22,
+        0.02,
+        0.22
+      ],
+      "round": 0.006,
+      "slot": 6,
+      "color": [
+        0.18,
+        0.12,
+        0.24
+      ],
+      "metal": 0.78,
+      "rough": 0.24,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "buckler_ring",
+      "name": "Emitter Ring",
+      "bone": 6,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.1,
+        0.12,
+        0.06
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.16,
+        0.014,
+        0.014
+      ],
+      "round": 0,
+      "slot": 6,
+      "color": [
+        0.08,
+        0.06,
+        0.13
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.6,
+      "emitColor": [
+        0.76,
+        0.25,
+        1
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

@@ -16,99 +16,121 @@
       ]
     }
   ],
+  "grammar": {
+    "id": "firearm",
+    "params": {
+      "style": "shotgun",
+      "palette": "amber",
+      "barrelCount": "2_side",
+      "barrelLength": 0.46,
+      "barrelRadius": 0.021,
+      "recLength": 0.42,
+      "recHeight": 0.058,
+      "stockStyle": "tactical",
+      "magStyle": "internal",
+      "opticStyle": "iron",
+      "muzzleStyle": "comp",
+      "ventCuts": false,
+      "railGlow": 2.2,
+      "useClassTint": true
+    }
+  },
   "prims": [
     {
-      "id": "receiver",
-      "name": "Heavy Receiver",
+      "id": "grip",
+      "name": "Pistol Grip",
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.01,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        0.03,
-        0.14
+        -0.055,
+        -0.01
       ],
       "rot": [
-        0,
+        -16,
         0,
         0
       ],
       "size": [
-        0.042,
-        0.056,
-        0.26
+        0.022,
+        0.068,
+        0.03
       ],
-      "round": 0.012,
+      "round": 0.008,
       "slot": 5,
       "color": [
-        0.09,
         0.1,
-        0.12
+        0.08,
+        0.06
       ],
-      "metal": 0.78,
-      "rough": 0.32,
+      "metal": 0.25,
+      "rough": 0.6,
       "emit": 0,
       "emitColor": [
-        1,
-        0.72,
-        0.14
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
-      "id": "stock",
-      "name": "Tactical Stock",
+      "id": "receiver",
+      "name": "Main Receiver",
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.01,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        0.01,
-        -0.22
+        0.031900000000000005,
+        0.1596
       ],
       "rot": [
-        4,
+        0,
         0,
         0
       ],
       "size": [
-        0.032,
+        0.0399,
         0.058,
-        0.14
+        0.21
       ],
       "round": 0.01,
       "slot": 5,
       "color": [
-        0.06,
-        0.06,
-        0.07
+        0.1,
+        0.08,
+        0.06
       ],
-      "metal": 0.4,
-      "rough": 0.5,
+      "metal": 0.72,
+      "rough": 0.32,
       "emit": 0,
       "emitColor": [
-        1,
-        0.72,
-        0.14
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
       "id": "barrels",
-      "name": "Twin Barrels",
+      "name": "Twin Side Barrels",
       "bone": 0,
       "shape": "cylinder",
       "op": "union",
-      "smoothK": 0.005,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": true,
       "pos": [
-        0.022,
-        0.05,
-        0.54
+        0.022680000000000002,
+        0.046400000000000004,
+        0.566
       ],
       "rot": [
         90,
@@ -117,38 +139,39 @@
       ],
       "size": [
         0.021,
-        0.24,
+        0.23,
         0.021
       ],
-      "round": 0.003,
+      "round": 0.002,
       "slot": 5,
       "color": [
-        0.22,
-        0.24,
-        0.27
+        0.46,
+        0.44,
+        0.4
       ],
       "metal": 0.9,
-      "rough": 0.24,
+      "rough": 0.22,
       "emit": 0,
       "emitColor": [
-        1,
-        0.72,
-        0.14
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
-      "id": "rail_glow",
-      "name": "Charge Rail",
+      "id": "muzzle",
+      "name": "Muzzle Brake",
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.005,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        0.095,
-        0.28
+        0.043500000000000004,
+        0.826
       ],
       "rot": [
         0,
@@ -156,66 +179,108 @@
         0
       ],
       "size": [
-        0.014,
+        0.037904999999999994,
+        0.030160000000000003,
+        0.04
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.18,
+        0.14,
+        0.1
+      ],
+      "metal": 0.85,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "stock",
+      "name": "Shoulder Stock",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.01276,
+        -0.15839999999999999
+      ],
+      "rot": [
+        4,
+        0,
+        0
+      ],
+      "size": [
+        0.031122,
+        0.0551,
+        0.12
+      ],
+      "round": 0.01,
+      "slot": 5,
+      "color": [
+        0.18,
+        0.14,
+        0.1
+      ],
+      "metal": 0.45,
+      "rough": 0.45,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rail",
+      "name": "Energy Charge Rail",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.09396000000000002,
+        0.294
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
         0.012,
-        0.24
+        0.011,
+        0.308
       ],
       "round": 0.004,
       "slot": 5,
       "color": [
         0.1,
         0.08,
-        0.04
+        0.06
       ],
-      "metal": 0.3,
-      "rough": 0.2,
+      "metal": 0.2,
+      "rough": 0.15,
       "emit": 2.2,
-      "emitColor": [
-        1,
-        0.65,
-        0.12
-      ],
-      "useClassTint": true
-    },
-    {
-      "id": "pump",
-      "name": "Forend Pump",
-      "bone": 0,
-      "shape": "box",
-      "op": "union",
-      "smoothK": 0.01,
-      "mirrorX": false,
-      "pos": [
-        0,
-        -0.01,
-        0.46
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.036,
-        0.032,
-        0.12
-      ],
-      "round": 0.01,
-      "slot": 5,
-      "color": [
-        0.14,
-        0.11,
-        0.08
-      ],
-      "metal": 0.3,
-      "rough": 0.55,
-      "emit": 0,
       "emitColor": [
         1,
         0.72,
         0.14
       ],
-      "useClassTint": false
+      "useClassTint": true
     }
   ],
   "clips": {

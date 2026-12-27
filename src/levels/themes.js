@@ -14,12 +14,16 @@ export const THEMES = [
     layout: { arch: 'sewer_maze', roomMin: 3, roomMax: 6, bigRoom: 0.08, pad: 4, corridor: 1, loops: 0.85, turn: 0.35, mazeLoops: 14, roomScale: 0.85,
       shapes: { rect: 3, oct: 2, L: 3, cross: 0 }, center: 'center', wallDensity: 0.45, centerDensity: 0.9 },
     look: {
-      wall: 'concrete', wallColor: ['#3b403c', '#353a38', '#41443a'], trim: '#2a2d2a',
+      wall: 'metal', wallPattern: 'brick', wallColor: ['#3b403c', '#353a38', '#41443a'], trim: '#262b26',
       floor: 'grating', floorColor: '#2e3330', corridorFloor: 'tiles', wet: 0.9,
       neon: ['#39ff8a', '#b4ff2a', '#2affd5'], light: '#9dffb8', accent: '#ffd02a',
       fog: 0.006, glow: 0.05, exposure: 1.4,
     },
-    props: { wall: ['PipeRun', 'Barrels', 'Valve', 'Pump', 'PipeRun', 'HoloPillar'], center: ['SludgeVat', 'Barrels', 'Barrels', 'HoloRings'], vault: 'Cache', hall: 'SludgeVat' },
+    props: {
+      wall: ['PipeRun', 'SluiceGate', 'PipeManifold', 'Valve', 'Pump', 'Barrels'],
+      center: ['SludgeVat', 'DrainGrate', 'PipeManifold', 'Barrels'],
+      vault: 'Cache', hall: 'SludgeVat',
+    },
   },
   {
     id: 'market', clutter: 0.85, name: 'Lantern Bazaar', blurb: 'a dense, bustling night market of tightly packed stalls and cross-alleys',
@@ -27,23 +31,31 @@ export const THEMES = [
       shapes: { rect: 5, oct: 1, L: 3, cross: 1 }, center: 'grid', wallDensity: 0.75, centerDensity: 0.72 },
     look: {
       wall: 'metal', wallPattern: 'corrugated', wallColor: ['#4a3a34', '#3a3440', '#44382c'], trim: '#2a2224',
-      floor: 'tiles', floorColor: '#3a3230', corridorFloor: 'tiles', wet: 0.5,
+      floor: 'cobble', floorColor: '#3a3230', corridorFloor: 'cobble', wet: 0.5,
       neon: ['#ff7a2a', '#ff2a6d', '#ffd02a', '#2affd5'], light: '#ffb070', accent: '#ff2a6d',
       fog: 0.004, glow: 0.05, exposure: 1.35,
     },
-    props: { wall: ['Stall', 'Stall', 'Crates', 'Lanterns', 'HoloArch', 'HoloPillar'], center: ['NoodleBar', 'Crates', 'Lanterns', 'HoloPillar', 'HoloArch'], vault: 'Cache', hall: 'NoodleBar' },
+    props: {
+      wall: ['Stall', 'AwningBooth', 'ShopShutter', 'StackCrateRack', 'Lanterns', 'Crates'],
+      center: ['FoodCart', 'NoodleBar', 'StackCrateRack', 'Crates', 'Lanterns'],
+      vault: 'Cache', hall: 'NoodleBar',
+    },
   },
   {
     id: 'vault', clutter: 0.9, name: 'The Data Crypt', blurb: 'rigid orthogonal server catacombs and long razor-straight corridors',
     layout: { arch: 'grid_catacomb', roomMin: 5, roomMax: 7, bigRoom: 0.0, pad: 3, corridor: 1, loops: 0.55, turn: 9.0, roomScale: 1.1,
       shapes: { rect: 10, oct: 0, L: 0, cross: 0 }, center: 'rows', wallDensity: 0.65, centerDensity: 0.95 },
     look: {
-      wall: 'metal', wallPattern: 'panels', wallColor: ['#1c2230', '#1a1e2a', '#20263a'], trim: '#10141c',
+      wall: 'metal', wallPattern: 'circuit', wallColor: ['#1c2230', '#1a1e2a', '#20263a'], trim: '#10141c',
       floor: 'polished', floorColor: '#141a26', corridorFloor: 'polished', wet: 0,
       neon: ['#05d9e8', '#2a7dff', '#b4f2ff'], light: '#7fc8ff', accent: '#05d9e8',
       fog: 0.003, glow: 0.04, exposure: 1.45,
     },
-    props: { wall: ['ServerRack', 'ServerRack', 'Terminal', 'CableTray', 'HoloOrb', 'HoloRings'], center: ['ServerRack', 'ServerRack', 'HoloOrb', 'HoloRings'], vault: 'Cache', hall: 'CoolingCore' },
+    props: {
+      wall: ['ServerRack', 'MainframeMonolith', 'Terminal', 'CableTray', 'ServerRack'],
+      center: ['ServerRack', 'CryptoPillar', 'DataBridge', 'MainframeMonolith'],
+      vault: 'Cache', hall: 'CoolingCore',
+    },
   },
   {
     id: 'foundry', clutter: 0.55, name: 'Chrome Foundry', blurb: 'massive elongated furnace halls, conveyor bays and wide haulage lanes',
@@ -55,31 +67,43 @@ export const THEMES = [
       neon: ['#ff8a1a', '#ffd02a', '#ff3a1a'], light: '#ffa860', accent: '#ffd02a',
       fog: 0.005, glow: 0.05, exposure: 1.35,
     },
-    props: { wall: ['Crates', 'Drums', 'RobotArm', 'Vent', 'HoloArch'], center: ['Conveyor', 'Furnace', 'HoloRings'], vault: 'Cache', hall: 'Furnace' },
+    props: {
+      wall: ['PressMachine', 'RobotArm', 'Vent', 'Drums', 'Crates'],
+      center: ['Conveyor', 'SlagCrucible', 'GantryPillar', 'Furnace'],
+      vault: 'Cache', hall: 'Furnace',
+    },
   },
   {
     id: 'arcology', clutter: 0.75, name: 'Arcology Atrium', blurb: 'a grand central garden atrium radiating wide promenades to sparse pavilions',
     layout: { arch: 'open_atrium', roomMin: 6, roomMax: 9, bigRoom: 0.25, pad: 4, corridor: 2, loops: 0.5, turn: 3.5, roomScale: 0.8,
       shapes: { rect: 1, oct: 6, L: 0, cross: 3 }, center: 'grid', wallDensity: 0.35, centerDensity: 0.42 },
     look: {
-      wall: 'concrete', wallColor: ['#8a8e94', '#7e8690', '#90908a'], trim: '#5a6068',
+      wall: 'metal', wallPattern: 'ceramic', wallColor: ['#8a8e94', '#7e8690', '#90908a'], trim: '#5a6068',
       floor: 'hex', floorColor: '#6a6e74', corridorFloor: 'polished', wet: 0,
       neon: ['#2affd5', '#7fffef', '#05d9e8'], light: '#c8fff4', accent: '#ffffff',
       fog: 0.003, glow: 0.035, exposure: 1.15,
     },
-    props: { wall: ['Planter', 'Bench', 'GlassPanel', 'HoloPillar'], center: ['Planter', 'HoloStatue', 'HoloOrb', 'HoloPillar'], vault: 'Cache', hall: 'HoloStatue' },
+    props: {
+      wall: ['TerraceGarden', 'GlassPanel', 'Bench', 'Planter', 'AtriumColumn'],
+      center: ['WaterBasin', 'TerraceGarden', 'AtriumColumn', 'Planter'],
+      vault: 'Cache', hall: 'HoloStatue',
+    },
   },
   {
     id: 'chapel', clutter: 0.45, name: 'Chapel of the Signal', blurb: 'a symmetric processional cathedral with cruciform nave and flanking cloisters',
     layout: { arch: 'cathedral_spine', roomMin: 5, roomMax: 8, bigRoom: 0.25, pad: 2, corridor: 1, loops: 0.55, turn: 3.0, roomScale: 1.0,
       shapes: { rect: 1, oct: 3, L: 0, cross: 6 }, center: 'rows', wallDensity: 0.5, centerDensity: 0.75 },
     look: {
-      wall: 'concrete', wallColor: ['#2a2230', '#251e2c', '#2e2434'], trim: '#1a1420',
-      floor: 'tiles', floorColor: '#2a2430', corridorFloor: 'tiles', wet: 0.2,
+      wall: 'metal', wallPattern: 'ribbed', wallColor: ['#2a2230', '#251e2c', '#2e2434'], trim: '#1a1420',
+      floor: 'marble', floorColor: '#2a2430', corridorFloor: 'marble', wet: 0.2,
       neon: ['#c22aff', '#ff2ad4', '#7a2aff'], light: '#e0a0ff', accent: '#ff2ad4',
       fog: 0.005, glow: 0.06, exposure: 1.4,
     },
-    props: { wall: ['Candles', 'Shrine', 'Candles', 'HoloPillar', 'HoloRings'], center: ['Pew', 'Pew', 'HoloRings', 'HoloOrb'], vault: 'Cache', hall: 'Altar' },
+    props: {
+      wall: ['SignalOrgan', 'Shrine', 'Candles', 'Reliquary', 'GothicPillar'],
+      center: ['Pew', 'Pew', 'GothicPillar', 'Reliquary'],
+      vault: 'Cache', hall: 'Altar',
+    },
   },
 ];
 export const THEME_BY_ID = Object.fromEntries(THEMES.map((t) => [t.id, t]));

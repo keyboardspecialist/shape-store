@@ -1,0 +1,125 @@
+{
+  "id": "weapon_stun_baton",
+  "name": "Stun Baton",
+  "category": "weapon",
+  "targetSlot": 3,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "heavy_melee",
+    "params": {
+      "style": "stun_baton",
+      "palette": "cyan",
+      "shaftLength": 0.72,
+      "shaftRadius": 0.028,
+      "headStyle": "baton",
+      "headScale": 0.85,
+      "doubleSided": false,
+      "coreGlow": 3,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "shaft",
+      "name": "Reinforced Haft",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.24480000000000002
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.028,
+        0.36,
+        0.028
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.65,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "coil",
+      "name": "Shock Emitter Coils",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.4684
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.03864,
+        0.153,
+        0.03864
+      ],
+      "round": 0.006,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.75,
+      "rough": 0.25,
+      "emit": 3,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

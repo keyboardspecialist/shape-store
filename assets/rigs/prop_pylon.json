@@ -1,0 +1,70 @@
+{
+  "id": "prop_pylon",
+  "name": "Prop: Energy Pylon",
+  "category": "prop",
+  "targetSlot": 9,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "prism",
+      "name": "Tri-Pylon Spire",
+      "bone": 0,
+      "shape": "prism",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.34,
+        0.85,
+        0.34
+      ],
+      "round": 0.01,
+      "slot": 0,
+      "color": [
+        0.09,
+        0.11,
+        0.15
+      ],
+      "metal": 0.8,
+      "rough": 0.24,
+      "emit": 1.4,
+      "emitColor": [
+        0.75,
+        0.25,
+        1
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

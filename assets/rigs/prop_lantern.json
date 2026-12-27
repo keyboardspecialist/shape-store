@@ -1,0 +1,111 @@
+{
+  "id": "prop_lantern",
+  "name": "Prop: Street Lantern",
+  "category": "prop",
+  "targetSlot": 6,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "glow",
+      "name": "Lantern Globe",
+      "bone": 0,
+      "shape": "sphere",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.28,
+        0.38,
+        0.28
+      ],
+      "round": 0,
+      "slot": 7,
+      "color": [
+        0.3,
+        0.12,
+        0.08
+      ],
+      "metal": 0.1,
+      "rough": 0.6,
+      "emit": 2.6,
+      "emitColor": [
+        1,
+        0.42,
+        0.18
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "cap",
+      "name": "Top Cap",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.38,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.12,
+        0.04,
+        0.12
+      ],
+      "round": 0.01,
+      "slot": 0,
+      "color": [
+        0.08,
+        0.08,
+        0.1
+      ],
+      "metal": 0.75,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.4,
+        0.2
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

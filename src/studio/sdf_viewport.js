@@ -1,5 +1,7 @@
 // Dedicated real-time WebGPU SDF Viewport + Raymarch Picker for SHAPE//FORGE.
-// Uses the EXACT same 64-byte GPU primitive buffer layout as SHAPE//DESCENT (src/shader.js).
+// Uses the EXACT same 64-byte GPU primitive buffer + rgba16float 3D volume atlas as SHAPE//DESCENT.
+import { createVolumeAtlas } from '../sdf/volume_atlas.js';
+import { createTextureAtlas } from '../sdf/tex_atlas.js';
 
 const MAX_VIEWPORT_PRIMS = 256;
 
@@ -17,6 +19,10 @@ struct Cam {
 
 @group(0) @binding(0) var<uniform> cam: Cam;
 @group(0) @binding(1) var<storage, read> primBuf: array<vec4f>;
+@group(0) @binding(2) var sdfVolTex: texture_3d<f32>;
+@group(0) @binding(3) var sdfVolSamp: sampler;
+@group(0) @binding(4) var sdfTexArr: texture_2d_array<f32>;
+@group(0) @binding(5) var sdfTexSamp: sampler;
 
 fn qrot(q: vec4f, v: vec3f) -> vec3f {
   let t = 2.0 * cross(q.xyz, v);
@@ -52,6 +58,22 @@ fn sdCone(p: vec3f, r: f32, h: f32) -> f32 {
 
 struct Hit { d: f32, idx: i32 };
 
+fn sampleRigVolume(lp: vec3f, half: vec3f, slot: f32) -> vec4f {
+  let dims = vec3f(textureDimensions(sdfVolTex));
+  let numSlots = max(1.0, dims.z / 64.0);
+  let uvw = clamp(lp / max(half * 2.0, vec3f(1e-4)) + vec3f(0.5), vec3f(0.008), vec3f(0.992));
+  let zA = (floor(slot + 0.5) + uvw.z) / numSlots;
+  return textureSampleLevel(sdfVolTex, sdfVolSamp, vec3f(uvw.x, uvw.y, zA), 0.0);
+}
+
+fn sdRigVolume(lp: vec3f, half: vec3f, slot: f32) -> f32 {
+  let bd = sdBox(lp, half, 0.0);
+  let s = sampleRigVolume(lp, half, slot);
+  let sc = min(half.x, min(half.y, half.z));
+  if (bd > 0.0) { return bd + max(s.a * sc, 0.0); }
+  return s.a * sc;
+}
+
 fn evalOnePrim(q: vec3f, b: u32) -> f32 {
   let v0 = primBuf[b];
   let v1 = primBuf[b + 1u];
@@ -68,7 +90,8 @@ fn evalOnePrim(q: vec3f, b: u32) -> f32 {
   if (shape == 3u) { return sdCyl(lp, v2.x, v2.y) - v2.w; }
   if (shape == 4u) { return length(vec2f(length(lp.xz) - v2.x, lp.y)) - v2.y; }
   if (shape == 5u) { return sdCone(lp, v2.x, v2.y) - v2.w; }
-  return sdPrism(lp, v2.xyz);
+  if (shape == 6u) { return sdPrism(lp, v2.xyz); }
+  return sdRigVolume(lp, v2.xyz, v2.w);
 }
 
 fn applyOp(a: f32, aIdx: i32, d: f32, dIdx: i32, op: u32, k: f32, emitStr: f32) -> Hit {
@@ -143,7 +166,7 @@ fn findSelectedCutter() -> i32 {
   let cnt = u32(cam.up.w + 0.5);
   for (var i = 0u; i < cnt; i++) {
     let fl = bitcast<u32>(primBuf[i * 4u].w);
-    let orig = i32((fl >> 12u) & 0x3FFu);
+    let orig = i32((fl >> 12u) & 0xFFu);
     let op = (fl >> 3u) & 7u;
     if (orig == selOrig && op >= 2u) { return i32(i); }
   }
@@ -209,20 +232,162 @@ fn skyCol(rd: vec3f, preset: i32) -> vec3f {
   return mix(vec3f(0.03, 0.045, 0.085), vec3f(0.015, 0.02, 0.045), y);
 }
 
+fn rigHash2(p: vec2f) -> f32 {
+  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+}
+fn rigScaleFromCode(c: u32) -> f32 {
+  let lut = array<f32, 8>(1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 28.0, 44.0);
+  return lut[min(c, 7u)];
+}
+fn sampleTriplanar(lp: vec3f, ln: vec3f, layer: i32, sc: f32) -> vec3f {
+  let w = pow(abs(ln), vec3f(4.0));
+  let wn = w / max(w.x + w.y + w.z, 1e-4);
+  let tx = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.zy * sc, layer, 0.0).rgb;
+  let ty = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.xz * sc, layer, 0.0).rgb;
+  let tz = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.xy * sc, layer, 0.0).rgb;
+  let srgb = tx * wn.x + ty * wn.y + tz * wn.z;
+  return pow(max(srgb, vec3f(0.0)), vec3f(2.2));
+}
+struct MatMod { alb: vec3f, emit: vec3f, metal: f32, rough: f32 };
+fn evalSurfaceMod(lp: vec3f, ln: vec3f, pat: u32, texSlot: u32, sc: f32, albIn: vec3f, emitIn: vec3f, ecol: vec3f, metalIn: f32, roughIn: f32) -> MatMod {
+  var m = MatMod(albIn, emitIn, metalIn, roughIn);
+  if (texSlot > 0u) {
+    let tc = sampleTriplanar(lp, ln, i32(texSlot - 1u), sc * 0.45);
+    let lum = dot(tc, vec3f(0.299, 0.587, 0.114));
+    m.alb = mix(m.alb * tc * 1.65, tc, 0.45);
+    m.rough = clamp(m.rough * (1.28 - lum * 0.65), 0.08, 0.95);
+  }
+  if (pat == 0u) { return m; }
+  // Dominant triplanar UV for crisp 2D surface patterns
+  let an = abs(ln);
+  let uv = select(select(lp.xy, lp.zy, an.x >= an.y && an.x >= an.z), lp.xz, an.y >= an.x && an.y >= an.z) * sc;
+  if (pat == 1u) {
+    // Carbon Fiber diagonal twill weave
+    let g = uv * 2.6;
+    let id = floor(g);
+    let f = fract(g);
+    let diag = u32(abs(id.x + id.y)) & 1u;
+    let fiber = select(sin(f.y * 3.14159), sin(f.x * 3.14159), diag == 0u);
+    let shade = 0.52 + 0.68 * fiber;
+    m.alb *= shade;
+    m.rough = clamp(mix(0.42, 0.14, fiber), 0.08, 0.95);
+    m.metal = max(m.metal, 0.35);
+  } else if (pat == 2u) {
+    // Brushed Titanium directional streaks
+    let st = sin(uv.y * 18.0 + sin(uv.x * 3.0) * 1.5) * 0.5 + 0.5;
+    let st2 = rigHash2(vec2f(floor(uv.x * 3.0), floor(uv.y * 28.0)));
+    let br = 0.78 + 0.35 * (st * 0.6 + st2 * 0.4);
+    m.alb *= br;
+    m.metal = max(m.metal, 0.78);
+    m.rough = clamp(m.rough * (1.15 - 0.35 * st), 0.10, 0.85);
+  } else if (pat == 3u) {
+    // Hex Cyber-Mesh
+    let h = uv * 1.4;
+    let row = floor(h.y);
+    let fx = fract(h.x + select(0.0, 0.5, (u32(abs(row)) & 1u) == 1u)) - 0.5;
+    let fy = fract(h.y) - 0.5;
+    let hd = max(abs(fx) * 0.866 + abs(fy) * 0.5, abs(fy));
+    let seam = smoothstep(0.39, 0.45, hd);
+    m.alb *= (1.1 - seam * 0.58);
+    m.rough = clamp(mix(m.rough, 0.72, seam), 0.08, 0.95);
+    m.emit += ecol * seam * 0.28;
+  } else if (pat == 4u) {
+    // Riveted Armor Panels
+    let g = uv * 0.85;
+    let f = abs(fract(g) - 0.5);
+    let seam = smoothstep(0.45, 0.49, max(f.x, f.y));
+    let rivet = 1.0 - smoothstep(0.04, 0.075, length(f - vec2f(0.38, 0.38)));
+    let cell = 0.88 + 0.22 * rigHash2(floor(g));
+    m.alb = m.alb * cell * (1.0 - seam * 0.65) + vec3f(0.18) * rivet;
+    m.metal = clamp(m.metal + rivet * 0.35, 0.0, 1.0);
+    m.rough = clamp(mix(m.rough, 0.85, seam), 0.08, 0.95);
+  } else if (pat == 5u) {
+    // Glowing Circuit Traces
+    let g = uv * 1.4;
+    let id = floor(g);
+    let f = fract(g);
+    let r = rigHash2(id);
+    let trX = smoothstep(0.08, 0.03, abs(f.y - 0.5)) * step(0.3, r);
+    let trY = smoothstep(0.08, 0.03, abs(f.x - 0.5)) * step(0.45, fract(r * 7.3));
+    let via = smoothstep(0.16, 0.09, length(f - 0.5)) * step(0.62, r);
+    let mask = max(max(trX, trY), via);
+    m.alb *= (1.0 - mask * 0.35);
+    m.emit += ecol * (mask * 0.95 + via * 1.1);
+  } else if (pat == 6u) {
+    // Hazard Stripes
+    let stripe = step(0.5, fract((uv.x + uv.y) * 0.9));
+    m.alb = mix(vec3f(0.04, 0.045, 0.055), max(ecol * 0.72, vec3f(0.88, 0.62, 0.06)), stripe);
+    m.rough = mix(0.65, 0.32, stripe);
+  } else if (pat == 7u) {
+    // Tactical Diamond Grip Knurling
+    let k = uv * 4.0;
+    let d1 = abs(fract(k.x + k.y) - 0.5);
+    let d2 = abs(fract(k.x - k.y) - 0.5);
+    let knurl = smoothstep(0.15, 0.42, min(d1, d2));
+    m.alb *= (0.55 + 0.65 * knurl);
+    m.rough = clamp(mix(0.85, 0.38, knurl), 0.1, 0.95);
+  } else if (pat == 8u) {
+    // Digital Cyber-Camo
+    let c1 = rigHash2(floor(uv * 1.3));
+    let c2 = rigHash2(floor(uv * 2.6 + vec2f(7.1, 3.3)));
+    let tone = select(select(0.52, 1.0, c1 > 0.35), 1.48, c1 > 0.72 && c2 > 0.45);
+    m.alb *= tone;
+    m.rough = clamp(0.45 + 0.3 * c2, 0.1, 0.95);
+  } else if (pat == 9u) {
+    // Damascus Steel / Plasma Ripple
+    let p3 = lp * sc * 1.8;
+    let w = sin(p3.x * 2.1 + sin(p3.y * 3.3 + cos(p3.z * 2.7)) * 2.2);
+    let band = 0.5 + 0.5 * sin(w * 5.0);
+    m.alb *= (0.62 + 0.68 * band);
+    m.metal = clamp(m.metal + 0.25, 0.0, 1.0);
+    m.rough = clamp(mix(0.36, 0.12, band), 0.08, 0.9);
+  } else {
+    // Battle-Worn Chipped Steel
+    let n1 = rigHash2(floor(uv * 5.0));
+    let n2 = rigHash2(floor(uv * 14.0));
+    let scratch = smoothstep(0.86, 0.96, sin(uv.x * 11.0 + uv.y * 4.0 + n1 * 6.0) * 0.5 + 0.5) * step(0.55, n2);
+    m.alb = mix(m.alb * (0.76 + 0.32 * n1), vec3f(0.68, 0.72, 0.78), scratch * 0.85);
+    m.metal = clamp(mix(m.metal, 0.95, scratch), 0.0, 1.0);
+    m.rough = clamp(mix(m.rough + 0.15 * (1.0 - n1), 0.16, scratch), 0.08, 0.95);
+  }
+  return m;
+}
+
 fn shadeRig(p: vec3f, n: vec3f, rd: vec3f, hitIdx: i32) -> vec3f {
   let b = u32(hitIdx) * 4u;
   let v0 = primBuf[b];
+  let v1 = primBuf[b + 1u];
+  let v2 = primBuf[b + 2u];
   let v3 = primBuf[b + 3u];
   let fl = bitcast<u32>(v0.w);
+  let shape = fl & 7u;
+  let mirror = (fl & 64u) != 0u;
   let useTint = (fl & 128u) != 0u;
-  let origIdx = i32((fl >> 12u) & 0x3FFu);
+  let origIdx = i32((fl >> 12u) & 0xFFu);
+  let pat = (fl >> 20u) & 15u;
+  let texSlot = (fl >> 24u) & 31u;
+  let sc = rigScaleFromCode((fl >> 29u) & 7u);
   let am = unpack4x8unorm(bitcast<u32>(v3.x));
   let er = unpack4x8unorm(bitcast<u32>(v3.y));
-  let alb = am.rgb;
-  let metal = am.w;
-  let rough = clamp(er.w, 0.08, 0.95);
+  var qq = p;
+  var nn = n;
+  if (mirror) {
+    if (qq.x < 0.0) { nn.x = -nn.x; }
+    qq.x = abs(qq.x);
+  }
+  let lp = qrot(v1, qq - v0.xyz);
+  let ln = normalize(qrot(v1, nn));
+  var alb = am.rgb;
+  if (shape == 7u) {
+    alb = sampleRigVolume(lp, v2.xyz, v2.w).rgb * am.rgb;
+  }
   let ecol = select(er.rgb, cam.tint.rgb, useTint);
-  let emit = ecol * v3.z * cam.tint.w;
+  let baseEmit = ecol * v3.z * cam.tint.w;
+  let modMat = evalSurfaceMod(lp, ln, pat, texSlot, sc, alb, baseEmit, ecol, am.w, clamp(er.w, 0.08, 0.95));
+  alb = modMat.alb;
+  let metal = modMat.metal;
+  let rough = modMat.rough;
+  let emit = modMat.emit;
 
   let preset = i32(cam.sel.y + 0.5);
   let keyDir = normalize(vec3f(0.55, 0.85, 0.65));
@@ -412,7 +577,7 @@ fn aces(x: vec3f) -> vec3f {
     if (h.d < 0.003 && h.idx >= 0) {
       let p = ro + rd * t;
       let fl = bitcast<u32>(primBuf[u32(h.idx) * 4u].w);
-      let origIdx = f32((fl >> 12u) & 0x3FFu);
+      let origIdx = f32((fl >> 12u) & 0xFFu);
       return vec4f(origIdx, p.x, p.y, p.z);
     }
     t += h.d;
@@ -441,6 +606,10 @@ export async function createSDFViewport(canvas) {
     entries: [
       { binding: 0, visibility: F, buffer: { type: 'uniform' } },
       { binding: 1, visibility: F, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: F, texture: { sampleType: 'float', viewDimension: '3d' } },
+      { binding: 3, visibility: F, sampler: { type: 'filtering' } },
+      { binding: 4, visibility: F, texture: { sampleType: 'float', viewDimension: '2d-array' } },
+      { binding: 5, visibility: F, sampler: { type: 'filtering' } },
     ],
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
@@ -460,13 +629,28 @@ export async function createSDFViewport(canvas) {
   const pickTex = device.createTexture({ size: [1, 1], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
   const pickRead = device.createBuffer({ size: 256, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
 
-  const bindGroup = device.createBindGroup({
-    layout: bgl,
-    entries: [
-      { binding: 0, resource: { buffer: camBuf } },
-      { binding: 1, resource: { buffer: primBuf } },
-    ],
-  });
+  const atlas = createVolumeAtlas(device);
+  const texAtlas = createTextureAtlas(device);
+  let boundAtlasVer = -1;
+  let boundTexVer = -1;
+  let bindGroup = null;
+  function ensureBindGroup() {
+    if (bindGroup && boundAtlasVer === atlas.version && boundTexVer === texAtlas.version) return bindGroup;
+    boundAtlasVer = atlas.version;
+    boundTexVer = texAtlas.version;
+    bindGroup = device.createBindGroup({
+      layout: bgl,
+      entries: [
+        { binding: 0, resource: { buffer: camBuf } },
+        { binding: 1, resource: { buffer: primBuf } },
+        { binding: 2, resource: atlas.view },
+        { binding: 3, resource: atlas.sampler },
+        { binding: 4, resource: texAtlas.view },
+        { binding: 5, resource: texAtlas.sampler },
+      ],
+    });
+    return bindGroup;
+  }
 
   const camData = new Float32Array(32);
   let primCount = 0;
@@ -559,7 +743,7 @@ export async function createSDFViewport(canvas) {
       }],
     });
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, ensureBindGroup());
     pass.draw(3);
     pass.end();
     device.queue.submit([enc.finish()]);
@@ -579,7 +763,7 @@ export async function createSDFViewport(canvas) {
         }],
       });
       pass.setPipeline(pickPipeline);
-      pass.setBindGroup(0, bindGroup);
+      pass.setBindGroup(0, ensureBindGroup());
       pass.draw(3);
       pass.end();
       enc.copyTextureToBuffer({ texture: pickTex }, { buffer: pickRead, bytesPerRow: 256 }, [1, 1]);
@@ -593,5 +777,5 @@ export async function createSDFViewport(canvas) {
     }
   }
 
-  return { cam, getBasis, project, setPrimitives, render, pick };
+  return { device, atlas, texAtlas, cam, getBasis, project, setPrimitives, render, pick };
 }

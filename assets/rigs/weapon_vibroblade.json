@@ -1,0 +1,375 @@
+{
+  "id": "weapon_vibroblade",
+  "name": "Vibro-Blade",
+  "category": "weapon",
+  "targetSlot": 2,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "blade",
+    "params": {
+      "style": "vibro",
+      "palette": "crimson",
+      "bladeLength": 0.64,
+      "bladeWidth": 0.036,
+      "bladeThick": 0.012,
+      "guardStyle": "knuckle",
+      "guardSize": 0.06,
+      "gripLength": 0.2,
+      "pommelStyle": "ring",
+      "fullerCut": true,
+      "serrations": true,
+      "edgeGlow": 2.2,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "grip",
+      "name": "Wrapped Grip",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        -0.04000000000000001
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.021,
+        0.1,
+        0.021
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.2,
+      "rough": 0.62,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "pommel",
+      "name": "Tactical Ring",
+      "bone": 0,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        -0.17
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.034,
+        0.009,
+        0.009
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.6,
+        0.58,
+        0.62
+      ],
+      "metal": 0.85,
+      "rough": 0.25,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "guard",
+      "name": "Guard Base",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.08
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.024,
+        0.041999999999999996,
+        0.018
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.11,
+        0.13
+      ],
+      "metal": 0.8,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "knuckle",
+      "name": "Knuckle Bow",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.0468,
+        -0.016
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.012,
+        0.012,
+        0.10400000000000001
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.11,
+        0.13
+      ],
+      "metal": 0.8,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "blade",
+      "name": "Main Blade",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.00792,
+        0.41500000000000004
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.012,
+        0.036,
+        0.32
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.6,
+        0.58,
+        0.62
+      ],
+      "metal": 0.94,
+      "rough": 0.16,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "fuller",
+      "name": "Fuller Groove Cut",
+      "bone": 0,
+      "shape": "box",
+      "op": "smoothSub",
+      "scope": "prev",
+      "smoothK": 0.006,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.012599999999999998,
+        0.3488
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.026400000000000003,
+        0.01008,
+        0.2048
+      ],
+      "round": 0.003,
+      "slot": 5,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.5,
+      "rough": 0.4,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "notch",
+      "name": "Spine Vent Cut",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.004,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0378,
+        0.2848
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.011519999999999999,
+        0.026400000000000003,
+        0.011519999999999999
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.12,
+        0.14,
+        0.18
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "edge",
+      "name": "Plasma Mono-Edge",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.030599999999999995,
+        0.42500000000000004
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.00696,
+        0.00792,
+        0.3136
+      ],
+      "round": 0.002,
+      "slot": 5,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.2,
+      "rough": 0.12,
+      "emit": 2.2,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

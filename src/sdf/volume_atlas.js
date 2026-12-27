@@ -1,0 +1,125 @@
+// Shared WebGPU 3D SDF Volume Texture Atlas (rgba16float, 64x64x(64*N)).
+// Used by BOTH SHAPE//FORGE (sdf_viewport.js) and SHAPE//DESCENT (renderer.js).
+// Each slot stores one baked mesh: RGB = linear surface albedo, A = 16-bit signed distance in [-1, 1]^3.
+import { decodeSDF3D, packVolumeToRGBA16F, f32ToF16 } from './mesh_baker.js';
+
+export const ATLAS_RES = 64;
+export const ATLAS_MAX_SLOTS = 24; // 64 * 24 = 1536 <= 2048 WebGPU core maxTextureDimension3D
+
+export function createVolumeAtlas(device) {
+  const sampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'clamp-to-edge',
+    addressModeV: 'clamp-to-edge',
+    addressModeW: 'clamp-to-edge',
+  });
+
+  const slotMap = new Map();   // volId -> slotIndex (0..N-1)
+  const packedData = [];       // Array of Uint16Array (64*64*64*4)
+  const metaMap = new Map();   // volId -> { id, res, halfExtents }
+  let capacity = 1;
+  let version = 1;
+
+  function makeTexture(cap) {
+    return device.createTexture({
+      dimension: '3d',
+      size: [ATLAS_RES, ATLAS_RES, ATLAS_RES * cap],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+  }
+
+  let texture = makeTexture(capacity);
+  let view = texture.createView({ dimension: '3d' });
+
+  // Fill slot 0 initially with empty positive distance (+1.0) so unpopulated lookups never hit phantom geometry
+  {
+    const empty = new Uint16Array(ATLAS_RES * ATLAS_RES * ATLAS_RES * 4);
+    const one = f32ToF16(1.0);
+    for (let i = 3; i < empty.length; i += 4) empty[i] = one;
+    device.queue.writeTexture(
+      { texture, origin: [0, 0, 0] },
+      empty,
+      { bytesPerRow: ATLAS_RES * 8, rowsPerImage: ATLAS_RES },
+      [ATLAS_RES, ATLAS_RES, ATLAS_RES]
+    );
+  }
+
+  function uploadSlot(slotIdx, u16) {
+    device.queue.writeTexture(
+      { texture, origin: [0, 0, slotIdx * ATLAS_RES] },
+      u16,
+      { bytesPerRow: ATLAS_RES * 8, rowsPerImage: ATLAS_RES },
+      [ATLAS_RES, ATLAS_RES, ATLAS_RES]
+    );
+  }
+
+  function ensureCapacity(needed) {
+    const cap = Math.min(ATLAS_MAX_SLOTS, Math.max(1, needed));
+    if (cap <= capacity) return false;
+    const nextCap = Math.min(ATLAS_MAX_SLOTS, Math.max(cap, capacity * 2));
+    const oldTex = texture;
+    texture = makeTexture(nextCap);
+    view = texture.createView({ dimension: '3d' });
+    capacity = nextCap;
+    for (let i = 0; i < packedData.length; i++) {
+      if (packedData[i]) uploadSlot(i, packedData[i]);
+    }
+    oldTex.destroy();
+    version++;
+    return true;
+  }
+
+  function setVolume(volId, decodedVol) {
+    const u16 = packVolumeToRGBA16F(decodedVol, ATLAS_RES);
+    let slot = slotMap.get(volId);
+    if (slot == null) {
+      slot = packedData.length;
+      if (slot >= ATLAS_MAX_SLOTS) throw new Error(`Volume atlas full (${ATLAS_MAX_SLOTS} max)`);
+      slotMap.set(volId, slot);
+      packedData.push(u16);
+    } else {
+      packedData[slot] = u16;
+    }
+    metaMap.set(volId, { id: volId, res: decodedVol.res, halfExtents: decodedVol.halfExtents });
+    ensureCapacity(packedData.length);
+    uploadSlot(slot, u16);
+    return slot;
+  }
+
+  async function loadVolumeFile(volId, url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) return -1;
+    const ab = await r.arrayBuffer();
+    const vol = decodeSDF3D(ab);
+    return setVolume(volId, vol);
+  }
+
+  async function loadIndex(indexUrl = 'assets/sdf/index.json') {
+    try {
+      const r = await fetch(indexUrl, { cache: 'no-store' });
+      if (!r.ok) return [];
+      const data = await r.json();
+      const list = data.volumes || [];
+      await Promise.all(list.map((v) => v.id && v.file ? loadVolumeFile(v.id, v.file).catch(() => {}) : null));
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  return {
+    sampler,
+    get texture() { return texture; },
+    get view() { return view; },
+    get version() { return version; },
+    get count() { return packedData.length; },
+    slotMap,
+    metaMap,
+    getSlot: (id) => (slotMap.has(id) ? slotMap.get(id) : -1),
+    setVolume,
+    loadVolumeFile,
+    loadIndex,
+  };
+}

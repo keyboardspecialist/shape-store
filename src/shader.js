@@ -126,6 +126,10 @@ struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 //   2066..2193 : 8x8 actor 256-bit mask grid (128 vec4f = 64 cells x 2 vec4f = 8 u32/cell)
 //   2194..2195 : 256-bit shadow-caster mask (2 vec4f = 8 u32)
 @group(0) @binding(8) var<storage, read> dynBuf: array<vec4f>;
+@group(0) @binding(9) var sdfVolTex: texture_3d<f32>;
+@group(0) @binding(10) var sdfVolSamp: sampler;
+@group(0) @binding(11) var sdfTexArr: texture_2d_array<f32>;
+@group(0) @binding(12) var sdfTexSamp: sampler;
 const DLIGHT_V4 = 1536u;
 const CRATER_V4 = 1632u;
 const BOUNDS_V4 = 1728u;
@@ -134,8 +138,8 @@ const CRGRID_V4 = 2016u;
 const COOP_V4   = 2048u;
 const ACGRID_V4 = 2066u;
 const SHMASK_V4 = 2194u;
-const RIG_HDR_V4  = 2196u; // 48 slots x 2 vec4f (h0: start, count, boundR, flags; h1: boundCenter.xyz, 0)
-const RIG_PRIM_V4 = 2292u; // 512 prims x 4 vec4f (64B/prim: pos+flags, invQuat, size+round, mat)
+const RIG_HDR_V4  = 2196u; // 68 slots x 2 vec4f (h0: start, count, boundR, flags; h1: boundCenter.xyz, 0)
+const RIG_PRIM_V4 = 2332u; // 512 prims x 4 vec4f (64B/prim: pos+flags, invQuat, size+round, mat)
 
 fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 
@@ -147,6 +151,22 @@ fn sdRigCone(p: vec3f, r: f32, h: f32) -> f32 {
   let cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / max(dot(k2, k2), 1e-6), 0.0, 1.0);
   let s = select(1.0, -1.0, cb.x < 0.0 && ca.y < 0.0);
   return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+fn sampleRigVolume(lp: vec3f, half: vec3f, slot: f32) -> vec4f {
+  let dims = vec3f(textureDimensions(sdfVolTex));
+  let numSlots = max(1.0, dims.z / 64.0);
+  let uvw = clamp(lp / max(half * 2.0, vec3f(1e-4)) + vec3f(0.5), vec3f(0.008), vec3f(0.992));
+  let zA = (floor(slot + 0.5) + uvw.z) / numSlots;
+  return textureSampleLevel(sdfVolTex, sdfVolSamp, vec3f(uvw.x, uvw.y, zA), 0.0);
+}
+
+fn sdRigVolume(lp: vec3f, half: vec3f, slot: f32) -> f32 {
+  let bd = sdBox(lp, half, 0.0);
+  let s = sampleRigVolume(lp, half, slot);
+  let sc = min(half.x, min(half.y, half.z));
+  if (bd > 0.0) { return bd + max(s.a * sc, 0.0); }
+  return s.a * sc;
 }
 
 fn applyRigOp(a: f32, aHit: f32, d: f32, dHit: f32, op: u32, k: f32, emitStr: f32) -> vec2f {
@@ -209,7 +229,8 @@ fn evalRigDist(q: vec3f, slot: u32) -> vec2f {
     else if (shape == 3u) { d = sdCyl(lp, v2.x, v2.y) - v2.w; }
     else if (shape == 4u) { d = length(vec2f(length(lp.xz) - v2.x, lp.y)) - v2.y; }
     else if (shape == 5u) { d = sdRigCone(lp, v2.x, v2.y) - v2.w; }
-    else { d = sdPrism(lp, v2.xyz); }
+    else if (shape == 6u) { d = sdPrism(lp, v2.xyz); }
+    else { d = sdRigVolume(lp, v2.xyz, v2.w); }
     if (inGrp && hasGrp) {
       grp = applyRigOp(grp.x, grp.y, d, f32(absIdx), op, v3.w, v3.z);
     } else {
@@ -522,8 +543,16 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32) -> vec2f {
     r = pmin(r, sdBox(q - vec3f(-0.31 * b, 1.56, 0.02), vec3f(0.07, 0.065, 0.085), 0.02), 7.0);
   }
 
-  // ---- Equipped Gear Slots ----
-  if (gh == 1) { r = pmin(r, sdBox(q - vec3f(0.0, 1.675, 0.11), vec3f(0.135, 0.032, 0.07), 0.014), 1.0); }
+  // ---- Equipped Gear Slots (manual Forge override OR per-player procedural loot grammar slots 49..64) ----
+  let lootBase = 49u + u32(clamp(pi, 0, 3)) * 4u;
+  let ghSlot = 18u + u32(max(0, gh - 1));
+  if (gh >= 1 && gh <= 5 && dynBuf[RIG_HDR_V4 + ghSlot * 2u].y > 0.5) {
+    let gr = evalRigDist(q, ghSlot);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(1.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (gh >= 1 && pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + (lootBase + 1u) * 2u].y > 0.5) {
+    let gr = evalRigDist(q, lootBase + 1u);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(1.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (gh == 1) { r = pmin(r, sdBox(q - vec3f(0.0, 1.675, 0.11), vec3f(0.135, 0.032, 0.07), 0.014), 1.0); }
   else if (gh == 2) { r = pmin(r, sdBox(q - vec3f(0.0, 1.71, 0.0), vec3f(0.14, 0.125, 0.145), 0.04), 1.0); }
   else if (gh == 3) {
     r = pmin(r, sdBox(q - vec3f(0.0, 1.585, 0.12), vec3f(0.075, 0.045, 0.05), 0.02), 1.0);
@@ -534,7 +563,14 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32) -> vec2f {
     r = pmin(r, max(sdBox(q - vec3f(0.0, 1.69, -0.02), vec3f(0.155, 0.15, 0.16), 0.055), q.z - 0.08), 1.0);
     r = pmin(r, sdBox(q - vec3f(0.0, 1.675, 0.145), vec3f(0.11, 0.022, 0.015), 0.008), 1.0);
   }
-  if (gb == 1) {
+  let gbSlot = 23u + u32(max(0, gb - 1));
+  if (gb >= 1 && gb <= 5 && dynBuf[RIG_HDR_V4 + gbSlot * 2u].y > 0.5) {
+    let gr = evalRigDist(q, gbSlot);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(2.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (gb >= 1 && pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + (lootBase + 2u) * 2u].y > 0.5) {
+    let gr = evalRigDist(q, lootBase + 2u);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(2.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (gb == 1) {
     r = pmin(r, sdBox(q - vec3f(0.0, 1.24, 0.01), vec3f(0.21 * b, 0.20, 0.14 * b), 0.04), 2.0);
   } else if (gb == 2) {
     r = pmin(r, sdBox(q - vec3f(0.0, 1.26, 0.01), vec3f(0.215 * b, 0.19, 0.14 * b), 0.04), 2.0);
@@ -559,11 +595,14 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32) -> vec2f {
   } // end built-in body + armor
   let H = R.hR; let w = R.w; let sd = R.side;
   let wSlot = 4u + u32(max(0, gw - 1));
-  if (gw >= 1 && gw <= 10 && dynBuf[RIG_HDR_V4 + wSlot * 2u].y > 0.5) {
+  let pLootWep = 49u + u32(clamp(pi, 0, 3)) * 4u;
+  let hasForgeWep = gw >= 1 && gw <= 10 && dynBuf[RIG_HDR_V4 + wSlot * 2u].y > 0.5;
+  let hasLootWep = gw >= 1 && pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + pLootWep * 2u].y > 0.5;
+  if (hasForgeWep || hasLootWep) {
     let upW = normalize(cross(sd, w));
     let dq = q - H;
     let wq = vec3f(dot(dq, sd), dot(dq, upW), dot(dq, w));
-    let wr = evalRigDist(wq, wSlot);
+    let wr = evalRigDist(wq, select(pLootWep, wSlot, hasForgeWep));
     if (wr.x < r.x) { r = vec2f(wr.x, select(5.0, 100.0 + wr.y, wr.y >= 0.0)); }
   } else if (gw == 1) {
     r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.05, 0.017), 5.0);
@@ -594,7 +633,15 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32) -> vec2f {
     r = pmin(r, sdSeg(q, H, H + vec3f(0.06 * sin(tw), -0.72, 0.3 + 0.08 * sin(tw * 1.3)), 0.013), 5.0);
   }
   let L = R.hL;
-  if (go == 1) { r = pmin(r, sdBox(q - L - vec3f(-0.07, 0.18, 0.1), vec3f(0.024, 0.36, 0.2), 0.02), 6.0); }
+  let goSlot = 28u + u32(max(0, go - 1));
+  let pLootOff = 49u + u32(clamp(pi, 0, 3)) * 4u + 3u;
+  if (go >= 1 && go <= 6 && dynBuf[RIG_HDR_V4 + goSlot * 2u].y > 0.5) {
+    let gr = evalRigDist(q, goSlot);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(6.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (go >= 1 && pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + pLootOff * 2u].y > 0.5) {
+    let gr = evalRigDist(q, pLootOff);
+    if (gr.x < r.x) { r = vec2f(gr.x, select(6.0, 100.0 + gr.y, gr.y >= 0.0)); }
+  } else if (go == 1) { r = pmin(r, sdBox(q - L - vec3f(-0.07, 0.18, 0.1), vec3f(0.024, 0.36, 0.2), 0.02), 6.0); }
   else if (go == 2) { let c = q - L - vec3f(-0.07, 0.14, 0.04); r = pmin(r, sdCyl(c.yxz, 0.2, 0.018) - 0.006, 6.0); }
   else if (go == 3) { r = pmin(r, sdBox(q - L - vec3f(0.0, 0.1, 0.0), vec3f(0.04, 0.026, 0.05), 0.01), 6.0); }
   else if (go == 4) { r = pmin(r, sdBox(q - vec3f(0.0, 1.17, -0.29), vec3f(0.2, 0.24, 0.1), 0.03), 6.0); }
@@ -643,9 +690,14 @@ fn actorLocal(p: vec3f, A: Actor) -> vec3f {
   return vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c) / A.b.z;
 }
 fn propShape(q: vec3f, A: Actor) -> f32 {
+  let sh = i32(A.d.x + 0.5);
+  if (sh >= 1 && sh <= 15) {
+    let pslot = 34u + u32(sh - 1);
+    if (dynBuf[RIG_HDR_V4 + pslot * 2u].y > 0.5) { return evalRigDist(q, pslot).x; }
+  }
   let h = A.f.xyz;
   let r = min(h.x, h.z);
-  switch i32(A.d.x + 0.5) {
+  switch sh {
     case 1: {
       var d = sdCyl(q, r * 0.94, h.y - 0.02) - 0.02;
       return min(d, sdCyl(vec3f(q.x, abs(q.y) - h.y * 0.5, q.z), r, 0.03));
@@ -1393,6 +1445,13 @@ fn craterShade(p: vec3f, s: ptr<function, Surf>) {
 fn propSurf(q: vec3f, A: Actor) -> Surf {
   let h = A.f.xyz; let col = A.c.rgb; let em = A.c.w; let dmg = A.d.y;
   let mat = i32(A.f.w + 0.5); let sh = i32(A.d.x + 0.5);
+  if (sh >= 1 && sh <= 15) {
+    let pslot = 34u + u32(sh - 1);
+    if (dynBuf[RIG_HDR_V4 + pslot * 2u].y > 0.5) {
+      let pr = evalRigDist(q, pslot);
+      if (pr.y >= 0.0) { return rigSurfFromPrim(u32(pr.y + 0.5), q, normalize(q + vec3f(0.0, 0.001, 0.0)), col, max(0.6, em * 0.5)); }
+    }
+  }
   var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.7, 0.0);
   let gn = noise2(q.xz * 9.0 + q.y * 3.0);
   if (mat == 0) {
@@ -1536,16 +1595,102 @@ fn propSurf(q: vec3f, A: Actor) -> Surf {
   return s;
 }
 
-fn rigSurfFromPrim(primAbsIdx: u32, tintCol: vec3f, glowScale: f32) -> Surf {
+fn rigScaleFromCode(c: u32) -> f32 {
+  let lut = array<f32, 8>(1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 28.0, 44.0);
+  return lut[min(c, 7u)];
+}
+fn sampleRigTriplanar(lp: vec3f, ln: vec3f, layer: i32, sc: f32) -> vec3f {
+  let w = pow(abs(ln), vec3f(4.0));
+  let wn = w / max(w.x + w.y + w.z, 1e-4);
+  let tx = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.zy * sc, layer, 0.0).rgb;
+  let ty = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.xz * sc, layer, 0.0).rgb;
+  let tz = textureSampleLevel(sdfTexArr, sdfTexSamp, lp.xy * sc, layer, 0.0).rgb;
+  return pow(max(tx * wn.x + ty * wn.y + tz * wn.z, vec3f(0.0)), vec3f(2.2));
+}
+fn rigSurfFromPrim(primAbsIdx: u32, q: vec3f, nLocal: vec3f, tintCol: vec3f, glowScale: f32) -> Surf {
   let b = RIG_PRIM_V4 + primAbsIdx * 4u;
   let v0 = dynBuf[b];
+  let v1 = dynBuf[b + 1u];
+  let v2 = dynBuf[b + 2u];
   let v3 = dynBuf[b + 3u];
   let fl = bitcast<u32>(v0.w);
+  let shape = fl & 7u;
+  let mirror = (fl & 64u) != 0u;
   let useTint = (fl & 128u) != 0u;
+  let pat = (fl >> 20u) & 15u;
+  let texSlot = (fl >> 24u) & 31u;
+  let sc = rigScaleFromCode((fl >> 29u) & 7u);
   let am = unpack4x8unorm(bitcast<u32>(v3.x));
   let er = unpack4x8unorm(bitcast<u32>(v3.y));
+  var qq = q;
+  var nn = nLocal;
+  if (mirror) {
+    if (qq.x < 0.0) { nn.x = -nn.x; }
+    qq.x = abs(qq.x);
+  }
+  let lp = qrot(v1, qq - v0.xyz);
+  let ln = normalize(qrot(v1, nn) + vec3f(1e-5, 0.0, 0.0));
+  var alb = am.rgb;
+  var metal = am.w;
+  var rough = clamp(er.w, 0.08, 0.95);
+  if (shape == 7u) {
+    alb = sampleRigVolume(lp, v2.xyz, v2.w).rgb * am.rgb;
+  }
   let ecol = select(er.rgb, tintCol, useTint);
-  return Surf(am.rgb, ecol * v3.z * glowScale, 0.0, 0.72, clamp(er.w, 0.08, 0.95), am.w);
+  var emit = ecol * v3.z * glowScale;
+  if (texSlot > 0u) {
+    let tc = sampleRigTriplanar(lp, ln, i32(texSlot - 1u), sc * 0.45);
+    let lum = dot(tc, vec3f(0.299, 0.587, 0.114));
+    alb = mix(alb * tc * 1.65, tc, 0.45);
+    rough = clamp(rough * (1.28 - lum * 0.65), 0.08, 0.95);
+  }
+  if (pat > 0u) {
+    let an = abs(ln);
+    let uv = select(select(lp.xy, lp.zy, an.x >= an.y && an.x >= an.z), lp.xz, an.y >= an.x && an.y >= an.z) * sc;
+    if (pat == 1u) {
+      let g = uv * 2.6; let id = floor(g); let f = fract(g);
+      let fiber = select(sin(f.y * 3.14159), sin(f.x * 3.14159), (u32(abs(id.x + id.y)) & 1u) == 0u);
+      alb *= (0.52 + 0.68 * fiber); rough = clamp(mix(0.42, 0.14, fiber), 0.08, 0.95); metal = max(metal, 0.35);
+    } else if (pat == 2u) {
+      let st = sin(uv.y * 18.0 + sin(uv.x * 3.0) * 1.5) * 0.5 + 0.5;
+      alb *= (0.78 + 0.35 * st); metal = max(metal, 0.78); rough = clamp(rough * (1.15 - 0.35 * st), 0.10, 0.85);
+    } else if (pat == 3u) {
+      let h = uv * 1.4; let row = floor(h.y);
+      let fx = fract(h.x + select(0.0, 0.5, (u32(abs(row)) & 1u) == 1u)) - 0.5; let fy = fract(h.y) - 0.5;
+      let seam = smoothstep(0.39, 0.45, max(abs(fx) * 0.866 + abs(fy) * 0.5, abs(fy)));
+      alb *= (1.1 - seam * 0.58); rough = clamp(mix(rough, 0.72, seam), 0.08, 0.95); emit += ecol * seam * 0.28;
+    } else if (pat == 4u) {
+      let g = uv * 0.85; let f = abs(fract(g) - 0.5);
+      let seam = smoothstep(0.45, 0.49, max(f.x, f.y));
+      let rivet = 1.0 - smoothstep(0.04, 0.075, length(f - vec2f(0.38, 0.38)));
+      alb = alb * (0.88 + 0.22 * hash21(floor(g))) * (1.0 - seam * 0.65) + vec3f(0.18) * rivet;
+      metal = clamp(metal + rivet * 0.35, 0.0, 1.0);
+    } else if (pat == 5u) {
+      let g = uv * 1.4; let id = floor(g); let f = fract(g); let r = hash21(id);
+      let mask = max(max(smoothstep(0.08, 0.03, abs(f.y - 0.5)) * step(0.3, r), smoothstep(0.08, 0.03, abs(f.x - 0.5)) * step(0.45, fract(r * 7.3))), smoothstep(0.16, 0.09, length(f - 0.5)) * step(0.62, r));
+      alb *= (1.0 - mask * 0.35); emit += ecol * mask * 1.25;
+    } else if (pat == 6u) {
+      let stripe = step(0.5, fract((uv.x + uv.y) * 0.9));
+      alb = mix(vec3f(0.04, 0.045, 0.055), max(ecol * 0.72, vec3f(0.88, 0.62, 0.06)), stripe);
+    } else if (pat == 7u) {
+      let k = uv * 4.0;
+      let knurl = smoothstep(0.15, 0.42, min(abs(fract(k.x + k.y) - 0.5), abs(fract(k.x - k.y) - 0.5)));
+      alb *= (0.55 + 0.65 * knurl); rough = clamp(mix(0.85, 0.38, knurl), 0.1, 0.95);
+    } else if (pat == 8u) {
+      let c1 = hash21(floor(uv * 1.3)); let c2 = hash21(floor(uv * 2.6 + vec2f(7.1, 3.3)));
+      alb *= select(select(0.52, 1.0, c1 > 0.35), 1.48, c1 > 0.72 && c2 > 0.45);
+    } else if (pat == 9u) {
+      let p3 = lp * sc * 1.8;
+      let band = 0.5 + 0.5 * sin(sin(p3.x * 2.1 + sin(p3.y * 3.3 + cos(p3.z * 2.7)) * 2.2) * 5.0);
+      alb *= (0.62 + 0.68 * band); metal = clamp(metal + 0.25, 0.0, 1.0); rough = clamp(mix(0.36, 0.12, band), 0.08, 0.9);
+    } else {
+      let n1 = hash21(floor(uv * 5.0)); let n2 = hash21(floor(uv * 14.0));
+      let scratch = smoothstep(0.86, 0.96, sin(uv.x * 11.0 + uv.y * 4.0 + n1 * 6.0) * 0.5 + 0.5) * step(0.55, n2);
+      alb = mix(alb * (0.76 + 0.32 * n1), vec3f(0.68, 0.72, 0.78), scratch * 0.85);
+      metal = clamp(mix(metal, 0.95, scratch), 0.0, 1.0);
+    }
+  }
+  return Surf(alb, emit, 0.0, 0.72, rough, metal);
 }
 
 fn actorSurf(p: vec3f, i: u32) -> Surf {
@@ -1558,7 +1703,7 @@ fn actorSurf(p: vec3f, i: u32) -> Surf {
     if (dynBuf[RIG_HDR_V4 + eslot * 2u].y > 0.5) {
       let er = evalRigDist(q, eslot);
       if (er.y >= 0.0) {
-        var cs = rigSurfFromPrim(u32(er.y + 0.5), col, max(0.6, em * 0.5));
+        var cs = rigSurfFromPrim(u32(er.y + 0.5), q, normalize(q - vec3f(0.0, 1.0, 0.0)), col, max(0.6, em * 0.5));
         cs.emit += vec3f(1.0, 0.95, 0.9) * A.b.w * 3.0;
         return cs;
       }
@@ -1627,7 +1772,17 @@ fn playerSurf(p: vec3f, n: vec3f, pi: i32) -> Surf {
       let rr = select(select(select(D.r.x, D.r.y, slot == 2u), D.r.z, slot == 3u), D.r.w, slot == 4u);
       if (rr >= 0.0) { tint = rarCol(rr); gScale = 0.75 + rr * 0.4; }
     }
-    return rigSurfFromPrim(pidx, tint, gScale);
+    let cp = cos(D.p2.x); let sp = sin(D.p2.x);
+    var nLoc = vec3f(n.x * cp - n.z * sp, n.y, n.x * sp + n.z * cp);
+    var sq = q;
+    if (slot == 5u) {
+      let Rw = buildPlayerRig(D);
+      let upW = normalize(cross(Rw.side, Rw.w));
+      let dq = q - Rw.hR;
+      sq = vec3f(dot(dq, Rw.side), dot(dq, upW), dot(dq, Rw.w));
+      nLoc = vec3f(dot(nLoc, Rw.side), dot(nLoc, upW), dot(nLoc, Rw.w));
+    }
+    return rigSurfFromPrim(pidx, sq, nLoc, tint, gScale);
   }
   var s = Surf(vec3f(0.05, 0.05, 0.065), vec3f(0.0), 0.0, 0.6, 0.35, 0.3);
   let R = buildPlayerRig(D);
@@ -2106,6 +2261,136 @@ fn screenPattern(st: vec2f, aspect: f32, col: vec3f, p0: f32) -> vec3f {
   return c;
 }
 
+fn hash22(p: vec2f) -> vec2f {
+  var p3 = fract(vec3f(p.x, p.y, p.x) * vec3f(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+fn noise2Grad(p: vec2f) -> vec3f {
+  let i = floor(p); let f = fract(p);
+  let u2 = f * f * (3.0 - 2.0 * f);
+  let du = 6.0 * f * (1.0 - f);
+  let a = hash21(i);
+  let b = hash21(i + vec2f(1.0, 0.0));
+  let c = hash21(i + vec2f(0.0, 1.0));
+  let d = hash21(i + vec2f(1.0, 1.0));
+  let k1 = b - a; let k2 = c - a; let k3 = a - b - c + d;
+  return vec3f(a + k1 * u2.x + k2 * u2.y + k3 * u2.x * u2.y,
+               du.x * (k1 + k3 * u2.y),
+               du.y * (k2 + k3 * u2.x));
+}
+fn hexInfo(q: vec2f) -> vec4f {
+  let r = vec2f(1.0, 1.7320508);
+  let h = r * 0.5;
+  let a = (q - r * floor(q / r)) - h;
+  let b = ((q - h) - r * floor((q - h) / r)) - h;
+  let gv = select(b, a, dot(a, a) < dot(b, b));
+  let id = floor((q - gv) * 2.0 + vec2f(0.5));
+  let ag = abs(gv);
+  let hx = max(dot(ag, vec2f(0.5, 0.8660254)), ag.x);
+  return vec4f(gv.x, gv.y, hx, hash21(id));
+}
+fn cobbleInfo(xz: vec2f) -> vec4f {
+  let p = xz * vec2f(2.15, 2.55);
+  let row = floor(p.y);
+  let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+  let px = p.x + stag;
+  let ci = vec2f(floor(px), row);
+  let f = vec2f(fract(px), fract(p.y)) - vec2f(0.5);
+  let jit = (hash22(ci) - vec2f(0.5)) * 0.10;
+  let d = f - jit;
+  let ad = abs(d) / vec2f(0.43, 0.41);
+  let ad2 = ad * ad;
+  let r = sqrt(sqrt(ad2.x * ad2.x + ad2.y * ad2.y));
+  let crown = 1.0 - smoothstep(0.72, 1.02, r);
+  return vec4f(d.x, d.y, crown, hash21(ci + vec2f(17.3, 5.1)));
+}
+fn diamondTread(xz: vec2f) -> vec3f {
+  let p = xz * 4.2;
+  let ci = floor(p);
+  let f = fract(p) - vec2f(0.5);
+  let par = (ci.x + ci.y) - 2.0 * floor((ci.x + ci.y) * 0.5);
+  let c = 0.7071068;
+  let s = select(-c, c, par < 0.5);
+  let q = vec2f(f.x * c - f.y * s, f.x * s + f.y * c);
+  let d2 = q.x * q.x * 8.0 + q.y * q.y * 64.0;
+  if (d2 >= 1.0) { return vec3f(0.0); }
+  let lug = 1.0 - d2;
+  let dq = vec2f(-16.0 * q.x, -128.0 * q.y) * 0.018;
+  let gxz = vec2f(dq.x * c + dq.y * s, -dq.x * s + dq.y * c);
+  return vec3f(lug, gxz.x, gxz.y);
+}
+fn floorPuddle(xz: vec2f, wet: f32) -> f32 {
+  if (wet <= 0.001) { return 0.0; }
+  return smoothstep(0.48, 0.66, fbm2_2(xz * 0.13 + vec2f(7.0, 3.1))) * wet;
+}
+fn circuitPattern(uv: vec2f, seed: f32) -> vec3f {
+  let pu = fract(uv * 0.667);
+  let pedge = min(min(pu.x, 1.0 - pu.x), min(pu.y, 1.0 - pu.y));
+  let pseam = smoothstep(0.012, 0.036, pedge);
+  let cu = uv * 2.667;
+  let ci = floor(cu);
+  let cf = fract(cu);
+  let h = hash21(ci + seed);
+  let h2 = hash21(ci * 1.7 + vec2f(9.2, 4.1) + seed);
+  // Orthogonal + diagonal PCB routing per cell
+  var tr = 1.0;
+  if (h < 0.35) {
+    tr = min(abs(cf.x - 0.25), abs(cf.y - 0.72));
+  } else if (h < 0.7) {
+    let diag = abs((cf.x - 0.5) - (cf.y - 0.5)) * 0.7071;
+    let br = select(abs(cf.y - 0.28), abs(cf.x - 0.74), cf.x > 0.5);
+    tr = min(diag, br);
+  } else {
+    tr = min(abs(cf.x - 0.5), abs(cf.y - 0.5));
+  }
+  let via = length(cf - vec2f(0.25, 0.72));
+  let traceLine = 1.0 - smoothstep(0.022, 0.055, tr);
+  let viaRing = (1.0 - smoothstep(0.055, 0.095, via)) * smoothstep(0.022, 0.045, via);
+  let recess = clamp(max(traceLine, viaRing) * pseam + (1.0 - pseam), 0.0, 1.0);
+  // Subtle emissive micro-busbar lines on selected routing lanes
+  let busLine = (1.0 - smoothstep(0.008, 0.026, tr)) * step(0.68, h2) * pseam;
+  let pulse = 0.65 + 0.35 * sin(uv.y * 2.4 - time() * 1.9 + floor(uv.x * 1.33) * 2.1);
+  let busGlow = (busLine * pulse + (1.0 - pseam) * 0.22 * step(0.55, hash11(floor(uv.x * 0.667) + seed)));
+  return vec3f(recess, busGlow, pseam);
+}
+fn roofSurf(xz: vec2f, col: vec3f, glassRoof: bool) -> Surf {
+  var s = Surf(col * 0.55, vec3f(0.0), 0.0, 0.32, 0.78, 0.0);
+  let grit = noise2(xz * 5.5) * 0.55 + noise2(xz * 19.0) * 0.45;
+  let grime = fbm2_2(xz * 0.17 + vec2f(3.7, 1.9));
+  if (glassRoof) {
+    // Architectural skylight / tar-membrane roof grid with metal mullions
+    let g = fract(xz * 0.42);
+    let rib = 1.0 - smoothstep(0.025, 0.055, min(min(g.x, 1.0 - g.x), min(g.y, 1.0 - g.y)));
+    let baseGlass = mix(vec3f(0.03, 0.045, 0.06), col * 0.45 + vec3f(0.02), 0.5) * (0.85 + 0.25 * grit);
+    let frameCol = vec3f(0.11, 0.12, 0.14) * (0.85 + 0.25 * grime);
+    s.alb = mix(baseGlass, frameCol, rib);
+    s.spec = mix(0.85, 0.65, rib);
+    s.rough = mix(0.18 + 0.12 * grime, 0.42, rib);
+    s.metal = mix(0.15, 0.55, rib);
+    s.refl = mix(0.18, 0.04, rib);
+  } else {
+    // Tarred gravel roof with overlapping membrane seams & drain grime
+    let strip = fract(xz.x * 0.38);
+    let lapSeam = 1.0 - smoothstep(0.015, 0.055, min(strip, 1.0 - strip));
+    let crossSeam = 1.0 - smoothstep(0.01, 0.032, min(fract(xz.y * 0.18), 1.0 - fract(xz.y * 0.18)));
+    let seam = max(lapSeam, crossSeam * 0.7);
+    let tarBase = mix(vec3f(0.045, 0.046, 0.052), col * 0.55, 0.55);
+    s.alb = tarBase * (0.72 + 0.48 * grit) * (1.0 - 0.28 * smoothstep(0.42, 0.85, grime));
+    s.alb = mix(s.alb, vec3f(0.022, 0.023, 0.026), seam * 0.65);
+    s.spec = mix(0.28, 0.52, seam);
+    s.rough = mix(0.84 - 0.12 * grit, 0.48, seam);
+  }
+  if (u.city.w > 0.001) {
+    let rpud = smoothstep(0.50, 0.68, fbm2_2(xz * 0.14 + vec2f(9.2, 4.4))) * u.city.w;
+    s.alb *= 1.0 - 0.45 * rpud;
+    s.refl = max(s.refl, rpud * 0.72);
+    s.rough = mix(s.rough, 0.05, rpud);
+    s.spec = mix(s.spec, 0.92, rpud);
+  }
+  return s;
+}
+
 fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i32, p: vec3f, tw: vec3f) -> Surf {
   var s = Surf(wall, vec3f(0.0), 0.0, 0.15, 0.7, 0.0);
   let glass = shape == 1;
@@ -2114,29 +2399,63 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
   let f = fract(g);
   var inWin: bool;
   switch shape {
-    case 1: { inWin = f.x > 0.05 && f.x < 0.95 && f.y > 0.06 && f.y < 0.97; }
+    case 1: { inWin = f.x > 0.05 && f.x < 0.95 && f.y > 0.08 && f.y < 0.96; }
     case 2: { inWin = f.y > 0.62 && f.y < 0.74 && f.x > 0.04 && f.x < 0.96 && fract(cell.y * 0.5) < 0.25; }
     case 3: { inWin = f.y > 0.32 && f.y < 0.8 && f.x > 0.015 && f.x < 0.985; }
     case 4: { inWin = length((f - vec2f(0.5, 0.56)) * spacing) < min(spacing.x, spacing.y) * 0.22; }
     default: { inWin = f.x > 0.22 && f.x < 0.78 && f.y > 0.32 && f.y < 0.84; }
   }
   let wu = dot(p, tw);
-  if (!inWin) {
+  // Architectural interior mullions inside window openings
+  var inMull = false;
+  if (inWin) {
     if (glass) {
-      s.alb = wall * 1.8 + vec3f(0.03);
-      s.spec = 0.8; s.rough = 0.25;
-      if (f.y < 0.06) { s.alb = vec3f(0.12, 0.13, 0.15); }
+      inMull = abs(f.y - 0.34) < 0.018 || (spacing.x > 2.2 && abs(f.x - 0.5) < 0.016);
+    } else if (shape == 3) {
+      inMull = abs(f.x - 0.5) < 0.022 || abs(f.y - 0.78) < 0.018;
+    } else if (shape == 0) {
+      inMull = abs(f.x - 0.5) < 0.022 || abs(f.y - 0.66) < 0.02;
+    }
+  }
+  if (!inWin || inMull) {
+    if (inMull) {
+      s.alb = select(wall * 0.45 + vec3f(0.03), vec3f(0.08, 0.09, 0.11), glass);
+      s.spec = 0.78; s.rough = 0.26; s.metal = 0.6;
+      return s;
+    }
+    let fineG = noise2(vec2f(wu * 5.2, p.y * 4.8) + seed);
+    let flTone = 0.90 + 0.18 * hash11(cell.y * 1.7 + seed);
+    if (glass) {
+      let spandrel = f.y <= 0.08 || f.y >= 0.96;
+      let brush = noise2(vec2f(wu * 1.8, p.y * 14.0) + seed);
+      let spGrime = smoothstep(0.45, 0.95, noise2(vec2f(wu * 2.4, p.y * 0.15 + seed)));
+      s.alb = (wall * 1.65 + vec3f(0.03)) * (0.86 + 0.26 * brush);
+      s.spec = 0.82; s.rough = 0.22 + 0.14 * spGrime; s.metal = 0.58;
+      if (spandrel) {
+        let groove = smoothstep(0.0, 0.022, abs(f.y - 0.04));
+        s.alb = vec3f(0.09, 0.10, 0.12) * (0.72 + 0.28 * groove) * (1.0 - 0.28 * spGrime) * flTone;
+        s.rough = 0.34 + 0.18 * spGrime;
+      }
     } else {
-      let gr = noise2(vec2f(wu * 0.6, p.y * 0.07) + seed);
-      let streak = smoothstep(0.55, 1.0, noise2(vec2f(wu * 3.0, p.y * 0.04 + seed)));
-      s.alb = wall * (0.75 + 0.5 * gr) * (1.0 - 0.35 * streak);
+      let gr = noise2(vec2f(wu * 0.65, p.y * 0.08) + seed);
+      let streak = smoothstep(0.52, 0.98, noise2(vec2f(wu * 3.2, p.y * 0.045 + seed)));
+      let slabJoint = smoothstep(0.0, 0.032, min(f.y, 1.0 - f.y));
+      // Rain grime pooling directly under window sills
+      let sillDrip = select(0.0, (1.0 - smoothstep(0.08, 0.32, f.y)) * step(0.20, f.x) * step(f.x, 0.80) * (0.5 + 0.5 * noise2(vec2f(wu * 6.5, p.y * 0.4))), shape == 0 || shape == 3);
+      s.alb = wall * (0.72 + 0.44 * gr) * (0.88 + 0.22 * fineG) * (0.76 + 0.24 * slabJoint) * flTone * (1.0 - 0.34 * streak - 0.22 * sillDrip);
+      s.rough = clamp(0.68 + 0.18 * (1.0 - fineG) + 0.12 * streak, 0.35, 0.92);
       if (shape == 0) {
-        if (f.x > 0.19 && f.x < 0.81 && ((f.y > 0.27 && f.y < 0.32) || (f.y > 0.84 && f.y < 0.88))) { s.alb *= 1.5; }
+        if (f.x > 0.18 && f.x < 0.82 && ((f.y > 0.27 && f.y < 0.32) || (f.y > 0.84 && f.y < 0.885))) {
+          s.alb *= 1.48; s.rough = 0.58;
+        }
       } else if (shape == 2) {
-        s.alb *= 0.7 + 0.3 * abs(sin(wu * 12.566));
-        s.spec = 0.5; s.rough = 0.35;
+        let rib = abs(sin(wu * 12.566));
+        s.alb *= 0.68 + 0.34 * rib;
+        s.spec = 0.55; s.rough = mix(0.52, 0.28, rib); s.metal = 0.25;
       } else if (shape == 3) {
-        s.alb *= 0.85 + 0.15 * step(0.5, fract(wu * 0.5));
+        let spBand = smoothstep(0.0, 0.04, abs(f.y - 0.16));
+        s.alb *= (0.84 + 0.16 * step(0.5, fract(wu * 0.5))) * (0.78 + 0.22 * spBand);
+        s.spec = 0.42; s.rough = 0.48 + 0.2 * fineG;
       }
     }
     return s;
@@ -2153,8 +2472,8 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
   let r = hash31(wk * 0.731 + vec3f(0.17, 0.29, 0.53));
   let r2 = hash31(wk * 1.371 + vec3f(3.3, 1.1, 7.7));
   s.alb = select(vec3f(0.012, 0.015, 0.02), wall * 0.6 + vec3f(0.01, 0.02, 0.03), glass);
-  s.spec = 0.9; s.rough = 0.12;
-  s.refl = select(0.0, 0.5, glass);
+  s.spec = 0.9; s.rough = 0.11;
+  s.refl = select(0.08, 0.5, glass);
   if (glass) {
     s.emit = (wall * 1.4 + vec3f(0.005, 0.012, 0.02)) * (0.5 + 0.8 * f.y) * (0.7 + 0.6 * r2);
   }
@@ -2185,33 +2504,116 @@ fn groundSurf(p: vec3f) -> Surf {
   let inZ = dz < st * 0.5;
   var puddle = 0.0;
   if (u.city.w > 0.001) { puddle = smoothstep(0.42, 0.62, fbm2(p.xz * 0.07)); }
-  let grit = noise2(p.xz * 3.0);
+  let gritMed = noise2(p.xz * 3.4);
+  let gritFine = noise2(p.xz * 17.5);
+  let grit = gritMed * 0.58 + gritFine * 0.42;
   if (inX || inZ) {
-    s.alb = vec3f(0.028, 0.028, 0.032) * (0.8 + 0.4 * grit);
-    s.refl = u.city.w * mix(0.3, 0.95, puddle);
-    s.rough = 0.55;
+    // Rich multi-frequency asphalt aggregate + tar patchiness + subtle tar cracks
+    let asphPatch = noise2(p.xz * 0.42 + vec2f(4.1, 7.3));
+    let crack = 1.0 - smoothstep(0.0, 0.032, abs(fbm2_2(p.xz * 0.34 + vec2f(2.7, 8.1)) - 0.5));
+    let tarSpec = smoothstep(0.76, 0.95, gritFine);
+    var tire = 0.0;
+    let wheelOff = clamp(st * 0.042, 0.35, 0.72);
+    if (inX && !inZ) {
+      let laneD = min(abs(dx - st * 0.125), abs(dx - st * 0.375));
+      let t2 = (laneD - wheelOff) * 3.1;
+      tire = exp(-t2 * t2);
+    } else if (inZ && !inX) {
+      let laneD = min(abs(dz - st * 0.125), abs(dz - st * 0.375));
+      let t2 = (laneD - wheelOff) * 3.1;
+      tire = exp(-t2 * t2);
+    }
+    let gutter = smoothstep(st * 0.5 - 0.55, st * 0.5 - 0.06, select(max(dx, dz), select(dz, dx, inX), inX != inZ));
+    let pudEff = clamp(puddle + 0.18 * tire * u.city.w + 0.25 * gutter * u.city.w, 0.0, 1.0);
+    s.alb = vec3f(0.026, 0.027, 0.032) * (0.72 + 0.42 * grit) * (0.86 + 0.28 * asphPatch) * (1.0 - 0.18 * tire) * (1.0 - 0.45 * crack) * (1.0 - 0.22 * gutter);
+    s.alb += vec3f(0.012) * tarSpec * (1.0 - pudEff);
+    s.refl = u.city.w * mix(0.24 + 0.14 * tire, 0.95, pudEff);
+    s.rough = clamp(mix(0.64 - 0.14 * tire - 0.08 * tarSpec, 0.05, pudEff), 0.05, 0.85);
+    s.spec = mix(0.45 + 0.2 * tarSpec, 0.92, pudEff);
+    // Weathered/chipped road markings
+    let chip = smoothstep(0.24, 0.64, noise2(p.xz * 2.9 + vec2f(11.3, 4.2)) * 0.65 + gritFine * 0.35);
+    let paintWear = chip * (1.0 - 0.32 * tire);
+    var pMask = 0.0;
+    var pCol = vec3f(0.0);
     if (inX && !inZ) {
       let along = p.z;
-      if (abs(dx) < 0.12 && fract(along / 6.0) < 0.5) { s.alb = vec3f(0.5, 0.38, 0.05); }
-      if (abs(dx - st * 0.25) < 0.08 && fract(along / 4.0) < 0.4) { s.alb = vec3f(0.35); }
+      let yl = (1.0 - smoothstep(0.09, 0.13, dx)) * step(fract(along / 6.0), 0.5);
+      let wl = (1.0 - smoothstep(0.055, 0.085, abs(dx - st * 0.25))) * step(fract(along / 4.0), 0.4);
+      if (yl > 0.01) { pMask = yl; pCol = vec3f(0.52, 0.38, 0.05); }
+      else if (wl > 0.01) { pMask = wl; pCol = vec3f(0.36, 0.36, 0.38); }
     } else if (inZ && !inX) {
       let along = p.x;
-      if (abs(dz) < 0.12 && fract(along / 6.0) < 0.5) { s.alb = vec3f(0.5, 0.38, 0.05); }
-      if (abs(dz - st * 0.25) < 0.08 && fract(along / 4.0) < 0.4) { s.alb = vec3f(0.35); }
+      let yl = (1.0 - smoothstep(0.09, 0.13, dz)) * step(fract(along / 6.0), 0.5);
+      let wl = (1.0 - smoothstep(0.055, 0.085, abs(dz - st * 0.25))) * step(fract(along / 4.0), 0.4);
+      if (yl > 0.01) { pMask = yl; pCol = vec3f(0.52, 0.38, 0.05); }
+      else if (wl > 0.01) { pMask = wl; pCol = vec3f(0.36, 0.36, 0.38); }
     } else {
       let ex = st * 0.5 - dx; let ez = st * 0.5 - dz;
-      if (ex < 2.0 && fract(p.z * 0.8) < 0.5) { s.alb = vec3f(0.3); }
-      if (ez < 2.0 && fract(p.x * 0.8) < 0.5) { s.alb = vec3f(0.3); }
+      let cx = step(ex, 2.0) * step(0.15, ex) * step(fract(p.z * 0.8), 0.5);
+      let cz = step(ez, 2.0) * step(0.15, ez) * step(fract(p.x * 0.8), 0.5);
+      pMask = max(cx, cz);
+      pCol = vec3f(0.32, 0.32, 0.34);
+    }
+    if (pMask > 0.01) {
+      let wAmt = pMask * (0.28 + 0.72 * paintWear);
+      s.alb = mix(s.alb, pCol * (0.85 + 0.25 * gritMed), wAmt);
+      s.rough = mix(s.rough, 0.68, wAmt * (1.0 - pudEff));
     }
   } else if (dx < st * 0.5 + sw || dz < st * 0.5 + sw) {
-    let tl = fract(p.xz * 0.8);
-    let seam = step(0.06, tl.x) * step(0.06, tl.y);
-    s.alb = vec3f(0.075, 0.072, 0.08) * (0.6 + 0.4 * seam) * (0.85 + 0.3 * grit);
-    s.refl = u.city.w * mix(0.12, 0.6, puddle);
-    if (min(dx, dz) < st * 0.5 + 0.25) { s.alb = vec3f(0.14); }
+    // Cracked concrete sidewalk slabs + tactile curb edge + occasional drain grates
+    let slabP = p.xz * 0.75;
+    let si = floor(slabP);
+    let sf = fract(slabP);
+    let edge = min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y));
+    let seam = smoothstep(0.016, 0.048, edge);
+    let bevel = smoothstep(0.032, 0.058, edge) * (1.0 - smoothstep(0.058, 0.10, edge));
+    let sh = hash21(si);
+    let grime = smoothstep(0.45, 0.85, fbm2_2(p.xz * 0.25 + vec2f(6.1, 2.3)));
+    var crack = 0.0;
+    if (sh > 0.58) {
+      let cn = noise2(p.xz * 2.2 + si * 3.1) - 0.5;
+      crack = (1.0 - smoothstep(0.0, 0.026, abs((sf.x - 0.5) * 0.8 + (sf.y - 0.5) * 0.5 + cn * 0.55))) * seam;
+    }
+    let curbD = min(dx, dz) - st * 0.5;
+    s.alb = vec3f(0.078, 0.075, 0.082) * (0.86 + 0.26 * sh) * (0.52 + 0.48 * seam + 0.12 * bevel) * (0.84 + 0.30 * grit) * (1.0 - 0.22 * grime) * (1.0 - 0.55 * crack);
+    s.refl = u.city.w * mix(0.10, 0.58, puddle);
+    s.rough = mix(0.74 - 0.12 * seam, 0.08, puddle * u.city.w);
+    s.spec = mix(0.38, 0.86, puddle * u.city.w);
+    if (curbD < 0.28) {
+      // Tactile concrete curb blocks with weathered pale top & mortar cuts
+      let alongCurb = select(p.x, p.z, dx < dz);
+      let cJoint = smoothstep(0.018, 0.05, min(fract(alongCurb * 0.85), 1.0 - fract(alongCurb * 0.85)));
+      let cBevel = smoothstep(0.0, 0.06, curbD) * (1.0 - smoothstep(0.22, 0.28, curbD));
+      s.alb = vec3f(0.145, 0.142, 0.148) * (0.65 + 0.35 * cJoint) * (0.82 + 0.26 * grit) * (0.85 + 0.20 * cBevel);
+      s.rough = mix(0.62, 0.15, puddle * u.city.w);
+    } else if (curbD < 0.62 && max(dx, dz) < st * 0.5 + sw + 2.2) {
+      // Tactile paving warning blister strip near intersections
+      let dots = 1.0 - smoothstep(0.18, 0.34, length(fract(p.xz * 7.5) - vec2f(0.5)));
+      s.alb = mix(vec3f(0.16, 0.13, 0.05), vec3f(0.24, 0.20, 0.08), dots) * (0.82 + 0.25 * grit);
+      s.rough = 0.58;
+    } else if (curbD < 1.05 && curbD > 0.32) {
+      // Occasional cast-iron sidewalk storm drain grate
+      let gCell = floor(p.xz * 0.25);
+      if (hash21(gCell + vec2f(23.1, 7.7)) > 0.82) {
+        let gf = fract(p.xz * 0.25);
+        if (gf.x > 0.36 && gf.x < 0.64 && gf.y > 0.36 && gf.y < 0.64) {
+          let lu = (gf - vec2f(0.36)) / 0.28;
+          let frame = max(step(lu.x, 0.12), max(step(0.88, lu.x), max(step(lu.y, 0.12), step(0.88, lu.y))));
+          let slots = step(0.42, fract(lu.x * 7.0));
+          let iron = max(frame, slots);
+          s.alb = mix(vec3f(0.008, 0.009, 0.011), vec3f(0.095, 0.098, 0.105) * (0.85 + 0.25 * grit), iron);
+          s.metal = 0.68 * iron;
+          s.rough = mix(0.9, 0.34, iron);
+          s.spec = mix(0.05, 0.85, iron);
+        }
+      }
+    }
   } else {
-    s.alb = vec3f(0.05, 0.05, 0.055) * (0.8 + 0.4 * grit);
+    let lp2 = fract(p.xz * 0.5);
+    let lSeam = smoothstep(0.015, 0.04, min(min(lp2.x, 1.0 - lp2.x), min(lp2.y, 1.0 - lp2.y)));
+    s.alb = vec3f(0.048, 0.049, 0.055) * (0.76 + 0.40 * grit) * (0.78 + 0.22 * lSeam);
     s.refl = u.city.w * 0.25 * puddle;
+    s.rough = mix(0.76, 0.12, puddle * u.city.w);
   }
   if (u.ghost2.z > 0.5) {
     let d = p.xz - u.ghost.xy;
@@ -2226,60 +2628,151 @@ fn groundSurf(p: vec3f) -> Surf {
 
 fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
   var s = Surf(col, vec3f(0.0), 0.0, 0.35, 0.5, 0.0);
-  let grit = noise2(xz * 7.0) * 0.6 + noise2(xz * 19.0) * 0.4;
-  if (pat != 1 && pat != 3) {
-    let grime = fbm2_2(xz * 0.21);
-    let clean = select(1.0, 0.35, pat >= 3);
-    s.alb = col * (1.0 + 0.16 * clean * (grit - 0.5)) * (1.0 - 0.18 * clean * smoothstep(0.5, 0.85, grime));
-  }
+  let grit = noise2(xz * 6.5) * 0.58 + noise2(xz * 19.5) * 0.42;
+  let grime = select(0.0, fbm2_2(xz * 0.22), pat != 1 && pat != 3);
   if (pat == 0) {
+    // 0: tiles - stone/concrete tiles with beveled grout, cracks, subtle moss/grime
     let t = fract(xz / 1.5); let ti = floor(xz / 1.5);
-    let seam = step(0.035, t.x) * step(0.035, t.y) * step(t.x, 0.965) * step(t.y, 0.965);
+    let edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
+    let seam = smoothstep(0.018, 0.048, edge);
+    let bevel = smoothstep(0.032, 0.056, edge) * (1.0 - smoothstep(0.056, 0.095, edge));
     let odd = hash21(ti);
-    s.alb *= (0.55 + 0.45 * seam) * (0.85 + 0.3 * odd);
-    if (odd > 0.96) { s.alb *= 0.4; }
-    s.spec = 0.8; s.rough = mix(0.6, 0.26, seam);
-  } else if (pat == 1) {
-    let g = fract(xz * 2.5);
-    let bar = max(step(0.78, g.x), step(0.78, g.y));
-    let frame = max(step(0.95, fract(xz.x / 3.0)), step(0.95, fract(xz.y / 3.0)));
-    s.alb = mix(col * 0.12, col * (0.9 + 0.3 * grit), max(bar, frame));
-    s.emit = col * em * 0.25 * (1.0 - max(bar, frame)) * (0.5 + 0.5 * noise2(xz * 0.4));
-    s.spec = 0.6; s.rough = 0.35; s.metal = 0.5;
-  } else if (pat == 2) {
-    let t = fract(xz / 3.0);
-    let seam = step(0.02, t.x) * step(0.02, t.y);
-    let rv = length(fract(xz / 0.75) - 0.5);
-    s.alb *= (0.6 + 0.4 * seam) * (1.0 + 0.6 * step(rv, 0.07));
-    let ti = floor(xz / 3.0);
-    if (hash21(ti + 3.7) > 0.975 && min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)) < 0.12) {
-      s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), step(0.5, fract((xz.x + xz.y) * 1.2)));
+    let vein = noise2(xz * 2.8 + ti * 1.9);
+    var crack = 0.0;
+    if (odd > 0.64) {
+      let cn = noise2(xz * 2.4 + ti * 4.3) - 0.5;
+      crack = (1.0 - smoothstep(0.0, 0.025, abs((t.x - 0.5) * 0.75 - (t.y - 0.5) * 0.6 + cn * 0.5))) * seam;
     }
-    s.spec = 0.7; s.rough = 0.3; s.metal = 0.3;
+    let moss = smoothstep(0.52, 0.86, grime) * (1.0 - seam * 0.65);
+    s.alb = col * (0.86 + 0.28 * odd) * (0.88 + 0.22 * grit) * (0.90 + 0.18 * vein);
+    s.alb *= (0.48 + 0.52 * seam + 0.14 * bevel) * (1.0 - 0.52 * crack);
+    s.alb = mix(s.alb, mix(col * 0.45, vec3f(0.06, 0.11, 0.05), 0.45), moss * 0.65);
+    s.spec = mix(0.32, 0.78, seam * (1.0 - moss * 0.7));
+    s.rough = clamp(mix(0.76, 0.28 + 0.20 * grit, seam) + 0.22 * moss + 0.25 * crack, 0.12, 0.92);
+  } else if (pat == 1) {
+    // 1: grating - industrial steel catwalk grating with diamond crossbars, structural beams & under-floor glow
+    let g = fract(xz * 3.0);
+    let orthBar = max(smoothstep(0.74, 0.82, g.x), smoothstep(0.74, 0.82, g.y));
+    let d1 = abs(fract((xz.x + xz.y) * 2.1) - 0.5);
+    let d2 = abs(fract((xz.x - xz.y) * 2.1) - 0.5);
+    let diagBar = 1.0 - smoothstep(0.055, 0.105, min(d1, d2));
+    let m3 = fract(xz / 3.0);
+    let mainBeam = 1.0 - smoothstep(0.032, 0.056, min(min(m3.x, 1.0 - m3.x), min(m3.y, 1.0 - m3.y)));
+    let sub15 = fract(xz / 1.5);
+    let subBeam = 1.0 - smoothstep(0.015, 0.030, min(min(sub15.x, 1.0 - sub15.x), min(sub15.y, 1.0 - sub15.y)));
+    let bar = max(max(orthBar * 0.85, diagBar), max(mainBeam, subBeam));
+    let beamEdge = mainBeam * (0.85 + 0.35 * smoothstep(0.35, 0.75, grit));
+    let metalCol = col * (0.95 + 0.35 * grit) + vec3f(0.06) * beamEdge;
+    let underGrid = smoothstep(0.3, 0.8, noise2(xz * 0.45)) * (0.55 + 0.45 * sin(xz.x * 1.4 + xz.y * 0.9));
+    s.alb = mix(col * 0.06, metalCol, bar);
+    s.emit = col * em * 0.34 * (1.0 - bar) * (0.35 + 0.65 * underGrid);
+    s.spec = mix(0.10, 0.86, bar);
+    s.rough = mix(0.85, 0.24 + 0.18 * grit, bar);
+    s.metal = 0.76 * bar;
+  } else if (pat == 2) {
+    // 2: plates - heavy foundry diamond-tread steel plates, bolt seams, oil slicks & hazard borders
+    let t = fract(xz / 3.0); let ti = floor(xz / 3.0);
+    let edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
+    let seam = smoothstep(0.012, 0.030, edge);
+    let tread = diamondTread(xz).x * seam;
+    let boltP = fract(xz / 0.75) - vec2f(0.5);
+    let bolt = (1.0 - smoothstep(0.055, 0.085, length(boltP))) * step(edge, 0.14);
+    let ph = hash21(ti + vec2f(1.9, 6.4));
+    let oil = smoothstep(0.60, 0.82, fbm2_2(xz * 0.28 + vec2f(13.2, 4.7)));
+    s.alb = col * (0.84 + 0.26 * ph) * (0.85 + 0.24 * grit) * (0.52 + 0.48 * seam);
+    s.alb *= 1.0 + 0.34 * tread + 0.35 * bolt;
+    s.alb = mix(s.alb, s.alb * vec3f(0.32, 0.36, 0.44) + vec3f(0.015, 0.025, 0.035), oil * 0.78);
+    s.spec = mix(0.76, 0.94, max(tread * 0.6, oil));
+    s.rough = clamp(mix(0.56, 0.28 + 0.14 * (1.0 - tread), seam), 0.08, 0.72);
+    s.rough = mix(s.rough, 0.10, oil);
+    s.metal = mix(0.58, 0.78, tread) * (1.0 - 0.35 * oil);
+    s.refl = max(s.refl, oil * 0.36);
+    if (hash21(ti + vec2f(3.7, 1.1)) > 0.88 && edge < 0.11 && edge > 0.018) {
+      let chip = smoothstep(0.32, 0.68, noise2(xz * 4.5 + 2.1));
+      let hCol = mix(vec3f(0.025), vec3f(0.58, 0.43, 0.04), step(0.5, fract((xz.x + xz.y) * 1.25)));
+      s.alb = mix(s.alb, hCol, 0.35 + 0.65 * chip);
+      s.metal *= 1.0 - 0.8 * chip;
+      s.rough = mix(s.rough, 0.46, chip);
+    }
   } else if (pat == 3) {
-    let t = fract(xz / 3.0);
-    let line = 1.0 - smoothstep(0.0, 0.025, min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y)));
-    s.alb = col * (0.9 + 0.15 * grit);
-    s.emit = col * em * 0.6 * line;
-    s.refl = 0.28; s.spec = 0.9; s.rough = 0.12;
+    // 3: polished - reflective data-crypt glass/slate panels with glowing circuit-grid seams & micro-scratches
+    let t = fract(xz / 3.0); let ti = floor(xz / 3.0);
+    let edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
+    let mainLine = 1.0 - smoothstep(0.006, 0.024, edge);
+    let subEdge = min(abs(t.x - 0.5), abs(t.y - 0.5));
+    let subLine = (1.0 - smoothstep(0.004, 0.014, subEdge)) * 0.45;
+    let ph = hash21(ti + vec2f(4.2, 8.7));
+    // Internal fine circuit bus trace on selected panels
+    let busTrace = select(0.0, (1.0 - smoothstep(0.005, 0.015, min(abs(t.x - 0.25), abs(t.y - 0.75)))) * step(0.25, t.x) * step(t.y, 0.75), ph > 0.55);
+    let scratch = noise2(vec2f(xz.x * 26.0, xz.y * 3.8)) * 0.5 + noise2(vec2f(xz.x * 3.8, xz.y * 26.0)) * 0.5;
+    let glint = 0.75 + 0.25 * sin(xz.x * 0.9 - time() * 1.6 + ph * 6.28);
+    s.alb = col * (0.86 + 0.16 * ph) * (0.92 + 0.14 * scratch);
+    s.emit = col * em * (0.68 * mainLine + 0.26 * subLine + 0.42 * busTrace) * glint;
+    s.refl = 0.34 * (1.0 - 0.5 * mainLine);
+    s.spec = 0.94;
+    s.rough = clamp(0.09 + 0.09 * scratch + 0.18 * mainLine, 0.07, 0.35);
+    s.metal = 0.18;
+  } else if (pat == 4) {
+    // 4: hex - arcology beveled stone hex pavers with subtle veining & luminous inlays
+    let hx = hexInfo(xz / 1.15);
+    let tile = 1.0 - smoothstep(0.44, 0.49, hx.z);
+    let bevel = smoothstep(0.375, 0.425, hx.z) * (1.0 - smoothstep(0.425, 0.455, hx.z));
+    let inlay = smoothstep(0.455, 0.492, hx.z);
+    let vein = 0.5 + 0.5 * sin(xz.x * 2.1 + xz.y * 1.35 + fbm2_2(xz * 0.85) * 4.5);
+    let veinSharp = pow(vein, 4.0);
+    s.alb = col * (0.88 + 0.20 * hx.w) * (0.90 + 0.16 * grit);
+    s.alb = mix(s.alb, s.alb * 1.24 + vec3f(0.04), veinSharp * 0.35);
+    s.alb *= (0.56 + 0.44 * tile + 0.16 * bevel) * (1.0 - 0.10 * smoothstep(0.55, 0.88, grime));
+    let accentHex = 0.55 + 0.45 * step(0.66, hx.w);
+    s.emit = col * em * 0.42 * inlay * accentHex;
+    s.spec = 0.88;
+    s.rough = clamp(mix(0.54, 0.18 + 0.12 * (1.0 - veinSharp), tile), 0.10, 0.65);
+    s.refl = 0.14 * tile;
+  } else if (pat == 5) {
+    // 5: cobble - wet night-market cobblestones / worn flagstones with mortar seams & rainwater sheen
+    let cb = cobbleInfo(xz);
+    let crown = cb.z;
+    let sh = cb.w;
+    let tint = mix(vec3f(0.88, 0.86, 0.94), vec3f(1.12, 1.02, 0.90), sh);
+    let wornTop = smoothstep(0.35, 0.95, crown);
+    let mortarCol = col * 0.26 * (0.8 + 0.35 * grit);
+    let stoneCol = col * tint * (0.78 + 0.36 * grit) * (1.0 - 0.18 * smoothstep(0.48, 0.85, grime));
+    s.alb = mix(mortarCol, stoneCol * (0.86 + 0.20 * wornTop), crown);
+    let sheen = (0.35 + 0.65 * wet) * wornTop;
+    s.spec = mix(0.28, 0.86, crown);
+    s.rough = clamp(mix(0.76, 0.22 + 0.18 * (1.0 - sheen), crown), 0.12, 0.84);
+    s.refl = max(s.refl, 0.18 * sheen);
   } else {
-    let q = xz / 1.2;
-    let r = vec2f(1.0, 1.732);
-    let a = (q - r * floor(q / r)) - r * 0.5;
-    let b = ((q - r * 0.5) - r * floor((q - r * 0.5) / r)) - r * 0.5;
-    let gv = select(b, a, dot(a, a) < dot(b, b));
-    let ag = abs(gv);
-    let hx = max(dot(ag, vec2f(0.5, 0.866)), ag.x);
-    let tile = smoothstep(0.49, 0.45, hx);
-    s.alb *= 0.6 + 0.4 * tile;
-    s.emit = col * em * 0.35 * smoothstep(0.46, 0.5, hx);
-    s.spec = 0.9; s.rough = mix(0.5, 0.2, tile);
+    // 6: marble - veined dark cathedral stone/marble slabs with inlaid geometric border lines
+    let t = fract(xz / 2.0); let ti = floor(xz / 2.0);
+    let edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
+    let slab = smoothstep(0.012, 0.032, edge);
+    let sh = hash21(ti + vec2f(5.3, 2.9));
+    let warp = fbm2_2(xz * 0.62 + ti * 0.73);
+    let v1 = pow(clamp(1.0 - abs(sin(xz.x * 1.4 + xz.y * 0.95 + warp * 4.4)), 0.0, 1.0), 9.0);
+    let v2 = pow(clamp(1.0 - abs(sin(xz.x * 3.1 - xz.y * 2.4 + warp * 5.8)), 0.0, 1.0), 14.0);
+    let veinCol = mix(col * 1.9 + vec3f(0.10, 0.09, 0.13), vec3f(0.48, 0.42, 0.30), 0.35);
+    // Inlaid geometric cathedral border & corner diamond
+    let borderLine = 1.0 - smoothstep(0.005, 0.014, abs(edge - 0.088));
+    let cd = abs(t - vec2f(0.5));
+    let cornerDia = 1.0 - smoothstep(0.005, 0.015, abs((0.5 - cd.x) + (0.5 - cd.y) - 0.165));
+    let inlay = clamp(max(borderLine, cornerDia * step(0.32, max(cd.x, cd.y))), 0.0, 1.0) * slab;
+    s.alb = col * (0.82 + 0.26 * sh) * (0.90 + 0.16 * grit) * (0.45 + 0.55 * slab);
+    s.alb = mix(s.alb, veinCol, clamp(v1 * 0.55 + v2 * 0.32, 0.0, 0.78) * slab);
+    let inlayCol = mix(vec3f(0.52, 0.42, 0.22), col * 2.2 + vec3f(0.18, 0.12, 0.22), 0.4);
+    s.alb = mix(s.alb, inlayCol, inlay * 0.85);
+    s.emit = col * em * 0.22 * inlay;
+    s.metal = 0.72 * inlay;
+    s.spec = 0.92;
+    s.rough = clamp(mix(0.58, 0.13 + 0.09 * v1, slab) * (1.0 - 0.25 * inlay), 0.09, 0.65);
+    s.refl = 0.26 * slab * (1.0 - 0.3 * inlay);
   }
   if (wet > 0.0) {
-    let pud = smoothstep(0.5, 0.65, fbm2_2(xz * 0.13 + 7.0)) * wet;
-    s.alb *= 1.0 - 0.5 * pud;
-    s.refl = max(s.refl, pud * 0.8);
-    s.rough = mix(s.rough, 0.05, pud);
+    let pud = floorPuddle(xz, wet);
+    s.alb *= 1.0 - 0.48 * pud;
+    s.refl = max(s.refl, pud * 0.82);
+    s.rough = mix(s.rough, 0.04, pud);
+    s.spec = mix(s.spec, 0.95, pud);
   }
   return s;
 }
@@ -2342,6 +2835,8 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   var faceId = 0.0;
   if (tp == 1) {
     uv = vec2f((atan2(q.z, q.x) + 3.14159) * min(h.x, h.z), q.y + h.y);
+  } else if (!side) {
+    uv = vec2f(q.x + h.x, q.z + h.z); faceId = select(5.0, 6.0, nl.y > 0.0);
   } else if (abs(nl.x) > abs(nl.z)) {
     uv = vec2f(q.z + h.z, q.y + h.y); faceId = select(1.0, 2.0, nl.x > 0.0);
   } else {
@@ -2353,44 +2848,176 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
     if (abs(nl.x) > abs(nl.z)) { lt = vec3f(0.0, 0.0, 1.0); }
     tw = vec3f(lt.x * pr.c.x + lt.z * pr.c.y, 0.0, -lt.x * pr.c.y + lt.z * pr.c.x);
   }
-  let wu = dot(p, tw);
+  let wu = select(p.x, dot(p, tw), side);
+  let wv = select(p.z, p.y, side);
   let seed = faceId * 13.0;
   switch mid {
     case 0: {
-      let gr = noise2(vec2f(wu * 0.8, p.y * 0.1) + seed);
-      let streak = smoothstep(0.6, 1.0, noise2(vec2f(wu * 2.5, p.y * 0.03 + seed)));
-      s.alb = col * (0.7 + 0.5 * gr) * (1.0 - 0.3 * streak);
-      s.spec = 0.4; s.rough = 0.8;
+      // Concrete: formwork board lines, tie-rod dimples, vertical rainwater streaks & aggregate grain
+      let bRow = floor(wv * 1.65);
+      let bf = fract(wv * 1.65);
+      let boardSeam = smoothstep(0.02, 0.07, min(bf, 1.0 - bf));
+      let boardTone = 0.88 + 0.22 * hash11(bRow * 3.1 + seed);
+      // Tie-rod dimples every 1.2m centered on each formwork course
+      let tieU = fract(wu * 0.833) - 0.5;
+      let tieV = bf - 0.5;
+      let tieD = length(vec2f(tieU * 1.2, tieV * 0.6));
+      let dimple = 1.0 - smoothstep(0.032, 0.068, tieD);
+      let tieDrip = (1.0 - smoothstep(0.0, 0.075, abs(tieU * 1.2))) * (1.0 - smoothstep(0.0, 0.5, bf)) * select(0.0, 0.35, side);
+      let gr = noise2(vec2f(wu * 0.85, wv * 0.14) + seed);
+      let agg = noise2(vec2f(wu, wv) * 6.5 + seed) * 0.55 + noise2(vec2f(wu, wv) * 19.0) * 0.45;
+      let streak = select(0.0, smoothstep(0.54, 0.96, noise2(vec2f(wu * 3.1, p.y * 0.045 + seed))), side);
+      s.alb = col * (0.74 + 0.38 * gr) * (0.86 + 0.26 * agg) * boardTone * (0.72 + 0.28 * boardSeam);
+      s.alb *= (1.0 - 0.34 * streak - 0.42 * dimple - tieDrip);
+      s.spec = mix(0.34, 0.52, streak);
+      s.rough = clamp(0.74 + 0.16 * (1.0 - agg) - 0.22 * streak + 0.12 * (1.0 - boardSeam), 0.38, 0.94);
     }
     case 1: {
       let pat = i32(mt.e.y + 0.5) - 10;
-      let panel = step(0.04, fract(uv.x * 0.5)) * step(0.04, fract(uv.y * 0.5));
-      s.alb = col * (0.75 + 0.25 * panel) * (0.85 + 0.3 * noise2(uv * 2.0 + seed));
-      s.spec = 0.8; s.rough = 0.32 + 0.2 * noise2(uv * 0.7 + seed); s.metal = 0.45;
       if (pat == 1) {
-        s.alb = col * (0.65 + 0.35 * abs(sin(wu * 12.566))) * (0.85 + 0.3 * noise2(vec2f(wu, p.y) * 0.7));
-        s.metal = 0.15; s.rough = 0.45;
+        // 1: corrugated - deep corrugated ribs with specular ridge highlights & trough dirt
+        let rib = 0.5 + 0.5 * sin(wu * 18.85);
+        let ridge = smoothstep(0.55, 0.98, rib);
+        let trough = 1.0 - smoothstep(0.02, 0.45, rib);
+        let lap = smoothstep(0.018, 0.055, min(fract(wv * 0.42), 1.0 - fract(wv * 0.42)));
+        let dirt = trough * (0.45 + 0.55 * noise2(vec2f(wu * 1.6, wv * 0.55) + seed));
+        let grain = noise2(vec2f(wu * 3.0, wv * 8.0) + seed);
+        s.alb = col * (0.58 + 0.48 * rib) * (0.86 + 0.26 * grain) * (0.76 + 0.24 * lap);
+        s.alb = mix(s.alb, s.alb * vec3f(0.45, 0.40, 0.35), dirt * 0.62);
+        s.alb += col * 0.18 * ridge;
+        s.spec = mix(0.32, 0.88, ridge);
+        s.rough = clamp(mix(0.68, 0.22, ridge) + 0.16 * dirt, 0.16, 0.86);
+        s.metal = mix(0.18, 0.58, ridge) * (1.0 - 0.5 * dirt);
       } else if (pat == 2) {
-        let st = step(0.5, fract((wu + p.y) * 0.9));
-        s.alb = mix(vec3f(0.02), vec3f(0.55, 0.42, 0.04), st);
-        s.metal = 0.0; s.rough = 0.5;
+        // 2: hazard - weathered yellow/black diagonal hazard stripes with paint-wear chipping
+        let band = fract((wu + wv) * 0.88);
+        let st = smoothstep(0.46, 0.50, band) * (1.0 - smoothstep(0.96, 1.0, band));
+        let chipN = fbm2_2(vec2f(wu, wv) * 1.9 + seed) * 0.65 + noise2(vec2f(wu, wv) * 9.5) * 0.35;
+        let chip = smoothstep(0.60, 0.78, chipN);
+        let grime = smoothstep(0.45, 0.85, noise2(vec2f(wu * 0.9, wv * 0.4) + seed));
+        let paintCol = mix(vec3f(0.025, 0.026, 0.03), vec3f(0.58, 0.43, 0.04), st) * (1.0 - 0.28 * grime);
+        let bareSteel = mix(col, vec3f(0.18, 0.19, 0.21), 0.5) * (0.8 + 0.3 * noise2(vec2f(wu, wv) * 6.0));
+        s.alb = mix(paintCol, bareSteel, chip);
+        s.metal = 0.55 * chip;
+        s.rough = mix(0.44 + 0.18 * grime, 0.26, chip);
+        s.spec = mix(0.45, 0.84, chip);
       } else if (pat == 3) {
-        let n1 = fbm2(vec2f(wu, p.y) * 0.45 + seed);
-        let blot = floor(noise2(vec2f(wu * 0.35, p.y * 0.5)) * 4.0);
-        let tint = mix(vec3f(0.30, 0.13, 0.06), vec3f(0.22, 0.22, 0.2), fract(blot * 0.37));
-        s.alb = mix(col, tint, smoothstep(0.35, 0.75, n1)) * (0.7 + 0.3 * abs(sin(wu * 9.0)));
-        s.spec = 0.35; s.rough = 0.7; s.metal = 0.0;
+        // 3: rust - multi-scale corroded iron, flaking rust blotches & water-stained streaks
+        let n1 = fbm2_2(vec2f(wu, wv) * 0.55 + seed);
+        let n2 = noise2(vec2f(wu, wv) * 3.8 + seed);
+        let pit = noise2(vec2f(wu, wv) * 16.0);
+        let flake = smoothstep(0.42, 0.72, n1 * 0.62 + n2 * 0.38);
+        let orangeEdge = smoothstep(0.36, 0.52, n1 * 0.62 + n2 * 0.38) * (1.0 - smoothstep(0.58, 0.74, n1 * 0.62 + n2 * 0.38));
+        let streak = select(0.0, smoothstep(0.50, 0.90, noise2(vec2f(wu * 3.6, p.y * 0.10 + seed))), side);
+        let ironCol = col * (0.78 + 0.32 * pit);
+        let rustDark = vec3f(0.16, 0.055, 0.022) * (0.75 + 0.45 * pit);
+        let rustBright = vec3f(0.38, 0.13, 0.032);
+        s.alb = mix(ironCol, rustDark, flake);
+        s.alb = mix(s.alb, rustBright, orangeEdge * 0.72);
+        s.alb = mix(s.alb, vec3f(0.14, 0.05, 0.02), streak * 0.48);
+        s.spec = mix(0.72, 0.24, flake);
+        s.rough = clamp(mix(0.36, 0.88, flake) + 0.10 * (1.0 - pit), 0.28, 0.95);
+        s.metal = 0.42 * (1.0 - flake) * (1.0 - 0.5 * streak);
+      } else if (pat == 4) {
+        // 4: ceramic - glazed subway/architectural ceramic tiles with crisp grout & gloss variation
+        let row = floor(wv * 3.0);
+        let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+        let tx = fract(wu * 1.5 + stag);
+        let ty = fract(wv * 3.0);
+        let tid = vec2f(floor(wu * 1.5 + stag), row);
+        let gx = smoothstep(0.025, 0.062, min(tx, 1.0 - tx));
+        let gy = smoothstep(0.045, 0.095, min(ty, 1.0 - ty));
+        let grout = gx * gy;
+        let th = hash21(tid + seed);
+        let glazeShift = 0.90 + 0.18 * th;
+        let pillow = 0.92 + 0.08 * sin(tx * PI) * sin(ty * PI);
+        let groutCol = col * 0.35 + vec3f(0.03);
+        s.alb = mix(groutCol, col * glazeShift * pillow, grout);
+        s.spec = mix(0.25, 0.94, grout);
+        s.rough = mix(0.78, 0.10 + 0.10 * th, grout);
+        s.refl = 0.16 * grout;
+        s.metal = 0.0;
+      } else if (pat == 5) {
+        // 5: ribbed - fluted Gothic stone / architectural vertical columns & stepped molding bands
+        let flute = abs(sin(wu * 7.854));
+        let arris = smoothstep(0.0, 0.22, flute);
+        let bandF = fract(wv * 0.667);
+        let moldBand = smoothstep(0.0, 0.04, bandF) * (1.0 - smoothstep(0.11, 0.15, bandF));
+        let moldShadow = smoothstep(0.15, 0.24, bandF) * (1.0 - smoothstep(0.24, 0.32, bandF));
+        let stone = noise2(vec2f(wu, wv) * 4.5 + seed) * 0.6 + noise2(vec2f(wu, wv) * 16.0) * 0.4;
+        let patina = smoothstep(0.45, 0.88, noise2(vec2f(wu * 1.4, wv * 0.25) + seed));
+        let fluteShade = mix(0.62 + 0.38 * arris, 1.18, moldBand) * (1.0 - 0.26 * moldShadow);
+        s.alb = col * fluteShade * (0.84 + 0.28 * stone) * (1.0 - 0.22 * patina * (1.0 - arris));
+        s.spec = mix(0.32, 0.56, max(arris * 0.7, moldBand));
+        s.rough = clamp(mix(0.76, 0.44, max(arris * 0.7, moldBand)) + 0.12 * (1.0 - stone), 0.34, 0.90);
+        s.metal = 0.0;
+      } else if (pat == 6) {
+        // 6: circuit - dark server-crypt paneling with fine recessed PCB traces & subtle emissive busbar micro-lines
+        let cp = circuitPattern(vec2f(wu, wv), seed);
+        let recess = cp.x;
+        let busGlow = cp.y;
+        let pseam = cp.z;
+        let brush = noise2(vec2f(wu * 2.5, wv * 20.0) + seed);
+        let baseDark = col * (0.72 + 0.22 * brush) * (0.68 + 0.32 * pseam);
+        let traceTint = mix(col * 0.35, vec3f(0.03, 0.10, 0.13), 0.5);
+        s.alb = mix(baseDark, traceTint, recess * 0.78);
+        let glowCol = mix(col * 1.8 + vec3f(0.02, 0.08, 0.12), vec3f(0.06, 0.78, 0.98), 0.62);
+        let glowStr = max(0.46, em * 0.55);
+        s.emit = glowCol * busGlow * glowStr;
+        s.spec = mix(0.88, 0.45, recess);
+        s.rough = mix(0.19 + 0.08 * brush, 0.48, recess);
+        s.metal = mix(0.56, 0.22, recess);
+        s.refl = 0.14 * (1.0 - recess);
+      } else if (pat == 7) {
+        // 7: brick - weathered urban masonry / damp storm-drain brickwork with mortar joints & vertical moisture stains
+        let row = floor(wv * 4.2);
+        let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+        let bx = fract(wu * 2.1 + stag);
+        let by = fract(wv * 4.2);
+        let bid = vec2f(floor(wu * 2.1 + stag), row);
+        let wear = (noise2(vec2f(wu, wv) * 10.5) - 0.5) * 0.035;
+        let mx = smoothstep(0.025, 0.075, min(bx, 1.0 - bx) + wear);
+        let my = smoothstep(0.055, 0.125, min(by, 1.0 - by) + wear);
+        let brick = mx * my;
+        let bh = hash21(bid + seed);
+        let bGrain = noise2(vec2f(wu, wv) * 14.0 + seed);
+        let damp = select(0.0, smoothstep(0.46, 0.84, noise2(vec2f(wu * 2.3, p.y * 0.14 + seed))), side);
+        let tint = mix(vec3f(0.82, 0.74, 0.72), vec3f(1.18, 0.98, 0.86), bh);
+        let brickCol = col * tint * (0.82 + 0.30 * bGrain);
+        let mortarCol = col * 0.42 + vec3f(0.035, 0.036, 0.033);
+        s.alb = mix(mortarCol, brickCol, brick) * (1.0 - 0.38 * damp);
+        s.spec = mix(0.28, 0.72, damp * brick);
+        s.rough = clamp(mix(0.88, 0.78 - 0.10 * bGrain, brick) - 0.44 * damp * brick, 0.24, 0.94);
+        s.metal = 0.0;
+      } else {
+        // 0 (and default): panels - recessed steel armor panels with corner rivets, brushed grain & tone/roughness shift
+        let puv = select(vec2f(wu, wv), uv, tp == 1);
+        let pu = fract(puv * 0.5);
+        let pi = floor(puv * 0.5);
+        let edge = min(min(pu.x, 1.0 - pu.x), min(pu.y, 1.0 - pu.y));
+        let seam = smoothstep(0.015, 0.042, edge);
+        let cham = smoothstep(0.032, 0.055, edge) * (1.0 - smoothstep(0.055, 0.088, edge));
+        let cDist = length(abs(pu - vec2f(0.5)) - vec2f(0.415));
+        let rivet = 1.0 - smoothstep(0.016, 0.034, cDist);
+        let ph = hash21(pi + seed);
+        let brush = noise2(vec2f(puv.x * 2.2, puv.y * 24.0) + seed);
+        let smudge = noise2(puv * 0.85 + seed);
+        s.alb = col * (0.84 + 0.28 * ph) * (0.86 + 0.22 * brush) * (0.58 + 0.42 * seam + 0.14 * cham);
+        s.alb = mix(s.alb, s.alb * 1.35 + vec3f(0.04), rivet * 0.75);
+        s.spec = mix(0.45, 0.88, seam);
+        s.rough = clamp(0.22 + 0.20 * ph + 0.14 * smudge + 0.32 * (1.0 - seam) - 0.10 * rivet, 0.14, 0.85);
+        s.metal = mix(0.28, 0.58, seam);
       }
     }
     case 2: {
       let wshape = floor(mt.e.x / 100.0);
       if (side) { s = windows(uv, vec2f(mt.e.x - wshape * 100.0, mt.e.y), seed, em, col, i32(wshape), p, select(tw, vec3f(0.0), tp == 1)); }
-      else { s.alb = col * 0.6 * (0.7 + 0.3 * noise2(q.xz * 1.5)); }
+      else { s = roofSurf(p.xz, col, false); }
     }
     case 4: {
       let gshape = floor(mt.e.x / 100.0);
       if (side) { s = windows(uv, vec2f(mt.e.x - gshape * 100.0, mt.e.y), seed, em * 0.6, col, 1, p, select(tw, vec3f(0.0), tp == 1)); }
-      else { s.alb = vec3f(0.05); }
+      else { s = roofSurf(p.xz, col, true); }
     }
     default: { s.alb = col; s.spec = 0.3; }
   }
@@ -2810,10 +3437,226 @@ fn calcAO(p: vec3f, n: vec3f, t: f32, doDyn: bool) -> f32 {
   return ao;
 }
 
+fn puddleRipples(xz: vec2f, tm: f32) -> vec2f {
+  var g = vec2f(0.0);
+  for (var k = 0; k < 2; k++) {
+    let fk = f32(k);
+    let p = xz * (1.55 + fk * 0.55) + vec2f(fk * 13.7, fk * 7.3);
+    let ci = floor(p);
+    let f = fract(p);
+    let rnd = hash22(ci + vec2f(fk * 31.1, 0.0));
+    let ph = fract(tm * (0.85 + 0.30 * rnd.x) + rnd.y);
+    let ctr = vec2f(0.28) + rnd * 0.44;
+    let d = f - ctr;
+    let dist = length(d);
+    let rad = ph * 0.38;
+    let dr = dist - rad;
+    let env = exp(-dr * dr * 115.0) * (1.0 - ph) * smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.28, 0.48, dist));
+    g += (d / max(dist, 0.004)) * (cos(dr * 46.0) * env);
+  }
+  return g;
+}
+
+fn seamSlope1D(f: f32, w: f32) -> f32 {
+  if (f < w) { return -1.0; }
+  if (f > 1.0 - w) { return 1.0; }
+  return 0.0;
+}
+
+fn groundNormal(p: vec3f, t: f32) -> vec3f {
+  if (u.city.x < 0.0 || t >= 68.0) { return vec3f(0.0, 1.0, 0.0); }
+  let bf = 1.0 - smoothstep(22.0, 68.0, t);
+  let P = u.city.x; let st = u.city.y; let sw = u.city.z;
+  let lp = p.xz - P * floor(p.xz / P);
+  let dx = min(lp.x, P - lp.x);
+  let dz = min(lp.y, P - lp.y);
+  let inRoad = dx < st * 0.5 || dz < st * 0.5;
+  let inWalk = !inRoad && (dx < st * 0.5 + sw || dz < st * 0.5 + sw);
+  var puddle = 0.0;
+  if (u.city.w > 0.001) { puddle = smoothstep(0.42, 0.62, fbm2(p.xz * 0.07)); }
+  let dry = 1.0 - puddle * 0.92 * clamp(u.city.w, 0.0, 1.0);
+  var g = vec2f(0.0);
+  if (inRoad) {
+    let g1 = noise2Grad(p.xz * 14.0).yz;
+    let g2 = noise2Grad(p.xz * 2.8).yz;
+    g += (g1 * 0.038 + g2 * 0.022) * dry;
+  } else if (inWalk) {
+    let sf = fract(p.xz * 0.75);
+    let sj = vec2f(seamSlope1D(sf.x, 0.042), seamSlope1D(sf.y, 0.042));
+    let g1 = noise2Grad(p.xz * 11.0).yz;
+    g += (sj * 0.075 + g1 * 0.026) * dry;
+    let curbD = min(dx, dz) - st * 0.5;
+    if (curbD < 0.08) {
+      let cs = (1.0 - curbD / 0.08) * 0.16;
+      if (dx < dz) { g.x += select(cs, -cs, lp.x < P * 0.5); }
+      else { g.y += select(cs, -cs, lp.y < P * 0.5); }
+    }
+  } else {
+    let g1 = noise2Grad(p.xz * 9.0).yz;
+    g += g1 * 0.024 * dry;
+  }
+  if (puddle > 0.04 && u.city.w > 0.05) {
+    let breeze = (vec2f(noise2(p.xz * 1.7 + vec2f(time() * 0.55, 0.0)), noise2(p.xz * 1.7 + vec2f(5.2, time() * 0.45))) - 0.5) * 0.012;
+    g += breeze * puddle;
+    if (u.misc.z > 0.5 && t < 44.0) {
+      let rf = 1.0 - smoothstep(14.0, 44.0, t);
+      g += puddleRipples(p.xz, time()) * puddle * u.city.w * rf * 0.095;
+    }
+  }
+  g *= bf;
+  return normalize(vec3f(g.x, 1.0, g.y));
+}
+
+fn floorBump(xz: vec2f, pat: i32, wet: f32, t: f32) -> vec2f {
+  if (t >= 60.0) { return vec2f(0.0); }
+  let bf = 1.0 - smoothstep(20.0, 60.0, t);
+  let pud = floorPuddle(xz, wet);
+  let dry = 1.0 - pud * 0.94;
+  var g = vec2f(0.0);
+  if (pat == 0) {
+    let tf = fract(xz / 1.5);
+    let sj = vec2f(seamSlope1D(tf.x, 0.048), seamSlope1D(tf.y, 0.048));
+    g = sj * 0.095 + noise2Grad(xz * 9.5).yz * 0.026;
+  } else if (pat == 1) {
+    let gf = fract(xz * 3.0);
+    let ox = select(0.0, select(1.0, -1.0, gf.x > 0.88), gf.x > 0.72);
+    let oy = select(0.0, select(1.0, -1.0, gf.y > 0.88), gf.y > 0.72);
+    let m3 = fract(xz / 3.0);
+    let bm = vec2f(seamSlope1D(m3.x, 0.052), seamSlope1D(m3.y, 0.052));
+    g = vec2f(ox, oy) * 0.075 - bm * 0.085;
+  } else if (pat == 2) {
+    let tf = fract(xz / 3.0);
+    let sj = vec2f(seamSlope1D(tf.x, 0.028), seamSlope1D(tf.y, 0.028));
+    let tr = diamondTread(xz);
+    g = sj * 0.085 + tr.yz * 0.14 + noise2Grad(xz * 12.0).yz * 0.015;
+  } else if (pat == 3) {
+    let tf = fract(xz / 3.0);
+    let sj = vec2f(seamSlope1D(tf.x, 0.020), seamSlope1D(tf.y, 0.020));
+    g = sj * 0.045 + noise2Grad(vec2f(xz.x * 16.0, xz.y * 4.0)).yz * 0.008;
+  } else if (pat == 4) {
+    let hx = hexInfo(xz / 1.15);
+    let bevelSlope = smoothstep(0.41, 0.48, hx.z) * (1.0 - smoothstep(0.48, 0.50, hx.z));
+    let dir = hx.xy / max(length(hx.xy), 0.005);
+    g = dir * bevelSlope * 0.11 + noise2Grad(xz * 8.0).yz * 0.016;
+  } else if (pat == 5) {
+    let cb = cobbleInfo(xz);
+    // Cobblestone pillow dome curvature + fine stone grain
+    g = cb.xy * (0.28 * cb.z) + noise2Grad(xz * 11.0).yz * 0.024;
+  } else {
+    let tf = fract(xz / 2.0);
+    let sj = vec2f(seamSlope1D(tf.x, 0.026), seamSlope1D(tf.y, 0.026));
+    g = sj * 0.065 + noise2Grad(xz * 5.0).yz * 0.010;
+  }
+  return clamp(g * dry * bf, vec2f(-0.32), vec2f(0.32));
+}
+
+fn applyPrimBump(p: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) {
+  if (t >= 60.0) { return; }
+  let pr = prims[id];
+  let mid = i32(u32(pr.c.w + 0.5) >> 4u);
+  let n0 = *n;
+  if (mid == 9) {
+    if (abs(n0.y) >= 0.5) {
+      let mt = mats[id];
+      let gb = floorBump(p.xz, i32(mt.e.y + 0.5), mt.e.x, t);
+      *n = normalize(vec3f(n0.x + gb.x, n0.y, n0.z + gb.y));
+    }
+    return;
+  }
+  let bf = 1.0 - smoothstep(18.0, 58.0, t);
+  if (mid == 2 || mid == 4) {
+    // Subtle rooftop gravel/membrane micro-bump (softened inside puddles)
+    if (abs(n0.y) >= 0.5) {
+      let rpud = select(0.0, smoothstep(0.50, 0.68, fbm2_2(p.xz * 0.14 + vec2f(9.2, 4.4))) * u.city.w, u.city.w > 0.001);
+      let dry = 1.0 - rpud * 0.94;
+      let g = noise2Grad(p.xz * 12.0).yz * 0.030 * dry * bf;
+      *n = normalize(vec3f(n0.x + g.x, n0.y, n0.z + g.y));
+    }
+    return;
+  }
+  if (mid != 0 && mid != 1) { return; }
+  let side = abs(n0.y) < 0.5;
+  let tp = i32(pr.a.w + 0.5);
+  var T = vec3f(1.0, 0.0, 0.0);
+  var B = vec3f(0.0, 0.0, 1.0);
+  if (side) {
+    T = normalize(vec3f(-n0.z, 0.0, n0.x) + vec3f(1e-4, 0.0, 0.0));
+    if (tp != 1 && tp != 6) {
+      let nl = dirToLocal(n0, pr);
+      var lt = vec3f(1.0, 0.0, 0.0);
+      if (abs(nl.x) > abs(nl.z)) { lt = vec3f(0.0, 0.0, 1.0); }
+      T = vec3f(lt.x * pr.c.x + lt.z * pr.c.y, 0.0, -lt.x * pr.c.y + lt.z * pr.c.x);
+    }
+    B = vec3f(0.0, 1.0, 0.0);
+  }
+  let wu = select(p.x, dot(p, T), side);
+  let wv = select(p.z, p.y, side);
+  var g = vec2f(0.0);
+  if (mid == 0) {
+    // Concrete: horizontal formwork board groove + tie-rod dimple + aggregate
+    let bv = seamSlope1D(fract(wv * 1.65), 0.06);
+    let tu = fract(wu * 0.833) - 0.5;
+    let tv = fract(wv * 1.65) - 0.5;
+    let td = vec2f(tu * 1.2, tv * 0.6);
+    let tlen = length(td);
+    let dimp = select(vec2f(0.0), (td / max(tlen, 0.005)) * 0.09, tlen < 0.065 && tlen > 0.015);
+    g = vec2f(0.0, bv * 0.085) + dimp + noise2Grad(vec2f(wu, wv) * 11.0).yz * 0.032;
+  } else {
+    let mt = mats[id];
+    let pat = i32(mt.e.y + 0.5) - 10;
+    if (pat == 1) {
+      // Corrugated ribs: exact sinusoidal slope
+      g = vec2f(cos(wu * 18.85) * 0.19, seamSlope1D(fract(wv * 0.42), 0.045) * 0.06);
+    } else if (pat == 2) {
+      // Hazard: subtle paint-chip edge + grain
+      g = noise2Grad(vec2f(wu, wv) * 5.0).yz * 0.045;
+    } else if (pat == 3) {
+      // Rust: corroded multi-scale pitting
+      g = noise2Grad(vec2f(wu, wv) * 3.8).yz * 0.065 + noise2Grad(vec2f(wu, wv) * 14.0).yz * 0.040;
+    } else if (pat == 4) {
+      // Ceramic: crisp tile grout bevel
+      let row = floor(wv * 3.0);
+      let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+      let tx = fract(wu * 1.5 + stag);
+      let ty = fract(wv * 3.0);
+      g = vec2f(seamSlope1D(tx, 0.055), seamSlope1D(ty, 0.085)) * 0.09;
+    } else if (pat == 5) {
+      // Ribbed Gothic stone: concave vertical flutes + stepped molding ledges
+      let s = sin(wu * 7.854);
+      let c = cos(wu * 7.854);
+      let bandF = fract(wv * 0.667);
+      let inMold = bandF < 0.15;
+      let fluteSlope = select(c * select(-1.0, 1.0, s >= 0.0) * 0.16, 0.0, inMold);
+      let ledge = select(0.0, -0.14, bandF > 0.11 && bandF < 0.16) + select(0.0, 0.12, bandF < 0.04);
+      g = vec2f(fluteSlope, ledge) + noise2Grad(vec2f(wu, wv) * 9.0).yz * 0.022;
+    } else if (pat == 6) {
+      // Circuit: recessed server panel seam + fine PCB trace edge
+      let pu = fract(vec2f(wu, wv) * 0.667);
+      g = vec2f(seamSlope1D(pu.x, 0.032), seamSlope1D(pu.y, 0.032)) * 0.08 + noise2Grad(vec2f(wu, wv) * 14.0).yz * 0.014;
+    } else if (pat == 7) {
+      // Brick: mortar joint step + rough masonry grain
+      let row = floor(wv * 4.2);
+      let stag = 0.5 * (row - 2.0 * floor(row * 0.5));
+      let bx = fract(wu * 2.1 + stag);
+      let by = fract(wv * 4.2);
+      g = vec2f(seamSlope1D(bx, 0.065), seamSlope1D(by, 0.11)) * 0.115 + noise2Grad(vec2f(wu, wv) * 13.0).yz * 0.034;
+    } else {
+      // Panels: armor seam bevel + corner rivets + brushed grain
+      let pu = fract(vec2f(wu, wv) * 0.5);
+      let pc = pu - vec2f(0.5);
+      let rv = abs(pc) - vec2f(0.415);
+      let rlen = length(rv);
+      let rSlope = select(vec2f(0.0), (rv / max(rlen, 0.005)) * vec2f(select(-1.0, 1.0, pc.x >= 0.0), select(-1.0, 1.0, pc.y >= 0.0)) * 0.11, rlen < 0.036 && rlen > 0.008);
+      g = vec2f(seamSlope1D(pu.x, 0.036), seamSlope1D(pu.y, 0.036)) * 0.085 + rSlope + noise2Grad(vec2f(wu * 2.5, wv * 18.0)).yz * 0.015;
+    }
+  }
+  g = clamp(g * bf, vec2f(-0.28), vec2f(0.28));
+  *n = normalize(n0 + T * g.x + B * g.y);
+}
+
 fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, pureBand: bool, n: ptr<function, vec3f>) -> Surf {
   if (id == -1) {
-    let w = vec2f(noise2(p.xz * 1.7 + vec2f(time() * 0.6, 0.0)), noise2(p.xz * 1.7 + vec2f(5.2, time() * 0.5))) - 0.5;
-    *n = normalize(vec3f(w.x * 0.022, 1.0, w.y * 0.022));
+    *n = groundNormal(p, t);
     var s = groundSurf(p);
     if (u.deform.x > 0.5 && u.city.x >= 0.0) { craterShade(p, &s); }
     return s;
@@ -2838,6 +3681,7 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, pureBand: bool, n: ptr<functi
     }
     var s = primSurf(p, *n, id);
     if (!noCrater) { craterShade(p, &s); }
+    applyPrimBump(p, id, t, n);
     return s;
   }
   *n = calcNormalFor(p, t, id);

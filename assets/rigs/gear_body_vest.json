@@ -1,0 +1,357 @@
+{
+  "id": "gear_body_vest",
+  "name": "Body: Tactical Vest",
+  "category": "gear",
+  "targetSlot": 8,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "armor",
+    "params": {
+      "style": "jacket",
+      "palette": "emerald",
+      "kind": "chest",
+      "bulk": 1.08,
+      "shoulderStyle": "med_pod",
+      "coatTail": 0,
+      "packStyle": "rig",
+      "glow": 1.8,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "chest_armor",
+      "name": "Armored Cuirass",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.01,
+        0.01
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.23220000000000002,
+        0.2,
+        0.16740000000000002
+      ],
+      "round": 0.04,
+      "slot": 2,
+      "color": [
+        0.07,
+        0.1,
+        0.09
+      ],
+      "metal": 0.72,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "lapel",
+      "name": "Neon Seam Strips",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.0918,
+        0.02,
+        0.1728
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.014,
+        0.14,
+        0.012
+      ],
+      "round": 0.004,
+      "slot": 2,
+      "color": [
+        0.07,
+        0.1,
+        0.09
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 1.8,
+      "emitColor": [
+        0.22,
+        1,
+        0.56
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "medpod",
+      "name": "Shoulder Scanner Pod",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        -0.33480000000000004,
+        0.26,
+        0.02
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.075,
+        0.065,
+        0.09
+      ],
+      "round": 0.018,
+      "slot": 2,
+      "color": [
+        0.14,
+        0.19,
+        0.16
+      ],
+      "metal": 0.65,
+      "rough": 0.28,
+      "emit": 1.8,
+      "emitColor": [
+        0.22,
+        1,
+        0.56
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "pack",
+      "name": "Tactical Power Pack",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.02,
+        -0.24840000000000004
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.18,
+        0.22,
+        0.095
+      ],
+      "round": 0.025,
+      "slot": 2,
+      "color": [
+        0.14,
+        0.19,
+        0.16
+      ],
+      "metal": 0.7,
+      "rough": 0.34,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

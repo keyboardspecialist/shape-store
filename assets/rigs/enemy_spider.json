@@ -1,0 +1,285 @@
+{
+  "id": "enemy_spider",
+  "name": "Hexapod Spider Mech",
+  "category": "enemy",
+  "targetSlot": 2,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Spider Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "character",
+    "params": {
+      "style": "spider",
+      "palette": "amber",
+      "archetype": "spider",
+      "bulk": 1,
+      "shoulderStyle": "none",
+      "headKit": "visor",
+      "backKit": "none",
+      "glow": 2.4,
+      "useClassTint": false
+    }
+  },
+  "prims": [
+    {
+      "id": "body",
+      "name": "Armored Carapace",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.44,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.38,
+        0.22,
+        0.56
+      ],
+      "round": 0.14,
+      "slot": 0,
+      "color": [
+        0.1,
+        0.08,
+        0.06
+      ],
+      "metal": 0.75,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "head",
+      "name": "Optic Turret Head",
+      "bone": 0,
+      "shape": "sphere",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.5,
+        0.54
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.16,
+        0.16,
+        0.16
+      ],
+      "round": 0,
+      "slot": 1,
+      "color": [
+        0.18,
+        0.14,
+        0.1
+      ],
+      "metal": 0.65,
+      "rough": 0.24,
+      "emit": 2.4,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "leg_u0",
+      "name": "Leg Pair 1",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.54,
+        0.28,
+        -0.29
+      ],
+      "rot": [
+        12,
+        0,
+        -48
+      ],
+      "size": [
+        0.044,
+        0.32,
+        0.044
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.46,
+        0.44,
+        0.4
+      ],
+      "metal": 0.82,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "leg_u1",
+      "name": "Leg Pair 2",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.54,
+        0.28,
+        0.06
+      ],
+      "rot": [
+        12,
+        0,
+        -48
+      ],
+      "size": [
+        0.044,
+        0.32,
+        0.044
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.46,
+        0.44,
+        0.4
+      ],
+      "metal": 0.82,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "leg_u2",
+      "name": "Leg Pair 3",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.54,
+        0.28,
+        0.41
+      ],
+      "rot": [
+        12,
+        0,
+        -48
+      ],
+      "size": [
+        0.044,
+        0.32,
+        0.044
+      ],
+      "round": 0,
+      "slot": 4,
+      "color": [
+        0.46,
+        0.44,
+        0.4
+      ],
+      "metal": 0.82,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1.2,
+      "loop": true,
+      "keys": [
+        {
+          "t": 0,
+          "ease": "smooth",
+          "bones": {
+            "root": {
+              "pos": [
+                0,
+                0,
+                0
+              ],
+              "rot": [
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "t": 0.6,
+          "ease": "smooth",
+          "bones": {
+            "root": {
+              "pos": [
+                0,
+                0.04,
+                0
+              ],
+              "rot": [
+                3,
+                0,
+                0
+              ]
+            }
+          }
+        }
+      ],
+      "events": []
+    }
+  }
+}

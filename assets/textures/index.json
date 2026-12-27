@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "textures": [
+    {
+      "id": "carbon_weave",
+      "file": "assets/textures/carbon_weave.png",
+      "size": 1446
+    },
+    {
+      "id": "cyber_circuit",
+      "file": "assets/textures/cyber_circuit.png",
+      "size": 1662
+    },
+    {
+      "id": "hazard_metal",
+      "file": "assets/textures/hazard_metal.png",
+      "size": 36577
+    },
+    {
+      "id": "hex_armor",
+      "file": "assets/textures/hex_armor.png",
+      "size": 2232
+    },
+    {
+      "id": "scratched_steel",
+      "file": "assets/textures/scratched_steel.png",
+      "size": 62975
+    },
+    {
+      "id": "tactical_leather",
+      "file": "assets/textures/tactical_leather.png",
+      "size": 78715
+    }
+  ]
+}

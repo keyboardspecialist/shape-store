@@ -1,21 +1,54 @@
 // Shared Runtime GPU-Driven SDF Rig, Skeleton, IK, Animation & Packer
 // Used by BOTH SHAPE//FORGE (sdf-studio.html) and SHAPE//DESCENT (src/levels/main.js).
+import { buildFromGrammar } from './grammar.js';
 //
 // Packed GPU primitive format: 4 vec4f (16 floats = 64 bytes) per primitive:
 //   v0: (pos.x, pos.y, pos.z, flagsAsFloat)
 //       flags u32:
-//         bits  0..2  : shape (0=box, 1=sphere, 2=capsule, 3=cylinder, 4=torus, 5=cone, 6=hexPrism)
+//         bits  0..2  : shape (0=box, 1=sphere, 2=capsule, 3=cylinder, 4=torus, 5=cone, 6=hexPrism, 7=volume)
 //         bits  3..5  : op    (0=union, 1=smooth, 2=subtract, 3=smoothSub, 4=intersect, 5=smoothInt)
 //         bit   6     : mirrorX
 //         bit   7     : useTint
 //         bits  8..10 : slot (0..7)
 //         bit   11    : inGroup (1 = apply op to local group accumulator instead of global res)
-//         bits 12..21 : origIdx (0..1023, source index in rig.prims for editor picking/selection)
+//         bits 12..19 : origIdx (0..255, source index in rig.prims for editor picking/selection)
+//         bits 20..23 : pattern (0=none, 1=carbon, 2=brushed, 3=hex, 4=panels, 5=circuit, 6=hazard, 7=grip, 8=camo, 9=damascus, 10=worn)
+//         bits 24..28 : texSlot (0=none, 1..31 = layer+1 in 2D triplanar texture array)
+//         bits 29..31 : texScaleCode (0..7 -> [1.5, 3, 5, 8, 12, 18, 28, 44])
 //   v1: invQuat (x, y, z, w) — transforms query point into primitive local space with zero trig!
-//   v2: (size.x, size.y, size.z, round)
+//   v2: (size.x, size.y, size.z, roundOrVolSlot)
 //   v3: (albedoMetalU32_as_f32, emitRoughU32_as_f32, emitStrength, smoothK)
 
-export const SHAPES = ['box', 'sphere', 'capsule', 'cylinder', 'torus', 'cone', 'prism'];
+export const PATTERNS = [
+  'none', 'carbon', 'brushed', 'hex', 'panels',
+  'circuit', 'hazard', 'grip', 'camo', 'damascus', 'worn',
+];
+export const PATTERN_ID = Object.fromEntries(PATTERNS.map((s, i) => [s, i]));
+export const PATTERN_LABELS = {
+  none: 'Solid PBR',
+  carbon: 'Carbon Fiber',
+  brushed: 'Brushed Titanium',
+  hex: 'Hex Cyber-Mesh',
+  panels: 'Armor Panels',
+  circuit: 'Circuit Traces (Glow)',
+  hazard: 'Hazard Stripes',
+  grip: 'Diamond Grip Knurl',
+  camo: 'Digital Camo',
+  damascus: 'Damascus Ripple',
+  worn: 'Battle-Worn Steel',
+};
+export const TEX_SCALES = [1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 28.0, 44.0];
+
+export function nearestScaleCode(scale = 5.0) {
+  let best = 2, bestD = 1e9;
+  for (let i = 0; i < TEX_SCALES.length; i++) {
+    const d = Math.abs(TEX_SCALES[i] - scale);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+export const SHAPES = ['box', 'sphere', 'capsule', 'cylinder', 'torus', 'cone', 'prism', 'volume'];
 export const SHAPE_ID = Object.fromEntries(SHAPES.map((s, i) => [s, i]));
 
 export const OPS = ['union', 'smooth', 'subtract', 'smoothSub', 'intersect', 'smoothInt'];
@@ -76,21 +109,25 @@ export const BONE_MIRROR_MAP = {
 };
 
 // Runtime GPU dynBuf slot layout (appended cleanly to dynBuf after SHMASK_V4=2194)
-export const RIG_HDR_V4 = 2196;     // 48 slots x 2 vec4f = 96 vec4f (2196..2291)
-export const RIG_MAX_SLOTS = 48;
-export const RIG_PRIM_V4 = 2292;    // 512 prims x 4 vec4f = 2048 vec4f (2292..4339)
+export const RIG_HDR_V4 = 2196;     // 68 slots x 2 vec4f = 136 vec4f (2196..2331)
+export const RIG_MAX_SLOTS = 68;
+export const RIG_PRIM_V4 = 2332;    // 512 prims x 4 vec4f = 2048 vec4f (2332..4379)
 export const RIG_MAX_PRIMS = 512;
-export const RIG_TOTAL_V4 = RIG_PRIM_V4 + RIG_MAX_PRIMS * 4; // 4340 vec4f
+export const RIG_TOTAL_V4 = RIG_PRIM_V4 + RIG_MAX_PRIMS * 4; // 4380 vec4f
 
 // Slot ranges inside RIG_HDR_V4:
 //   0..3   : Active P1..P4 live-posed custom class rigs
 //   4..13  : Custom weapon rigs mapped to weapon look gw = 1..10 (in weapon-local space)
-//   14..29 : Custom enemy rigs mapped by enemy visual slot (0..15)
-//   30..39 : Custom head/body/offhand gear overrides
+//   14..17 : Custom enemy rigs mapped by enemy actor type ty = 0..3
+//   18..33 : Custom gear rigs: Head 18..22 (gh 1..5), Body 23..27 (gb 1..5), Offhand 28..33 (go 1..6)
+//   34..48 : Custom street prop rigs mapped to propShape 1..15
+//   49..64 : Per-player procedural loot grammar rigs (4 players x [weapon, head, body, offhand])
 export const RIG_SLOT_PLAYERS = 0;
 export const RIG_SLOT_WEAPONS = 4;
 export const RIG_SLOT_ENEMIES = 14;
-export const RIG_SLOT_GEAR = 30;
+export const RIG_SLOT_GEAR = 18;
+export const RIG_SLOT_PROPS = 34;
+export const RIG_SLOT_LOOT = 49;
 
 // ---- Math Helpers (Quaternions, Euler, Vector) ----
 const DEG2RAD = Math.PI / 180;
@@ -405,7 +442,7 @@ function resolveEvalOrder(allPrims) {
 }
 
 // Compute tight bounding sphere of evaluated primitives
-export function packRigPrimitives(rig, pose, outF32, startFloat = 0, maxPrims = 128) {
+export function packRigPrimitives(rig, pose, outF32, startFloat = 0, maxPrims = 128, volSlotMap = null, texSlotMap = null) {
   const bones = evaluateSkeleton(rig, pose);
   const evalList = resolveEvalOrder(rig?.prims || []);
   let count = 0;
@@ -419,8 +456,12 @@ export function packRigPrimitives(rig, pose, outF32, startFloat = 0, maxPrims = 
     const lp = pr.pos || [0, 0, 0];
     const lr = pr.rot || [0, 0, 0];
     const sz = pr.size || [0.1, 0.1, 0.1];
-    const rnd = pr.round || 0;
     const shapeId = SHAPE_ID[pr.shape] ?? 0;
+    const volSlot = (shapeId === 7 && volSlotMap && pr.volId && volSlotMap.has(pr.volId))
+      ? volSlotMap.get(pr.volId)
+      : (shapeId === 7 ? -1 : 0);
+    if (shapeId === 7 && volSlot < 0) continue; // skip unbaked/missing volume cleanly
+    const rnd = shapeId === 7 ? volSlot : (pr.round || 0);
     const opId = OP_ID[pr.op] ?? 0;
     const mirror = pr.mirrorX ? 1 : 0;
     const useTint = pr.useClassTint ? 1 : 0;
@@ -434,13 +475,20 @@ export function packRigPrimitives(rig, pose, outF32, startFloat = 0, maxPrims = 
     const wy = bw.pos[1] + rPos[1];
     const wz = bw.pos[2] + rPos[2];
 
-    const flags = (shapeId & 7)
+    const patId = PATTERN_ID[pr.pattern] ?? 0;
+    const texLayer = (texSlotMap && pr.texId && texSlotMap.has(pr.texId)) ? (texSlotMap.get(pr.texId) + 1) : 0;
+    const scCode = nearestScaleCode(pr.texScale ?? 5.0);
+
+    const flags = ((shapeId & 7)
       | ((opId & 7) << 3)
       | (mirror << 6)
       | (useTint << 7)
       | ((slot & 7) << 8)
       | ((inGroup ? 1 : 0) << 11)
-      | ((origIdx & 0x3FF) << 12);
+      | ((origIdx & 0xFF) << 12)
+      | ((patId & 15) << 20)
+      | ((texLayer & 31) << 24)
+      | ((scCode & 7) << 29)) >>> 0;
 
     const col = pr.color || [0.18, 0.2, 0.24];
     const ecol = pr.emitColor || [0.02, 0.85, 0.91];
@@ -471,7 +519,8 @@ export function packRigPrimitives(rig, pose, outF32, startFloat = 0, maxPrims = 
     outF32[o + 15] = Math.max(0.001, smoothK);
 
     // Expand bounding box for non-subtractive primitives (and keep cutters inside editor bounds too)
-    const r = Math.hypot(sz[0] || 0.1, sz[1] || 0.1, sz[2] || 0.1) + rnd + (opId === 1 || opId === 3 || opId === 5 ? smoothK : 0) + 0.06;
+    const bevelR = shapeId === 7 ? 0 : rnd;
+    const r = Math.hypot(sz[0] || 0.1, sz[1] || 0.1, sz[2] || 0.1) + bevelR + (opId === 1 || opId === 3 || opId === 5 ? smoothK : 0) + 0.06;
     const sx = mirror ? Math.abs(wx) : wx;
     const xlo = mirror ? -sx - r : wx - r;
     const xhi = mirror ? sx + r : wx + r;
@@ -668,49 +717,214 @@ export function createStarterRigs() {
       clips: defaultClips(),
     },
     {
-      id: 'weapon_katana',
-      name: 'Mono-Katana',
-      category: 'weapon',
-      targetSlot: 1, // gw = 1 (Katana)
-      overrideGame: false,
+      id: 'weapon_katana', name: 'Mono-Katana', category: 'weapon', targetSlot: 1, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'blade', params: { style: 'katana', palette: 'cyan', bladeLength: 0.96, bladeWidth: 0.024, bladeThick: 0.009, guardStyle: 'tsuba', guardSize: 0.065, gripLength: 0.24, pommelStyle: 'cap', fullerCut: false, serrations: false, edgeGlow: 2.8, useClassTint: true } },
+      prims: buildFromGrammar('blade', { style: 'katana', palette: 'cyan', bladeLength: 0.96, bladeWidth: 0.024, bladeThick: 0.009, guardStyle: 'tsuba', guardSize: 0.065, gripLength: 0.24, pommelStyle: 'cap', fullerCut: false, serrations: false, edgeGlow: 2.8, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_vibroblade', name: 'Vibro-Blade', category: 'weapon', targetSlot: 2, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'blade', params: { style: 'vibro', palette: 'crimson', bladeLength: 0.64, bladeWidth: 0.036, bladeThick: 0.012, guardStyle: 'knuckle', guardSize: 0.06, gripLength: 0.20, pommelStyle: 'ring', fullerCut: true, serrations: true, edgeGlow: 2.2, useClassTint: true } },
+      prims: buildFromGrammar('blade', { style: 'vibro', palette: 'crimson', bladeLength: 0.64, bladeWidth: 0.036, bladeThick: 0.012, guardStyle: 'knuckle', guardSize: 0.06, gripLength: 0.20, pommelStyle: 'ring', fullerCut: true, serrations: true, edgeGlow: 2.2, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_stun_baton', name: 'Stun Baton', category: 'weapon', targetSlot: 3, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'heavy_melee', params: { style: 'stun_baton', palette: 'cyan', shaftLength: 0.72, shaftRadius: 0.028, headStyle: 'baton', headScale: 0.85, doubleSided: false, coreGlow: 3.0, useClassTint: true } },
+      prims: buildFromGrammar('heavy_melee', { style: 'stun_baton', palette: 'cyan', shaftLength: 0.72, shaftRadius: 0.028, headStyle: 'baton', headScale: 0.85, doubleSided: false, coreGlow: 3.0, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_thermal_axe', name: 'Thermal Axe', category: 'weapon', targetSlot: 4, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'heavy_melee', params: { style: 'thermal_axe', palette: 'amber', shaftLength: 0.88, shaftRadius: 0.022, headStyle: 'axe', headScale: 1.05, doubleSided: false, coreGlow: 2.8, useClassTint: true } },
+      prims: buildFromGrammar('heavy_melee', { style: 'thermal_axe', palette: 'amber', shaftLength: 0.88, shaftRadius: 0.022, headStyle: 'axe', headScale: 1.05, doubleSided: false, coreGlow: 2.8, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_grav_maul', name: 'Grav Maul', category: 'weapon', targetSlot: 5, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'heavy_melee', params: { style: 'grav_maul', palette: 'violet', shaftLength: 1.02, shaftRadius: 0.028, headStyle: 'maul', headScale: 1.15, doubleSided: true, coreGlow: 2.8, useClassTint: true } },
+      prims: buildFromGrammar('heavy_melee', { style: 'grav_maul', palette: 'violet', shaftLength: 1.02, shaftRadius: 0.028, headStyle: 'maul', headScale: 1.15, doubleSided: true, coreGlow: 2.8, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_pistol', name: 'Smart Pistol', category: 'weapon', targetSlot: 6, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'firearm', params: { style: 'pistol', palette: 'stealth', barrelCount: '1', barrelLength: 0.22, barrelRadius: 0.018, recLength: 0.24, recHeight: 0.044, stockStyle: 'none', magStyle: 'internal', opticStyle: 'holo', muzzleStyle: 'comp', ventCuts: false, railGlow: 2.0, useClassTint: true } },
+      prims: buildFromGrammar('firearm', { style: 'pistol', palette: 'stealth', barrelCount: '1', barrelLength: 0.22, barrelRadius: 0.018, recLength: 0.24, recHeight: 0.044, stockStyle: 'none', magStyle: 'internal', opticStyle: 'holo', muzzleStyle: 'comp', ventCuts: false, railGlow: 2.0, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_smg', name: 'Vector SMG', category: 'weapon', targetSlot: 7, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'firearm', params: { style: 'smg', palette: 'cyan', barrelCount: '1', barrelLength: 0.28, barrelRadius: 0.020, recLength: 0.32, recHeight: 0.054, stockStyle: 'compact', magStyle: 'straight', opticStyle: 'holo', muzzleStyle: 'suppressor', ventCuts: true, railGlow: 2.2, useClassTint: true } },
+      prims: buildFromGrammar('firearm', { style: 'smg', palette: 'cyan', barrelCount: '1', barrelLength: 0.28, barrelRadius: 0.020, recLength: 0.32, recHeight: 0.054, stockStyle: 'compact', magStyle: 'straight', opticStyle: 'holo', muzzleStyle: 'suppressor', ventCuts: true, railGlow: 2.2, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_shotgun', name: 'Cyber Scattergun', category: 'weapon', targetSlot: 8, overrideGame: false,
+      bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'firearm', params: { style: 'shotgun', palette: 'amber', barrelCount: '2_side', barrelLength: 0.46, barrelRadius: 0.021, recLength: 0.42, recHeight: 0.058, stockStyle: 'tactical', magStyle: 'internal', opticStyle: 'iron', muzzleStyle: 'comp', ventCuts: false, railGlow: 2.2, useClassTint: true } },
+      prims: buildFromGrammar('firearm', { style: 'shotgun', palette: 'amber', barrelCount: '2_side', barrelLength: 0.46, barrelRadius: 0.021, recLength: 0.42, recHeight: 0.058, stockStyle: 'tactical', magStyle: 'internal', opticStyle: 'iron', muzzleStyle: 'comp', ventCuts: false, railGlow: 2.2, useClassTint: true }),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'weapon_cyberdeck', name: 'Wrist Cyberdeck', category: 'weapon', targetSlot: 9, overrideGame: false,
       bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
       prims: [
-        { id: 'grip', name: 'Wrapped Grip', bone: 0, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0, -0.06], rot: [90, 0, 0], size: [0.022, 0.13, 0.022], round: 0.0, slot: 5, color: [0.06, 0.05, 0.06], metal: 0.15, rough: 0.65, emit: 0, emitColor: [1, 0.2, 0.5], useClassTint: false },
-        { id: 'tsuba', name: 'Cyber Tsuba Guard', bone: 0, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0.08], rot: [0, 0, 0], size: [0.065, 0.032, 0.016], round: 0.006, slot: 5, color: [0.22, 0.24, 0.28], metal: 0.85, rough: 0.22, emit: 0, emitColor: [1, 0.2, 0.5], useClassTint: false },
-        { id: 'blade', name: 'Carbon Spine', bone: 0, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.008, 0.58], rot: [0, 0, 0], size: [0.011, 0.022, 0.49], round: 0.004, slot: 5, color: [0.58, 0.62, 0.68], metal: 0.95, rough: 0.14, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false },
-        { id: 'edge', name: 'Plasma Mono-Edge', bone: 0, shape: 'box', op: 'union', smoothK: 0.005, mirrorX: false, pos: [0, -0.016, 0.58], rot: [0, 0, 0], size: [0.006, 0.008, 0.48], round: 0.002, slot: 5, color: [0.1, 0.2, 0.25], metal: 0.2, rough: 0.1, emit: 2.8, emitColor: [0.02, 0.85, 0.91], useClassTint: true },
+        { id: 'deck_body', name: 'Deck Chassis', bone: 0, shape: 'box', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.04, 0.0, 0.0], rot: [0, 0, 0], size: [0.05, 0.11, 0.08], round: 0.012, slot: 5, color: [0.06, 0.07, 0.09], metal: 0.72, rough: 0.28, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false },
+        { id: 'deck_holo', name: 'Holo Key Screen', bone: 0, shape: 'box', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.095, 0.0, 0.0], rot: [0, 0, 0], size: [0.012, 0.085, 0.06], round: 0.004, slot: 5, color: [0.02, 0.06, 0.08], metal: 0.2, rough: 0.12, emit: 2.6, emitColor: [0.02, 0.85, 0.91], useClassTint: true },
       ],
       clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
     },
     {
-      id: 'weapon_shotgun',
-      name: 'Cyber Scattergun',
-      category: 'weapon',
-      targetSlot: 8, // gw = 8 (Heavy Rifle / Shotgun)
-      overrideGame: false,
+      id: 'weapon_monowire', name: 'Monowire Whip', category: 'weapon', targetSlot: 10, overrideGame: false,
       bones: [{ id: 'root', name: 'Grip Origin', parent: -1, pos: [0, 0, 0] }],
       prims: [
-        { id: 'receiver', name: 'Heavy Receiver', bone: 0, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.03, 0.14], rot: [0, 0, 0], size: [0.042, 0.056, 0.26], round: 0.012, slot: 5, color: [0.09, 0.10, 0.12], metal: 0.78, rough: 0.32, emit: 0, emitColor: [1, 0.72, 0.14], useClassTint: false },
-        { id: 'stock', name: 'Tactical Stock', bone: 0, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.01, -0.22], rot: [4, 0, 0], size: [0.032, 0.058, 0.14], round: 0.01, slot: 5, color: [0.06, 0.06, 0.07], metal: 0.4, rough: 0.5, emit: 0, emitColor: [1, 0.72, 0.14], useClassTint: false },
-        { id: 'barrels', name: 'Twin Barrels', bone: 0, shape: 'cylinder', op: 'union', smoothK: 0.005, mirrorX: true, pos: [0.022, 0.05, 0.54], rot: [90, 0, 0], size: [0.021, 0.24, 0.021], round: 0.003, slot: 5, color: [0.22, 0.24, 0.27], metal: 0.9, rough: 0.24, emit: 0, emitColor: [1, 0.72, 0.14], useClassTint: false },
-        { id: 'rail_glow', name: 'Charge Rail', bone: 0, shape: 'box', op: 'union', smoothK: 0.005, mirrorX: false, pos: [0, 0.095, 0.28], rot: [0, 0, 0], size: [0.014, 0.012, 0.24], round: 0.004, slot: 5, color: [0.1, 0.08, 0.04], metal: 0.3, rough: 0.2, emit: 2.2, emitColor: [1.0, 0.65, 0.12], useClassTint: true },
-        { id: 'pump', name: 'Forend Pump', bone: 0, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, -0.01, 0.46], rot: [0, 0, 0], size: [0.036, 0.032, 0.12], round: 0.01, slot: 5, color: [0.14, 0.11, 0.08], metal: 0.3, rough: 0.55, emit: 0, emitColor: [1, 0.72, 0.14], useClassTint: false },
+        { id: 'spool', name: 'Wrist Spool', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0], rot: [90, 0, 0], size: [0.032, 0.04, 0.032], round: 0.005, slot: 5, color: [0.12, 0.14, 0.18], metal: 0.85, rough: 0.24, emit: 0, emitColor: [1, 0.2, 0.5], useClassTint: false },
+        { id: 'wire1', name: 'Mono Filament A', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.02, -0.18, 0.14], rot: [36, 0, -6], size: [0.011, 0.22, 0.011], round: 0, slot: 5, color: [0.1, 0.04, 0.08], metal: 0.2, rough: 0.1, emit: 3.2, emitColor: [1.0, 0.18, 0.45], useClassTint: true },
+        { id: 'wire2', name: 'Mono Filament B', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.04, -0.52, 0.28], rot: [22, 0, 4], size: [0.010, 0.22, 0.010], round: 0, slot: 5, color: [0.1, 0.04, 0.08], metal: 0.2, rough: 0.1, emit: 3.4, emitColor: [1.0, 0.18, 0.45], useClassTint: true },
       ],
       clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
     },
+
+    // ---- All 4 Enemy Archetypes (ty = 0..3) ----
     {
-      id: 'enemy_sentinel',
-      name: 'Chrome Sentinel',
-      category: 'enemy',
-      targetSlot: 0,
-      overrideGame: false,
+      id: 'enemy_trooper', name: 'Street Enforcer', category: 'enemy', targetSlot: 0, overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
-      prims: [
-        ...baseHumanoidPrims([1.0, 0.16, 0.28], 1.22),
-        { id: 'heavy_sh', name: 'Heavy Shoulder Armor', bone: 2, shape: 'box', op: 'union', smoothK: 0.03, mirrorX: true, pos: [0.36, 0.17, 0], rot: [0, 0, -10], size: [0.14, 0.10, 0.15], round: 0.03, slot: 2, color: [0.14, 0.13, 0.16], metal: 0.85, rough: 0.26, emit: 0, emitColor: [1, 0.16, 0.28], useClassTint: false },
-        { id: 'core', name: 'Reactor Core', bone: 2, shape: 'sphere', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.04, 0.15], rot: [0, 0, 0], size: [0.068, 0.068, 0.068], round: 0, slot: 7, color: [0.2, 0.02, 0.04], metal: 0.2, rough: 0.15, emit: 3.2, emitColor: [1.0, 0.16, 0.28], useClassTint: false },
-      ],
+      grammar: { id: 'character', params: { style: 'humanoid', palette: 'crimson', archetype: 'humanoid', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.2, useClassTint: false } },
+      prims: buildFromGrammar('character', { style: 'humanoid', palette: 'crimson', archetype: 'humanoid', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.2, useClassTint: false }),
       clips: defaultClips(),
     },
+    {
+      id: 'enemy_drone', name: 'Recon Hover Drone', category: 'enemy', targetSlot: 1, overrideGame: false,
+      bones: [{ id: 'root', name: 'Drone Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'character', params: { style: 'drone', palette: 'cyan', archetype: 'drone', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.6, useClassTint: false } },
+      prims: buildFromGrammar('character', { style: 'drone', palette: 'cyan', archetype: 'drone', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.6, useClassTint: false }),
+      clips: { idle: { dur: 1.6, loop: true, keys: [{ t: 0, ease: 'smooth', bones: { root: { pos: [0, 0, 0], rot: [0, 0, 0] } } }, { t: 0.8, ease: 'smooth', bones: { root: { pos: [0, 0.12, 0], rot: [0, 18, 0] } } }], events: [] } },
+    },
+    {
+      id: 'enemy_spider', name: 'Hexapod Spider Mech', category: 'enemy', targetSlot: 2, overrideGame: false,
+      bones: [{ id: 'root', name: 'Spider Origin', parent: -1, pos: [0, 0, 0] }],
+      grammar: { id: 'character', params: { style: 'spider', palette: 'amber', archetype: 'spider', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.4, useClassTint: false } },
+      prims: buildFromGrammar('character', { style: 'spider', palette: 'amber', archetype: 'spider', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.4, useClassTint: false }),
+      clips: { idle: { dur: 1.2, loop: true, keys: [{ t: 0, ease: 'smooth', bones: { root: { pos: [0, 0, 0], rot: [0, 0, 0] } } }, { t: 0.6, ease: 'smooth', bones: { root: { pos: [0, 0.04, 0], rot: [3, 0, 0] } } }], events: [] } },
+    },
+    {
+      id: 'enemy_boss', name: 'Chrome Sentinel Boss', category: 'enemy', targetSlot: 3, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      grammar: { id: 'character', params: { style: 'juggernaut', palette: 'crimson', archetype: 'humanoid', bulk: 1.42, shoulderStyle: 'heavy', headKit: 'horns', backKit: 'pack', glow: 3.0, useClassTint: false } },
+      prims: buildFromGrammar('character', { style: 'juggernaut', palette: 'crimson', archetype: 'humanoid', bulk: 1.42, shoulderStyle: 'heavy', headKit: 'horns', backKit: 'pack', glow: 3.0, useClassTint: false }),
+      clips: defaultClips(),
+    },
+
+    // ---- All 16 Gear Pieces (Head 1..5, Body 6..10, Offhand 11..16) ----
+    ...[
+      ['gear_head_visor',      'Head: Cyber Visor',     1, 'helmet', { style: 'visor', palette: 'cyan', shellStyle: 'visor_only', width: 0.135, height: 0.036, visorCut: false, crestStyle: 'none', jawGuard: false, glow: 2.6, useClassTint: true }],
+      ['gear_head_helmet',     'Head: Tactical Helmet', 2, 'helmet', { style: 'helmet', palette: 'stealth', shellStyle: 'full', width: 0.142, height: 0.13, visorCut: true, crestStyle: 'mohawk', jawGuard: true, glow: 2.2, useClassTint: true }],
+      ['gear_head_rebreather', 'Head: Rebreather Mask', 3, 'helmet', { style: 'rebreather', palette: 'emerald', shellStyle: 'mask', width: 0.085, height: 0.052, visorCut: false, crestStyle: 'none', jawGuard: true, glow: 1.8, useClassTint: true }],
+      ['gear_head_halo',       'Head: Neural Halo',     4, 'helmet', { style: 'halo', palette: 'violet', shellStyle: 'halo', width: 0.175, height: 0.022, visorCut: false, crestStyle: 'antennas', jawGuard: false, glow: 3.0, useClassTint: true }],
+      ['gear_head_hood',       'Head: Armored Cowl',    5, 'helmet', { style: 'hood', palette: 'crimson', shellStyle: 'hood', width: 0.16, height: 0.155, visorCut: true, crestStyle: 'none', jawGuard: false, glow: 2.4, useClassTint: true }],
+      ['gear_body_jacket',     'Body: Street Jacket',   6, 'armor',  { style: 'jacket', palette: 'crimson', kind: 'chest', bulk: 1.0, shoulderStyle: 'none', coatTail: 0.0, packStyle: 'none', glow: 1.6, useClassTint: true }],
+      ['gear_body_trench',     'Body: Cyber Trench',    7, 'armor',  { style: 'trench', palette: 'amber', kind: 'chest', bulk: 1.04, shoulderStyle: 'none', coatTail: 0.34, packStyle: 'none', glow: 1.6, useClassTint: true }],
+      ['gear_body_vest',       'Body: Tactical Vest',   8, 'armor',  { style: 'jacket', palette: 'emerald', kind: 'chest', bulk: 1.08, shoulderStyle: 'med_pod', coatTail: 0.0, packStyle: 'rig', glow: 1.8, useClassTint: true }],
+      ['gear_body_exo',        'Body: Heavy Exo-Rig',   9, 'armor',  { style: 'exo_rig', palette: 'stealth', kind: 'chest', bulk: 1.22, shoulderStyle: 'heavy', coatTail: 0.0, packStyle: 'thrusters', glow: 2.2, useClassTint: true }],
+      ['gear_body_stealth',    'Body: Stealth Suit',    10,'armor',  { style: 'jacket', palette: 'violet', kind: 'chest', bulk: 0.94, shoulderStyle: 'samurai', coatTail: 0.0, packStyle: 'none', glow: 1.4, useClassTint: true }],
+      ['gear_off_shield',      'Offhand: Riot Shield',  11,'armor',  { style: 'riot', palette: 'cyan', kind: 'shield', bulk: 1.0, shoulderStyle: 'none', coatTail: 0.0, packStyle: 'none', glow: 2.2, useClassTint: true }],
+      ['gear_off_buckler',     'Offhand: Holo Buckler', 12,'armor',  { style: 'buckler', palette: 'violet', kind: 'buckler', bulk: 1.0, shoulderStyle: 'none', coatTail: 0.0, packStyle: 'none', glow: 2.6, useClassTint: true }],
+    ].map(([id, name, slot, gId, params]) => ({
+      id, name, category: 'gear', targetSlot: slot, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      grammar: { id: gId, params },
+      prims: buildFromGrammar(gId, params),
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    })),
+    {
+      id: 'gear_off_rig', name: 'Offhand: Wrist Rig', category: 'gear', targetSlot: 13, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      prims: [{ id: 'w_rig', name: 'Wrist Emitter', bone: 6, shape: 'box', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0.10, 0], rot: [0, 0, 0], size: [0.045, 0.03, 0.055], round: 0.01, slot: 6, color: [0.1, 0.12, 0.15], metal: 0.7, rough: 0.28, emit: 2.0, emitColor: [0.02, 0.85, 0.91], useClassTint: true }],
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'gear_off_pack', name: 'Offhand: Back Battery', category: 'gear', targetSlot: 14, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      prims: [{ id: 'b_pack', name: 'Back Battery Pack', bone: 2, shape: 'box', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, -0.06, -0.26], rot: [0, 0, 0], size: [0.20, 0.24, 0.10], round: 0.028, slot: 6, color: [0.09, 0.11, 0.14], metal: 0.75, rough: 0.3, emit: 1.6, emitColor: [0.22, 1, 0.56], useClassTint: true }],
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'gear_off_bandolier', name: 'Offhand: Bandolier', category: 'gear', targetSlot: 15, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      prims: [{ id: 'bando', name: 'Ammo Bandolier', bone: 2, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, -0.04, 0.15], rot: [0, 0, 42], size: [0.036, 0.32, 0.036], round: 0, slot: 6, color: [0.18, 0.14, 0.08], metal: 0.7, rough: 0.35, emit: 0, emitColor: [1, 0.72, 0.14], useClassTint: false }],
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+    {
+      id: 'gear_off_orb', name: 'Offhand: Companion Orb', category: 'gear', targetSlot: 16, overrideGame: false,
+      bones: structuredClone(STANDARD_BONES),
+      prims: [
+        { id: 'orb', name: 'Floating Holo Orb', bone: 2, shape: 'sphere', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [-0.44, 0.52, -0.06], rot: [0, 0, 0], size: [0.08, 0.08, 0.08], round: 0, slot: 6, color: [0.04, 0.12, 0.16], metal: 0.3, rough: 0.15, emit: 3.0, emitColor: [0.02, 0.85, 0.91], useClassTint: true },
+        { id: 'orb_ring', name: 'Orb Ring', bone: 2, shape: 'torus', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [-0.44, 0.52, -0.06], rot: [32, 0, 18], size: [0.13, 0.012, 0.012], round: 0, slot: 6, color: [0.2, 0.24, 0.28], metal: 0.85, rough: 0.2, emit: 1.2, emitColor: [0.02, 0.85, 0.91], useClassTint: true },
+      ],
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    },
+
+    // ---- All 15 Street Props (propShape 1..15) ----
+    ...[
+      ['prop_barrel',   'Prop: Steel Barrel',    1, null, [
+        { id: 'cyl', name: 'Barrel Drum', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, 0, 0], rot: [0, 0, 0], size: [0.34, 0.48, 0.34], round: 0.02, slot: 0, color: [0.16, 0.20, 0.24], metal: 0.7, rough: 0.38, emit: 0, emitColor: [1, 0.4, 0.1], useClassTint: false },
+        { id: 'rib_t', name: 'Top Rib', bone: 0, shape: 'torus', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0.22, 0], rot: [0, 0, 0], size: [0.35, 0.025, 0.025], round: 0, slot: 0, color: [0.24, 0.28, 0.32], metal: 0.8, rough: 0.3, emit: 0, emitColor: [1, 0.4, 0.1], useClassTint: false },
+        { id: 'rib_b', name: 'Bottom Rib', bone: 0, shape: 'torus', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, -0.22, 0], rot: [0, 0, 0], size: [0.35, 0.025, 0.025], round: 0, slot: 0, color: [0.24, 0.28, 0.32], metal: 0.8, rough: 0.3, emit: 0, emitColor: [1, 0.4, 0.1], useClassTint: false },
+      ]],
+      ['prop_canister', 'Prop: Hazard Canister', 2, null, [
+        { id: 'body', name: 'Gas Tank', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, -0.06, 0], rot: [0, 0, 0], size: [0.24, 0.46, 0.24], round: 0.03, slot: 0, color: [0.55, 0.07, 0.05], metal: 0.55, rough: 0.34, emit: 0, emitColor: [1, 0.15, 0.08], useClassTint: false },
+        { id: 'dome', name: 'Tank Dome', bone: 0, shape: 'sphere', op: 'smooth', scope: 'prev', smoothK: 0.03, mirrorX: false, pos: [0, 0.36, 0], rot: [0, 0, 0], size: [0.22, 0.22, 0.22], round: 0, slot: 0, color: [0.68, 0.70, 0.72], metal: 0.75, rough: 0.28, emit: 0, emitColor: [1, 0.15, 0.08], useClassTint: false },
+        { id: 'valve', name: 'Warning Valve', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0.58, 0], rot: [0, 0, 0], size: [0.06, 0.08, 0.06], round: 0.01, slot: 7, color: [0.1, 0.1, 0.1], metal: 0.8, rough: 0.25, emit: 2.4, emitColor: [1.0, 0.12, 0.08], useClassTint: false },
+      ]],
+      ['prop_crate',    'Prop: Supply Crate',    3, { id: 'prop', params: { style: 'crate', palette: 'amber', kind: 'crate', width: 0.48, height: 0.42, depth: 0.48, bayCut: true, trimGlow: 1.8 } }, null],
+      ['prop_terminal', 'Prop: Data Terminal',   4, { id: 'prop', params: { style: 'terminal', palette: 'cyan', kind: 'terminal', width: 0.48, height: 0.85, depth: 0.36, bayCut: false, trimGlow: 2.8 } }, null],
+      ['prop_planter',  'Prop: Ceramic Urn',     5, null, [
+        { id: 'urn', name: 'Urn Vessel', bone: 0, shape: 'sphere', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, -0.05, 0], rot: [0, 0, 0], size: [0.34, 0.42, 0.34], round: 0, slot: 0, color: [0.22, 0.18, 0.16], metal: 0.2, rough: 0.32, emit: 0, emitColor: [0.2, 1, 0.5], useClassTint: false },
+        { id: 'rim', name: 'Urn Rim', bone: 0, shape: 'torus', op: 'smooth', scope: 'prev', smoothK: 0.03, mirrorX: false, pos: [0, 0.36, 0], rot: [0, 0, 0], size: [0.24, 0.045, 0.045], round: 0, slot: 0, color: [0.65, 0.56, 0.42], metal: 0.4, rough: 0.28, emit: 0, emitColor: [0.2, 1, 0.5], useClassTint: false },
+      ]],
+      ['prop_lantern',  'Prop: Street Lantern',  6, null, [
+        { id: 'glow', name: 'Lantern Globe', bone: 0, shape: 'sphere', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0], rot: [0, 0, 0], size: [0.28, 0.38, 0.28], round: 0, slot: 7, color: [0.3, 0.12, 0.08], metal: 0.1, rough: 0.6, emit: 2.6, emitColor: [1.0, 0.42, 0.18], useClassTint: false },
+        { id: 'cap', name: 'Top Cap', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0.38, 0], rot: [0, 0, 0], size: [0.12, 0.04, 0.12], round: 0.01, slot: 0, color: [0.08, 0.08, 0.1], metal: 0.75, rough: 0.3, emit: 0, emitColor: [1, 0.4, 0.2], useClassTint: false },
+      ]],
+      ['prop_cart',     'Prop: Cargo Cart',      7, null, [
+        { id: 'bed', name: 'Cart Tub', bone: 0, shape: 'box', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, 0.08, 0], rot: [0, 0, 0], size: [0.56, 0.26, 0.36], round: 0.03, slot: 0, color: [0.20, 0.16, 0.12], metal: 0.45, rough: 0.52, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+        { id: 'cut', name: 'Tub Hollow', bone: 0, shape: 'box', op: 'subtract', scope: 'prev', smoothK: 0.01, mirrorX: false, pos: [0, 0.22, 0], rot: [0, 0, 0], size: [0.49, 0.24, 0.29], round: 0.01, slot: 0, color: [0, 0, 0], metal: 0, rough: 0.5, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+        { id: 'wheels', name: 'Cart Wheels', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.22, -0.26, 0.34], rot: [90, 0, 0], size: [0.18, 0.05, 0.18], round: 0.01, slot: 0, color: [0.08, 0.08, 0.10], metal: 0.6, rough: 0.4, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+      ]],
+      ['prop_crystal',  'Prop: Data Crystal',    8, null, [
+        { id: 'shard', name: 'Crystal Shard', bone: 0, shape: 'prism', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0], rot: [10, 18, 8], size: [0.32, 0.65, 0.32], round: 0.01, slot: 7, color: [0.08, 0.24, 0.32], metal: 0.3, rough: 0.12, emit: 2.2, emitColor: [0.05, 0.88, 1.0], useClassTint: false },
+      ]],
+      ['prop_pylon',    'Prop: Energy Pylon',    9, null, [
+        { id: 'prism', name: 'Tri-Pylon Spire', bone: 0, shape: 'prism', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0], rot: [0, 0, 0], size: [0.34, 0.85, 0.34], round: 0.01, slot: 0, color: [0.09, 0.11, 0.15], metal: 0.8, rough: 0.24, emit: 1.4, emitColor: [0.75, 0.25, 1.0], useClassTint: false },
+      ]],
+      ['prop_pod',      'Prop: Cryo Pod',       10, { id: 'prop', params: { style: 'pod', palette: 'emerald', kind: 'pod', width: 0.44, height: 1.05, depth: 0.44, bayCut: false, trimGlow: 2.6 } }, null],
+      ['prop_lamp',     'Prop: Signal Stand',   11, null, [
+        { id: 'base', name: 'Stand Base', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, -0.58, 0], rot: [0, 0, 0], size: [0.28, 0.04, 0.28], round: 0.01, slot: 0, color: [0.65, 0.50, 0.24], metal: 0.9, rough: 0.26, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+        { id: 'stem', name: 'Stem', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, -0.1, 0], rot: [0, 0, 0], size: [0.035, 0.48, 0.035], round: 0.005, slot: 0, color: [0.65, 0.50, 0.24], metal: 0.9, rough: 0.26, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+        { id: 'bar', name: 'Crossbar', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0.32, 0], rot: [0, 0, 90], size: [0.025, 0.34, 0.025], round: 0, slot: 0, color: [0.65, 0.50, 0.24], metal: 0.9, rough: 0.26, emit: 0, emitColor: [1, 0.6, 0.2], useClassTint: false },
+        { id: 'flames', name: 'Signal Nodes', bone: 0, shape: 'sphere', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: true, pos: [0.28, 0.46, 0], rot: [0, 0, 0], size: [0.055, 0.085, 0.055], round: 0, slot: 7, color: [0.2, 0.1, 0.05], metal: 0.1, rough: 0.2, emit: 2.8, emitColor: [1.0, 0.62, 0.18], useClassTint: false },
+      ]],
+      ['prop_car',      'Prop: Cyberpunk Car',  12, { id: 'prop', params: { style: 'car', palette: 'crimson', kind: 'car', width: 0.92, height: 0.62, depth: 1.95, bayCut: false, trimGlow: 2.8 } }, null],
+      ['prop_trashcan', 'Prop: Street Trash',   13, null, [
+        { id: 'bin', name: 'Ribbed Bin', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.02, mirrorX: false, pos: [0, -0.05, 0], rot: [0, 0, 0], size: [0.28, 0.42, 0.28], round: 0.02, slot: 0, color: [0.16, 0.18, 0.22], metal: 0.72, rough: 0.36, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false },
+        { id: 'hood', name: 'Domed Hood', bone: 0, shape: 'sphere', op: 'smooth', scope: 'prev', smoothK: 0.02, mirrorX: false, pos: [0, 0.32, 0], rot: [0, 0, 0], size: [0.28, 0.28, 0.28], round: 0, slot: 0, color: [0.20, 0.22, 0.26], metal: 0.75, rough: 0.32, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false },
+        { id: 'slot_cut', name: 'Trash Slot Cut', bone: 0, shape: 'box', op: 'subtract', scope: 'prev', smoothK: 0.01, mirrorX: false, pos: [0, 0.38, 0.22], rot: [0, 0, 0], size: [0.16, 0.10, 0.14], round: 0.02, slot: 0, color: [0, 0, 0], metal: 0, rough: 0.5, emit: 0, emitColor: [0, 0, 0], useClassTint: false },
+      ]],
+      ['prop_bench',    'Prop: Neon Bench',     14, { id: 'prop', params: { style: 'bench', palette: 'cyan', kind: 'bench', width: 1.10, height: 0.48, depth: 0.38, bayCut: false, trimGlow: 2.2 } }, null],
+      ['prop_vending',  'Prop: Vending Machine',15, { id: 'prop', params: { style: 'vending', palette: 'crimson', kind: 'vending', width: 0.56, height: 1.05, depth: 0.42, bayCut: true, trimGlow: 2.6 } }, null],
+    ].map(([id, name, slot, grammar, prims]) => ({
+      id, name, category: 'prop', targetSlot: slot, overrideGame: false,
+      bones: [{ id: 'root', name: 'Prop Origin', parent: -1, pos: [0, 0, 0] }],
+      ...(grammar ? { grammar } : {}),
+      prims: grammar ? buildFromGrammar(grammar.id, grammar.params) : prims,
+      clips: { idle: { dur: 1.0, loop: true, keys: [], events: [] } },
+    })),
   ];
 }

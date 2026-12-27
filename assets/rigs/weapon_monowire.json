@@ -1,0 +1,152 @@
+{
+  "id": "weapon_monowire",
+  "name": "Monowire Whip",
+  "category": "weapon",
+  "targetSlot": 10,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "spool",
+      "name": "Wrist Spool",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.032,
+        0.04,
+        0.032
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.12,
+        0.14,
+        0.18
+      ],
+      "metal": 0.85,
+      "rough": 0.24,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.2,
+        0.5
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "wire1",
+      "name": "Mono Filament A",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0.02,
+        -0.18,
+        0.14
+      ],
+      "rot": [
+        36,
+        0,
+        -6
+      ],
+      "size": [
+        0.011,
+        0.22,
+        0.011
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.1,
+        0.04,
+        0.08
+      ],
+      "metal": 0.2,
+      "rough": 0.1,
+      "emit": 3.2,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "wire2",
+      "name": "Mono Filament B",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0.04,
+        -0.52,
+        0.28
+      ],
+      "rot": [
+        22,
+        0,
+        4
+      ],
+      "size": [
+        0.01,
+        0.22,
+        0.01
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.1,
+        0.04,
+        0.08
+      ],
+      "metal": 0.2,
+      "rough": 0.1,
+      "emit": 3.4,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

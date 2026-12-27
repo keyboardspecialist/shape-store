@@ -228,7 +228,7 @@
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
   label.fld { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim); }
-  input[type="text"], input[type="number"], select, textarea {
+  input[type="text"], input[type="number"], input[type="search"], select, textarea {
     width: 100%; background: #050811; color: var(--fg); border: 1px solid var(--line2);
     border-radius: 4px; padding: 4px 6px; font-family: inherit; font-size: 11px;
   }
@@ -283,6 +283,7 @@
     </div>
 
     <div class="mode-tabs">
+      <button id="modeGrammar" class="mode-btn" type="button" title="Parametric Shape Grammar Editor">Grammar</button>
       <button id="modeSculpt" class="mode-btn active" type="button">Sculpt</button>
       <button id="modeAnimate" class="mode-btn" type="button">Rig &amp; Animate</button>
     </div>
@@ -290,6 +291,7 @@
     <div class="top-actions">
       <button id="btnUndo" class="btn sm" type="button" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
       <button id="btnRedo" class="btn sm" type="button" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+      <button id="btnImportMesh" class="btn sm gold" type="button" title="Bake an .obj or .glb mesh into a 3D SDF volume on WebGPU">⬆ Import Mesh</button>
       <button id="btnExportWgsl" class="btn sm" type="button" title="Export standalone WGSL snippet">WGSL</button>
       <button id="btnLiveOverride" class="live-toggle" type="button" title="When ON, saving this rig overrides the corresponding slot live in SHAPE//DESCENT">
         <span class="live-dot"></span><span id="liveLabel">Live in Descent: OFF</span>
@@ -305,11 +307,16 @@
         <span>Rig Library (<span id="rigCount">0</span>)</span>
         <button id="btnNewRig" class="btn sm primary" type="button">+ New</button>
       </div>
+      <div style="padding:5px 8px;border-bottom:1px solid var(--line);">
+        <input id="rigSearch" type="search" placeholder="Search 49 rigs (katana, car, visor…)" />
+      </div>
       <div id="rigFilters" class="filter-pills">
         <button class="pill active" data-cat="all" type="button">All</button>
         <button class="pill" data-cat="class" type="button">Classes</button>
         <button class="pill" data-cat="weapon" type="button">Weapons</button>
+        <button class="pill" data-cat="gear" type="button">Gear</button>
         <button class="pill" data-cat="enemy" type="button">Enemies</button>
+        <button class="pill" data-cat="prop" type="button">Props</button>
       </div>
       <div id="rigList" class="rig-list"></div>
 
@@ -325,6 +332,7 @@
         <button class="btn sm" data-add="torus" type="button">+Tor</button>
         <button class="btn sm" data-add="cone" type="button">+Cone</button>
         <button class="btn sm" data-add="prism" type="button">+Prm</button>
+        <button class="btn sm gold" id="btnAddVol" type="button" title="Add baked .sdf3d mesh volume">+Mesh</button>
         <button class="btn sm hot" data-cut="box" type="button" title="Add Smooth Subtract box cutter on selected part">−Cut Box</button>
         <button class="btn sm hot" data-cut="cylinder" type="button" title="Add Smooth Subtract cylinder cutter on selected part">−Cut Cyl</button>
       </div>
@@ -435,21 +443,71 @@
       <div class="row2">
         <label class="fld">Category
           <select id="newRigCat">
-            <option value="class">Class Character</option>
             <option value="weapon">Weapon</option>
+            <option value="gear">Gear / Armor</option>
+            <option value="prop">Street Prop</option>
+            <option value="class">Class Character</option>
             <option value="enemy">Enemy / Boss</option>
           </select>
         </label>
         <label class="fld">Target Game Slot #
-          <input id="newRigSlot" type="number" min="0" max="15" value="1" />
+          <input id="newRigSlot" type="number" min="0" max="16" value="1" />
         </label>
       </div>
+      <label class="fld">Start from Shape Grammar (Optional)
+        <select id="newRigGrammar">
+          <option value="blade">Melee Blade (Katana / Cleaver / Glaive)</option>
+          <option value="firearm">Cyber Firearm (Pistol / SMG / Shotgun / Railgun)</option>
+          <option value="heavy_melee">Heavy Melee (Axe / Maul / Baton)</option>
+          <option value="helmet">Helmet / Headgear (Visor / Oni Mask / Hood)</option>
+          <option value="armor">Armor / Shield (Exo-Rig / Trench / Riot Shield)</option>
+          <option value="prop">Street Prop (Car / Vending / Terminal / Bench)</option>
+          <option value="character">Character / Mech (Humanoid / Drone / Spider)</option>
+          <option value="">Empty (Single Box)</option>
+        </select>
+      </label>
       <div style="font-size:10px;color:var(--dim);">
-        Slots: Classes `0=Ronin, 1=Netrunner, 2=Gunslinger, 3=NetSec` · Weapons `1..10` (`1=Katana, 8=Shotgun`) · Enemies `0=Humanoid, 1=Drone, 2=Spider, 3=Boss`
+        Slots: Classes `0..3` · Weapons `1..10` · Gear `1..5 Head, 6..10 Body, 11..16 Offhand` · Enemies `0..3` · Props `1..15`
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
         <button id="btnCancelNew" class="btn" type="button">Cancel</button>
         <button id="btnConfirmNew" class="btn primary" type="button">Create Rig</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Mesh -> 3D SDF Volume Modal -->
+  <div id="modalMesh" class="modal-bg">
+    <div class="modal" style="width:480px;">
+      <h3>MESH → 3D SDF VOLUME BAKER (WEBGPU COMPUTE)</h3>
+      <div id="meshDropZone" style="border:1.5px dashed var(--cyan);border-radius:6px;padding:14px;text-align:center;background:#040812;cursor:pointer;">
+        <div style="color:var(--cyan);font-weight:700;margin-bottom:4px;">Drop .OBJ or .GLB file here — or click to browse</div>
+        <div id="meshFileLabel" style="font-size:10px;color:var(--dim);">Supports textured GLB (glTF 2.0) &amp; OBJ with vertex colors · Handles non-watertight AI meshes</div>
+        <input id="meshFileInput" type="file" accept=".obj,.glb" style="display:none;" />
+      </div>
+      <div class="row2">
+        <label class="fld">Volume ID (saved in assets/sdf/)<input id="meshVolId" type="text" placeholder="cyber_helmet" /></label>
+        <label class="fld">SDF Resolution
+          <select id="meshRes">
+            <option value="48">48³ (Fast · ~110 KB gz)</option>
+            <option value="64" selected>64³ (Sharp · ~220 KB gz)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label class="fld">Attach to Bone<select id="meshBone"></select></label>
+        <label class="fld">Initial Size (m)<input id="meshScale" type="number" step="0.05" min="0.05" max="2.5" value="0.32" /></label>
+      </div>
+      <div style="height:8px;background:#04070f;border:1px solid var(--line);border-radius:99px;overflow:hidden;">
+        <div id="meshProgBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--cyan),var(--hot));transition:width 0.08s;"></div>
+      </div>
+      <div id="meshStatus" style="font-size:10px;color:var(--dim);">Select a mesh or try the built-in test mesh to bake on your GPU.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px;">
+        <button id="btnDemoMesh" class="btn sm" type="button">Use Demo Mesh</button>
+        <div style="display:flex;gap:8px;">
+          <button id="btnCancelMesh" class="btn" type="button">Close</button>
+          <button id="btnBakeMesh" class="btn gold" type="button" disabled>⚡ Bake &amp; Add to Rig</button>
+        </div>
       </div>
     </div>
   </div>

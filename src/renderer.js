@@ -12,6 +12,8 @@
 //   final     - 1-tap native or 5-tap Catmull-Rom upscale, bloom, exposure, tonemap
 import { SHADER_PRIMARY, SHADER_SHADOW, SHADER_SECONDARY } from './shader.js';
 import { TEMPORAL, DENOISE_H, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
+import { createVolumeAtlas } from './sdf/volume_atlas.js';
+import { createTextureAtlas } from './sdf/tex_atlas.js';
 
 export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 + 9 + 2 more
 const U_VEC4S = UNIFORM_VEC4S + 7 + 9 + 2;
@@ -25,7 +27,7 @@ const GRID_V4 = 32; // 64 cells x 2 u32 = 32 vec4f
 const COOP_V4 = MAX_COOP_EXTRA * 6;
 const ACGRID_V4_COUNT = 128; // 64 cells x 8 u32 (256-bit mask per cell) = 128 vec4f
 const SHMASK_V4_COUNT = 2;   // 8 u32 (256-bit shadow-caster mask) = 2 vec4f
-const RIG_HDR_V4_COUNT = 96;   // 48 runtime SDF rig slots x 2 vec4f
+const RIG_HDR_V4_COUNT = 136;  // 68 runtime SDF rig slots x 2 vec4f
 const RIG_PRIM_V4_COUNT = 2048; // 512 runtime SDF primitives x 4 vec4f (64B each)
 const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT + RIG_HDR_V4_COUNT + RIG_PRIM_V4_COUNT;
 
@@ -96,7 +98,13 @@ export async function createRenderer(canvas) {
   const F = GPUShaderStage.FRAGMENT;
   const bgl = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: F, buffer: { type: 'uniform' } }]
-      .concat([1, 2, 3, 4, 5, 6, 7, 8].map((b) => ({ binding: b, visibility: F, buffer: { type: 'read-only-storage' } }))),
+      .concat([1, 2, 3, 4, 5, 6, 7, 8].map((b) => ({ binding: b, visibility: F, buffer: { type: 'read-only-storage' } })))
+      .concat([
+        { binding: 9, visibility: F, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 10, visibility: F, sampler: { type: 'filtering' } },
+        { binding: 11, visibility: F, texture: { sampleType: 'float', viewDimension: '2d-array' } },
+        { binding: 12, visibility: F, sampler: { type: 'filtering' } },
+      ]),
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
   const HDR = 'rgba16float';
@@ -160,6 +168,28 @@ export async function createRenderer(canvas) {
   let pickBusy = false;
   let buffers = [];
   let bindGroup = null;
+  const volumeAtlas = createVolumeAtlas(device);
+  const textureAtlas = createTextureAtlas(device);
+  let boundAtlasVer = -1;
+  let boundTexVer = -1;
+
+  function rebuildSceneBindGroup() {
+    if (!buffers.length) return;
+    boundAtlasVer = volumeAtlas.version;
+    boundTexVer = textureAtlas.version;
+    bindGroup = device.createBindGroup({
+      layout: bgl,
+      entries: [{ binding: 0, resource: { buffer: uniformBuf } }]
+        .concat(buffers.map((b, i) => ({ binding: i + 1, resource: { buffer: b } })))
+        .concat([
+          { binding: 8, resource: { buffer: actorBuf } },
+          { binding: 9, resource: volumeAtlas.view },
+          { binding: 10, resource: volumeAtlas.sampler },
+          { binding: 11, resource: textureAtlas.view },
+          { binding: 12, resource: textureAtlas.sampler },
+        ]),
+    });
+  }
 
   const DLIGHT_OFF = MAX_ACTORS * 6 * 16;
   const CRATER_OFF = (MAX_ACTORS * 6 + MAX_DLIGHTS * 2) * 16;
@@ -208,13 +238,8 @@ export async function createRenderer(canvas) {
         device.queue.writeBuffer(buf, 0, data.buffer, data.byteOffset, data.byteLength);
       }
     }
-    if (changed) {
-      bindGroup = device.createBindGroup({
-        layout: bgl,
-        entries: [{ binding: 0, resource: { buffer: uniformBuf } }]
-          .concat(buffers.map((b, i) => ({ binding: i + 1, resource: { buffer: b } })))
-          .concat([{ binding: 8, resource: { buffer: actorBuf } }]),
-      });
+    if (changed || boundAtlasVer !== volumeAtlas.version || boundTexVer !== textureAtlas.version) {
+      rebuildSceneBindGroup();
     }
     crGridMeta.fill(0);
     dlGridMeta.fill(0);
@@ -503,6 +528,7 @@ export async function createRenderer(canvas) {
 
   function render(uniforms, pick) {
     if (!bindGroup) return;
+    if (boundAtlasVer !== volumeAtlas.version || boundTexVer !== textureAtlas.version) rebuildSceneBindGroup();
     const maxDim = device.limits.maxTextureDimension2D || 4096;
     const rawW = Math.round(canvas.width * state.scale);
     const rawH = Math.round(canvas.height * state.scale);
@@ -628,7 +654,7 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, render,
+    device, volumeAtlas, textureAtlas, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },

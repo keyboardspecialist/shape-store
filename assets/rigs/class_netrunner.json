@@ -893,6 +893,7 @@
       "bone": 2,
       "shape": "cylinder",
       "op": "smoothSub",
+      "scope": "prev",
       "smoothK": 0.015,
       "mirrorX": false,
       "pos": [
@@ -925,8 +926,7 @@
         0.85,
         0.91
       ],
-      "useClassTint": false,
-      "scope": "prev"
+      "useClassTint": false
     },
     {
       "id": "halo",

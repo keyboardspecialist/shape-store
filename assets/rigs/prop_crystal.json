@@ -1,0 +1,70 @@
+{
+  "id": "prop_crystal",
+  "name": "Prop: Data Crystal",
+  "category": "prop",
+  "targetSlot": 8,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "shard",
+      "name": "Crystal Shard",
+      "bone": 0,
+      "shape": "prism",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0
+      ],
+      "rot": [
+        10,
+        18,
+        8
+      ],
+      "size": [
+        0.32,
+        0.65,
+        0.32
+      ],
+      "round": 0.01,
+      "slot": 7,
+      "color": [
+        0.08,
+        0.24,
+        0.32
+      ],
+      "metal": 0.3,
+      "rough": 0.12,
+      "emit": 2.2,
+      "emitColor": [
+        0.05,
+        0.88,
+        1
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

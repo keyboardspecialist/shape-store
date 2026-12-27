@@ -1,0 +1,152 @@
+{
+  "id": "prop_cart",
+  "name": "Prop: Cargo Cart",
+  "category": "prop",
+  "targetSlot": 7,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "bed",
+      "name": "Cart Tub",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.08,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.56,
+        0.26,
+        0.36
+      ],
+      "round": 0.03,
+      "slot": 0,
+      "color": [
+        0.2,
+        0.16,
+        0.12
+      ],
+      "metal": 0.45,
+      "rough": 0.52,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.6,
+        0.2
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "cut",
+      "name": "Tub Hollow",
+      "bone": 0,
+      "shape": "box",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.22,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.49,
+        0.24,
+        0.29
+      ],
+      "round": 0.01,
+      "slot": 0,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 0.5,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.6,
+        0.2
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "wheels",
+      "name": "Cart Wheels",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0.22,
+        -0.26,
+        0.34
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.18,
+        0.05,
+        0.18
+      ],
+      "round": 0.01,
+      "slot": 0,
+      "color": [
+        0.08,
+        0.08,
+        0.1
+      ],
+      "metal": 0.6,
+      "rough": 0.4,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.6,
+        0.2
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

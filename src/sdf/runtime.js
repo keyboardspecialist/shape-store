@@ -3,23 +3,38 @@
 // into the renderer's GPU storage buffer each frame (animated players + weapons + enemies).
 import {
   RIG_MAX_SLOTS, RIG_MAX_PRIMS,
-  RIG_SLOT_PLAYERS, RIG_SLOT_WEAPONS, RIG_SLOT_ENEMIES,
+  RIG_SLOT_PLAYERS, RIG_SLOT_WEAPONS, RIG_SLOT_ENEMIES, RIG_SLOT_GEAR, RIG_SLOT_PROPS, RIG_SLOT_LOOT,
   sampleClipPose, proceduralPose, blendPoses, packRigPrimitives,
 } from './rig.js';
+import { buildLootVisual } from './loot_sdf.js';
 
 export function createRigRuntime() {
-  const hdrF32 = new Float32Array(RIG_MAX_SLOTS * 8);  // 48 slots x 2 vec4f
+  const hdrF32 = new Float32Array(RIG_MAX_SLOTS * 8);  // 68 slots x 2 vec4f
   const primF32 = new Float32Array(RIG_MAX_PRIMS * 16); // 512 prims x 4 vec4f
 
   const classRigs = new Map();  // classIdx (0..3) -> rig
   const weaponRigs = new Map(); // weaponLook (1..10) -> rig
   const enemyRigs = new Map();  // enemyActorType (0..3) -> rig
+  const gearRigs = new Map();   // gearSlot (1..16: head 1..5, body 6..10, offhand 11..16) -> rig
+  const propRigs = new Map();   // propShape (1..15) -> rig
+  const lootCache = new Map();  // cacheKey -> { rig } | null
+  let lastLootSig = '';
   let hasAnyOverride = false;
   let dirtyStatic = true;
   let uploadedOnce = false;
+  let volSlotMap = null;
+  let texSlotMap = null;
 
-  async function load() {
+  async function load(volumeAtlas = null, textureAtlas = null) {
     try {
+      if (volumeAtlas) {
+        await volumeAtlas.loadIndex();
+        volSlotMap = volumeAtlas.slotMap;
+      }
+      if (textureAtlas) {
+        await textureAtlas.loadIndex();
+        texSlotMap = textureAtlas.slotMap;
+      }
       const r = await fetch('assets/rigs/index.json', { cache: 'no-store' });
       if (!r.ok) return;
       const data = await r.json();
@@ -27,6 +42,8 @@ export function createRigRuntime() {
       classRigs.clear();
       weaponRigs.clear();
       enemyRigs.clear();
+      gearRigs.clear();
+      propRigs.clear();
       await Promise.all(entries.map(async (e) => {
         try {
           const rr = await fetch(e.file, { cache: 'no-store' });
@@ -36,10 +53,12 @@ export function createRigRuntime() {
           const slot = rig.targetSlot | 0;
           if (rig.category === 'class' && slot >= 0 && slot <= 3) classRigs.set(slot, rig);
           else if (rig.category === 'weapon' && slot >= 1 && slot <= 10) weaponRigs.set(slot, rig);
-          else if (rig.category === 'enemy' && slot >= 0 && slot <= 15) enemyRigs.set(slot, rig);
+          else if (rig.category === 'enemy' && slot >= 0 && slot <= 3) enemyRigs.set(slot, rig);
+          else if (rig.category === 'gear' && slot >= 1 && slot <= 16) gearRigs.set(slot, rig);
+          else if (rig.category === 'prop' && slot >= 1 && slot <= 15) propRigs.set(slot, rig);
         } catch (_) { /* skip bad rig */ }
       }));
-      hasAnyOverride = classRigs.size > 0 || weaponRigs.size > 0 || enemyRigs.size > 0;
+      hasAnyOverride = classRigs.size > 0 || weaponRigs.size > 0 || enemyRigs.size > 0 || gearRigs.size > 0 || propRigs.size > 0;
       dirtyStatic = true;
     } catch (_) { /* no rigs directory yet */ }
   }
@@ -56,10 +75,39 @@ export function createRigRuntime() {
     hdrF32[o + 7] = 0;
   }
 
-  // Call once per frame in Descent render loop; uploads only when custom rigs are active!
+  function getCachedLootRig(it) {
+    if (!it) return null;
+    const key = `${it.id || ''}:${it.vseed || 0}:${it.rarity | 0}:${it.look | 0}:${it.kind || ''}`;
+    if (lootCache.has(key)) return lootCache.get(key);
+    const vis = buildLootVisual(it);
+    const rig = vis ? vis.rig : null;
+    if (lootCache.size > 128) lootCache.clear();
+    lootCache.set(key, rig);
+    return rig;
+  }
+
+  // Call once per frame in Descent render loop; skips GPU upload when nothing changed!
   function update(renderer, players, simTime) {
     if (!renderer || !renderer.setRigBuffer) return;
-    if (!hasAnyOverride) {
+
+    // Build compact signature of equipped procedural loot across P1..P4
+    const np = Math.min(4, players ? players.length : 0);
+    let lootSig = `${texSlotMap ? texSlotMap.size : 0}|`;
+    let hasLoot = false;
+    for (let pi = 0; pi < np; pi++) {
+      const eq = players[pi]?.eq;
+      if (!eq) { lootSig += '----;'; continue; }
+      for (const sk of ['weapon', 'head', 'body', 'offhand']) {
+        const it = eq[sk];
+        if (it) { hasLoot = true; lootSig += `${it.id || ''}:${it.vseed || 0}:${it.rarity | 0},`; }
+        else lootSig += ',';
+      }
+      lootSig += ';';
+    }
+
+    const needsAnim = classRigs.size > 0 || enemyRigs.size > 0;
+    const lootChanged = lootSig !== lastLootSig;
+    if (!hasAnyOverride && !hasLoot) {
       if (!uploadedOnce) {
         hdrF32.fill(0);
         renderer.setRigBuffer(hdrF32, primF32, 0);
@@ -67,13 +115,12 @@ export function createRigRuntime() {
       }
       return;
     }
+    if (uploadedOnce && !needsAnim && !dirtyStatic && !lootChanged) return;
 
-    // Always fast-repack animated players + static weapons/enemies into contiguous prim buffer
     hdrF32.fill(0);
     let cursor = 0;
 
     // 1. Live animated players (slots 0..3)
-    const np = Math.min(4, players ? players.length : 0);
     for (let pi = 0; pi < np; pi++) {
       const p = players[pi];
       if (!p) continue;
@@ -98,35 +145,68 @@ export function createRigRuntime() {
         pose = blendPoses(pose, atkPose, Math.min(1, swing * 3.0));
       }
 
-      const res = packRigPrimitives(rig, pose, primF32, cursor * 16, RIG_MAX_PRIMS - cursor);
+      const res = packRigPrimitives(rig, pose, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
       writeHeader(RIG_SLOT_PLAYERS + pi, cursor, res.count, res.bound);
       cursor += res.count;
     }
 
     // 2. Custom weapons (slots 4..13 for gw 1..10)
     for (const [gw, rig] of weaponRigs.entries()) {
-      const res = packRigPrimitives(rig, {}, primF32, cursor * 16, RIG_MAX_PRIMS - cursor);
+      const res = packRigPrimitives(rig, {}, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
       writeHeader(RIG_SLOT_WEAPONS + (gw - 1), cursor, res.count, res.bound);
       cursor += res.count;
     }
 
-    // 3. Custom enemies (slots 14..29)
+    // 3. Custom enemies (slots 14..17)
     for (const [ety, rig] of enemyRigs.entries()) {
       const pose = rig.clips?.idle ? sampleClipPose(rig, 'idle', simTime) : {};
-      const res = packRigPrimitives(rig, pose, primF32, cursor * 16, RIG_MAX_PRIMS - cursor);
+      const res = packRigPrimitives(rig, pose, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
       writeHeader(RIG_SLOT_ENEMIES + ety, cursor, res.count, res.bound);
       cursor += res.count;
+    }
+
+    // 4. Custom gear pieces (slots 18..33 for head 1..5, body 6..10, offhand 11..16)
+    for (const [gSlot, rig] of gearRigs.entries()) {
+      const res = packRigPrimitives(rig, {}, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
+      writeHeader(RIG_SLOT_GEAR + (gSlot - 1), cursor, res.count, res.bound);
+      cursor += res.count;
+    }
+
+    // 5. Custom street props (slots 34..48 for propShape 1..15)
+    for (const [pSlot, rig] of propRigs.entries()) {
+      const res = packRigPrimitives(rig, {}, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
+      writeHeader(RIG_SLOT_PROPS + (pSlot - 1), cursor, res.count, res.bound);
+      cursor += res.count;
+    }
+
+    // 6. Per-player procedural loot grammar + textured rigs (slots 49..64)
+    const lootKeys = ['weapon', 'head', 'body', 'offhand'];
+    for (let pi = 0; pi < np; pi++) {
+      const eq = players[pi]?.eq;
+      if (!eq) continue;
+      for (let k = 0; k < 4; k++) {
+        const it = eq[lootKeys[k]];
+        if (!it) continue;
+        const rig = getCachedLootRig(it);
+        if (!rig) continue;
+        const res = packRigPrimitives(rig, {}, primF32, cursor * 16, RIG_MAX_PRIMS - cursor, volSlotMap, texSlotMap);
+        if (res.count > 0) {
+          writeHeader(RIG_SLOT_LOOT + pi * 4 + k, cursor, res.count, res.bound);
+          cursor += res.count;
+        }
+      }
     }
 
     renderer.setRigBuffer(hdrF32, primF32, cursor);
     uploadedOnce = true;
     dirtyStatic = false;
+    lastLootSig = lootSig;
   }
 
   return {
     load,
     update,
     hasOverrides: () => hasAnyOverride,
-    counts: () => ({ classes: classRigs.size, weapons: weaponRigs.size, enemies: enemyRigs.size }),
+    counts: () => ({ classes: classRigs.size, weapons: weaponRigs.size, enemies: enemyRigs.size, gear: gearRigs.size, props: propRigs.size }),
   };
 }

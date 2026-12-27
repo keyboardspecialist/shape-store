@@ -52,14 +52,15 @@ export function installLevelRules(G) {
     const L = s.attr.theme;
     const corr = s.attr.zone === 'corridor';
     const pat = corr ? L.corridorFloor : L.floor;
-    s.box('floor', { color: L.floorColor, floorPattern: pat, wet: L.wet, emit: pat === 'polished' ? 3 : pat === 'hex' ? 1.4 : 1.5 });
+    const emit = pat === 'polished' ? 3 : pat === 'marble' ? 2.2 : pat === 'hex' ? 1.4 : pat === 'cobble' ? 1.2 : 1.5;
+    s.box('floor', { color: L.floorColor, floorPattern: pat, wet: L.wet, emit });
     if (corr) {
       // corridor lighting every three tiles
       s.top().eachCell((c) => c.light(L.light, 9, 0.7, [c.w / 2, 2.8, c.d / 2]), 3 * T);
     }
   });
 
-  // ------------------------------------------------------------- walls
+  // ------------------------------------------------------------- walls & pillars
   G.rule('Wall', (s) => {
     const L = s.attr.theme;
     const cut = s.attr.cut;
@@ -73,12 +74,81 @@ export function installLevelRules(G) {
     s.at(0, h, -0.08, s.w, 0.18, THICK + 0.16).box('metal', { color: L.trim });
     s.eachCell((c) => themed('WallDeco', c), T, h);
   });
-  G.rule('Pillar', (s) => {
+
+  G.rule('Pillar', (s) => themed('Pillar', s));
+  G.rule('Pillar_default', (s) => {
     const L = s.attr.theme;
     const h = s.attr.cut ? CUT : WALL;
     s.extrude(h).box(L.wall, { color: wallColor(s), pattern: L.wallPattern });
     if (s.attr.cut) s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 });
     else s.at(-0.08, h, -0.08, s.w + 0.16, 0.18, s.d + 0.16).box('metal', { color: L.trim });
+  });
+  G.rule('Pillar_drains', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'brick' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Iron culvert corner plinth & bolted pipe-flange collars
+    s.at(-0.08, 0, -0.08, s.w + 0.16, 0.55, s.d + 0.16).box('metal', { color: '#2b302b', pattern: 'rust' });
+    s.at(-0.06, 1.5, -0.06, s.w + 0.12, 0.16, s.d + 0.12).box('metal', { color: '#3e443d', pattern: 'rust' });
+    s.at(-0.06, 3.3, -0.06, s.w + 0.12, 0.18, s.d + 0.12).box('metal', { color: '#3e443d', pattern: 'rust' });
+    s.at(-0.1, h, -0.1, s.w + 0.2, 0.2, s.d + 0.2).box('metal', { color: L.trim });
+  });
+  G.rule('Pillar_market', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'corrugated' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Lacquered timber/steel bazaar corner post + warm cap ring
+    s.at(-0.07, 0, -0.07, s.w + 0.14, 0.7, s.d + 0.14).box('metal', { color: '#3c2622' });
+    s.at(-0.06, 2.7, -0.06, s.w + 0.12, 0.14, s.d + 0.12).box('metal', { color: '#6a2a24' });
+    s.at(-0.1, h, -0.1, s.w + 0.2, 0.2, s.d + 0.2).box('metal', { color: L.trim });
+    s.at(-0.05, 3.6, -0.05, s.w + 0.1, 0.06, s.d + 0.1).neon(neonOf(s, 2), { emit: 2.0 });
+  });
+  G.rule('Pillar_vault', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'circuit' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Precision beveled obsidian monolith pier with vertical fiber busbar
+    s.at(-0.08, 0, -0.08, s.w + 0.16, 0.35, s.d + 0.16).box('metal', { color: '#10141c', pattern: 'panels' });
+    s.at(-0.04, 0.35, s.d / 2 - 0.03, s.w + 0.08, h - 0.65, 0.06).neon(neonOf(s, 0), { emit: 1.9 });
+    s.at(-0.1, h - 0.14, -0.1, s.w + 0.2, 0.32, s.d + 0.2).box('metal', { color: L.trim });
+  });
+  G.rule('Pillar_foundry', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'panels' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Heavy steel I-beam corner stanchion with hazard bumper base
+    s.at(-0.09, 0, -0.09, s.w + 0.18, 0.62, s.d + 0.18).box('metal', { pattern: 'hazard' });
+    s.at(-0.07, 3.6, -0.07, s.w + 0.14, 0.28, s.d + 0.14).box('metal', { color: '#38332e', pattern: 'rust' });
+    s.at(-0.11, h, -0.11, s.w + 0.22, 0.22, s.d + 0.22).box('metal', { color: L.trim });
+  });
+  G.rule('Pillar_arcology', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'ceramic' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Fluted white-stone & brushed-chrome colonnade corner pillar with capital
+    s.at(-0.08, 0, -0.08, s.w + 0.16, 0.42, s.d + 0.16).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+    s.at(-0.04, 0.42, -0.04, 0.08, h - 0.85, 0.08).box('metal', { color: '#cfd4d8' });
+    s.at(s.w - 0.04, 0.42, s.d - 0.04, 0.08, h - 0.85, 0.08).box('metal', { color: '#cfd4d8' });
+    s.at(-0.1, h - 0.32, -0.1, s.w + 0.2, 0.16, s.d + 0.2).box('metal', { color: '#c0c5ca' });
+    s.at(-0.08, h - 0.14, -0.08, s.w + 0.16, 0.05, s.d + 0.16).neon(neonOf(s, 0), { emit: 1.7 });
+    s.at(-0.12, h, -0.12, s.w + 0.24, 0.18, s.d + 0.24).box('metal', { color: '#9ea4aa', pattern: 'ceramic' });
+  });
+  G.rule('Pillar_chapel', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'ribbed' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.6 }); return; }
+    // Tiered Gothic stone corner pier with warm candle niche collar & spire cap
+    s.at(-0.1, 0, -0.1, s.w + 0.2, 0.55, s.d + 0.2).box('metal', { color: '#1b1521', pattern: 'ribbed' });
+    s.at(-0.06, 1.55, -0.06, s.w + 0.12, 0.14, s.d + 0.12).box('metal', { color: '#2e2436' });
+    s.at(-0.03, 1.7, -0.03, s.w + 0.06, 0.08, s.d + 0.06).neon('#ffb05a', { emit: 2.2 });
+    s.at(-0.1, h - 0.12, -0.1, s.w + 0.2, 0.26, s.d + 0.2).box('metal', { color: L.trim });
+    s.at(-0.04, h + 0.14, -0.04, s.w + 0.08, 0.52, s.d + 0.08).prism('metal', { color: '#241c2c', pattern: 'ribbed' });
   });
 
   // wall decoration: one cell is a [T, h, 0] piece of the inner wall face (room side is -z)
@@ -86,90 +156,148 @@ export function installLevelRules(G) {
   G.rule('WallDeco_default', (c) => {
     if (c.attr.zone === 'corridor' && c.ix % 3 === 1) inner(c, c.w / 2 - 0.3, 3.0, 0.6, 0.15, 0.15).neon(c.attr.theme.light, { emit: 2.5 });
   });
+
+  // DRAINS: ribbed culvert buttresses, twin bolted overhead storm pipes with flange rings & drip grates (0 holos)
   G.rule('WallDeco_drains', (c) => {
     const L = c.attr.theme;
-    // a pipe runs the length of the wall; stained water line; green strip lights
-    inner(c, 0, 3.3, c.w, 0.36, 0.36).cyl('metal', { axis: 'x', color: '#4a5048' });
-    if (c.ix % 4 === 0) inner(c, 0.1, 0, 0.3, 3.3, 0.3).cyl('metal', { color: '#3a403a' });
-    if (c.chance(0.35)) inner(c, 0.4, 0.25, c.w - 0.8, 0.06, 0.06).neon(neonOf(c, 0), { emit: 2.5 });
-    if (c.chance(0.14)) {
-      const hc = neonOf(c, 0);
-      inner(c, c.w / 2 - 0.55, 1.5, 1.1, 1.1, 0.14).box('holo', { color: hc, emit: 1.7, p0: holoSeed(c) });
+    // Twin overhead storm pipes along wall
+    inner(c, 0, 3.55, c.w, 0.34, 0.34).cyl('metal', { axis: 'x', color: '#4c524a', pattern: 'rust' });
+    inner(c, 0, 3.12, c.w, 0.2, 0.2).cyl('metal', { axis: 'x', color: '#39403a' });
+    // Bolted flange collars & culvert buttress pier every 2nd bay
+    if (c.ix % 2 === 0) {
+      inner(c, 0, 0, 0.36, 3.6, 0.24).box('metal', { color: '#2e342f', pattern: 'brick' });
+      inner(c, 0, 3.35, 0.38, 0.65, 0.4).box('metal', { color: '#383e38', pattern: 'rust' }); // arched corbel bracket
+      inner(c, c.w * 0.5 - 0.07, 3.49, 0.14, 0.46, 0.44).cyl('metal', { axis: 'x', color: '#2c302c' }); // pipe flange ring
     }
-    if (c.attr.zone === 'corridor' && c.ix % 3 === 1) inner(c, c.w / 2 - 0.25, 2.6, 0.5, 0.2, 0.2).neon(L.light, { emit: 2.5 });
+    // Recessed wall drip grate with subtle toxic seepage strip
+    if (c.chance(0.32)) {
+      inner(c, 0.9, 0.12, 1.2, 0.72, 0.1).box('dark');
+      for (let i = 0; i < 3; i++) inner(c, 1.05 + i * 0.38, 0.16, 0.08, 0.64, 0.14).box('metal', { color: '#454c44', pattern: 'rust' });
+      inner(c, 0.92, 0.08, 1.16, 0.05, 0.14).neon(neonOf(c, 0), { emit: 2.0 });
+    } else if (c.chance(0.28)) {
+      inner(c, 0.55, 0.22, c.w - 1.1, 0.06, 0.06).neon(neonOf(c, 0), { emit: 2.2 });
+    }
+    if (c.attr.zone === 'corridor' && c.ix % 3 === 1) {
+      inner(c, c.w / 2 - 0.26, 2.55, 0.52, 0.22, 0.22).neon(L.light, { emit: 2.4 });
+    }
   });
+
+  // MARKET: slanted corrugated shop awnings with steel brackets, warm lantern festoon wires, painted signboards (<= 0.04 holos)
   G.rule('WallDeco_market', (c) => {
     const L = c.attr.theme;
-    if (c.chance(0.5)) inner(c, 0.25, 0, c.w - 0.5, 2.4, 0.12).box('metal', { color: c.choose(['#6a4a3a', '#3a4a5a', '#5a3a4a']), pattern: 'corrugated' });
-    if (c.chance(0.24)) {
-      const hc = neonOf(c);
-      if (c.chance(0.4)) {
-        // Wall-mounted translucent round holo column
-        inner(c, c.w / 2 - 0.36, 1.35, 0.72, 2.1, 0.72).cyl('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
-        inner(c, c.w / 2 - 0.4, 1.28, 0.8, 0.08, 0.8).cyl('neon', { color: hc, emit: 2.4 });
-      } else {
-        // Floating translucent market holo banner
-        inner(c, 0.35, 2.35, c.w - 0.7, 1.35, 0.16).box('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
-      }
-    } else if (c.chance(0.32)) {
-      inner(c, 0.4, 3.0, c.w - 0.8, 0.7, 0.15).box('sign', { color: neonOf(c), emit: 2.2 });
+    // Lower storefront panel or corrugated shutter bay
+    if (c.chance(0.5)) {
+      const pat = c.chance(0.45) ? 'brick' : 'corrugated';
+      inner(c, 0.22, 0, c.w - 0.44, 2.35, 0.12).box('metal', { color: c.choose(['#6a4838', '#3c4856', '#5a3a46', '#5c4c34']), pattern: pat });
     }
-    // string lights along the top
-    for (let i = 0; i < 4; i++) inner(c, 0.3 + i * 0.75, 3.9 - (i % 2) * 0.12, 0.12, 0.12, 0.12).neon(neonOf(c, i + c.ix), { emit: 3 });
+    // Stepped corrugated shop awning overhang with steel support struts
+    if (c.chance(0.42)) {
+      const awnCol = c.choose(['#8a2e38', '#2a6266', '#8a6428', '#6a3c2a']);
+      inner(c, 0.12, 2.74, c.w - 0.24, 0.1, 0.34).box('metal', { color: awnCol, pattern: 'corrugated' });
+      inner(c, 0.12, 2.6, c.w - 0.24, 0.1, 0.58).box('metal', { color: awnCol, pattern: 'corrugated' });
+      c.seg([0.28, 2.15, -0.04], [0.28, 2.6, -0.5], 0.03, 'dark');
+      c.seg([c.w - 0.28, 2.15, -0.04], [c.w - 0.28, 2.6, -0.5], 0.03, 'dark');
+    }
+    // Painted physical shop signboard (rare 0.04 focal holo only!)
+    if (c.chance(0.04)) {
+      const hc = neonOf(c);
+      inner(c, 0.45, 2.95, c.w - 0.9, 1.0, 0.14).box('holo', { color: hc, emit: 2.1, p0: holoSeed(c) });
+    } else if (c.chance(0.32)) {
+      inner(c, 0.42, 3.05, c.w - 0.84, 0.66, 0.14).box('sign', { color: neonOf(c), emit: 2.2 });
+    }
+    // Overhead festoon wire + warm hanging bazaar lanterns
+    c.seg([0, 4.02, -0.22], [c.w / 2, 3.82, -0.26], 0.02, 'dark');
+    c.seg([c.w / 2, 3.82, -0.26], [c.w, 4.02, -0.22], 0.02, 'dark');
+    inner(c, c.w * 0.28 - 0.1, 3.68, 0.2, 0.24, 0.2).sphere('neon', { color: neonOf(c, c.ix), emit: 2.8 });
+    inner(c, c.w * 0.72 - 0.1, 3.68, 0.2, 0.24, 0.2).sphere('neon', { color: neonOf(c, c.ix + 2), emit: 2.8 });
     if (c.ix % 3 === 1) c.light(L.light, 7, 0.5, [c.w / 2, 3.4, -1]);
   });
+
+  // VAULT: deep recessed monolith wall pilasters with glowing vertical fiber busbars & recessed telemetry screens (0 holos)
   G.rule('WallDeco_vault', (c) => {
-    inner(c, 0, 0, 0.08, c.h, 0.1).neon(neonOf(c, 0), { emit: 2.2 });
-    if (c.chance(0.24)) {
-      const hc = neonOf(c, 0);
-      if (c.chance(0.45)) {
-        // Wall-mounted floating holo data orb
-        inner(c, c.w / 2 - 0.48, 1.9, 0.96, 0.96, 0.96).sphere('holo', { color: hc, emit: 2.2, p0: holoSeed(c, [0, 2, 4]) });
-      } else {
-        inner(c, 0.55, 1.6, 1.9, 1.25, 0.12).box('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
-      }
-    } else if (c.chance(0.25)) {
-      inner(c, 0.7, 1.4, 1.6, 0.9, 0.08).box('screen', { color: neonOf(c, 0), emit: 1.6 });
+    const nc = neonOf(c, 0);
+    // Deep chamfered monolith pilaster with inlaid fiber busbar
+    inner(c, 0, 0, 0.34, c.h, 0.24).box('metal', { color: '#141924', pattern: 'panels' });
+    inner(c, 0.13, 0.25, 0.07, c.h - 0.5, 0.27).neon(nc, { emit: 2.1 });
+    // High overhead shielded data conduit channel
+    inner(c, 0.34, 3.82, c.w - 0.34, 0.26, 0.22).box('metal', { color: '#10151f', pattern: 'circuit' });
+    // Recessed telemetry screen or circuit data bus bay
+    if (c.chance(0.28)) {
+      inner(c, 0.65, 1.35, 1.75, 1.05, 0.12).box('metal', { color: '#0f131c' });
+      inner(c, 0.75, 1.45, 1.55, 0.85, 0.15).box('screen', { color: nc, emit: 1.7 });
+    } else if (c.chance(0.35)) {
+      inner(c, 0.6, 0.9, 1.85, 2.4, 0.08).box('metal', { color: '#151c29', pattern: 'circuit' });
+      inner(c, 0.7, 2.05, 1.65, 0.05, 0.11).neon(neonOf(c, 1), { emit: 1.6 });
     }
     if (c.attr.zone === 'corridor' && c.ix % 3 === 1) c.light(c.attr.theme.light, 8, 0.6, [c.w / 2, 3, -1]);
   });
+
+  // FOUNDRY: diagonal steel I-beam wall buttresses, hazard dado rails, overhead crane girder & glowing slag vents (0 holos)
   G.rule('WallDeco_foundry', (c) => {
-    inner(c, 0, 0, c.w, 0.55, 0.08).box('metal', { pattern: 'hazard' });
-    if (c.chance(0.2)) {
-      const hc = neonOf(c, 0);
-      inner(c, 0.5, 1.9, 2.0, 1.2, 0.14).box('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
-    } else if (c.chance(0.3)) {
-      const v = inner(c, 0.6, 2.2, 1.8, 1.1, 0.15);
-      v.box('dark');
-      for (let i = 0; i < 4; i++) inner(c, 0.65, 2.3 + i * 0.25, 1.7, 0.06, 0.2).box('metal', { color: '#5a5650' });
+    // Yellow/black hazard dado rail
+    inner(c, 0, 0, c.w, 0.58, 0.09).box('metal', { pattern: 'hazard' });
+    // Overhead crane I-beam girder
+    inner(c, 0, 3.82, c.w, 0.32, 0.28).box('metal', { color: '#3a342e', pattern: 'rust' });
+    // Vertical steel I-beam buttress + diagonal gusset strut every 2nd bay
+    if (c.ix % 2 === 0) {
+      inner(c, 0.04, 0.58, 0.28, 3.24, 0.22).box('metal', { color: '#3e3834', pattern: 'panels' });
+      c.seg([0.18, 2.0, -0.12], [0.18, 3.82, -0.44], 0.08, 'metal', { color: '#4d4640' });
+    }
+    // Glowing slag exhaust vent with heavy iron louvers
+    if (c.chance(0.32)) {
+      inner(c, 0.65, 1.85, 1.75, 1.15, 0.12).box('dark');
+      inner(c, 0.78, 1.98, 1.49, 0.88, 0.14).neon('#ff5a1a', { emit: 2.0 });
+      for (let i = 0; i < 4; i++) inner(c, 0.68, 1.98 + i * 0.27, 1.69, 0.08, 0.22).box('metal', { color: '#4e4842', pattern: 'rust' });
     }
     if (c.ix % 3 === 1) {
-      inner(c, c.w / 2 - 0.3, 3.4, 0.6, 0.25, 0.3).neon(neonOf(c, 0), { emit: 2.5 });
+      inner(c, c.w / 2 - 0.32, 3.45, 0.64, 0.22, 0.3).neon(neonOf(c, 0), { emit: 2.4 });
       c.light(c.attr.theme.light, 8, 0.6, [c.w / 2, 3.2, -1]);
     }
   });
+
+  // ARCOLOGY: tall curtain-glass bays with brushed-chrome fins, ceramic skirting & cove lighting (<= 0.04 holos)
   G.rule('WallDeco_arcology', (c) => {
-    if (c.chance(0.55)) inner(c, 0.3, 0.6, c.w - 0.6, 3.0, 0.08).box('glass', { color: '#1a3a40', win: 1.5, lit: 0.6 });
-    if (c.chance(0.2)) {
-      const hc = neonOf(c, 0);
-      inner(c, c.w / 2 - 0.45, 1.5, 0.9, 1.9, 0.9).cyl('holo', { color: hc, emit: 2.1, p0: holoSeed(c) });
+    // Sleek ceramic dado plinth & chrome cornice
+    inner(c, 0, 0, c.w, 0.38, 0.12).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+    inner(c, 0, c.h - 0.34, c.w, 0.18, 0.24).box('metal', { color: '#c4c8cc' });
+    inner(c, 0, c.h - 0.42, c.w, 0.06, 0.18).neon(neonOf(c, 0), { emit: 1.8 });
+    // Brushed-chrome architectural fin
+    inner(c, 0, 0.38, 0.15, c.h - 0.72, 0.22).box('metal', { color: '#cfd4d8' });
+    if (c.chance(0.62)) {
+      inner(c, 0.26, 0.56, c.w - 0.44, 3.25, 0.08).box('glass', { color: '#183840', win: 1.5, lit: 0.55 });
+      inner(c, c.w * 0.5 - 0.04, 0.56, 0.08, 3.25, 0.14).box('metal', { color: '#c8cdd2' });
     }
-    inner(c, 0, c.h - 0.4, c.w, 0.08, 0.2).neon(neonOf(c, 0), { emit: 1.8 });
+    if (c.chance(0.04)) {
+      const hc = neonOf(c, 0);
+      inner(c, c.w / 2 - 0.38, 1.45, 0.76, 1.8, 0.76).cyl('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
+    }
     if (c.ix % 3 === 1) c.light(c.attr.theme.light, 9, 0.5, [c.w / 2, 3.4, -1]);
   });
+
+  // CHAPEL: stepped Gothic cyber-buttresses & pointed lancet recessed light niches (<= 0.04 holos)
   G.rule('WallDeco_chapel', (c) => {
-    inner(c, 0, 0, 0.45, c.h, 0.35).box('concrete', { color: '#1e1824' });
-    inner(c, 0.17, 0.5, 0.1, c.h - 1.2, 0.1).neon(neonOf(c, 0), { emit: 2 });
-    if (c.chance(0.32)) {
+    const nc = neonOf(c, 0);
+    // Stepped 3-tier Gothic cyber-buttress
+    inner(c, 0, 0, 0.46, 1.4, 0.36).box('metal', { color: '#1d1724', pattern: 'ribbed' });
+    inner(c, 0.04, 1.4, 0.38, 1.5, 0.26).box('metal', { color: '#221b2a', pattern: 'ribbed' });
+    inner(c, 0.08, 2.9, 0.3, c.h - 2.9, 0.18).box('metal', { color: '#282032', pattern: 'ribbed' });
+    inner(c, 0.19, 0.5, 0.08, c.h - 1.1, 0.29).neon(nc, { emit: 1.9 });
+    // Pointed lancet recessed light niche
+    if (c.chance(0.55)) {
+      inner(c, c.w * 0.5 - 0.42, 0.85, 0.84, 2.35, 0.1).box('dark');
+      inner(c, c.w * 0.5 - 0.44, 3.2, 0.88, 0.65, 0.14).prism('metal', { color: '#1b1522', pattern: 'ribbed' });
+      inner(c, c.w * 0.5 - 0.14, 1.0, 0.28, 2.1, 0.13).box('glass', { color: '#381450', win: 0.7, lit: 0.85 });
+      inner(c, c.w * 0.5 - 0.04, 1.05, 0.08, 2.0, 0.15).neon(neonOf(c, 1), { emit: 2.1 });
+    } else if (c.chance(0.04)) {
       const hc = neonOf(c, 1);
-      if (c.chance(0.45)) inner(c, c.w / 2 - 0.35, 1.6, 0.7, 2.0, 0.7).cyl('holo', { color: hc, emit: 2.2, p0: holoSeed(c) });
-      else inner(c, c.w / 2 - 0.5, 2.1, 1.0, 1.2, 0.12).box('holo', { color: hc, emit: 2.1, p0: holoSeed(c) });
+      inner(c, c.w / 2 - 0.42, 1.95, 0.84, 1.1, 0.12).box('holo', { color: hc, emit: 2.0, p0: holoSeed(c) });
     }
     if (c.ix % 3 === 2) c.light(c.attr.theme.light, 7, 0.5, [c.w / 2, 3, -1]);
   });
 
-  // ------------------------------------------------------------- doors
-  G.rule('Door', (s) => {
+  // ------------------------------------------------------------- doors (themed per area)
+  G.rule('Door', (s) => themed('Door', s));
+  G.rule('Door_default', (s) => {
     const L = s.attr.theme;
     const cut = s.attr.cut;
     const h = cut ? CUT + 0.3 : WALL;
@@ -185,6 +313,160 @@ export function installLevelRules(G) {
       if (vault) s.at(0, WALL - 0.7, -0.32, s.w, 0.5, 0.04).box('metal', { pattern: 'hazard' });
     }
     s.light(col, 6, vault ? 1.2 : 0.6, [s.w / 2, 2.2, -0.8]);
+  });
+
+  // DRAINS: heavy bulkhead airlock door with round porthole & warning beacon
+  G.rule('Door_drains', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Heavy pressure jambs with bolted steel collars
+    s.at(-0.52, 0, -0.34, 0.52, h, 0.68).box('metal', { color: '#333933', pattern: 'rust' });
+    s.at(s.w, 0, -0.34, 0.52, h, 0.68).box('metal', { color: '#333933', pattern: 'rust' });
+    s.at(-0.56, 0.15, -0.38, 0.58, 0.32, 0.76).box('metal', { color: '#252a25' });
+    s.at(s.w - 0.02, 0.15, -0.38, 0.58, 0.32, 0.76).box('metal', { color: '#252a25' });
+    s.at(-0.32, 0.5, -0.36, 0.08, h - 0.7, 0.06).neon(col, { emit: 2.3 });
+    s.at(s.w + 0.24, 0.5, -0.36, 0.08, h - 0.7, 0.06).neon(col, { emit: 2.3 });
+    if (!cut) {
+      // Riveted bulkhead header + centered round porthole + warning beacon dome
+      s.at(-0.52, WALL - 0.9, -0.34, s.w + 1.04, 0.9, 0.68).box('metal', { color: '#2c322c', pattern: 'rust' });
+      s.at(s.w / 2 - 0.38, WALL - 0.82, -0.38, 0.76, 0.76, 0.76).cyl('metal', { axis: 'z', color: '#1d221d' });
+      s.at(s.w / 2 - 0.26, WALL - 0.7, -0.4, 0.52, 0.52, 0.8).cyl('glass', { axis: 'z', color: '#16382c', win: 0.6, lit: 0.7 });
+      s.at(s.w + 0.08, WALL - 0.55, -0.42, 0.26, 0.26, 0.26).sphere('neon', { color: L.accent, emit: 3.0 });
+      s.at(0, WALL - 0.96, -0.22, s.w, 0.06, 0.44).neon(col, { emit: 2.2 });
+      if (vault) s.at(0, WALL - 0.86, -0.36, s.w, 0.3, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(col, 6, vault ? 1.2 : 0.6, [s.w / 2, 2.2, -0.8]);
+  });
+
+  // MARKET: wooden/metal market archway door with corrugated canopy, warm lanterns & painted signboard
+  G.rule('Door_market', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    s.at(-0.42, 0, -0.28, 0.42, h, 0.56).box('metal', { color: '#3b2420' });
+    s.at(s.w, 0, -0.28, 0.42, h, 0.56).box('metal', { color: '#3b2420' });
+    s.at(-0.46, 0, -0.32, 0.5, 0.45, 0.64).box('metal', { color: '#261e1c' });
+    s.at(s.w - 0.04, 0, -0.32, 0.5, 0.45, 0.64).box('metal', { color: '#261e1c' });
+    s.at(-0.24, 0.5, -0.3, 0.06, h - 0.65, 0.06).neon(col, { emit: 2.2 });
+    s.at(s.w + 0.18, 0.5, -0.3, 0.06, h - 0.65, 0.06).neon(col, { emit: 2.2 });
+    if (!cut) {
+      // Layered market archway canopy + painted signboard + hanging warm lanterns
+      s.at(-0.55, WALL - 0.78, -0.44, s.w + 1.1, 0.24, 0.88).box('metal', { color: '#7a2a2e', pattern: 'corrugated' });
+      s.at(-0.45, WALL - 0.54, -0.32, s.w + 0.9, 0.54, 0.64).box('metal', { color: '#2b2022' });
+      s.at(0.25, WALL - 0.52, -0.38, s.w - 0.5, 0.44, 0.08).box('sign', { color: col, emit: 2.4 });
+      s.at(-0.34, WALL - 1.12, -0.42, 0.28, 0.34, 0.28).sphere('neon', { color: L.light, emit: 3.0 });
+      s.at(s.w + 0.06, WALL - 1.12, -0.42, 0.28, 0.34, 0.28).sphere('neon', { color: L.light, emit: 3.0 });
+      if (vault) s.at(0, WALL - 0.82, -0.46, s.w, 0.2, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(col, 6.5, vault ? 1.2 : 0.7, [s.w / 2, 2.3, -0.8]);
+  });
+
+  // VAULT: beveled security bulkhead doorway with fiber-optic lock strips & keypad
+  G.rule('Door_vault', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Double-stepped beveled dark-alloy jambs
+    s.at(-0.52, 0, -0.34, 0.52, h, 0.68).box('metal', { color: '#121722', pattern: 'panels' });
+    s.at(s.w, 0, -0.34, 0.52, h, 0.68).box('metal', { color: '#121722', pattern: 'panels' });
+    s.at(-0.22, 0, -0.38, 0.22, h, 0.76).box('metal', { color: '#1b2232', pattern: 'circuit' });
+    s.at(s.w, 0, -0.38, 0.22, h, 0.76).box('metal', { color: '#1b2232', pattern: 'circuit' });
+    s.at(-0.26, 0.15, -0.4, 0.06, h - 0.3, 0.06).neon(col, { emit: 2.5 });
+    s.at(s.w + 0.2, 0.15, -0.4, 0.06, h - 0.3, 0.06).neon(col, { emit: 2.5 });
+    // Security biometric pad on right jamb
+    s.at(s.w + 0.04, 1.05, -0.42, 0.14, 0.24, 0.06).box('screen', { color: col, emit: 2.0 });
+    if (!cut) {
+      s.at(-0.52, WALL - 0.78, -0.36, s.w + 1.04, 0.78, 0.72).box('metal', { color: '#10141e', pattern: 'panels' });
+      s.at(-0.15, WALL - 0.54, -0.42, s.w + 0.3, 0.36, 0.84).box('metal', { color: '#182030', pattern: 'circuit' });
+      s.at(0, WALL - 0.84, -0.24, s.w, 0.07, 0.48).neon(col, { emit: 2.6 });
+      if (vault) s.at(0, WALL - 0.74, -0.44, s.w, 0.26, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(col, 6, vault ? 1.2 : 0.65, [s.w / 2, 2.2, -0.8]);
+  });
+
+  // FOUNDRY: massive riveted blast door with hazard bumpers & overhead crane I-beam header
+  G.rule('Door_foundry', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Heavy blast jambs + hazard base bumpers + hydraulic side cylinders
+    s.at(-0.56, 0, -0.36, 0.56, h, 0.72).box('metal', { color: '#3a342e', pattern: 'rust' });
+    s.at(s.w, 0, -0.36, 0.56, h, 0.72).box('metal', { color: '#3a342e', pattern: 'rust' });
+    s.at(-0.58, 0, -0.4, 0.58, 0.62, 0.8).box('metal', { pattern: 'hazard' });
+    s.at(s.w, 0, -0.4, 0.58, 0.62, 0.8).box('metal', { pattern: 'hazard' });
+    s.at(-0.46, 0.62, -0.42, 0.16, h - 0.7, 0.16).cyl('metal', { color: '#58524a' });
+    s.at(s.w + 0.3, 0.62, -0.42, 0.16, h - 0.7, 0.16).cyl('metal', { color: '#58524a' });
+    if (!cut) {
+      // Massive overhanging steel crane I-beam header
+      s.at(-0.68, WALL - 0.88, -0.44, s.w + 1.36, 0.22, 0.88).box('metal', { color: '#2b2622' });
+      s.at(-0.56, WALL - 0.66, -0.3, s.w + 1.12, 0.44, 0.6).box('metal', { color: '#423a32', pattern: 'rust' });
+      s.at(-0.68, WALL - 0.22, -0.44, s.w + 1.36, 0.22, 0.88).box('metal', { color: '#2b2622' });
+      s.at(0, WALL - 0.64, -0.34, s.w, 0.28, 0.05).box('metal', { pattern: 'hazard' });
+      s.at(0.15, WALL - 0.94, -0.24, s.w - 0.3, 0.07, 0.48).neon(col, { emit: 2.5 });
+    }
+    s.light(col, 6.5, vault ? 1.2 : 0.7, [s.w / 2, 2.2, -0.8]);
+  });
+
+  // ARCOLOGY: minimalist arched glass & brushed-chrome portal
+  G.rule('Door_arcology', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Slender ceramic & chrome portal piers with frosted glass accent
+    s.at(-0.42, 0, -0.28, 0.42, h, 0.56).box('metal', { color: '#adb2b8', pattern: 'ceramic' });
+    s.at(s.w, 0, -0.28, 0.42, h, 0.56).box('metal', { color: '#adb2b8', pattern: 'ceramic' });
+    s.at(-0.14, 0, -0.32, 0.14, h, 0.64).box('metal', { color: '#d0d5da' });
+    s.at(s.w, 0, -0.32, 0.14, h, 0.64).box('metal', { color: '#d0d5da' });
+    s.at(-0.24, 0.2, -0.32, 0.05, h - 0.4, 0.05).neon(col, { emit: 2.2 });
+    s.at(s.w + 0.19, 0.2, -0.32, 0.05, h - 0.4, 0.05).neon(col, { emit: 2.2 });
+    if (!cut) {
+      // Clean stepped glass-transom portal header
+      s.at(-0.46, WALL - 0.84, -0.32, s.w + 0.92, 0.16, 0.64).box('metal', { color: '#cfd4d8' });
+      s.at(0, WALL - 0.68, -0.18, s.w, 0.48, 0.36).box('glass', { color: '#1b3f46', win: 1.2, lit: 0.65 });
+      s.at(-0.46, WALL - 0.2, -0.34, s.w + 0.92, 0.2, 0.68).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+      s.at(0.1, WALL - 0.9, -0.2, s.w - 0.2, 0.06, 0.4).neon(col, { emit: 2.3 });
+      if (vault) s.at(0, WALL - 0.84, -0.35, s.w, 0.18, 0.04).neon(L.accent, { emit: 3.0 });
+    }
+    s.light(col, 6.5, vault ? 1.2 : 0.6, [s.w / 2, 2.3, -0.8]);
+  });
+
+  // CHAPEL: grand vaulted processional doorway with compound stone piers, votive sconces & pointed gable crown
+  G.rule('Door_chapel', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : neonOf(s, 0);
+    // Compound stepped Gothic stone jambs
+    s.at(-0.56, 0, -0.34, 0.56, h, 0.68).box('metal', { color: '#1c1623', pattern: 'ribbed' });
+    s.at(s.w, 0, -0.34, 0.56, h, 0.68).box('metal', { color: '#1c1623', pattern: 'ribbed' });
+    s.at(-0.24, 0, -0.4, 0.24, h, 0.8).box('metal', { color: '#271e30', pattern: 'ribbed' });
+    s.at(s.w, 0, -0.4, 0.24, h, 0.8).box('metal', { color: '#271e30', pattern: 'ribbed' });
+    s.at(-0.32, 0.2, -0.38, 0.06, h - 0.4, 0.06).neon(col, { emit: 2.2 });
+    s.at(s.w + 0.26, 0.2, -0.38, 0.06, h - 0.4, 0.06).neon(col, { emit: 2.2 });
+    if (!cut) {
+      // Twin warm votive candle sconces on piers
+      s.at(-0.46, 1.75, -0.46, 0.16, 0.22, 0.16).neon('#ffb05a', { emit: 3.0 });
+      s.at(s.w + 0.3, 1.75, -0.46, 0.16, 0.22, 0.16).neon('#ffb05a', { emit: 3.0 });
+      // Vaulted stone header + pointed Gothic gable crown + rose/lancet signal emblem
+      s.at(-0.56, WALL - 0.92, -0.36, s.w + 1.12, 0.52, 0.72).box('metal', { color: '#1d1725', pattern: 'ribbed' });
+      s.at(-0.28, WALL - 0.4, -0.42, s.w + 0.56, 0.95, 0.84).prism('metal', { color: '#261e30', pattern: 'ribbed' });
+      s.at(s.w / 2 - 0.24, WALL - 0.82, -0.42, 0.48, 0.48, 0.1).cyl('neon', { axis: 'z', color: col, emit: 2.6 });
+      s.at(0, WALL - 0.98, -0.24, s.w, 0.06, 0.48).neon(col, { emit: 2.4 });
+      if (vault) s.at(0, WALL - 0.88, -0.4, s.w, 0.2, 0.05).neon(L.accent, { emit: 3.0 });
+    }
+    s.light(col, 6.5, vault ? 1.2 : 0.7, [s.w / 2, 2.3, -0.8]);
   });
 
   // ------------------------------------------------------------- rooms
@@ -259,10 +541,48 @@ export function installLevelRules(G) {
   });
   G.rule('SludgeVat', (s) => {
     s.at(0.15, 0, 0.15, 2.7, 1.0, 2.7).cyl('metal', { color: '#3a403a', pattern: 'rust' });
-    s.at(0.35, 1.0, 0.35, 2.3, 0.04, 2.3).cyl('neon', { color: '#6aff2a', emit: 2.2 });
     s.at(0.05, 0.95, 0.05, 2.9, 0.12, 2.9).cyl('metal', { color: '#2a2e2a' });
     s.at(0.35, 1.0, 0.35, 2.3, 0.04, 2.3).cyl('neon', { color: '#6aff2a', emit: 2.2 });
     s.light('#6aff2a', 9, 1.2, [T / 2, 1.8, T / 2]);
+  });
+  G.rule('SluiceGate', (s) => {
+    const h = tall(s, 3.3);
+    // Heavy twin guide rails & raised iron sluice plate against wall
+    s.at(0.32, 0, T - 0.62, 0.24, h, 0.48).box('metal', { color: '#2f352f', pattern: 'rust' });
+    s.at(T - 0.56, 0, T - 0.62, 0.24, h, 0.48).box('metal', { color: '#2f352f', pattern: 'rust' });
+    s.at(0.56, 0.12, T - 0.46, T - 1.12, Math.min(h - 0.3, 2.2), 0.2).box('metal', { color: '#3d453d', pattern: 'corrugated' });
+    s.at(0.45, 0.02, T - 0.78, T - 0.9, 0.08, 0.32).neon(neonOf(s, 0), { emit: 2.0 });
+    if (!s.attr.cut) {
+      s.at(0.28, h - 0.24, T - 0.66, T - 0.56, 0.24, 0.54).box('metal', { color: '#252a25' });
+      s.at(1.38, 2.1, T - 0.58, 0.24, h - 2.1, 0.24).cyl('metal', { color: '#565c54' }); // worm gear screw
+    }
+    s.at(1.1, s.attr.cut ? 0.35 : 1.15, T - 0.72, 0.8, 0.8, 0.12).cyl('metal', { axis: 'z', color: '#8f2c1c' }); // handwheel
+  });
+  G.rule('PipeManifold', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.0 : T / 2;
+    const h = tall(s, 3.0);
+    // Skid base + vertical collector drum + 3 flanged distribution pipes
+    s.at(0.35, 0, cz - 0.65, 2.3, 0.26, 1.3).box('metal', { color: '#2d332e', pattern: 'panels' });
+    s.at(0.5, 0.26, cz - 0.4, 0.75, Math.min(h, 2.4), 0.75).cyl('metal', { color: '#465046', pattern: 'rust' });
+    for (let i = 0; i < 3; i++) {
+      const py = 0.52 + i * 0.55;
+      if (py + 0.26 > h) break;
+      s.at(1.1, py, cz - 0.16, 1.45, 0.24, 0.24).cyl('metal', { axis: 'x', color: i % 2 ? '#545c52' : '#3d453d' });
+      s.at(1.75, py - 0.04, cz - 0.2, 0.1, 0.32, 0.32).cyl('metal', { axis: 'x', color: '#262b26' });
+    }
+    s.at(2.15, 0.26, cz - 0.25, 0.38, Math.min(h, 2.2), 0.38).cyl('metal', { color: '#3b423b' });
+    s.at(0.78, 0.9, cz - 0.44, 0.16, 0.16, 0.06).neon(neonOf(s, 0), { emit: 2.6 });
+  });
+  G.rule('DrainGrate', (s) => {
+    // Raised storm-drain catch basin with heavy iron bars over dimly glowing green sump
+    s.at(0.2, 0, 0.2, 2.6, 0.24, 2.6).box('metal', { color: '#2d332e', pattern: 'rust' });
+    s.at(0.38, 0.18, 0.38, 2.24, 0.08, 2.24).box('dark');
+    s.at(0.52, 0.2, 0.52, 1.96, 0.05, 1.96).neon('#39ff8a', { emit: 1.5 });
+    for (let i = 0; i < 6; i++) s.at(0.45 + i * 0.4, 0.24, 0.36, 0.12, 0.08, 2.28).box('metal', { color: '#444b43', pattern: 'rust' });
+    s.at(0.24, 0.24, 0.24, 2.52, 0.04, 0.1).box('metal', { pattern: 'hazard' });
+    s.at(2.2, 0.24, 2.2, 0.36, tall(s, 1.4), 0.36).cyl('metal', { color: '#485048' });
+    s.light('#39ff8a', 6.5, 0.7, [T / 2, 0.9, T / 2]);
   });
 
   G.rule('Stall', (s) => {
@@ -312,6 +632,76 @@ export function installLevelRules(G) {
     for (const [x, y, z] of [[0, 0, 0], [T - 0.1, 0, 0], [0, 0, T - 0.1], [T - 0.1, 0, T - 0.1]]) s.at(x, y, z, 0.1, 2.9, 0.1).box('metal', { color: '#2a2224' });
     s.light(L.light, 9, 1.2, [T / 2, 2.4, T / 2]);
   });
+  G.rule('FoodCart', (s) => {
+    const L = s.attr.theme;
+    const bodyCol = s.choose(['#7a2c24', '#2a4e5a', '#7a5824']);
+    // Wheeled street-food cart with sizzling grill, broth pot & striped canopy
+    s.at(0.45, 0, 0.65, 0.32, 0.42, 0.14).cyl('metal', { axis: 'z', color: '#221e1c' });
+    s.at(2.2, 0, 0.65, 0.32, 0.42, 0.14).cyl('metal', { axis: 'z', color: '#221e1c' });
+    s.at(0.45, 0, 2.2, 0.32, 0.42, 0.14).cyl('metal', { axis: 'z', color: '#221e1c' });
+    s.at(2.2, 0, 2.2, 0.32, 0.42, 0.14).cyl('metal', { axis: 'z', color: '#221e1c' });
+    s.at(0.38, 0.36, 0.72, 2.24, 0.74, 1.56).box('metal', { color: bodyCol, pattern: 'corrugated' });
+    s.at(0.32, 1.1, 0.66, 2.36, 0.08, 1.68).box('metal', { color: '#3a3634' });
+    s.at(0.65, 1.18, 1.05, 0.72, 0.42, 0.72).cyl('metal', { color: '#707278' }); // broth pot
+    s.at(1.58, 1.18, 1.02, 0.78, 0.1, 0.86).neon('#ff7a2a', { emit: 2.2 }); // glowing grill coals
+    if (!s.attr.cut) {
+      for (const [px, pz] of [[0.42, 0.76], [2.48, 0.76], [0.42, 2.16], [2.48, 2.16]]) {
+        s.at(px, 1.1, pz, 0.08, 1.65, 0.08).box('metal', { color: '#2b2422' });
+      }
+      s.at(0.22, 2.75, 0.56, 2.56, 0.14, 1.88).box('metal', { color: s.choose(['#9a2e36', '#2a6a66', '#9a6e28']), pattern: 'corrugated' });
+      s.at(0.65, 2.32, 0.64, 0.28, 0.34, 0.28).sphere('neon', { color: L.light, emit: 3.0 });
+      s.at(2.05, 2.32, 0.64, 0.28, 0.34, 0.28).sphere('neon', { color: neonOf(s, 2), emit: 3.0 });
+    }
+    s.light(L.light, 7, 0.9, [T / 2, 2.0, T / 2]);
+  });
+  G.rule('ShopShutter', (s) => {
+    const h = tall(s, 3.0);
+    // Shuttered storefront with overhead roller box, corrugated roll-up door & painted sign
+    s.at(0.24, 0, T - 0.55, 0.2, h, 0.4).box('metal', { color: '#2a2224' });
+    s.at(T - 0.44, 0, T - 0.55, 0.2, h, 0.4).box('metal', { color: '#2a2224' });
+    s.at(0.44, 0, T - 0.42, T - 0.88, Math.min(h - 0.2, 2.45), 0.16).box('metal', { color: s.choose(['#4e4c50', '#5a463c', '#3c4a52']), pattern: 'corrugated' });
+    if (!s.attr.cut) {
+      s.at(0.2, 2.45, T - 0.66, T - 0.4, 0.46, 0.52).box('metal', { color: '#2d2628' });
+      s.at(0.5, 2.98, T - 0.58, T - 1.0, 0.58, 0.12).box('sign', { color: neonOf(s), emit: 2.3 });
+    }
+    s.at(0.55, 0, T - 1.15, 0.62, 0.48, 0.55).box('metal', { color: '#6b4f32' }); // delivery crate outside shutter
+  });
+  G.rule('AwningBooth', (s) => {
+    const L = s.attr.theme;
+    const col = neonOf(s);
+    // Compact merchant booth with display counter, slim poles & slanted corrugated awning
+    s.at(0.28, 0, T - 1.45, T - 0.56, 0.95, 1.1).box('metal', { color: s.choose(['#52342c', '#323a4a', '#4a3a2a']) });
+    s.at(0.22, 0.95, T - 1.5, T - 0.44, 0.08, 1.2).box('metal', { color: '#282220' });
+    s.at(0.55, 1.03, T - 1.25, 0.6, 0.34, 0.5).box('metal', { color: '#7a5a38' });
+    s.at(1.65, 1.03, T - 1.25, 0.55, 0.28, 0.45).box('neon', { color: col, emit: 1.3 });
+    if (!s.attr.cut) {
+      s.at(0.32, 0.95, T - 1.42, 0.08, 1.65, 0.08).box('metal', { color: '#2c2628' });
+      s.at(T - 0.4, 0.95, T - 1.42, 0.08, 1.65, 0.08).box('metal', { color: '#2c2628' });
+      const awn = s.choose(['#8f2e3a', '#2e6868', '#8c6828']);
+      s.at(0.14, 2.68, T - 1.0, T - 0.28, 0.1, 0.92).box('metal', { color: awn, pattern: 'corrugated' });
+      s.at(0.14, 2.54, T - 1.68, T - 0.28, 0.1, 0.72).box('metal', { color: awn, pattern: 'corrugated' });
+      s.at(0.16, 2.5, T - 1.72, T - 0.32, 0.05, 0.06).neon(col, { emit: 2.5 });
+      s.at(T / 2 - 0.16, 2.12, T - 1.48, 0.32, 0.36, 0.32).sphere('neon', { color: L.light, emit: 3.0 });
+    }
+    s.light(L.light, 6, 0.7, [T / 2, 2.0, T - 1.5]);
+  });
+  G.rule('StackCrateRack', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const z0 = wallSlot ? T - 1.15 : 0.95;
+    const h = tall(s, 2.55);
+    // Steel warehouse shelving frame stacked with timber & metal crates
+    for (const [px, pz] of [[0.25, z0], [T - 0.35, z0], [0.25, z0 + 0.95], [T - 0.35, z0 + 0.95]]) {
+      s.at(px, 0, pz, 0.1, h, 0.1).box('metal', { color: '#383436' });
+    }
+    s.at(0.25, 0.9, z0, T - 0.5, 0.06, 1.05).box('metal', { color: '#423e40' });
+    s.at(0.42, 0.04, z0 + 0.1, 0.95, 0.82, 0.85).box('metal', { color: '#785834' });
+    s.at(1.52, 0.04, z0 + 0.1, 1.02, 0.76, 0.85).box('metal', { color: '#3f4c58', pattern: 'corrugated' });
+    if (h > 1.8) {
+      s.at(0.25, 1.85, z0, T - 0.5, 0.06, 1.05).box('metal', { color: '#423e40' });
+      s.at(0.5, 0.96, z0 + 0.14, 0.88, 0.78, 0.78).box('metal', { color: '#6a4c2e' });
+      s.at(1.55, 0.96, z0 + 0.14, 0.85, 0.72, 0.78).box('metal', { color: '#82623c' });
+    }
+  });
 
   G.rule('ServerRack', (s) => {
     const L = s.attr.theme;
@@ -326,9 +716,12 @@ export function installLevelRules(G) {
     if (s.chance(0.3)) s.light(L.light, 5, 0.4, [T / 2, 1.5, z0 - 0.5]);
   });
   G.rule('Terminal', (s) => {
-    s.at(0.5, 0, T - 1.2, 2.0, 0.9, 0.9).box('metal', { color: '#1a1e28' });
-    s.at(0.7, 0.9, T - 0.6, 1.6, 1.0, 0.08).box('screen', { color: neonOf(s, 0), emit: 1.8 });
-    s.at(0.9, 2.0, T - 1.0, 1.2, 0.7, 0.05).box('holo', { color: neonOf(s, 2), emit: 1.7, p0: s.randi(0, 7) * 1000 + s.randi(1, 999) });
+    // Sleek glowing telemetry terminal (clean screen without extra floating holo clutter)
+    s.at(0.5, 0, T - 1.2, 2.0, 0.9, 0.9).box('metal', { color: '#161b26', pattern: 'panels' });
+    s.at(0.56, 0.88, T - 1.28, 1.88, 0.08, 0.42).box('metal', { color: '#222a3a' });
+    s.at(0.62, 0.9, T - 0.62, 1.76, 1.15, 0.14).box('metal', { color: '#10141d' });
+    s.at(0.7, 0.98, T - 0.65, 1.6, 0.98, 0.08).box('screen', { color: neonOf(s, 0), emit: 1.9 });
+    s.at(0.65, 0.76, T - 1.24, 1.7, 0.04, 0.04).neon(neonOf(s, 0), { emit: 2.2 });
     s.light(neonOf(s, 0), 5, 0.8, [T / 2, 1.5, T - 1.6]);
   });
   G.rule('CableTray', (s) => {
@@ -341,14 +734,55 @@ export function installLevelRules(G) {
   G.rule('CoolingCore', (s) => {
     const L = s.attr.theme;
     const h = tall(s, 3.4);
-    s.at(0.4, 0, 0.4, 2.2, 0.3, 2.2).cyl('metal', { color: '#1a2030' });
-    s.at(0.7, 0.3, 0.7, 1.6, h, 1.6).cyl('glass', { color: '#0a2a40', win: 0.6, lit: 0.8 });
+    s.at(0.4, 0, 0.4, 2.2, 0.32, 2.2).cyl('metal', { color: '#181f2e', pattern: 'circuit' });
+    s.at(0.7, 0.32, 0.7, 1.6, h, 1.6).cyl('glass', { color: '#0a2a40', win: 0.6, lit: 0.85 });
     for (let i = 0; i < 3; i++) s.at(0.6, 0.8 + i * 0.95, 0.6, 1.8, 0.08, 1.8).cyl('neon', { color: neonOf(s, i), emit: 2.5 });
     if (!s.attr.cut) {
-      const hc = neonOf(s, 0);
-      s.at(0.75, 0.3 + h + 0.15, 0.75, 1.5, 1.5, 1.5).sphere('holo', { color: hc, emit: 2.4, p0: holoSeed(s, [0, 4, 2]) });
+      // Machined cryogenic crown cap & cooling fins (crisp hardware, no holo spam)
+      s.at(0.55, 0.32 + h, 0.55, 1.9, 0.32, 1.9).cyl('metal', { color: '#1a2234', pattern: 'panels' });
+      s.at(0.95, 0.64 + h, 0.95, 1.1, 0.42, 1.1).cyl('metal', { color: '#121826' });
+      s.at(0.9, 0.66 + h, 0.9, 1.2, 0.06, 1.2).cyl('neon', { color: neonOf(s, 0), emit: 2.6 });
     }
     s.light(L.accent, 12, 1.4, [T / 2, 2.4, T / 2]);
+  });
+  G.rule('MainframeMonolith', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const z0 = wallSlot ? T - 1.2 : 0.9;
+    const h = tall(s, 3.4);
+    const nc = neonOf(s, 0);
+    // Stepped obsidian circuit monolith with vertical fiber busbars & recessed blade face
+    s.at(0.35, 0, z0 - 0.08, 2.3, 0.28, 1.16).box('metal', { color: '#10141e' });
+    s.at(0.45, 0.28, z0, 2.1, h - 0.28, 1.0).box('metal', { color: '#171e2d', pattern: 'circuit' });
+    s.at(0.75, 0.48, z0 - 0.04, 1.5, h - 0.88, 0.06).box('glass', { color: '#0a1c34', win: 0.4, lit: 0.65 });
+    s.at(0.52, 0.36, z0 - 0.05, 0.07, h - 0.56, 0.06).neon(nc, { emit: 2.2 });
+    s.at(2.41, 0.36, z0 - 0.05, 0.07, h - 0.56, 0.06).neon(nc, { emit: 2.2 });
+    if (!s.attr.cut) s.at(0.38, h, z0 - 0.06, 2.24, 0.16, 1.12).box('metal', { color: '#101520' });
+  });
+  G.rule('CryptoPillar', (s) => {
+    const h = tall(s, 3.5);
+    const nc = neonOf(s, 0);
+    // Free-standing armored cryptographic core column with inlaid vertical fiber slits
+    s.at(0.7, 0, 0.7, 1.6, 0.28, 1.6).box('metal', { color: '#111622' });
+    s.at(0.76, 0.28, 0.76, 1.48, 0.05, 1.48).neon(nc, { emit: 2.0 });
+    s.at(0.92, 0.33, 0.92, 1.16, h - 0.55, 1.16).box('metal', { color: '#1a2234', pattern: 'circuit' });
+    s.at(1.46, 0.55, 0.88, 0.08, h - 0.95, 1.24).neon(nc, { emit: 2.2 });
+    s.at(0.88, 0.55, 1.46, 1.24, h - 0.95, 0.08).neon(neonOf(s, 1), { emit: 2.0 });
+    if (!s.attr.cut) s.at(0.78, h - 0.22, 0.78, 1.44, 0.26, 1.44).box('metal', { color: '#121826', pattern: 'panels' });
+    s.light(nc, 7, 0.7, [T / 2, 1.8, T / 2]);
+  });
+  G.rule('DataBridge', (s) => {
+    const h = tall(s, 3.3);
+    const nc = neonOf(s, 0);
+    // Overhead server cable bridge on twin slim edge stanchions
+    s.at(0.18, 0, 1.22, 0.32, h, 0.56).box('metal', { color: '#182030', pattern: 'panels' });
+    s.at(T - 0.5, 0, 1.22, 0.32, h, 0.56).box('metal', { color: '#182030', pattern: 'panels' });
+    s.at(0.24, 0.2, 1.18, 0.06, h - 0.4, 0.06).neon(nc, { emit: 1.9 });
+    s.at(T - 0.3, 0.2, 1.18, 0.06, h - 0.4, 0.06).neon(nc, { emit: 1.9 });
+    if (!s.attr.cut) {
+      s.at(0.14, h - 0.32, 1.08, T - 0.28, 0.24, 0.84).box('metal', { color: '#121824', pattern: 'circuit' });
+      s.at(0.2, h - 0.08, 1.24, T - 0.4, 0.14, 0.52).box('dark');
+      s.at(0.2, h - 0.38, 1.44, T - 0.4, 0.06, 0.12).neon(nc, { emit: 2.4 });
+    }
   });
 
   G.rule('Drums', (s) => {
@@ -445,6 +879,43 @@ export function installLevelRules(G) {
     s.light('#ff7a2a', 12, 1.6, [T / 2, 1.2, -0.4]);
     s.light(L.light, 8, 0.6, [T / 2, 3, T / 2]);
   });
+  G.rule('GantryPillar', (s) => {
+    const h = tall(s, 3.7);
+    // Heavy steel H-frame gantry stanchion with hazard base, diagonal gussets & overhead hoist beam
+    s.at(0.75, 0, 0.75, 1.5, 0.48, 1.5).box('metal', { pattern: 'hazard' });
+    s.at(1.1, 0.48, 1.05, 0.8, h - 0.48, 0.9).box('metal', { color: '#3b3530', pattern: 'rust' });
+    s.at(1.0, 0.48, 1.38, 1.0, h - 0.48, 0.24).box('metal', { color: '#2b2724' });
+    if (!s.attr.cut) {
+      s.at(0.2, h - 0.36, 1.16, T - 0.4, 0.36, 0.68).box('metal', { color: '#453e38', pattern: 'panels' });
+      s.seg([1.1, 2.2, 1.5], [0.45, h - 0.32, 1.5], 0.09, 'metal', { color: '#4d4640' });
+      s.seg([1.9, 2.2, 1.5], [2.55, h - 0.32, 1.5], 0.09, 'metal', { color: '#4d4640' });
+      s.at(1.36, h, 1.36, 0.28, 0.24, 0.28).sphere('neon', { color: '#ff8a1a', emit: 3.0 });
+    }
+  });
+  G.rule('SlagCrucible', (s) => {
+    // Molten-slag pouring crucible suspended in a heavy steel trunnion cradle
+    s.at(0.35, 0, 1.15, 0.34, 1.35, 0.7).box('metal', { color: '#2f2b28', pattern: 'rust' });
+    s.at(2.31, 0, 1.15, 0.34, 1.35, 0.7).box('metal', { color: '#2f2b28', pattern: 'rust' });
+    s.at(0.35, 0, 0.45, 2.3, 0.16, 2.1).box('metal', { color: '#282422', pattern: 'panels' });
+    s.at(0.55, 0.26, 0.55, 1.9, 1.35, 1.9).cyl('metal', { color: '#3e3732', pattern: 'rust' });
+    s.at(0.45, 1.52, 0.45, 2.1, 0.14, 2.1).cyl('metal', { color: '#2c2825' });
+    s.at(0.68, 1.62, 0.68, 1.64, 0.05, 1.64).cyl('neon', { color: '#ff6a1a', emit: 3.2 });
+    s.light('#ff6a1a', 10, 1.4, [T / 2, 2.1, T / 2]);
+  });
+  G.rule('PressMachine', (s) => {
+    const h = tall(s, 3.3);
+    // Heavy hydraulic stamping press against the wall with hot glowing ingot on anvil
+    s.at(0.32, 0, T - 1.65, 2.36, 0.46, 1.45).box('metal', { pattern: 'hazard' });
+    s.at(0.45, 0.46, T - 1.52, 2.1, 0.44, 1.2).box('metal', { color: '#38332f', pattern: 'panels' });
+    s.at(0.42, 0.9, T - 1.4, 0.34, h - 0.9, 0.82).box('metal', { color: '#463f39', pattern: 'rust' });
+    s.at(2.24, 0.9, T - 1.4, 0.34, h - 0.9, 0.82).box('metal', { color: '#463f39', pattern: 'rust' });
+    s.at(1.1, 0.9, T - 1.22, 0.8, 0.18, 0.56).neon('#ff681a', { emit: 2.8 }); // hot stamped ingot
+    if (!s.attr.cut) {
+      s.at(0.32, h - 0.68, T - 1.54, 2.36, 0.68, 1.16).box('metal', { color: '#2e2a27', pattern: 'panels' });
+      s.at(1.16, 1.45, T - 1.24, 0.68, h - 2.13, 0.68).cyl('metal', { color: '#6b6660' }); // hydraulic ram piston
+    }
+    s.light('#ff7a2a', 7, 0.9, [T / 2, 1.5, T - 1.6]);
+  });
 
   G.rule('Planter', (s) => {
     s.at(0.4, 0, 0.4, 2.2, 0.7, 2.2).box('concrete', { color: '#a0a4a8' });
@@ -477,6 +948,52 @@ export function installLevelRules(G) {
     }
     s.at(0.65, 0.5, 0.65, 1.7, 0.05, 1.7).cyl('neon', { color: c, emit: 2.2 });
     s.light(c, 9, 1.2, [T / 2, 1.8, T / 2]);
+  });
+  G.rule('WaterBasin', (s) => {
+    const c = neonOf(s, 0);
+    // Sleek terraced white-ceramic reflecting pool with minimalist chrome fountain
+    s.at(0.18, 0, 0.18, 2.64, 0.32, 2.64).box('metal', { color: '#b8bcc0', pattern: 'ceramic' });
+    s.at(0.34, 0.32, 0.34, 2.32, 0.24, 2.32).box('metal', { color: '#c8ccd0', pattern: 'ceramic' });
+    s.at(0.48, 0.54, 0.48, 2.04, 0.04, 2.04).neon(c, { emit: 1.35 });
+    const fh = s.attr.cut ? 0.55 : 1.35;
+    s.at(1.32, 0.56, 1.32, 0.36, fh, 0.36).cyl('metal', { color: '#d4d8dc' });
+    s.at(1.18, 0.56 + fh, 1.18, 0.64, 0.1, 0.64).cyl('glass', { color: '#2a7880', win: 0.6, lit: 0.85 });
+    s.light(c, 8, 0.9, [T / 2, 1.5, T / 2]);
+  });
+  G.rule('AtriumColumn', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.05 : T / 2;
+    const h = tall(s, 3.9);
+    const c = neonOf(s, 0);
+    // Fluted white-stone & chrome colonnade column with capital
+    s.at(T / 2 - 0.65, 0, cz - 0.65, 1.3, 0.38, 1.3).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+    s.at(T / 2 - 0.44, 0.38, cz - 0.44, 0.88, h - 0.72, 0.88).cyl('metal', { color: '#c8ccd0', pattern: 'ceramic' });
+    for (const [dx, dz] of [[-0.42, 0], [0.42, 0], [0, -0.42], [0, 0.42]]) {
+      s.at(T / 2 + dx - 0.05, 0.38, cz + dz - 0.05, 0.1, h - 0.72, 0.1).box('metal', { color: '#dde2e6' });
+    }
+    if (!s.attr.cut) {
+      s.at(T / 2 - 0.56, h - 0.34, cz - 0.56, 1.12, 0.16, 1.12).box('metal', { color: '#cfd4d8' });
+      s.at(T / 2 - 0.5, h - 0.18, cz - 0.5, 1.0, 0.06, 1.0).neon(c, { emit: 1.9 });
+      s.at(T / 2 - 0.68, h - 0.12, cz - 0.68, 1.36, 0.16, 1.36).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+    }
+  });
+  G.rule('TerraceGarden', (s) => {
+    const c = neonOf(s, 0);
+    // Two-tier stepped ceramic garden terrace with sculpted greenery
+    s.at(0.24, 0, 0.24, 2.52, 0.44, 2.52).box('metal', { color: '#b4b8bc', pattern: 'ceramic' });
+    s.at(0.32, 0.44, 0.32, 2.36, 0.05, 2.36).box('concrete', { color: '#2b2119' });
+    s.at(0.56, 0.44, 0.56, 1.88, 0.38, 1.88).box('metal', { color: '#c8ccd0', pattern: 'ceramic' });
+    s.at(0.64, 0.82, 0.64, 1.72, 0.05, 1.72).box('concrete', { color: '#2b2119' });
+    s.at(0.28, 0.42, 0.22, 2.44, 0.04, 0.04).neon(c, { emit: 1.8 });
+    if (s.attr.cut) {
+      s.at(0.95, 0.84, 0.95, 1.1, 0.52, 1.1).sphere('concrete', { color: '#2f623e' });
+    } else {
+      const h = s.rand(1.4, 2.1);
+      s.at(1.38, 0.84, 1.38, 0.24, h, 0.24).cyl('concrete', { color: '#4d3b2c' });
+      s.at(0.75, 0.84 + h - 0.45, 0.75, 1.5, 1.1, 1.5).sphere('concrete', { color: '#2f623e' });
+    }
+    s.at(0.45, 0.48, 0.45, 0.72, 0.52, 0.72).sphere('concrete', { color: '#3b7042' });
+    s.at(1.82, 0.48, 1.82, 0.68, 0.48, 0.68).sphere('concrete', { color: '#2b583a' });
   });
 
   // 3D volumetric hologram fixtures (fit cleanly inside a single 3x3 tile)
@@ -565,11 +1082,70 @@ export function installLevelRules(G) {
   });
   G.rule('Shrine', (s) => {
     const c = neonOf(s, 1);
-    s.at(0.5, 0, T - 0.9, 2.0, tall(s, 3.2), 0.6).box('concrete', { color: '#1a1420' });
-    s.at(0.7, 0, T - 1.3, 1.6, 0.5, 0.5).box('concrete', { color: '#2a2030' });
-    if (!s.attr.cut) s.at(1.0, 1.6, T - 0.98, 1.0, 1.0, 0.08).box('holo', { color: c, emit: 2.4, p0: s.randi(0, 7) * 1000 + s.randi(1, 999) });
-    s.at(0.9, 0.5, T - 1.2, 1.2, 0.06, 0.3).neon('#ffb05a', { emit: 3 });
+    const h = tall(s, 3.2);
+    // Gothic stone shrine with pointed recessed icon & warm candle shelf (0 holos)
+    s.at(0.5, 0, T - 0.9, 2.0, h, 0.6).box('metal', { color: '#1b1522', pattern: 'ribbed' });
+    s.at(0.7, 0, T - 1.3, 1.6, 0.52, 0.5).box('metal', { color: '#292032', pattern: 'ribbed' });
+    if (!s.attr.cut) {
+      s.at(0.95, 1.35, T - 0.96, 1.1, 1.25, 0.08).box('glass', { color: '#381650', win: 0.6, lit: 0.85 });
+      s.at(0.92, 2.6, T - 1.0, 1.16, 0.52, 0.16).prism('metal', { color: '#251d2e', pattern: 'ribbed' });
+      s.at(1.44, 1.5, T - 0.99, 0.12, 0.95, 0.05).neon(c, { emit: 2.3 });
+      s.at(1.18, 2.02, T - 0.99, 0.64, 0.1, 0.05).neon(c, { emit: 2.3 });
+    }
+    s.at(0.9, 0.52, T - 1.22, 1.2, 0.06, 0.3).neon('#ffb05a', { emit: 2.8 });
     s.light(c, 6, 0.9, [T / 2, 1.8, T - 1.6]);
+  });
+  G.rule('GothicPillar', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.05 : T / 2;
+    const h = tall(s, 3.85);
+    const c = neonOf(s, 0);
+    // Tiered stone Gothic pillar with engaged shafts & warm votive candle alcove
+    s.at(T / 2 - 0.72, 0, cz - 0.72, 1.44, 0.45, 1.44).box('metal', { color: '#1c1624', pattern: 'ribbed' });
+    s.at(T / 2 - 0.48, 0.45, cz - 0.48, 0.96, h - 0.85, 0.96).box('metal', { color: '#261e30', pattern: 'ribbed' });
+    for (const [dx, dz] of [[-0.46, -0.46], [0.46, -0.46], [-0.46, 0.46], [0.46, 0.46]]) {
+      s.at(T / 2 + dx - 0.09, 0.45, cz + dz - 0.09, 0.18, h - 0.85, 0.18).cyl('metal', { color: '#32283e' });
+    }
+    // Candle alcove shelf on front face
+    s.at(T / 2 - 0.32, 1.1, cz - 0.64, 0.64, 0.12, 0.22).box('metal', { color: '#1f1828' });
+    s.at(T / 2 - 0.18, 1.22, cz - 0.58, 0.09, 0.22, 0.09).neon('#ffb05a', { emit: 3.0 });
+    s.at(T / 2 + 0.09, 1.22, cz - 0.58, 0.09, 0.18, 0.09).neon('#ffb05a', { emit: 3.0 });
+    if (!s.attr.cut) {
+      s.at(T / 2 - 0.64, h - 0.4, cz - 0.64, 1.28, 0.28, 1.28).box('metal', { color: '#1d1725', pattern: 'ribbed' });
+      s.at(T / 2 - 0.52, h - 0.12, cz - 0.52, 1.04, 0.06, 1.04).neon(c, { emit: 2.1 });
+    }
+  });
+  G.rule('Reliquary', (s) => {
+    const wallSlot = s.attr.slot === 'wall';
+    const cz = wallSlot ? T - 1.15 : T / 2;
+    const c = neonOf(s, 1);
+    // Stepped Gothic reliquary housing a glowing signal crystal inside a spire cage
+    s.at(T / 2 - 0.72, 0, cz - 0.72, 1.44, 0.36, 1.44).box('metal', { color: '#1c1623', pattern: 'ribbed' });
+    s.at(T / 2 - 0.52, 0.36, cz - 0.52, 1.04, 0.62, 1.04).box('metal', { color: '#292033', pattern: 'ribbed' });
+    s.at(T / 2 - 0.42, 0.98, cz - 0.42, 0.84, 0.82, 0.84).box('glass', { color: '#2c1240', win: 0.5, lit: 0.7 });
+    s.at(T / 2 - 0.22, 1.18, cz - 0.22, 0.44, 0.44, 0.44).sphere('neon', { color: c, emit: 3.0 });
+    if (!s.attr.cut) {
+      for (const [dx, dz] of [[-0.44, -0.44], [0.44, -0.44], [-0.44, 0.44], [0.44, 0.44]]) {
+        s.at(T / 2 + dx - 0.05, 0.98, cz + dz - 0.05, 0.1, 0.9, 0.1).box('metal', { color: '#3b3048' });
+      }
+      s.at(T / 2 - 0.52, 1.88, cz - 0.52, 1.04, 0.72, 1.04).prism('metal', { color: '#241c2e', pattern: 'ribbed' });
+    }
+    s.light(c, 7, 1.0, [T / 2, 1.5, cz]);
+  });
+  G.rule('SignalOrgan', (s) => {
+    const hMax = tall(s, 3.85);
+    const c = neonOf(s, 0);
+    // Cathedral cyber-pipe organ against the wall: ribbed console + 7 graduated signal pipes
+    s.at(0.32, 0, T - 1.15, 2.36, 0.95, 0.95).box('metal', { color: '#1d1725', pattern: 'ribbed' });
+    s.at(0.55, 0.95, T - 1.1, 1.9, 0.14, 0.46).box('screen', { color: c, emit: 1.7 });
+    for (let i = 0; i < 7; i++) {
+      const dist = Math.abs(i - 3);
+      const ph = Math.max(0.55, (hMax - 1.05) * (1 - dist * 0.18));
+      const px = 0.48 + i * 0.32;
+      s.at(px, 0.95, T - 0.58, 0.22, ph, 0.22).cyl('metal', { color: i % 2 ? '#5a5068' : '#433a50' });
+      s.at(px - 0.01, 0.95 + ph - 0.12, T - 0.59, 0.24, 0.06, 0.24).cyl('neon', { color: i === 3 ? neonOf(s, 1) : c, emit: 2.2 });
+    }
+    s.light(c, 7, 0.85, [T / 2, 2.1, T - 1.3]);
   });
   G.rule('Pew', (s) => {
     s.at(0.15, 0.45, 1.0, T - 0.3, 0.1, 0.7).box('concrete', { color: '#2a1e24' });
@@ -607,19 +1183,20 @@ export function installLevelRules(G) {
     const L = s.attr.theme;
     const c = s.w / 2;
     const col = L.neon[0];
-    s.at(c - 2.4, 0, c - 2.4, 4.8, 0.2, 4.8).cyl('metal', { color: '#2a2c32' });
-    s.at(c - 2.25, 0.2, c - 2.25, 4.5, 0.03, 4.5).cyl('neon', { color: col, emit: 2.2 });
-    s.at(c - 2.0, 0.2, c - 2.0, 4.0, 0.06, 4.0).cyl('metal', { color: '#30323a' });
+    // Sleek industrial lift platform + 4 corner beacon pylons + 1 subtle hovering ring
+    s.at(c - 2.4, 0, c - 2.4, 4.8, 0.22, 4.8).cyl('metal', { color: '#282b32', pattern: 'panels' });
+    s.at(c - 2.25, 0.22, c - 2.25, 4.5, 0.04, 4.5).cyl('neon', { color: col, emit: 2.1 });
+    s.at(c - 2.0, 0.22, c - 2.0, 4.0, 0.08, 4.0).cyl('metal', { color: '#32353d', pattern: 'panels' });
+    s.at(c - 1.15, 0.3, c - 1.15, 2.3, 0.04, 2.3).cyl('metal', { color: '#22252c' });
     for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const x = c + dx * 2.1, z = c + dz * 2.1;
-      s.at(x - 0.15, 0, z - 0.15, 0.3, 2.4, 0.3).cyl('metal', { color: '#3a3c44' });
-      s.at(x - 0.12, 2.4, z - 0.12, 0.24, 0.24, 0.24).sphere('neon', { color: col, emit: 3 });
+      s.at(x - 0.16, 0, z - 0.16, 0.32, 2.35, 0.32).cyl('metal', { color: '#383b44' });
+      s.at(x - 0.2, 0.8, z - 0.2, 0.4, 0.14, 0.4).cyl('metal', { color: '#24272f' });
+      s.at(x - 0.12, 2.35, z - 0.12, 0.24, 0.24, 0.24).sphere('neon', { color: col, emit: 2.8 });
     }
     const hp0 = holoSeed(s, [4, 6, 0]);
-    s.at(c - 0.22, 0.26, c - 0.22, 0.44, 6.8, 0.44).cyl('holo', { color: col, emit: 1.5, p0: hp0 });
-    s.at(c - 1.35, 1.8, c - 1.35, 2.7, 0.12, 2.7).cyl('holo', { color: col, emit: 2.0, p0: hp0 });
-    s.at(c - 0.95, 3.4, c - 0.95, 1.9, 0.10, 1.9).cyl('holo', { color: L.accent, emit: 2.1, p0: hp0 });
-    s.light(col, 12, 1.6, [c, 2.5, c]);
+    s.at(c - 1.45, 2.35, c - 1.45, 2.9, 0.08, 2.9).cyl('holo', { color: col, emit: 1.7, p0: hp0 });
+    s.light(col, 12, 1.5, [c, 2.5, c]);
   });
   G.rule('Exit', (s) => {
     const L = s.attr.theme;
@@ -633,7 +1210,7 @@ export function installLevelRules(G) {
     const steps = 8;
     for (let i = 0; i < steps; i++) {
       const y = -(i + 1) * ((B - 0.5) / steps);
-      s.at(x0, y, z0 + i * (d / steps), w, 0.18, d / steps + 0.02).box('metal', { color: '#3a3c42' });
+      s.at(x0, y, z0 + i * (d / steps), w, 0.18, d / steps + 0.02).box('metal', { color: '#3a3c42', pattern: 'panels' });
     }
     s.at(x0 + 0.1, -B + 0.45, z0 + 0.1, w - 0.2, 0.05, d - 0.2).neon(col, { emit: 3 });
     // rim
@@ -641,15 +1218,14 @@ export function installLevelRules(G) {
     s.at(x0 - 0.15, 0, z0 + d, w + 0.3, 0.06, 0.15).neon(col, { emit: 2.5 });
     s.at(x0 - 0.15, 0, z0, 0.15, 0.06, d).neon(col, { emit: 2.5 });
     s.at(x0 + w, 0, z0, 0.15, 0.06, d).neon(col, { emit: 2.5 });
-    // a gate frame over the top of the stairs
-    s.at(x0 - 0.4, 0, z0 - 0.4, 0.3, 3.4, 0.3).box('metal', { color: L.trim });
-    s.at(x0 + w + 0.1, 0, z0 - 0.4, 0.3, 3.4, 0.3).box('metal', { color: L.trim });
-    s.at(x0 - 0.4, 3.4, z0 - 0.4, w + 0.8, 0.4, 0.3).box('metal', { color: L.trim });
-    s.at(x0 - 0.2, 3.45, z0 - 0.45, w + 0.4, 0.3, 0.05).box('sign', { color: col, emit: 3 });
-    // Floating translucent hologram banner & beacon orb above the descent gate
-    const exHp0 = holoSeed(s, [4, 0, 6]);
-    s.at(x0 - 0.05, 3.9, z0 - 0.32, w + 0.1, 1.35, 0.12).box('holo', { color: col, emit: 2.4, p0: exHp0 });
-    s.at(c - 0.5, 5.45, z0 - 0.72, 1.0, 1.0, 1.0).sphere('holo', { color: col, emit: 2.6, p0: exHp0 });
+    // Clean architectural descent gate + single crisp sign header (0 floating holos)
+    s.at(x0 - 0.44, 0, z0 - 0.44, 0.38, 3.5, 0.38).box('metal', { color: L.trim, pattern: 'panels' });
+    s.at(x0 + w + 0.06, 0, z0 - 0.44, 0.38, 3.5, 0.38).box('metal', { color: L.trim, pattern: 'panels' });
+    s.at(x0 - 0.28, 0.2, z0 - 0.48, 0.07, 3.1, 0.06).neon(col, { emit: 2.4 });
+    s.at(x0 + w + 0.21, 0.2, z0 - 0.48, 0.07, 3.1, 0.06).neon(col, { emit: 2.4 });
+    s.at(x0 - 0.5, 3.5, z0 - 0.48, w + 1.0, 0.56, 0.46).box('metal', { color: L.trim, pattern: 'panels' });
+    s.at(x0 - 0.32, 3.44, z0 - 0.36, w + 0.64, 0.06, 0.22).neon(col, { emit: 2.8 });
+    s.at(x0 - 0.2, 3.6, z0 - 0.52, w + 0.4, 0.36, 0.06).box('sign', { color: col, emit: 3.0 });
     s.light(col, 10, 2.0, [c, -1.5, c]);
     s.light(col, 12, 1.2, [c, 2.5, z0 - 1]);
   });

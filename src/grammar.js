@@ -26,9 +26,9 @@ const DEFAULT_COLOR = {
 const DEFAULT_EMIT = { neon: 4, screen: 2.2, sign: 3, holo: 2.5 };
 // facade / glass window layouts (o.windows) and metal surface patterns (o.pattern)
 export const WINDOW_SHAPES = { punched: 0, curtain: 1, slit: 2, ribbon: 3, porthole: 4 };
-export const METAL_PATTERNS = { panels: 0, corrugated: 1, hazard: 2, rust: 3 };
+export const METAL_PATTERNS = { panels: 0, corrugated: 1, hazard: 2, rust: 3, ceramic: 4, ribbed: 5, circuit: 6, brick: 7 };
 // floor surface patterns (o.floorPattern) for the 'floor' material; o.wet 0..1 adds puddles
-export const FLOOR_PATTERNS = { tiles: 0, grating: 1, plates: 2, polished: 3, hex: 4 };
+export const FLOOR_PATTERNS = { tiles: 0, grating: 1, plates: 2, polished: 3, hex: 4, cobble: 5, marble: 6 };
 
 // ---------------------------------------------------------------- hashing / rng
 export function hash32(x) {

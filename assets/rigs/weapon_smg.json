@@ -1,0 +1,458 @@
+{
+  "id": "weapon_smg",
+  "name": "Vector SMG",
+  "category": "weapon",
+  "targetSlot": 7,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "firearm",
+    "params": {
+      "style": "smg",
+      "palette": "cyan",
+      "barrelCount": "1",
+      "barrelLength": 0.28,
+      "barrelRadius": 0.02,
+      "recLength": 0.32,
+      "recHeight": 0.054,
+      "stockStyle": "compact",
+      "magStyle": "straight",
+      "opticStyle": "holo",
+      "muzzleStyle": "suppressor",
+      "ventCuts": true,
+      "railGlow": 2.2,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "grip",
+      "name": "Pistol Grip",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.055,
+        -0.01
+      ],
+      "rot": [
+        -16,
+        0,
+        0
+      ],
+      "size": [
+        0.022,
+        0.068,
+        0.03
+      ],
+      "round": 0.008,
+      "slot": 5,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.25,
+      "rough": 0.6,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "receiver",
+      "name": "Main Receiver",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0297,
+        0.1216
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.038,
+        0.054,
+        0.16
+      ],
+      "round": 0.01,
+      "slot": 5,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.72,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "vents",
+      "name": "Side Vent Cut",
+      "bone": 0,
+      "shape": "box",
+      "op": "smoothSub",
+      "scope": "prev",
+      "smoothK": 0.006,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0324,
+        0.192
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.0532,
+        0.015120000000000001,
+        0.0576
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.12,
+        0.14,
+        0.18
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "barrel",
+      "name": "Main Barrel",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0405,
+        0.396
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.02,
+        0.14,
+        0.02
+      ],
+      "round": 0.002,
+      "slot": 5,
+      "color": [
+        0.55,
+        0.62,
+        0.7
+      ],
+      "metal": 0.9,
+      "rough": 0.22,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "muzzle",
+      "name": "Suppressor Can",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0405,
+        0.611
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.028999999999999998,
+        0.085,
+        0.028999999999999998
+      ],
+      "round": 0.003,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.7,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "stock",
+      "name": "Shoulder Stock",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.01188,
+        -0.11040000000000001
+      ],
+      "rot": [
+        4,
+        0,
+        0
+      ],
+      "size": [
+        0.02964,
+        0.0513,
+        0.08
+      ],
+      "round": 0.01,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.45,
+      "rough": 0.45,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "mag",
+      "name": "Magazine",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.05,
+        0.1728
+      ],
+      "rot": [
+        4,
+        0,
+        0
+      ],
+      "size": [
+        0.02128,
+        0.095,
+        0.032
+      ],
+      "round": 0.006,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.6,
+      "rough": 0.38,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "optic",
+      "name": "Holo Red-Dot",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.0999,
+        0.1216
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.022,
+        0.024,
+        0.048
+      ],
+      "round": 0.005,
+      "slot": 5,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.7,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "optic_cut",
+      "name": "Optic Window",
+      "bone": 0,
+      "shape": "box",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.10152,
+        0.1216
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.015,
+        0.016,
+        0.06
+      ],
+      "round": 0.002,
+      "slot": 5,
+      "color": [
+        0.12,
+        0.14,
+        0.18
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rail",
+      "name": "Energy Charge Rail",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.08748,
+        0.224
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.012,
+        0.011,
+        0.21000000000000002
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.2,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

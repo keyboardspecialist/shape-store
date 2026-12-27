@@ -1,0 +1,206 @@
+{
+  "id": "prop_bench",
+  "name": "Prop: Neon Bench",
+  "category": "prop",
+  "targetSlot": 14,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "prop",
+    "params": {
+      "style": "bench",
+      "palette": "cyan",
+      "kind": "bench",
+      "width": 1.1,
+      "height": 0.48,
+      "depth": 0.38,
+      "bayCut": false,
+      "trimGlow": 2.2
+    }
+  },
+  "prims": [
+    {
+      "id": "seat",
+      "name": "Seat Slab",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.0384,
+        0.0228
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1.1,
+        0.065,
+        0.323
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.16,
+        0.2,
+        0.25
+      ],
+      "metal": 0.55,
+      "rough": 0.36,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "back",
+      "name": "Backrest",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.2496,
+        -0.2812
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        1.1,
+        0.2112,
+        0.055
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.6,
+      "rough": 0.34,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "legs",
+      "name": "End Supports",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.924,
+        -0.2592,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.075,
+        0.2208,
+        0.2964
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.55,
+        0.62,
+        0.7
+      ],
+      "metal": 0.8,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "strip",
+      "name": "Under-Seat Neon",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.0768,
+        0.3268
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.935,
+        0.02,
+        0.02
+      ],
+      "round": 0.005,
+      "slot": 7,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 2.2,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

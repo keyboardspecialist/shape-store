@@ -1,0 +1,235 @@
+{
+  "id": "gear_head_visor",
+  "name": "Head: Cyber Visor",
+  "category": "gear",
+  "targetSlot": 1,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "helmet",
+    "params": {
+      "style": "visor",
+      "palette": "cyan",
+      "shellStyle": "visor_only",
+      "width": 0.135,
+      "height": 0.036,
+      "visorCut": false,
+      "crestStyle": "none",
+      "jawGuard": false,
+      "glow": 2.6,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "visor_band",
+      "name": "Wrap Cyber Visor",
+      "bone": 3,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.02,
+        0.09
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.135,
+        0.036,
+        0.075
+      ],
+      "round": 0.015,
+      "slot": 1,
+      "color": [
+        0.07,
+        0.09,
+        0.12
+      ],
+      "metal": 0.4,
+      "rough": 0.14,
+      "emit": 2.6,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

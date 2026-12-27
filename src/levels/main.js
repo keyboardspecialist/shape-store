@@ -4736,13 +4736,15 @@ function frame(now) {
   }
   if (rigRuntime) {
     rigPlayers.length = 1 + nCoop;
-    const p0 = rigPlayers[0] || (rigPlayers[0] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0 });
+    const p0 = rigPlayers[0] || (rigPlayers[0] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0, eq: null });
     p0.phase = U[61]; p0.speed = U[62]; p0.weaponLook = U[68]; p0.swing = U[70]; p0.cls = U[71];
+    p0.eq = game.hero ? game.hero.eq : null;
     for (let i = 0; i < nCoop; i++) {
       const o = i * 24;
-      const pk = rigPlayers[i + 1] || (rigPlayers[i + 1] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0 });
+      const pk = rigPlayers[i + 1] || (rigPlayers[i + 1] = { cls: 0, phase: 0, speed: 0, swing: 0, weaponLook: 0, eq: null });
       pk.phase = coopPlayerBuf[o + 5]; pk.speed = coopPlayerBuf[o + 6];
       pk.weaponLook = coopPlayerBuf[o + 12]; pk.swing = coopPlayerBuf[o + 14]; pk.cls = coopPlayerBuf[o + 15];
+      pk.eq = game.heroes[i + 1] ? game.heroes[i + 1].eq : null;
     }
     rigRuntime.update(renderer, rigPlayers, U[3]);
   }
@@ -4757,7 +4759,7 @@ async function main() {
   try { renderer = await createRenderer(canvas); } catch (e) {
     $('#fatal').style.display = 'block'; $('#fatal').textContent = 'SHAPE//DESCENT needs WebGPU (Chrome, Edge or Safari).\n\n' + e.message; console.error(e); return;
   }
-  rigRuntime.load();
+  rigRuntime.load(renderer.volumeAtlas, renderer.textureAtlas);
   await loadCityGrammar();
   bindMenus();
   bindTouchUI();

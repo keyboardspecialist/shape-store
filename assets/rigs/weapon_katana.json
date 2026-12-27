@@ -16,6 +16,24 @@
       ]
     }
   ],
+  "grammar": {
+    "id": "blade",
+    "params": {
+      "style": "katana",
+      "palette": "cyan",
+      "bladeLength": 0.96,
+      "bladeWidth": 0.024,
+      "bladeThick": 0.009,
+      "guardStyle": "tsuba",
+      "guardSize": 0.065,
+      "gripLength": 0.24,
+      "pommelStyle": "cap",
+      "fullerCut": false,
+      "serrations": false,
+      "edgeGlow": 2.8,
+      "useClassTint": true
+    }
+  },
   "prims": [
     {
       "id": "grip",
@@ -23,7 +41,8 @@
       "bone": 0,
       "shape": "capsule",
       "op": "union",
-      "smoothK": 0.01,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
@@ -36,34 +55,76 @@
         0
       ],
       "size": [
-        0.022,
-        0.13,
-        0.022
+        0.021,
+        0.12,
+        0.021
       ],
       "round": 0,
       "slot": 5,
       "color": [
-        0.06,
-        0.05,
-        0.06
+        0.07,
+        0.09,
+        0.12
       ],
-      "metal": 0.15,
-      "rough": 0.65,
+      "metal": 0.2,
+      "rough": 0.62,
       "emit": 0,
       "emitColor": [
-        1,
-        0.2,
-        0.5
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
-      "id": "tsuba",
-      "name": "Cyber Tsuba Guard",
+      "id": "pommel",
+      "name": "Pommel Cap",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        -0.18999999999999997
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.028,
+        0.018,
+        0.028
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.55,
+        0.62,
+        0.7
+      ],
+      "metal": 0.85,
+      "rough": 0.24,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "guard",
+      "name": "Tsuba Guard",
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.01,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
@@ -76,39 +137,40 @@
         0
       ],
       "size": [
-        0.065,
-        0.032,
-        0.016
+        0.0468,
+        0.035750000000000004,
+        0.014
       ],
       "round": 0.006,
       "slot": 5,
       "color": [
-        0.22,
-        0.24,
-        0.28
+        0.16,
+        0.2,
+        0.25
       ],
       "metal": 0.85,
-      "rough": 0.22,
+      "rough": 0.24,
       "emit": 0,
       "emitColor": [
-        1,
-        0.2,
-        0.5
+        0.02,
+        0.85,
+        0.91
       ],
       "useClassTint": false
     },
     {
       "id": "blade",
-      "name": "Carbon Spine",
+      "name": "Main Blade",
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.01,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        0.008,
-        0.58
+        0.00528,
+        0.575
       ],
       "rot": [
         0,
@@ -116,19 +178,19 @@
         0
       ],
       "size": [
-        0.011,
-        0.022,
-        0.49
+        0.009,
+        0.024,
+        0.48
       ],
-      "round": 0.004,
+      "round": 0.00405,
       "slot": 5,
       "color": [
-        0.58,
+        0.55,
         0.62,
-        0.68
+        0.7
       ],
-      "metal": 0.95,
-      "rough": 0.14,
+      "metal": 0.94,
+      "rough": 0.16,
       "emit": 0,
       "emitColor": [
         0.02,
@@ -143,12 +205,13 @@
       "bone": 0,
       "shape": "box",
       "op": "union",
-      "smoothK": 0.005,
+      "scope": "all",
+      "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
         0,
-        -0.016,
-        0.58
+        -0.0204,
+        0.585
       ],
       "rot": [
         0,
@@ -156,19 +219,19 @@
         0
       ],
       "size": [
-        0.006,
-        0.008,
-        0.48
+        0.005219999999999999,
+        0.00528,
+        0.4704
       ],
       "round": 0.002,
       "slot": 5,
       "color": [
-        0.1,
-        0.2,
-        0.25
+        0.07,
+        0.09,
+        0.12
       ],
       "metal": 0.2,
-      "rough": 0.1,
+      "rough": 0.12,
       "emit": 2.8,
       "emitColor": [
         0.02,

@@ -1,0 +1,398 @@
+{
+  "id": "gear_body_exo",
+  "name": "Body: Heavy Exo-Rig",
+  "category": "gear",
+  "targetSlot": 9,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "armor",
+    "params": {
+      "style": "exo_rig",
+      "palette": "stealth",
+      "kind": "chest",
+      "bulk": 1.22,
+      "shoulderStyle": "heavy",
+      "coatTail": 0,
+      "packStyle": "thrusters",
+      "glow": 2.2,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "chest_armor",
+      "name": "Armored Cuirass",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.01,
+        0.01
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.2623,
+        0.2,
+        0.1891
+      ],
+      "round": 0.04,
+      "slot": 2,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.72,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "lapel",
+      "name": "Neon Seam Strips",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.1037,
+        0.02,
+        0.1952
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.014,
+        0.14,
+        0.012
+      ],
+      "round": 0.004,
+      "slot": 2,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.2,
+      "emitColor": [
+        0.85,
+        0.92,
+        1
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "pauldrons",
+      "name": "Heavy Exo Pauldrons",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.3904,
+        0.18,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.1464,
+        0.085,
+        0.14
+      ],
+      "round": 0.03,
+      "slot": 2,
+      "color": [
+        0.32,
+        0.34,
+        0.38
+      ],
+      "metal": 0.85,
+      "rough": 0.26,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "thrusters",
+      "name": "Twin Jump Thrusters",
+      "bone": 2,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.11,
+        0.02,
+        -0.26839999999999997
+      ],
+      "rot": [
+        12,
+        0,
+        0
+      ],
+      "size": [
+        0.062,
+        0.16,
+        0.062
+      ],
+      "round": 0.01,
+      "slot": 2,
+      "color": [
+        0.32,
+        0.34,
+        0.38
+      ],
+      "metal": 0.85,
+      "rough": 0.25,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "nozzles",
+      "name": "Thruster Glow",
+      "bone": 2,
+      "shape": "sphere",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.11,
+        -0.14,
+        -0.305
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.045,
+        0.045,
+        0.045
+      ],
+      "round": 0,
+      "slot": 2,
+      "color": [
+        0.04,
+        0.045,
+        0.055
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.64,
+      "emitColor": [
+        0.85,
+        0.92,
+        1
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

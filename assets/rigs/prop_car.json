@@ -1,0 +1,288 @@
+{
+  "id": "prop_car",
+  "name": "Prop: Cyberpunk Car",
+  "category": "prop",
+  "targetSlot": 12,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "prop",
+    "params": {
+      "style": "car",
+      "palette": "crimson",
+      "kind": "car",
+      "width": 0.92,
+      "height": 0.62,
+      "depth": 1.95,
+      "bayCut": false,
+      "trimGlow": 2.8
+    }
+  },
+  "prims": [
+    {
+      "id": "chassis",
+      "name": "Wedge Chassis",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.0744,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.92,
+        0.2728,
+        1.95
+      ],
+      "round": 0.12,
+      "slot": 0,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.8,
+      "rough": 0.24,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "cabin",
+      "name": "Cockpit Cabin",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.26039999999999996,
+        -0.156
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.7360000000000001,
+        0.22319999999999998,
+        0.9359999999999999
+      ],
+      "round": 0.1,
+      "slot": 0,
+      "color": [
+        0.16,
+        0.11,
+        0.13
+      ],
+      "metal": 0.55,
+      "rough": 0.18,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "wheels_f",
+      "name": "Front Wheels",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.8464,
+        -0.2852,
+        1.209
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.2976,
+        0.16,
+        0.2976
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "metal": 0.3,
+      "rough": 0.6,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "wheels_r",
+      "name": "Rear Wheels",
+      "bone": 0,
+      "shape": "cylinder",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.8464,
+        -0.2852,
+        -1.209
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.2976,
+        0.16,
+        0.2976
+      ],
+      "round": 0.02,
+      "slot": 0,
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "metal": 0.3,
+      "rough": 0.6,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "headlights",
+      "name": "Neon Lightbar",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.031,
+        1.96
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.7176,
+        0.045,
+        0.025
+      ],
+      "round": 0.01,
+      "slot": 7,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 2.8,
+      "emitColor": [
+        1,
+        0.18,
+        0.45
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "taillights",
+      "name": "Tail Lightbar",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.0124,
+        -1.96
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.7544,
+        0.045,
+        0.025
+      ],
+      "round": 0.01,
+      "slot": 7,
+      "color": [
+        0.08,
+        0.06,
+        0.08
+      ],
+      "metal": 0.65,
+      "rough": 0.3,
+      "emit": 2.8,
+      "emitColor": [
+        1,
+        0.12,
+        0.25
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

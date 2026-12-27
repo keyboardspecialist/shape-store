@@ -1,0 +1,276 @@
+{
+  "id": "gear_head_halo",
+  "name": "Head: Neural Halo",
+  "category": "gear",
+  "targetSlot": 4,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pelvis",
+      "name": "Pelvis",
+      "parent": 0,
+      "pos": [
+        0,
+        0.93,
+        0
+      ]
+    },
+    {
+      "id": "torso",
+      "name": "Torso",
+      "parent": 1,
+      "pos": [
+        0,
+        1.28,
+        0.01
+      ]
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "parent": 2,
+      "pos": [
+        0,
+        1.66,
+        0.01
+      ]
+    },
+    {
+      "id": "shoulderL",
+      "name": "Shoulder L",
+      "parent": 2,
+      "pos": [
+        -0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowL",
+      "name": "Elbow L",
+      "parent": 4,
+      "pos": [
+        -0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handL",
+      "name": "Hand L",
+      "parent": 5,
+      "pos": [
+        -0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "shoulderR",
+      "name": "Shoulder R",
+      "parent": 2,
+      "pos": [
+        0.27,
+        1.4,
+        0
+      ]
+    },
+    {
+      "id": "elbowR",
+      "name": "Elbow R",
+      "parent": 7,
+      "pos": [
+        0.3,
+        1.14,
+        -0.04
+      ]
+    },
+    {
+      "id": "handR",
+      "name": "Hand R",
+      "parent": 8,
+      "pos": [
+        0.32,
+        0.88,
+        0.06
+      ]
+    },
+    {
+      "id": "hipL",
+      "name": "Hip L",
+      "parent": 1,
+      "pos": [
+        -0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeL",
+      "name": "Knee L",
+      "parent": 10,
+      "pos": [
+        -0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footL",
+      "name": "Foot L",
+      "parent": 11,
+      "pos": [
+        -0.13,
+        0.08,
+        0
+      ]
+    },
+    {
+      "id": "hipR",
+      "name": "Hip R",
+      "parent": 1,
+      "pos": [
+        0.115,
+        0.92,
+        0
+      ]
+    },
+    {
+      "id": "kneeR",
+      "name": "Knee R",
+      "parent": 13,
+      "pos": [
+        0.12,
+        0.5,
+        0.06
+      ]
+    },
+    {
+      "id": "footR",
+      "name": "Foot R",
+      "parent": 14,
+      "pos": [
+        0.13,
+        0.08,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "helmet",
+    "params": {
+      "style": "halo",
+      "palette": "violet",
+      "shellStyle": "halo",
+      "width": 0.175,
+      "height": 0.022,
+      "visorCut": false,
+      "crestStyle": "antennas",
+      "jawGuard": false,
+      "glow": 3,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "halo_ring",
+      "name": "Neural Halo",
+      "bone": 3,
+      "shape": "torus",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.1,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.175,
+        0.022,
+        0.022
+      ],
+      "round": 0,
+      "slot": 1,
+      "color": [
+        0.08,
+        0.06,
+        0.13
+      ],
+      "metal": 0.5,
+      "rough": 0.18,
+      "emit": 3,
+      "emitColor": [
+        0.76,
+        0.25,
+        1
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "ant",
+      "name": "Twin Ear Antennas",
+      "bone": 3,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": true,
+      "pos": [
+        0.16624999999999998,
+        0.062,
+        -0.02
+      ],
+      "rot": [
+        -14,
+        0,
+        -8
+      ],
+      "size": [
+        0.011,
+        0.11,
+        0.011
+      ],
+      "round": 0,
+      "slot": 1,
+      "color": [
+        0.62,
+        0.58,
+        0.74
+      ],
+      "metal": 0.85,
+      "rough": 0.22,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

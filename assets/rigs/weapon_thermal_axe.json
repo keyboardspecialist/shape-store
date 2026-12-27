@@ -1,0 +1,166 @@
+{
+  "id": "weapon_thermal_axe",
+  "name": "Thermal Axe",
+  "category": "weapon",
+  "targetSlot": 4,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Grip Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "grammar": {
+    "id": "heavy_melee",
+    "params": {
+      "style": "thermal_axe",
+      "palette": "amber",
+      "shaftLength": 0.88,
+      "shaftRadius": 0.022,
+      "headStyle": "axe",
+      "headScale": 1.05,
+      "doubleSided": false,
+      "coreGlow": 2.8,
+      "useClassTint": true
+    }
+  },
+  "prims": [
+    {
+      "id": "shaft",
+      "name": "Reinforced Haft",
+      "bone": 0,
+      "shape": "capsule",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0,
+        0.2992
+      ],
+      "rot": [
+        90,
+        0,
+        0
+      ],
+      "size": [
+        0.022,
+        0.44,
+        0.022
+      ],
+      "round": 0,
+      "slot": 5,
+      "color": [
+        0.1,
+        0.08,
+        0.06
+      ],
+      "metal": 0.65,
+      "rough": 0.35,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "axe_head",
+      "name": "Thermal Axe Blade",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0.0945,
+        0,
+        0.6335999999999999
+      ],
+      "rot": [
+        0,
+        12,
+        0
+      ],
+      "size": [
+        0.0945,
+        0.016,
+        0.1155
+      ],
+      "round": 0.008,
+      "slot": 5,
+      "color": [
+        0.46,
+        0.44,
+        0.4
+      ],
+      "metal": 0.88,
+      "rough": 0.22,
+      "emit": 0,
+      "emitColor": [
+        0.02,
+        0.85,
+        0.91
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "axe_edge",
+      "name": "Superheated Edge",
+      "bone": 0,
+      "shape": "box",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0.18375,
+        0,
+        0.6335999999999999
+      ],
+      "rot": [
+        0,
+        12,
+        0
+      ],
+      "size": [
+        0.0126,
+        0.009,
+        0.11025
+      ],
+      "round": 0.004,
+      "slot": 5,
+      "color": [
+        0.1,
+        0.08,
+        0.06
+      ],
+      "metal": 0.2,
+      "rough": 0.15,
+      "emit": 2.8,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": true
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}

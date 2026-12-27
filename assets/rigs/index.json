@@ -42,6 +42,54 @@
       "file": "assets/rigs/weapon_katana.json"
     },
     {
+      "id": "weapon_vibroblade",
+      "name": "Vibro-Blade",
+      "category": "weapon",
+      "targetSlot": 2,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_vibroblade.json"
+    },
+    {
+      "id": "weapon_stun_baton",
+      "name": "Stun Baton",
+      "category": "weapon",
+      "targetSlot": 3,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_stun_baton.json"
+    },
+    {
+      "id": "weapon_thermal_axe",
+      "name": "Thermal Axe",
+      "category": "weapon",
+      "targetSlot": 4,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_thermal_axe.json"
+    },
+    {
+      "id": "weapon_grav_maul",
+      "name": "Grav Maul",
+      "category": "weapon",
+      "targetSlot": 5,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_grav_maul.json"
+    },
+    {
+      "id": "weapon_pistol",
+      "name": "Smart Pistol",
+      "category": "weapon",
+      "targetSlot": 6,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_pistol.json"
+    },
+    {
+      "id": "weapon_smg",
+      "name": "Vector SMG",
+      "category": "weapon",
+      "targetSlot": 7,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_smg.json"
+    },
+    {
       "id": "weapon_shotgun",
       "name": "Cyber Scattergun",
       "category": "weapon",
@@ -50,12 +98,300 @@
       "file": "assets/rigs/weapon_shotgun.json"
     },
     {
-      "id": "enemy_sentinel",
-      "name": "Chrome Sentinel",
+      "id": "weapon_cyberdeck",
+      "name": "Wrist Cyberdeck",
+      "category": "weapon",
+      "targetSlot": 9,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_cyberdeck.json"
+    },
+    {
+      "id": "weapon_monowire",
+      "name": "Monowire Whip",
+      "category": "weapon",
+      "targetSlot": 10,
+      "overrideGame": false,
+      "file": "assets/rigs/weapon_monowire.json"
+    },
+    {
+      "id": "enemy_trooper",
+      "name": "Street Enforcer",
       "category": "enemy",
       "targetSlot": 0,
       "overrideGame": false,
-      "file": "assets/rigs/enemy_sentinel.json"
+      "file": "assets/rigs/enemy_trooper.json"
+    },
+    {
+      "id": "enemy_drone",
+      "name": "Recon Hover Drone",
+      "category": "enemy",
+      "targetSlot": 1,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_drone.json"
+    },
+    {
+      "id": "enemy_spider",
+      "name": "Hexapod Spider Mech",
+      "category": "enemy",
+      "targetSlot": 2,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_spider.json"
+    },
+    {
+      "id": "enemy_boss",
+      "name": "Chrome Sentinel Boss",
+      "category": "enemy",
+      "targetSlot": 3,
+      "overrideGame": false,
+      "file": "assets/rigs/enemy_boss.json"
+    },
+    {
+      "id": "gear_head_visor",
+      "name": "Head: Cyber Visor",
+      "category": "gear",
+      "targetSlot": 1,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_head_visor.json"
+    },
+    {
+      "id": "gear_head_helmet",
+      "name": "Head: Tactical Helmet",
+      "category": "gear",
+      "targetSlot": 2,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_head_helmet.json"
+    },
+    {
+      "id": "gear_head_rebreather",
+      "name": "Head: Rebreather Mask",
+      "category": "gear",
+      "targetSlot": 3,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_head_rebreather.json"
+    },
+    {
+      "id": "gear_head_halo",
+      "name": "Head: Neural Halo",
+      "category": "gear",
+      "targetSlot": 4,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_head_halo.json"
+    },
+    {
+      "id": "gear_head_hood",
+      "name": "Head: Armored Cowl",
+      "category": "gear",
+      "targetSlot": 5,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_head_hood.json"
+    },
+    {
+      "id": "gear_body_jacket",
+      "name": "Body: Street Jacket",
+      "category": "gear",
+      "targetSlot": 6,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_body_jacket.json"
+    },
+    {
+      "id": "gear_body_trench",
+      "name": "Body: Cyber Trench",
+      "category": "gear",
+      "targetSlot": 7,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_body_trench.json"
+    },
+    {
+      "id": "gear_body_vest",
+      "name": "Body: Tactical Vest",
+      "category": "gear",
+      "targetSlot": 8,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_body_vest.json"
+    },
+    {
+      "id": "gear_body_exo",
+      "name": "Body: Heavy Exo-Rig",
+      "category": "gear",
+      "targetSlot": 9,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_body_exo.json"
+    },
+    {
+      "id": "gear_body_stealth",
+      "name": "Body: Stealth Suit",
+      "category": "gear",
+      "targetSlot": 10,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_body_stealth.json"
+    },
+    {
+      "id": "gear_off_shield",
+      "name": "Offhand: Riot Shield",
+      "category": "gear",
+      "targetSlot": 11,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_shield.json"
+    },
+    {
+      "id": "gear_off_buckler",
+      "name": "Offhand: Holo Buckler",
+      "category": "gear",
+      "targetSlot": 12,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_buckler.json"
+    },
+    {
+      "id": "gear_off_rig",
+      "name": "Offhand: Wrist Rig",
+      "category": "gear",
+      "targetSlot": 13,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_rig.json"
+    },
+    {
+      "id": "gear_off_pack",
+      "name": "Offhand: Back Battery",
+      "category": "gear",
+      "targetSlot": 14,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_pack.json"
+    },
+    {
+      "id": "gear_off_bandolier",
+      "name": "Offhand: Bandolier",
+      "category": "gear",
+      "targetSlot": 15,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_bandolier.json"
+    },
+    {
+      "id": "gear_off_orb",
+      "name": "Offhand: Companion Orb",
+      "category": "gear",
+      "targetSlot": 16,
+      "overrideGame": false,
+      "file": "assets/rigs/gear_off_orb.json"
+    },
+    {
+      "id": "prop_barrel",
+      "name": "Prop: Steel Barrel",
+      "category": "prop",
+      "targetSlot": 1,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_barrel.json"
+    },
+    {
+      "id": "prop_canister",
+      "name": "Prop: Hazard Canister",
+      "category": "prop",
+      "targetSlot": 2,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_canister.json"
+    },
+    {
+      "id": "prop_crate",
+      "name": "Prop: Supply Crate",
+      "category": "prop",
+      "targetSlot": 3,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_crate.json"
+    },
+    {
+      "id": "prop_terminal",
+      "name": "Prop: Data Terminal",
+      "category": "prop",
+      "targetSlot": 4,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_terminal.json"
+    },
+    {
+      "id": "prop_planter",
+      "name": "Prop: Ceramic Urn",
+      "category": "prop",
+      "targetSlot": 5,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_planter.json"
+    },
+    {
+      "id": "prop_lantern",
+      "name": "Prop: Street Lantern",
+      "category": "prop",
+      "targetSlot": 6,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_lantern.json"
+    },
+    {
+      "id": "prop_cart",
+      "name": "Prop: Cargo Cart",
+      "category": "prop",
+      "targetSlot": 7,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_cart.json"
+    },
+    {
+      "id": "prop_crystal",
+      "name": "Prop: Data Crystal",
+      "category": "prop",
+      "targetSlot": 8,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_crystal.json"
+    },
+    {
+      "id": "prop_pylon",
+      "name": "Prop: Energy Pylon",
+      "category": "prop",
+      "targetSlot": 9,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_pylon.json"
+    },
+    {
+      "id": "prop_pod",
+      "name": "Prop: Cryo Pod",
+      "category": "prop",
+      "targetSlot": 10,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_pod.json"
+    },
+    {
+      "id": "prop_lamp",
+      "name": "Prop: Signal Stand",
+      "category": "prop",
+      "targetSlot": 11,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_lamp.json"
+    },
+    {
+      "id": "prop_car",
+      "name": "Prop: Cyberpunk Car",
+      "category": "prop",
+      "targetSlot": 12,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_car.json"
+    },
+    {
+      "id": "prop_trashcan",
+      "name": "Prop: Street Trash",
+      "category": "prop",
+      "targetSlot": 13,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_trashcan.json"
+    },
+    {
+      "id": "prop_bench",
+      "name": "Prop: Neon Bench",
+      "category": "prop",
+      "targetSlot": 14,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_bench.json"
+    },
+    {
+      "id": "prop_vending",
+      "name": "Prop: Vending Machine",
+      "category": "prop",
+      "targetSlot": 15,
+      "overrideGame": false,
+      "file": "assets/rigs/prop_vending.json"
     }
   ]
 }

@@ -1,0 +1,111 @@
+{
+  "id": "prop_planter",
+  "name": "Prop: Ceramic Urn",
+  "category": "prop",
+  "targetSlot": 5,
+  "overrideGame": false,
+  "bones": [
+    {
+      "id": "root",
+      "name": "Prop Origin",
+      "parent": -1,
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "prims": [
+    {
+      "id": "urn",
+      "name": "Urn Vessel",
+      "bone": 0,
+      "shape": "sphere",
+      "op": "union",
+      "scope": "all",
+      "smoothK": 0.02,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.05,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.34,
+        0.42,
+        0.34
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.22,
+        0.18,
+        0.16
+      ],
+      "metal": 0.2,
+      "rough": 0.32,
+      "emit": 0,
+      "emitColor": [
+        0.2,
+        1,
+        0.5
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "rim",
+      "name": "Urn Rim",
+      "bone": 0,
+      "shape": "torus",
+      "op": "smooth",
+      "scope": "prev",
+      "smoothK": 0.03,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.36,
+        0
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.24,
+        0.045,
+        0.045
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.65,
+        0.56,
+        0.42
+      ],
+      "metal": 0.4,
+      "rough": 0.28,
+      "emit": 0,
+      "emitColor": [
+        0.2,
+        1,
+        0.5
+      ],
+      "useClassTint": false
+    }
+  ],
+  "clips": {
+    "idle": {
+      "dur": 1,
+      "loop": true,
+      "keys": [],
+      "events": []
+    }
+  }
+}
