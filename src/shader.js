@@ -1,8 +1,12 @@
-// WGSL raymarcher split into three focused shader modules to minimize register
+// WGSL raymarcher split into four focused shader modules to minimize register
 // pressure and maximize GPU occupancy:
+//   SHADER_PREPASS   - quarter-res conservative cone depth pre-pass (fsPrepass)
 //   SHADER_PRIMARY   - primary raymarch + direct materials/lights (fs, fsPick)
 //   SHADER_SHADOW    - lean material-free half-res shadow raymarch (fsShadow)
 //   SHADER_SECONDARY - half-res reflection & quarter-res GI bounce raymarch (fsRefl, fsGI)
+
+const F16_PREAMBLE_ON = `enable f16;\nalias hf = f16;\nalias hv2 = vec2<f16>;\nalias hv3 = vec3<f16>;\nalias hv4 = vec4<f16>;\n`;
+const F16_PREAMBLE_OFF = `alias hf = f32;\nalias hv2 = vec2f;\nalias hv3 = vec3f;\nalias hv4 = vec4f;\n`;
 
 const COMMON_SDF = /* wgsl */ `
 struct U {
@@ -98,11 +102,19 @@ fn splitView(uv: vec2f) -> SplitView {
   return sv;
 }
 
-struct Prim { a: vec4f, b: vec4f, c: vec4f };
+struct Prim { a: vec4f, b: vec4f };
 struct Mat { d: vec4f, e: vec4f };
-// a: center.xyz, type | b: half.xyz, round | c: cos, sin, boundRadius, op + glowing*8 + mat*16
-// d: color.rgb, emit  | e: p0, p1, smoothK, lotId
-// seg: a.xyz = A, b.xyz = B, b.w = radius
+// Compact 32B Prim (2 prims per 64B cache line):
+//   a.xyz = center (or seg A) | a.w = u32(type:3 | op:2 | glowing:1 | mat:4 | f16(roundOrSegR):16)
+//   b.xyz = half   (or seg B) | b.w = u32(yawU16:16 | f16(boundR * 1.005):16)
+// Mat: d = color.rgb, emit | e = p0, p1, smoothK, lotId
+fn primType(pr: Prim) -> u32 { return bitcast<u32>(pr.a.w) & 7u; }
+fn primOp(pr: Prim) -> u32 { return (bitcast<u32>(pr.a.w) >> 3u) & 3u; }
+fn primGlow(pr: Prim) -> bool { return (bitcast<u32>(pr.a.w) & 32u) != 0u; }
+fn primMat(pr: Prim) -> u32 { return (bitcast<u32>(pr.a.w) >> 6u) & 15u; }
+fn primRound(pr: Prim) -> f32 { return unpack2x16float(bitcast<u32>(pr.a.w) >> 16u).x; }
+fn primYawU16(pr: Prim) -> u32 { return bitcast<u32>(pr.b.w) & 0xFFFFu; }
+fn primBoundR(pr: Prim) -> f32 { return unpack2x16float(bitcast<u32>(pr.b.w) >> 16u).x; }
 struct Light { p: vec4f, c: vec4f };
 struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 
@@ -211,7 +223,6 @@ fn evalRigDist(q: vec3f, slot: u32) -> vec2f {
     let absIdx = start + i;
     let b = RIG_PRIM_V4 + absIdx * 4u;
     let v0 = dynBuf[b];
-    let v1 = dynBuf[b + 1u];
     let v2 = dynBuf[b + 2u];
     let v3 = dynBuf[b + 3u];
     let fl = bitcast<u32>(v0.w);
@@ -221,6 +232,25 @@ fn evalRigDist(q: vec3f, slot: u32) -> vec2f {
     let inGrp = (fl & 2048u) != 0u;
     var qq = q;
     if (mirror) { qq.x = abs(qq.x); }
+    if (op == 0u || op == 1u) {
+      if (!inGrp && hasGrp) {
+        res = applyRigOp(res.x, res.y, grp.x, grp.y, grpOp, grpK, grpEmit);
+        hasGrp = false;
+      }
+      let bestD = select(res.x, grp.x, inGrp && hasGrp);
+      let k = select(0.0, max(v3.w, 0.001), op == 1u);
+      let prBound = select(length(v2.xyz) + select(v2.w, 0.0, shape == 7u), v2.x + v2.y + v2.w, shape == 2u || shape == 4u);
+      let dv = qq - v0.xyz;
+      let thr = prBound + bestD + k;
+      if (thr <= 0.0 || dot(dv, dv) > thr * thr) {
+        if (!inGrp) {
+          grp = vec2f(1e5, -1.0);
+          grpOp = op; grpK = v3.w; grpEmit = v3.z; hasGrp = true;
+        }
+        continue;
+      }
+    }
+    let v1 = dynBuf[b + 1u];
     let lp = qrot(v1, qq - v0.xyz);
     var d = 1e5;
     if (shape == 0u) { d = sdBox(lp, v2.xyz, v2.w); }
@@ -373,19 +403,19 @@ fn hash31(p: vec3f) -> f32 {
   return fract((p3.x + p3.y) * p3.z);
 }
 fn noise2(p: vec2f) -> f32 {
-  let i = floor(p); let f = fract(p);
-  let w = f * f * (3.0 - 2.0 * f);
-  let a = hash21(i); let b = hash21(i + vec2f(1.0, 0.0));
-  let c = hash21(i + vec2f(0.0, 1.0)); let d = hash21(i + vec2f(1.0, 1.0));
-  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+  let i = floor(p); let f = hv2(fract(p));
+  let w = f * f * (hv2(3.0) - hv2(2.0) * f);
+  let a = hf(hash21(i)); let b = hf(hash21(i + vec2f(1.0, 0.0)));
+  let c = hf(hash21(i + vec2f(0.0, 1.0))); let d = hf(hash21(i + vec2f(1.0, 1.0)));
+  return f32(mix(mix(a, b, w.x), mix(c, d, w.x), w.y));
 }
 fn fbm2(p0: vec2f) -> f32 {
-  var p = p0; var a = 0.5; var s = 0.0;
-  for (var i = 0; i < 4; i++) { s += a * noise2(p); p = p * 2.03 + vec2f(1.7, 9.2); a *= 0.5; }
-  return s;
+  var p = p0; var a = hf(0.5); var s = hf(0.0);
+  for (var i = 0; i < 4; i++) { s += a * hf(noise2(p)); p = p * 2.03 + vec2f(1.7, 9.2); a *= hf(0.5); }
+  return f32(s);
 }
 fn fbm2_2(p: vec2f) -> f32 {
-  return (noise2(p) + 0.5 * noise2(p * 2.03 + vec2f(1.7, 9.2))) * 0.625;
+  return f32((hf(noise2(p)) + hf(0.5) * hf(noise2(p * 2.03 + vec2f(1.7, 9.2)))) * hf(0.625));
 }
 fn time() -> f32 { return u.camPos.w; }
 
@@ -411,12 +441,25 @@ fn sdPrism(q: vec3f, h: vec3f) -> f32 {
 
 fn toLocal(p: vec3f, pr: Prim) -> vec3f {
   let d = p - pr.a.xyz;
-  let c = pr.c.x; let s = pr.c.y;
+  let y = primYawU16(pr);
+  if (y == 0u) { return d; }
+  let ang = f32(y) * 9.587379924e-5;
+  let c = cos(ang); let s = sin(ang);
   return vec3f(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
 }
 fn dirToLocal(n: vec3f, pr: Prim) -> vec3f {
-  let c = pr.c.x; let s = pr.c.y;
+  let y = primYawU16(pr);
+  if (y == 0u) { return n; }
+  let ang = f32(y) * 9.587379924e-5;
+  let c = cos(ang); let s = sin(ang);
   return vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
+}
+fn dirToWorld(v: vec3f, pr: Prim) -> vec3f {
+  let y = primYawU16(pr);
+  if (y == 0u) { return v; }
+  let ang = f32(y) * 9.587379924e-5;
+  let c = cos(ang); let s = sin(ang);
+  return vec3f(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
 }
 
 // ---- players (P1..P4 articulated non-pill 4-class SDF character rigs)
@@ -1228,17 +1271,17 @@ fn dynDist(p: vec3f) -> vec2f {
 }
 
 fn primDist(p: vec3f, pr: Prim) -> f32 {
-  let t = i32(pr.a.w + 0.5);
-  if (t == 6) { return sdSeg(p, pr.a.xyz, pr.b.xyz, pr.b.w); }
+  let t = primType(pr);
+  if (t == 6u) { return sdSeg(p, pr.a.xyz, pr.b.xyz, primRound(pr)); }
   let q = toLocal(p, pr);
   let h = pr.b.xyz;
   var d = 0.0;
   switch t {
-    case 0: { d = sdBox(q, h, pr.b.w); }
-    case 1: { d = sdCyl(q, min(h.x, h.z), h.y); }
-    case 2: { d = sdCyl(q.yxz, min(h.y, h.z), h.x); }
-    case 3: { d = sdCyl(q.xzy, min(h.x, h.y), h.z); }
-    case 4: { d = length(q) - min(h.x, min(h.y, h.z)); }
+    case 0u: { d = sdBox(q, h, primRound(pr)); }
+    case 1u: { d = sdCyl(q, min(h.x, h.z), h.y); }
+    case 2u: { d = sdCyl(q.yxz, min(h.y, h.z), h.x); }
+    case 3u: { d = sdCyl(q.xzy, min(h.x, h.y), h.z); }
+    case 4u: { d = length(q) - min(h.x, min(h.y, h.z)); }
     default: { d = sdPrism(q, h); }
   }
   return d;
@@ -1258,29 +1301,29 @@ fn cylGrad(c: vec3f, r: f32, hh: f32) -> vec3f {
   return vec3f(0.0, sy, 0.0);
 }
 fn primNormalExact(p: vec3f, pr: Prim) -> vec3f {
-  let t = i32(pr.a.w + 0.5);
+  let t = primType(pr);
   let q = toLocal(p, pr);
   let h = pr.b.xyz;
   var nl: vec3f;
-  if (t == 0) {
-    let d = abs(q) - h + vec3f(pr.b.w);
+  if (t == 0u) {
+    let d = abs(q) - h + vec3f(primRound(pr));
     let m = max(d, vec3f(0.0));
     let sq = select(vec3f(-1.0), vec3f(1.0), q >= vec3f(0.0));
     if (dot(m, m) > 1e-12) { nl = normalize(m) * sq; }
     else if (d.x > d.y && d.x > d.z) { nl = vec3f(sq.x, 0.0, 0.0); }
     else if (d.y > d.z) { nl = vec3f(0.0, sq.y, 0.0); }
     else { nl = vec3f(0.0, 0.0, sq.z); }
-  } else if (t == 4) {
+  } else if (t == 4u) {
     let len = length(q);
     nl = select(vec3f(0.0, 1.0, 0.0), q / len, len > 1e-6);
-  } else if (t == 1) {
+  } else if (t == 1u) {
     nl = cylGrad(q, min(h.x, h.z), h.y);
-  } else if (t == 2) {
+  } else if (t == 2u) {
     nl = cylGrad(q.yxz, min(h.y, h.z), h.x).yxz;
   } else {
     nl = cylGrad(q.xzy, min(h.x, h.y), h.z).xzy;
   }
-  return vec3f(nl.x * pr.c.x + nl.z * pr.c.y, nl.y, -nl.x * pr.c.y + nl.z * pr.c.x);
+  return dirToWorld(nl, pr);
 }
 
 fn bandRange(ci: u32, y: f32) -> vec2u {
@@ -1317,10 +1360,10 @@ fn mapBandDist(p: vec3f, br: vec2u) -> f32 {
       let i = primIdx[k];
       if (i32(i) == skipPrimId) { continue; }
       let pr = prims[i];
-      if (checkHolo && (u32(pr.c.w + 0.5) >> 4u) == 7u) { continue; }
+      if (checkHolo && primMat(pr) == 7u) { continue; }
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
-      let thr = d + pr.c.z;
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      let thr = d + primBoundR(pr);
       if (thr <= 0.0) { continue; }
       let dp = p - bc;
       if (dot(dp, dp) >= thr * thr) { continue; }
@@ -1331,12 +1374,11 @@ fn mapBandDist(p: vec3f, br: vec2u) -> f32 {
       let i = primIdx[k];
       if (i32(i) == skipPrimId) { continue; }
       let pr = prims[i];
-      let pflags = u32(pr.c.w + 0.5);
-      if (checkHolo && (pflags >> 4u) == 7u) { continue; }
-      let op = pflags & 3u;
+      if (checkHolo && primMat(pr) == 7u) { continue; }
+      let op = primOp(pr);
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
-      let rad = pr.c.z;
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      let rad = primBoundR(pr);
       var need: f32;
       if (op == 0u) { need = d; } else if (op == 1u) { need = -d; } else { need = d + mats[i].e.z; }
       let thr = need + rad;
@@ -1393,6 +1435,144 @@ fn calcNormalFor(p: vec3f, t: f32, id: i32) -> vec3f {
     e.xyy * mapNorm(p + e.xyy, id) + e.yyx * mapNorm(p + e.yyx, id) +
     e.yxy * mapNorm(p + e.yxy, id) + e.xxx * mapNorm(p + e.xxx, id));
 }
+
+// 3D ray-AABB entry jump into the scene + actor volume (skips empty air above levels and outside the city)
+fn primaryStart(ro: vec3f, rd: vec3f) -> f32 {
+  let hasA = actorCount() > 0u;
+  let cs = u.grid.z;
+  let pad = select(0.0, 2.5, u.player.w > 0.5 || hasA);
+  var gmin = u.grid.xy - vec2f(pad);
+  var gmax = u.grid.xy + u.gridDim.xy * cs + vec2f(pad);
+  var topY = max(u.grid.w + 0.2, select(-1e9, u.player.y + 4.0, u.player.w > 0.5));
+  if (u.acGrid.z > 0.0) {
+    let acMin = u.acGrid.xy;
+    let acMax = acMin + vec2f(8.0 / u.acGrid.z, 8.0 / u.acGrid.w);
+    gmin = min(gmin, acMin - vec2f(0.5));
+    gmax = max(gmax, acMax + vec2f(0.5));
+    topY = max(topY, u.acBoundsY.y + 0.5);
+  }
+  if (u.splitMeta.z > 0.0) {
+    topY = max(topY, u.splitMeta.z + 0.5);
+  }
+  let invX = 1.0 / select(rd.x, 1e-6, abs(rd.x) < 1e-6);
+  let invY = 1.0 / select(rd.y, 1e-6, abs(rd.y) < 1e-6);
+  let invZ = 1.0 / select(rd.z, 1e-6, abs(rd.z) < 1e-6);
+  let tx0 = (gmin.x - ro.x) * invX; let tx1 = (gmax.x - ro.x) * invX;
+  let ty0 = (-1e4 - ro.y) * invY;   let ty1 = (topY - ro.y) * invY;
+  let tz0 = (gmin.y - ro.z) * invZ; let tz1 = (gmax.y - ro.z) * invZ;
+  let tEnter = max(max(min(tx0, tx1), min(ty0, ty1)), min(tz0, tz1));
+  let tExit  = min(min(max(tx0, tx1), max(ty0, ty1)), max(tz0, tz1));
+  if (tExit < max(tEnter, 0.0)) { return 1200.0; }
+  return max(tEnter, 0.0);
+}
+`;
+
+// ------------------------------------------------------------------ Module 0: Quarter-Res Conservative Depth Pre-Pass
+const PREPASS_WGSL = /* wgsl */ `
+@fragment fn fsPrepass(vin: VSOut) -> @location(0) f32 {
+  let qp = vec2i(vin.pos.xy);
+  let fd = vec2i(max(u.res.xy, vec2f(1.0)));
+  let fp = min(qp * 4 + vec2i(2), fd - vec2i(1));
+  let uv = (vec2f(fp) + 0.5) / vec2f(fd);
+  let sv = splitView(uv);
+  if (!sv.isActive) { return 0.0; }
+
+  let ro = sv.ro;
+  let tf = u.camFwd.w;
+  let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
+  let coneTan = 2.0 * (2.0 * tf / max(u.res.y, 1.0));
+  let tmax = 1200.0;
+  let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
+  let tGCone = select(1e9, max(0.0, (ro.y - 0.12) / (coneTan - rd.y)), u.city.x >= 0.0 && rd.y < coneTan - 1e-5 && ro.y > 0.12);
+  var gCrater = false;
+  if (u.deform.x > 0.5 && u.city.x >= 0.0 && tG < tmax) {
+    let gcm = gridMask(CRGRID_V4, u.crGrid, (ro + rd * tG).xz);
+    gCrater = (gcm.x | gcm.y) != 0u;
+  }
+  let tEnd = min(tmax, min(tG, tGCone));
+  var t = primaryStart(ro, rd);
+  if (gCrater) { t = min(t, max(tG - 0.25, 0.0)); }
+  if (t >= tEnd) {
+    return max(0.0, tEnd - tEnd * coneTan - 0.25);
+  }
+  gatherActors(ro, rd, tEnd, false);
+  let hasDyn = (pRayMask != 0u) || candN > 0u;
+  let cs = u.grid.z;
+  let invCs = 1.0 / cs;
+  let gmin = u.grid.xy;
+  let gmax = gmin + u.gridDim.xy * cs;
+  let nx = i32(u.gridDim.x); let nz = i32(u.gridDim.y);
+  let mnx = (nx + MACRO - 1) / MACRO;
+  let nCells = nx * nz;
+  let topY = u.grid.w;
+  let inv = vec2f(1.0 / select(rd.x, 1e-6, abs(rd.x) < 1e-6), 1.0 / select(rd.z, 1e-6, abs(rd.z) < 1e-6));
+  let invY = 1.0 / select(rd.y, 1e-6, abs(rd.y) < 1e-6);
+  let descend = select(1e9, -1.0 / rd.y, rd.y < -1e-5);
+  let acTopY = select(-1e9, u.acBoundsY.y + 0.5, u.acGrid.z > 0.0);
+  let ceilY = max(topY, select(-1e9, max(u.player.y + 4.0, acTopY), hasDyn));
+
+  for (var i = 0; i < 28; i++) {
+    if (t >= tEnd) { t = tEnd; break; }
+    let coneR = t * coneTan + 0.12;
+    let p = ro + rd * t;
+    if (p.y > ceilY + coneR + 0.1 && rd.y >= coneTan) { t = tEnd; break; }
+    if (hasDyn && t >= dynTMin - coneR - 0.25) { break; }
+    if (u.deform.x > 0.5) {
+      let cm = gridMask(CRGRID_V4, u.crGrid, p.xz);
+      if ((cm.x | cm.y) != 0u) { break; }
+    }
+    if (u.city.x >= 0.0 && p.y <= coneR) { break; }
+    var stp: f32;
+    let g = (p.xz - gmin) * invCs;
+    if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
+      let ix = i32(g.x); let iz = i32(g.y);
+      let mx = ix / MACRO; let mz = iz / MACRO;
+      let mY = cellMaxY[nCells + mz * mnx + mx];
+      if (p.y > mY + coneR + 0.05) {
+        let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
+        let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
+        let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
+        stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY - coneR) * descend, 0.02));
+      } else {
+        let ci = u32(iz * nx + ix);
+        let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
+        let cmax = cmin + vec2f(cs);
+        let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
+        var tExit = max(min(tx, tz), 0.0) + 0.01;
+        let cY = cellMaxY[ci];
+        if (p.y > cY + coneR + 0.05) {
+          stp = min(tExit, max((p.y - cY - coneR) * descend, 0.02));
+        } else if (p.y > cY + 0.05) {
+          break;
+        } else {
+          let bnd = max(floor(p.y * INV_BAND), 0.0);
+          if (rd.y > 1e-5) { tExit = min(tExit, ((bnd + 1.0) * BAND - p.y) * invY + 0.01); }
+          else if (rd.y < -1e-5 && bnd > 0.0) { tExit = min(tExit, (bnd * BAND - p.y) * invY + 0.01); }
+          let br = bandRange(ci, p.y);
+          if ((br.y & 0xFFFFu) == 0u) {
+            stp = tExit;
+          } else {
+            let d = mapBandDist(p, br);
+            if (d <= coneR) { break; }
+            stp = min(d, tExit);
+          }
+        }
+      }
+    } else {
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
+      stp = length(q) + 0.05;
+    }
+    if (hasDyn) {
+      stp = min(stp, max(dynTMin - coneR - 0.25 - t, 0.0));
+      if (stp <= 0.0) { break; }
+    }
+    t += stp;
+  }
+  return max(0.0, t - t * coneTan - 0.25);
+}
 `;
 
 // ------------------------------------------------------------------ materials & lighting (primary + secondary)
@@ -1401,18 +1581,20 @@ const HORIZON = vec3f(0.085, 0.03, 0.09);
 var<private> curCamPos: vec3f = vec3f(0.0);
 
 fn fogColor(rd: vec3f) -> vec3f {
-  let dn = clamp(-rd.y * 2.5, 0.0, 1.0);
-  let up = clamp(rd.y * 2.0, 0.0, 1.0);
-  let nFog = mix(mix(HORIZON, vec3f(0.03, 0.014, 0.04), dn), vec3f(0.03, 0.025, 0.06), up);
-  let d = dayAmt();
-  if (d < 0.001 || u.city.x < 0.0) { return nFog; }
-  let dawnHor = vec3f(0.74, 0.36, 0.28);
-  let dayHor = vec3f(0.60, 0.76, 0.92);
-  let dayUp = vec3f(0.24, 0.48, 0.82);
-  let dayDn = vec3f(0.38, 0.44, 0.52);
-  let hor = mix(dawnHor, dayHor, smoothstep(0.35, 0.85, d));
-  let dFog = mix(mix(hor, dayDn, dn), mix(vec3f(0.22, 0.24, 0.42), dayUp, smoothstep(0.35, 0.85, d)), up);
-  return mix(nFog, dFog, smoothstep(0.02, 0.45, d));
+  let dn = clamp(hf(-rd.y) * hf(2.5), hf(0.0), hf(1.0));
+  let up = clamp(hf(rd.y) * hf(2.0), hf(0.0), hf(1.0));
+  let horN = hv3(HORIZON);
+  let nFog = mix(mix(horN, hv3(0.03, 0.014, 0.04), dn), hv3(0.03, 0.025, 0.06), up);
+  let d = hf(dayAmt());
+  if (d < hf(0.001) || u.city.x < 0.0) { return vec3f(nFog); }
+  let dawnHor = hv3(0.74, 0.36, 0.28);
+  let dayHor = hv3(0.60, 0.76, 0.92);
+  let dayUp = hv3(0.24, 0.48, 0.82);
+  let dayDn = hv3(0.38, 0.44, 0.52);
+  let dt = smoothstep(hf(0.35), hf(0.85), d);
+  let hor = mix(dawnHor, dayHor, dt);
+  let dFog = mix(mix(hor, dayDn, dn), mix(hv3(0.22, 0.24, 0.42), dayUp, dt), up);
+  return vec3f(mix(nFog, dFog, smoothstep(hf(0.02), hf(0.45), d)));
 }
 
 fn sky(rd: vec3f) -> vec3f {
@@ -2381,10 +2563,10 @@ fn holoEval(p: vec3f, rd: vec3f, id: i32) -> vec4f {
   let tm = time();
 
   // Map surface point into [-1..1] hologram plane coordinates (works on flat signs, deep volumes, AND cylinders/statues!)
-  let tp = i32(pr.a.w + 0.5);
+  let tp = primType(pr);
   var uv: vec2f;
   var edgeD: f32;
-  if (tp >= 1 && tp <= 4) {
+  if (tp >= 1u && tp <= 4u) {
     // Cylindrical / spherical hologram: wrap horizontally by angle, vertically by y
     let ang = atan2(q.x, q.z);
     uv = vec2f(sin(ang + tm * 0.4) * 0.9, clamp(q.y / max(h.y, 0.2), -1.0, 1.0));
@@ -2630,8 +2812,21 @@ fn windows(uv: vec2f, spacing: vec2f, seed: f32, lit: f32, wall: vec3f, shape: i
       s.spec = 0.78; s.rough = 0.26; s.metal = 0.6;
       return s;
     }
-    let fineG = noise2(vec2f(wu * 5.2, p.y * 4.8) + seed);
     let flTone = 0.90 + 0.18 * hash11(cell.y * 1.7 + seed);
+    if (length(p - curCamPos) > 75.0) {
+      if (glass) {
+        let spandrel = f.y <= 0.08 || f.y >= 0.96;
+        s.alb = select((wall * 1.65 + vec3f(0.03)) * 0.99, vec3f(0.09, 0.10, 0.12) * 0.86 * flTone, spandrel);
+        s.spec = 0.82; s.rough = select(0.28, 0.42, spandrel); s.metal = 0.58;
+      } else {
+        s.alb = wall * 0.92 * flTone;
+        s.rough = 0.78;
+        if (shape == 2) { s.spec = 0.55; s.rough = 0.42; s.metal = 0.25; }
+        else if (shape == 3) { s.spec = 0.42; s.rough = 0.58; }
+      }
+      return s;
+    }
+    let fineG = noise2(vec2f(wu * 5.2, p.y * 4.8) + seed);
     if (glass) {
       let spandrel = f.y <= 0.08 || f.y >= 0.96;
       let brush = noise2(vec2f(wu * 1.8, p.y * 14.0) + seed);
@@ -2709,16 +2904,29 @@ fn groundSurf(p: vec3f) -> Surf {
   let dz = min(lp.y, P - lp.y);
   let inX = dx < st * 0.5;
   let inZ = dz < st * 0.5;
+  let far = length(p - curCamPos) > 75.0;
   var puddle = 0.0;
-  if (u.city.w > 0.001) { puddle = smoothstep(0.42, 0.62, fbm2(p.xz * 0.07)); }
-  let gritMed = noise2(p.xz * 3.4);
-  let gritFine = noise2(p.xz * 17.5);
-  let grit = gritMed * 0.58 + gritFine * 0.42;
+  if (u.city.w > 0.001) {
+    puddle = smoothstep(0.42, 0.62, select(fbm2(p.xz * 0.07), noise2(p.xz * 0.07) * 0.94, far));
+  }
+  var gritMed = 0.5;
+  var gritFine = 0.5;
+  var grit = 0.5;
+  if (!far) {
+    gritMed = noise2(p.xz * 3.4);
+    gritFine = noise2(p.xz * 17.5);
+    grit = gritMed * 0.58 + gritFine * 0.42;
+  }
   if (inX || inZ) {
     // Rich multi-frequency asphalt aggregate + tar patchiness + subtle tar cracks
-    let asphPatch = noise2(p.xz * 0.42 + vec2f(4.1, 7.3));
-    let crack = 1.0 - smoothstep(0.0, 0.032, abs(fbm2_2(p.xz * 0.34 + vec2f(2.7, 8.1)) - 0.5));
-    let tarSpec = smoothstep(0.76, 0.95, gritFine);
+    var asphPatch = 0.5;
+    var crack = 0.0;
+    var tarSpec = 0.0;
+    if (!far) {
+      asphPatch = noise2(p.xz * 0.42 + vec2f(4.1, 7.3));
+      crack = 1.0 - smoothstep(0.0, 0.032, abs(fbm2_2(p.xz * 0.34 + vec2f(2.7, 8.1)) - 0.5));
+      tarSpec = smoothstep(0.76, 0.95, gritFine);
+    }
     var tire = 0.0;
     let wheelOff = clamp(st * 0.042, 0.35, 0.72);
     if (inX && !inZ) {
@@ -2738,8 +2946,11 @@ fn groundSurf(p: vec3f) -> Surf {
     s.rough = clamp(mix(0.64 - 0.14 * tire - 0.08 * tarSpec, 0.05, pudEff), 0.05, 0.85);
     s.spec = mix(0.45 + 0.2 * tarSpec, 0.92, pudEff);
     // Weathered/chipped road markings
-    let chip = smoothstep(0.24, 0.64, noise2(p.xz * 2.9 + vec2f(11.3, 4.2)) * 0.65 + gritFine * 0.35);
-    let paintWear = chip * (1.0 - 0.32 * tire);
+    var paintWear = 0.65 * (1.0 - 0.32 * tire);
+    if (!far) {
+      let chip = smoothstep(0.24, 0.64, noise2(p.xz * 2.9 + vec2f(11.3, 4.2)) * 0.65 + gritFine * 0.35);
+      paintWear = chip * (1.0 - 0.32 * tire);
+    }
     var pMask = 0.0;
     var pCol = vec3f(0.0);
     if (inX && !inZ) {
@@ -2775,11 +2986,14 @@ fn groundSurf(p: vec3f) -> Surf {
     let seam = smoothstep(0.016, 0.048, edge);
     let bevel = smoothstep(0.032, 0.058, edge) * (1.0 - smoothstep(0.058, 0.10, edge));
     let sh = hash21(si);
-    let grime = smoothstep(0.45, 0.85, fbm2_2(p.xz * 0.25 + vec2f(6.1, 2.3)));
+    var grime = 0.18;
     var crack = 0.0;
-    if (sh > 0.58) {
-      let cn = noise2(p.xz * 2.2 + si * 3.1) - 0.5;
-      crack = (1.0 - smoothstep(0.0, 0.026, abs((sf.x - 0.5) * 0.8 + (sf.y - 0.5) * 0.5 + cn * 0.55))) * seam;
+    if (!far) {
+      grime = smoothstep(0.45, 0.85, fbm2_2(p.xz * 0.25 + vec2f(6.1, 2.3)));
+      if (sh > 0.58) {
+        let cn = noise2(p.xz * 2.2 + si * 3.1) - 0.5;
+        crack = (1.0 - smoothstep(0.0, 0.026, abs((sf.x - 0.5) * 0.8 + (sf.y - 0.5) * 0.5 + cn * 0.55))) * seam;
+      }
     }
     let curbD = min(dx, dz) - st * 0.5;
     s.alb = vec3f(0.078, 0.075, 0.082) * (0.86 + 0.26 * sh) * (0.52 + 0.48 * seam + 0.12 * bevel) * (0.84 + 0.30 * grit) * (1.0 - 0.22 * grime) * (1.0 - 0.55 * crack);
@@ -2793,12 +3007,12 @@ fn groundSurf(p: vec3f) -> Surf {
       let cBevel = smoothstep(0.0, 0.06, curbD) * (1.0 - smoothstep(0.22, 0.28, curbD));
       s.alb = vec3f(0.145, 0.142, 0.148) * (0.65 + 0.35 * cJoint) * (0.82 + 0.26 * grit) * (0.85 + 0.20 * cBevel);
       s.rough = mix(0.62, 0.15, puddle * u.city.w);
-    } else if (curbD < 0.62 && max(dx, dz) < st * 0.5 + sw + 2.2) {
+    } else if (!far && curbD < 0.62 && max(dx, dz) < st * 0.5 + sw + 2.2) {
       // Tactile paving warning blister strip near intersections
       let dots = 1.0 - smoothstep(0.18, 0.34, length(fract(p.xz * 7.5) - vec2f(0.5)));
       s.alb = mix(vec3f(0.16, 0.13, 0.05), vec3f(0.24, 0.20, 0.08), dots) * (0.82 + 0.25 * grit);
       s.rough = 0.58;
-    } else if (curbD < 1.05 && curbD > 0.32) {
+    } else if (!far && curbD < 1.05 && curbD > 0.32) {
       // Occasional cast-iron sidewalk storm drain grate
       let gCell = floor(p.xz * 0.25);
       if (hash21(gCell + vec2f(23.1, 7.7)) > 0.82) {
@@ -3014,7 +3228,7 @@ fn floorSurf(xz: vec2f, col: vec3f, pat: i32, wet: f32, em: f32) -> Surf {
 fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   let pr = prims[id];
   let mt = mats[id];
-  let mid = i32(u32(pr.c.w + 0.5) >> 4u);
+  let mid = i32(primMat(pr));
   let col = mt.d.rgb;
   let em = mt.d.w;
   // Early-dispatch materials that don't need full UV / tangent / atan2 setup
@@ -3029,13 +3243,13 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   if (mid == 8 || mid > 9) {
     return Surf(col, vec3f(0.0), 0.0, 0.3, 0.6, 0.0);
   }
-  let tp = i32(pr.a.w + 0.5);
+  let tp = primType(pr);
   if (mid == 3) {
     var fl = 1.0;
     if (mt.e.x > 0.5 && mt.e.x < 1.5) { fl = step(0.5, fract(time() * 0.7 + f32(id) * 0.37)) + 0.05; }
     else if (hash11(mt.e.x) > 0.92) { fl = select(1.0, 0.1, hash11(floor(time() * 14.0) + mt.e.x) > 0.75); }
     var core = 1.0;
-    if (tp != 6) {
+    if (tp != 6u) {
       let q = toLocal(p, pr);
       let nl = dirToLocal(n, pr);
       let h = pr.b.xyz;
@@ -3051,7 +3265,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   }
   var s = Surf(col, vec3f(0.0), 0.0, 0.25, 0.6, 0.0);
   var q = p; var nl = n;
-  if (tp != 6) { q = toLocal(p, pr); nl = dirToLocal(n, pr); }
+  if (tp != 6u) { q = toLocal(p, pr); nl = dirToLocal(n, pr); }
   let h = pr.b.xyz;
   if (mid == 6) { return signPattern(q, nl, h, p, col, em, mt.e.x); }
   if (mid == 5) {
@@ -3067,7 +3281,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
   let side = abs(nl.y) < 0.5;
   var uv: vec2f;
   var faceId = 0.0;
-  if (tp == 1) {
+  if (tp == 1u) {
     uv = vec2f((atan2(q.z, q.x) + 3.14159) * min(h.x, h.z), q.y + h.y);
   } else if (!side) {
     uv = vec2f(q.x + h.x, q.z + h.z); faceId = select(5.0, 6.0, nl.y > 0.0);
@@ -3077,10 +3291,10 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
     uv = vec2f(q.x + h.x, q.y + h.y); faceId = select(3.0, 4.0, nl.z > 0.0);
   }
   var tw = normalize(vec3f(-n.z, 0.0, n.x) + vec3f(1e-4, 0.0, 0.0));
-  if (tp != 1 && tp != 6) {
+  if (tp != 1u && tp != 6u) {
     var lt = vec3f(1.0, 0.0, 0.0);
     if (abs(nl.x) > abs(nl.z)) { lt = vec3f(0.0, 0.0, 1.0); }
-    tw = vec3f(lt.x * pr.c.x + lt.z * pr.c.y, 0.0, -lt.x * pr.c.y + lt.z * pr.c.x);
+    tw = dirToWorld(lt, pr);
   }
   let wu = select(p.x, dot(p, tw), side);
   let wv = select(p.z, p.y, side);
@@ -3288,7 +3502,7 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
         s.spec = select(mix(0.76, 0.24, rustAmt), 0.42, isTarp);
       } else {
         // 0 (and default): panels - recessed steel armor panels with corner rivets, brushed grain & tone/roughness shift
-        let puv = select(vec2f(wu, wv), uv, tp == 1);
+        let puv = select(vec2f(wu, wv), uv, tp == 1u);
         let pu = fract(puv * 0.5);
         let pi = floor(puv * 0.5);
         let edge = min(min(pu.x, 1.0 - pu.x), min(pu.y, 1.0 - pu.y));
@@ -3308,12 +3522,12 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
     }
     case 2: {
       let wshape = floor(mt.e.x / 100.0);
-      if (side) { s = windows(uv, vec2f(mt.e.x - wshape * 100.0, mt.e.y), seed, em, col, i32(wshape), p, select(tw, vec3f(0.0), tp == 1)); }
+      if (side) { s = windows(uv, vec2f(mt.e.x - wshape * 100.0, mt.e.y), seed, em, col, i32(wshape), p, select(tw, vec3f(0.0), tp == 1u)); }
       else { s = roofSurf(p.xz, col, false); }
     }
     case 4: {
       let gshape = floor(mt.e.x / 100.0);
-      if (side) { s = windows(uv, vec2f(mt.e.x - gshape * 100.0, mt.e.y), seed, em * 0.6, col, 1, p, select(tw, vec3f(0.0), tp == 1)); }
+      if (side) { s = windows(uv, vec2f(mt.e.x - gshape * 100.0, mt.e.y), seed, em * 0.6, col, 1, p, select(tw, vec3f(0.0), tp == 1u)); }
       else { s = roofSurf(p.xz, col, true); }
     }
     default: { s.alb = col; s.spec = 0.3; }
@@ -3322,64 +3536,73 @@ fn primSurf(p: vec3f, n: vec3f, id: i32) -> Surf {
 }
 
 // ---- PBR
-struct PBR { diff: vec3f, f0: vec3f, r: f32, a: f32 };
+struct PBR { diff: hv3, f0: hv3, r: hf, a: hf };
 fn pbrOf(s: Surf) -> PBR {
-  let r = clamp(mix(s.rough, 0.03, sqrt(clamp(s.refl, 0.0, 1.0))), 0.03, 1.0);
-  let f0 = mix(vec3f(0.02 + 0.03 * s.spec + 0.16 * clamp(s.refl, 0.0, 1.0)), s.alb, s.metal);
-  return PBR(s.alb * (1.0 - s.metal), f0, r, r * r);
+  let refl = clamp(hf(s.refl), hf(0.0), hf(1.0));
+  let r = clamp(mix(hf(s.rough), hf(0.03), sqrt(refl)), hf(0.03), hf(1.0));
+  let alb = hv3(s.alb);
+  let met = clamp(hf(s.metal), hf(0.0), hf(1.0));
+  let f0 = mix(hv3(hf(0.02) + hf(0.03) * hf(s.spec) + hf(0.16) * refl), alb, met);
+  return PBR(alb * (hf(1.0) - met), f0, r, r * r);
 }
-fn fresnel(f0: vec3f, c: f32) -> vec3f {
-  let x = clamp(1.0 - c, 0.0, 1.0);
+fn fresnel(f0: hv3, c: hf) -> hv3 {
+  let x = clamp(hf(1.0) - c, hf(0.0), hf(1.0));
   let x2 = x * x;
-  return f0 + (1.0 - f0) * (x2 * x2 * x);
+  return f0 + (hv3(1.0) - f0) * (x2 * x2 * x);
 }
 fn ggxSpec(n: vec3f, v: vec3f, l: vec3f, nv: f32, nl: f32, P: PBR) -> vec3f {
   let h = normalize(v + l);
-  let nh = max(dot(n, h), 0.0);
-  let vh = max(dot(v, h), 0.0);
-  let al = max(P.a, 0.03);
+  let nh = max(hf(dot(n, h)), hf(0.0));
+  let vh = max(hf(dot(v, h)), hf(0.0));
+  let nvh = max(hf(nv), hf(1e-3));
+  let nlh = max(hf(nl), hf(0.0));
+  let al = max(P.a, hf(0.03));
   let a2 = al * al;
-  let dd = nh * nh * (a2 - 1.0) + 1.0;
-  let D = a2 / (PI * dd * dd);
-  let k = al * 0.5;
-  let V = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-  return fresnel(P.f0, vh) * min(D * V, 60.0) * nl * PI;
+  let dd = max(nh * nh * (a2 - hf(1.0)) + hf(1.0), hf(0.0008));
+  let rD = al / dd;
+  let D = rD * rD * hf(0.31830988);
+  let k = al * hf(0.5);
+  let V = hf(0.25) / ((nlh * (hf(1.0) - k) + k) * (nvh * (hf(1.0) - k) + k));
+  let dv = hf(min(f32(D) * f32(V), 60.0));
+  return vec3f(fresnel(P.f0, vh) * (dv * nlh * hf(3.14159265)));
 }
 fn ggxSphere(n: vec3f, v: vec3f, l: vec3f, nv: f32, nl: f32, P: PBR, dl: f32, rl: f32) -> vec3f {
   var Q = P;
-  Q.a = min(1.0, P.a + rl / (2.0 * max(dl, 0.1)));
+  Q.a = min(hf(1.0), P.a + hf(rl / (2.0 * max(dl, 0.1))));
   let k = P.a / Q.a;
-  return ggxSpec(n, v, l, nv, nl, Q) * k * k;
+  return ggxSpec(n, v, l, nv, nl, Q) * f32(k * k);
 }
-fn envBRDF(f0: vec3f, nv: f32, r: f32) -> vec3f {
-  let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
-  let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+fn envBRDF(f0: hv3, nv: hf, r: hf) -> hv3 {
+  let c0 = hv4(-1.0, -0.0275, -0.572, 0.022);
+  let c1 = hv4(1.0, 0.0425, 1.04, -0.04);
   let q = r * c0 + c1;
-  let a004 = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
-  let ab = vec2f(-1.04, 1.04) * a004 + q.zw;
-  return f0 * ab.x + ab.y;
+  let a004 = min(q.x * q.x, exp2(hf(-9.28) * nv)) * q.x + q.y;
+  let ab = hv2(-1.04, 1.04) * a004 + q.zw;
+  return f0 * ab.x + hv3(ab.y);
 }
 fn ambientConst(p: vec3f, n: vec3f) -> vec3f {
-  var a = mix(vec3f(0.03, 0.015, 0.035), vec3f(0.025, 0.03, 0.06), n.y * 0.5 + 0.5);
-  a += vec3f(0.04, 0.012, 0.035) * exp(-max(p.y, 0.0) * 0.03);
-  let d = dayAmt();
-  if (d > 0.001 && u.city.x >= 0.0) {
-    let dawnAmb = mix(vec3f(0.14, 0.09, 0.09), vec3f(0.24, 0.18, 0.26), n.y * 0.5 + 0.5);
-    let dayAmb = mix(vec3f(0.22, 0.20, 0.18), vec3f(0.30, 0.44, 0.66), n.y * 0.5 + 0.5);
-    a = mix(a, mix(dawnAmb, dayAmb, smoothstep(0.35, 0.85, d)), smoothstep(0.04, 0.45, d));
+  let ny = hf(n.y) * hf(0.5) + hf(0.5);
+  var a = mix(hv3(0.03, 0.015, 0.035), hv3(0.025, 0.03, 0.06), ny);
+  a += hv3(0.04, 0.012, 0.035) * hf(exp(-max(p.y, 0.0) * 0.03));
+  let d = hf(dayAmt());
+  if (d > hf(0.001) && u.city.x >= 0.0) {
+    let dawnAmb = mix(hv3(0.14, 0.09, 0.09), hv3(0.24, 0.18, 0.26), ny);
+    let dayAmb = mix(hv3(0.22, 0.20, 0.18), hv3(0.30, 0.44, 0.66), ny);
+    a = mix(a, mix(dawnAmb, dayAmb, smoothstep(hf(0.35), hf(0.85), d)), smoothstep(hf(0.04), hf(0.45), d));
   }
-  return a;
+  return vec3f(a);
 }
 
 struct Lit { e: vec3f, spec: vec3f, bounce: vec3f };
-fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool) -> Lit {
+fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool, maxL: u32) -> Lit {
   var r = Lit(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  let doSpec = wantSpec && P.r < hf(0.86);
   let md = skyLightDir();
   let mc = moonCol();
   let ndm = dot(n, md);
   if (ndm > 0.0) {
     r.e = mc * ndm;
-    if (wantSpec) { r.spec += ggxSpec(n, v, md, nv, ndm, P) * mc; }
+    if (doSpec) { r.spec += ggxSpec(n, v, md, nv, ndm, P) * mc; }
   }
   if (wantBounce) {
     let backSky = clamp(0.38 - 0.38 * ndm, 0.0, 0.7);
@@ -3389,7 +3612,7 @@ fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wa
   let ci = cellOf(p);
   if (ci >= 0) {
     let lr = lightRange(u32(ci), p.y);
-    let end = lr.x + lr.y;
+    let end = lr.x + min(lr.y, maxL);
     for (var k = lr.x; k < end; k++) {
       let L = lights[lightIdx[k]];
       let lv = L.p.xyz - p;
@@ -3406,7 +3629,7 @@ fn sceneLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wa
       if (nl > 0.0) {
         let lc = baseC * (win2 * 18.0 / (d2 + 4.0));
         r.e += lc * nl;
-        if (wantSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 0.6) * lc; }
+        if (doSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 0.6) * lc; }
       }
       if (wantBounce) {
         let wrap = clamp(0.55 + 0.45 * nl, 0.08, 1.0);
@@ -3443,6 +3666,7 @@ fn evalDLight(k: u32, p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: b
 }
 fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, wantBounce: bool) -> Lit {
   var r = Lit(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  let doSpec = wantSpec && P.r < hf(0.86);
   if (u.frame.z > 0.5) {
     let m = gridMask(DLGRID_V4, u.dlGrid, p.xz);
     for (var w = 0u; w < 2u; w++) {
@@ -3451,7 +3675,7 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, want
       while (bits != 0u) {
         let k = countTrailingZeros(bits) + base;
         bits &= bits - 1u;
-        evalDLight(k, p, n, v, nv, P, wantSpec, wantBounce, &r);
+        evalDLight(k, p, n, v, nv, P, doSpec, wantBounce, &r);
       }
     }
   }
@@ -3471,7 +3695,7 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, want
         if (nl > 0.0) {
           let lc = baseC * (win2 * 9.0 / (d2 + 4.0));
           r.e += lc * nl;
-          if (wantSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 1.5) * lc; }
+          if (doSpec) { r.spec += ggxSphere(n, v, lv * invD, nv, nl, P, d2 * invD, 1.5) * lc; }
         }
         if (wantBounce) {
           let wrap = clamp(0.5 + 0.5 * nl, 0.1, 1.0);
@@ -3486,12 +3710,14 @@ fn dynLights(p: vec3f, n: vec3f, v: vec3f, nv: f32, P: PBR, wantSpec: bool, want
 
 // ------------------------------------------------------------------ Module 1: Primary G-Buffer + Pick
 const PRIMARY_WGSL = /* wgsl */ `
+@group(1) @binding(0) var prepassDepth: texture_2d<f32>;
+
 var<private> evals: f32 = 0.0;
 struct MapRes { d: f32, id: i32, nd: f32, nid: i32 };
 struct Hit { t: f32, id: i32, glow: vec3f, steps: f32, pureBand: bool };
 
 fn mapBandRaw(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
-  var r = MapRes(1e9, -2, 1e9, -1);
+  var r = MapRes(1e9, -2, 2.2, -1);
   let cnt = br.y & 0xFFFFu;
   let end = br.x + cnt;
   let hasCSG = (br.y & 0x10000u) != 0u;
@@ -3504,15 +3730,14 @@ fn mapBandRaw(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
       let pr = prims[i];
       var glowing = false;
       if (checkHolo || doGlow) {
-        let flags = u32(pr.c.w + 0.5);
-        if (checkHolo && (flags >> 4u) == 7u) { continue; }
-        glowing = doGlow && (flags & 8u) != 0u;
+        if (checkHolo && primMat(pr) == 7u) { continue; }
+        glowing = doGlow && primGlow(pr);
       }
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
       var need = r.d;
       if (glowing) { need = max(need, r.nd); }
-      let thr = need + pr.c.z;
+      let thr = need + primBoundR(pr);
       if (thr <= 0.0) { continue; }
       let dp = p - bc;
       if (dot(dp, dp) >= thr * thr) { continue; }
@@ -3526,13 +3751,12 @@ fn mapBandRaw(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
       let i = primIdx[k];
       if (i32(i) == skipPrimId) { continue; }
       let pr = prims[i];
-      let flags = u32(pr.c.w + 0.5);
-      if (checkHolo && (flags >> 4u) == 7u) { continue; }
-      let op = flags & 3u;
-      let glowing = doGlow && (flags & 8u) != 0u;
+      if (checkHolo && primMat(pr) == 7u) { continue; }
+      let op = primOp(pr);
+      let glowing = doGlow && primGlow(pr);
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
-      let rad = pr.c.z;
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      let rad = primBoundR(pr);
       var need: f32;
       if (op == 0u) { need = r.d; } else if (op == 1u) { need = -r.d; } else { need = r.d + mats[i].e.z; }
       if (glowing) { need = max(need, r.nd); }
@@ -3564,36 +3788,6 @@ fn mapBand(p: vec3f, br: vec2u, wantGlow: bool) -> MapRes {
   return r;
 }
 
-// 3D ray-AABB entry jump into the scene + actor volume (skips empty air above levels and outside the city)
-fn primaryStart(ro: vec3f, rd: vec3f) -> f32 {
-  let hasA = actorCount() > 0u;
-  let cs = u.grid.z;
-  let pad = select(0.0, 2.5, u.player.w > 0.5 || hasA);
-  var gmin = u.grid.xy - vec2f(pad);
-  var gmax = u.grid.xy + u.gridDim.xy * cs + vec2f(pad);
-  var topY = max(u.grid.w + 0.2, select(-1e9, u.player.y + 4.0, u.player.w > 0.5));
-  if (u.acGrid.z > 0.0) {
-    let acMin = u.acGrid.xy;
-    let acMax = acMin + vec2f(8.0 / u.acGrid.z, 8.0 / u.acGrid.w);
-    gmin = min(gmin, acMin - vec2f(0.5));
-    gmax = max(gmax, acMax + vec2f(0.5));
-    topY = max(topY, u.acBoundsY.y + 0.5);
-  }
-  if (u.splitMeta.z > 0.0) {
-    topY = max(topY, u.splitMeta.z + 0.5);
-  }
-  let invX = 1.0 / select(rd.x, 1e-6, abs(rd.x) < 1e-6);
-  let invY = 1.0 / select(rd.y, 1e-6, abs(rd.y) < 1e-6);
-  let invZ = 1.0 / select(rd.z, 1e-6, abs(rd.z) < 1e-6);
-  let tx0 = (gmin.x - ro.x) * invX; let tx1 = (gmax.x - ro.x) * invX;
-  let ty0 = (-1e4 - ro.y) * invY;   let ty1 = (topY - ro.y) * invY;
-  let tz0 = (gmin.y - ro.z) * invZ; let tz1 = (gmax.y - ro.z) * invZ;
-  let tEnter = max(max(min(tx0, tx1), min(ty0, ty1)), min(tz0, tz1));
-  let tExit  = min(min(max(tx0, tx1), max(ty0, ty1)), max(tz0, tz1));
-  if (tExit < max(tEnter, 0.0)) { return 1200.0; }
-  return max(tEnter, 0.0);
-}
-
 fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool, reGather: bool) -> Hit {
   var h = Hit(tmax, -2, vec3f(0.0), 0.0, false);
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
@@ -3605,13 +3799,17 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
   let tEnd = min(tmax, tFloor);
   var t = select(t0, min(t0, max(tG - 0.25, 0.0)), gCrater);
+  if (reGather) {
+    gatherActors(ro, rd, tEnd, false);
+    if ((pRayMask != 0u || candN > 0u) && t > dynTMin - 0.25) {
+      t = max(min(t, dynTMin - 0.25), 0.0);
+    }
+  }
   if (t >= tEnd) {
-    if (reGather) { candN = 0u; pRayMask = 0u; }
     if (!gCrater && t >= tG && tG < tmax) { h.t = tG; h.id = -1; return h; }
     if (gCrater && t >= tFloor && tFloor < tmax) { h.t = tFloor; h.id = -4; return h; }
     return h;
   }
-  if (reGather) { gatherActors(ro, rd, tEnd, false); }
   let cs = u.grid.z;
   let invCs = 1.0 / cs;
   let gmin = u.grid.xy;
@@ -3626,6 +3824,10 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   let hasDyn = (pRayMask != 0u) || candN > 0u;
   let acTopY = select(-1e9, u.acBoundsY.y + 0.5, u.acGrid.z > 0.0);
   let ceilY = max(topY, select(-1e9, max(u.player.y + 4.0, acTopY), hasDyn));
+  let pixEps = 0.78 * u.camFwd.w / max(u.res.y, 1.0);
+  let epsSlope = max(0.0008, pixEps);
+  var prevD = 0.0;
+  var overStep = 0.0;
   var lastId = -2;
   var lastD = 1e9;
   var i = 0;
@@ -3633,7 +3835,8 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
     if (t >= tEnd) { break; }
     let p = ro + rd * t;
     if (p.y > ceilY && rd.y >= 0.0) { break; }
-    let eps = 0.0012 + t * 0.0005;
+    let eps = 0.0018 + t * epsSlope;
+    let stepGlow = wantGlow && t < 220.0 && u.res.w > 0.001;
     var dp = 1e9;
     var dynId = -2.0;
     if (hasDyn) {
@@ -3662,6 +3865,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
         let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
         let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
         stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+        overStep = 0.0; prevD = 0.0;
         lastId = -2; lastD = 1e9;
       } else {
         let ci = u32(iz * nx + ix);
@@ -3673,6 +3877,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
         let cY = cellMaxY[ci];
         if (p.y > cY + 0.05) {
           stp = min(tExit, max((p.y - cY) * descend, 0.02));
+          overStep = 0.0; prevD = 0.0;
           lastId = -2; lastD = 1e9;
         } else {
           let bnd = max(floor(p.y * INV_BAND), 0.0);
@@ -3680,14 +3885,30 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
           else if (rd.y < -1e-5 && bnd > 0.0) { tExit = min(tExit, (bnd * BAND - p.y) * invY + 0.01); }
           let br = bandRange(ci, p.y);
           if ((br.y & 0xFFFFu) == 0u) {
-            stp = tExit; lastId = -2; lastD = 1e9;
+            stp = tExit; overStep = 0.0; prevD = 0.0; lastId = -2; lastD = 1e9;
           } else {
-            let m = mapBand(p, br, wantGlow);
+            let m = mapBand(p, br, stepGlow);
+            if (overStep > 0.0 && m.d + prevD < overStep) {
+              t = t - overStep + prevD;
+              overStep = 0.0;
+              prevD = 0.0;
+              continue;
+            }
             if (m.d < eps) { h.t = t; h.id = m.id; h.steps = f32(i); h.pureBand = (br.y & 0x10000u) == 0u; return h; }
-            stp = min(m.d, tExit);
-            if (wantGlow && m.nid >= 0) {
+            let pureStatic = !hasDyn && !gCrater && (br.y & 0x10000u) == 0u;
+            let candOver = m.d * 1.55;
+            if (pureStatic && m.d > eps * 4.0 && candOver < tExit - 0.02 && t + candOver < tEnd) {
+              stp = candOver;
+              overStep = candOver;
+              prevD = m.d;
+            } else {
+              stp = min(m.d, tExit);
+              overStep = 0.0;
+              prevD = 0.0;
+            }
+            if (stepGlow && m.nid >= 0) {
               let md = mats[m.nid].d;
-              h.glow += md.rgb * md.w * exp(-max(m.nd, 0.0) * 1.4) * min(min(stp, dp), 2.0);
+              h.glow += md.rgb * md.w * exp(-max(m.nd, 0.0) * 1.4) * min(min(min(m.d, tExit), dp), 2.0);
             }
             lastId = m.id; lastD = m.d;
           }
@@ -3697,10 +3918,11 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
       if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
       let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
       stp = length(q) + 0.05;
+      overStep = 0.0; prevD = 0.0;
       lastId = -2; lastD = 1e9;
     }
     let dt = min(min(stp, dp), gd);
-    if (wantGlow && dynId < -99.0) {
+    if (stepGlow && dynId < -99.0) {
       let ab = u32(-100.0 - dynId) * 6u;
       let ty = dynBuf[ab].w;
       if (ty > 13.5) {
@@ -3722,15 +3944,14 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
 }
 
 fn calcAO(p: vec3f, n: vec3f, t: f32, doDyn: bool) -> f32 {
-  if (t >= 150.0) { return 1.0; }
-  let p0 = p + n * 0.12;
+  if (t >= 65.0) { return 1.0; }
+  let p0 = p + n * 0.16;
   var d0 = mapStaticGround(p0);
   if (doDyn) { d0 = min(d0, dynDist(p0).x); }
-  var occ = 0.12 - d0;
-  occ += (0.65 - mapStaticGround(p + n * 0.65)) * 0.65;
-  occ += (1.45 - mapStaticGround(p + n * 1.45)) * 0.42;
-  let ao = clamp(1.0 - 0.54 * occ, 0.0, 1.0);
-  if (t > 120.0) { return mix(ao, 1.0, smoothstep(120.0, 150.0, t)); }
+  var occ = (0.16 - d0) * 1.15;
+  occ += (0.85 - mapStaticGround(p + n * 0.85)) * 0.62;
+  let ao = clamp(1.0 - 0.56 * occ, 0.0, 1.0);
+  if (t > 45.0) { return mix(ao, 1.0, smoothstep(45.0, 65.0, t)); }
   return ao;
 }
 
@@ -3795,8 +4016,8 @@ fn groundNormal(p: vec3f, t: f32) -> vec3f {
   if (puddle > 0.04 && u.city.w > 0.05) {
     let breeze = (vec2f(noise2(p.xz * 1.7 + vec2f(time() * 0.55, 0.0)), noise2(p.xz * 1.7 + vec2f(5.2, time() * 0.45))) - 0.5) * 0.012;
     g += breeze * puddle;
-    if (u.misc.z > 0.5 && t < 44.0) {
-      let rf = 1.0 - smoothstep(14.0, 44.0, t);
+    if (u.misc.z > 0.5 && t < 30.0) {
+      let rf = 1.0 - smoothstep(10.0, 30.0, t);
       g += puddleRipples(p.xz, time()) * puddle * u.city.w * rf * 0.095;
     }
   }
@@ -3805,8 +4026,8 @@ fn groundNormal(p: vec3f, t: f32) -> vec3f {
 }
 
 fn floorBump(xz: vec2f, pat: i32, wet: f32, t: f32) -> vec2f {
-  if (t >= 60.0) { return vec2f(0.0); }
-  let bf = 1.0 - smoothstep(20.0, 60.0, t);
+  if (t >= 34.0) { return vec2f(0.0); }
+  let bf = 1.0 - smoothstep(12.0, 34.0, t);
   let pud = floorPuddle(xz, wet);
   let dry = 1.0 - pud * 0.94;
   var g = vec2f(0.0);
@@ -3853,9 +4074,9 @@ fn floorBump(xz: vec2f, pat: i32, wet: f32, t: f32) -> vec2f {
 }
 
 fn applyPrimBump(p: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) {
-  if (t >= 60.0) { return; }
+  if (t >= 34.0) { return; }
   let pr = prims[id];
-  let mid = i32(u32(pr.c.w + 0.5) >> 4u);
+  let mid = i32(primMat(pr));
   let n0 = *n;
   if (mid == 9) {
     if (abs(n0.y) >= 0.5) {
@@ -3865,7 +4086,8 @@ fn applyPrimBump(p: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) {
     }
     return;
   }
-  let bf = 1.0 - smoothstep(18.0, 58.0, t);
+  if (t >= 32.0) { return; }
+  let bf = 1.0 - smoothstep(12.0, 32.0, t);
   if (mid == 2 || mid == 4) {
     // Subtle rooftop gravel/membrane micro-bump (softened inside puddles)
     if (abs(n0.y) >= 0.5) {
@@ -3878,16 +4100,16 @@ fn applyPrimBump(p: vec3f, id: i32, t: f32, n: ptr<function, vec3f>) {
   }
   if (mid != 0 && mid != 1) { return; }
   let side = abs(n0.y) < 0.5;
-  let tp = i32(pr.a.w + 0.5);
+  let tp = primType(pr);
   var T = vec3f(1.0, 0.0, 0.0);
   var B = vec3f(0.0, 0.0, 1.0);
   if (side) {
     T = normalize(vec3f(-n0.z, 0.0, n0.x) + vec3f(1e-4, 0.0, 0.0));
-    if (tp != 1 && tp != 6) {
+    if (tp != 1u && tp != 6u) {
       let nl = dirToLocal(n0, pr);
       var lt = vec3f(1.0, 0.0, 0.0);
       if (abs(nl.x) > abs(nl.z)) { lt = vec3f(0.0, 0.0, 1.0); }
-      T = vec3f(lt.x * pr.c.x + lt.z * pr.c.y, 0.0, -lt.x * pr.c.y + lt.z * pr.c.x);
+      T = dirToWorld(lt, pr);
     }
     B = vec3f(0.0, 1.0, 0.0);
   }
@@ -3990,7 +4212,7 @@ fn surfaceAt(p: vec3f, rd: vec3f, id: i32, t: f32, pureBand: bool, n: ptr<functi
       let cm = gridMask(CRGRID_V4, u.crGrid, p.xz);
       noCrater = (cm.x | cm.y) == 0u;
     }
-    if (pureBand && i32(pr.a.w + 0.5) <= 4 && noCrater) {
+    if (pureBand && primType(pr) <= 4u && noCrater) {
       *n = primNormalExact(p, pr);
     } else {
       *n = calcNormalFor(p, t, id);
@@ -4010,21 +4232,24 @@ fn heat(v: f32) -> vec3f {
   return clamp(vec3f(v * 3.0 - 1.5, 1.5 - abs(v * 3.0 - 1.5), 1.5 - v * 3.0), vec3f(0.0), vec3f(1.0));
 }
 
-struct GOut {
-  @location(0) direct: vec4f,      // emission + direct light + overlays, roughness (+2 if dyn)
-  @location(1) diff: vec4f,        // unshadowed diffuse irradiance (L.e + Eind), octN.x
-  @location(2) spec: vec4f,        // q0: indirect ambient spec | q>=1: Fresnel * specOcc weight, octN.y
-  @location(3) alb: vec4f,         // sqrt(diffuse albedo), transmittance through fog / overlays
-  @builtin(frag_depth) depth: f32, // depth32float: hit.t / 1200.0 (1.0 = sky)
+struct FSOut {
+  @location(0) direct: vec4f,      // g[0] (rg11b10ufloat/rgba16float): .rgb = finite3(col), .a = 1.0
+  @location(1) diff: vec4f,        // g[1] (rg11b10ufloat/rgba16float): .rgb = finite3(E), .a = 1.0
+  @location(2) spec: vec4f,        // g[2] (rgba8unorm): .rgb = clamp(F, 0..1), .a = clamp(T, 0..1)
+  @location(3) alb: vec4f,         // g[3] (rgba8unorm): .rgb = clamp(sqrt(P.diff), 0..1), .a = 1.0
+  @location(4) normRgh: vec4f,     // g[4] (rgb10a2unorm): .rg = octEncode(n)*0.5+0.5, .b = rough, .a = dyn
+  @builtin(frag_depth) depth: f32, // depth32float: hitUse.t / 1200.0 (1.0 = sky)
 };
 
-@fragment fn fs(vin: VSOut) -> GOut {
+@fragment fn fs(vin: VSOut) -> FSOut {
   let uv = vec2f(vin.ndc.x * 0.5 + 0.5, 0.5 - vin.ndc.y * 0.5);
   let sv = splitView(uv);
-  var o: GOut;
-  o.diff = vec4f(0.0);
-  o.spec = vec4f(0.0);
+  var o: FSOut;
+  o.direct = vec4f(0.0, 0.0, 0.0, 1.0);
+  o.diff = vec4f(0.0, 0.0, 0.0, 1.0);
+  o.spec = vec4f(0.0, 0.0, 0.0, 1.0);
   o.alb = vec4f(0.0, 0.0, 0.0, 1.0);
+  o.normRgh = vec4f(0.5, 0.5, 1.0, 0.0);
   o.depth = 1.0;
 
   if (!sv.isActive) {
@@ -4039,7 +4264,25 @@ struct GOut {
   curCamPos = ro;
   let tf = u.camFwd.w;
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
-  let hit = march(ro, rd, primaryStart(ro, rd), 1200.0, i32(u.misc.y), true, true);
+
+  // Conservative 2x2 corner min read from quarter-res depth pre-pass (only when pre-pass active)
+  var tStart = primaryStart(ro, rd);
+  if (u.splitMeta.w > 0.5) {
+    let px = vec2i(vin.pos.xy);
+    let pd = vec2i(textureDimensions(prepassDepth));
+    let fd = vec2f(max(u.res.xy, vec2f(1.0)));
+    let qMin = clamp(vec2i(ceil((sv.uvMin * fd - vec2f(2.5)) * 0.25)), vec2i(0), pd - vec2i(1));
+    let qMaxRaw = select(vec2i(floor((sv.uvMax * fd - vec2f(2.501)) * 0.25)), pd - vec2i(1), sv.uvMax >= vec2f(0.999));
+    let qMax = clamp(qMaxRaw, qMin, pd - vec2i(1));
+    let qb = clamp((px - vec2i(2)) / 4, qMin, qMax);
+    let q00 = textureLoad(prepassDepth, qb, 0).x;
+    let q10 = textureLoad(prepassDepth, min(qb + vec2i(1, 0), qMax), 0).x;
+    let q01 = textureLoad(prepassDepth, min(qb + vec2i(0, 1), qMax), 0).x;
+    let q11 = textureLoad(prepassDepth, min(qb + vec2i(1, 1), qMax), 0).x;
+    let tPre = min(min(q00, q10), min(q01, q11));
+    tStart = max(tStart, tPre);
+  }
+  let hit = march(ro, rd, tStart, 1200.0, min(i32(u.misc.y), 116), true, true);
 
   if (u.misc.w > 0.5) {
     var dbg: vec3f;
@@ -4052,20 +4295,19 @@ struct GOut {
       if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y & 0xFFFFu); }
       dbg = heat(cnt / 64.0) * select(1.0, 0.4, hit.id == -2);
     }
-    o.direct = vec4f(dbg * 0.6 / max(u.misc.x, 0.1), 0.0);
+    o.direct = vec4f(dbg * 0.6 / max(u.misc.x, 0.1), 1.0);
     return o;
   }
 
   var col: vec3f;
   var T = 1.0;
-  var rghOut = 0.0;
   let q = u.frame.y;
   // True translucent hologram pass-through: when primary ray hits mat==7, evaluate the
   // animated 3D hologram, then march cleanly through it to composite over the real scene behind!
   var hitUse = hit;
   var holoLayer = vec4f(0.0);
   var holoFog = 1.0;
-  if (hit.id >= 0 && (u32(prims[hit.id].c.w + 0.5) >> 4u) == 7u) {
+  if (hit.id >= 0 && primMat(prims[hit.id]) == 7u) {
     let hp = ro + rd * hit.t;
     holoLayer = holoEval(hp, rd, hit.id);
     let hfd = u.res.z * (0.55 + 0.45 * exp(-max(hp.y, 0.0) * 0.02));
@@ -4083,26 +4325,29 @@ struct GOut {
     let isRayGI = q > 1.5 && q < 2.5;
     let isAnalyticGI = q > 2.5;
     var ao = 1.0;
-    if (hitUse.t < 150.0) {
+    if (hitUse.t < 90.0) {
       let doDynAO = (pRayMask != 0u || candN > 0u) && n.y > 0.4;
       if (isRayGI) {
         let p0 = p + n * 0.25;
         var d0 = mapStaticGround(p0);
         if (doDynAO) { d0 = min(d0, dynDist(p0).x); }
         ao = clamp(0.5 + 2.2 * d0, 0.0, 1.0) * clamp(0.6 + 0.4 * mapStaticGround(p + n * 1.0), 0.0, 1.0);
-        if (hitUse.t > 120.0) { ao = mix(ao, 1.0, smoothstep(120.0, 150.0, hitUse.t)); }
+        if (hitUse.t > 65.0) { ao = mix(ao, 1.0, smoothstep(65.0, 90.0, hitUse.t)); }
       } else {
         ao = calcAO(p, n, hitUse.t, doDynAO);
       }
     }
     let P = pbrOf(s);
+    let pRough = f32(P.r);
+    let pDiff = vec3f(P.diff);
     let v = -rd;
     let nv = max(dot(n, v), 1e-3);
-    let specOcc = clamp(pow(max(nv + ao, 0.0), exp2(-16.0 * P.r - 1.0)) - 1.0 + ao, 0.0, 1.0);
+    let specOcc = clamp(pow(max(nv + ao, 0.0), exp2(-16.0 * pRough - 1.0)) - 1.0 + ao, 0.0, 1.0);
 
-    let L = sceneLights(p, n, v, nv, P, true, isAnalyticGI);
-    let D = dynLights(p, n, v, nv, P, true, isAnalyticGI);
-    col = s.emit + (L.spec + D.spec) * specOcc + P.diff * D.e;
+    let wantSpec = pRough < 0.86;
+    let L = sceneLights(p, n, v, nv, P, wantSpec, isAnalyticGI, 8u);
+    let D = dynLights(p, n, v, nv, P, wantSpec, isAnalyticGI);
+    col = s.emit + (L.spec + D.spec) * specOcc + pDiff * D.e;
 
     var Eind = ambientConst(p, n) * ao;
     if (isRayGI) {
@@ -4113,8 +4358,7 @@ struct GOut {
             + D.bounce * 0.45) * ao;
     }
     let E = L.e + Eind;
-    let F = envBRDF(P.f0, nv, P.r) * specOcc;
-    let specOut = select(F, F * Eind, q < 0.5);
+    let F = vec3f(envBRDF(P.f0, hf(nv), P.r)) * specOcc;
 
     if (hitUse.id >= 0) {
       if (abs(mats[hitUse.id].e.w - u.gridDim.z) < 0.5) {
@@ -4128,11 +4372,11 @@ struct GOut {
     let fogT = exp(-hitUse.t * fd);
     col = col * fogT + fogColor(rd) * (1.0 - fogT);
     T = fogT;
-    let on = octEncode(n);
-    rghOut = P.r + select(0.0, 2.0, hitUse.id <= -3);
-    o.diff = vec4f(finite3(E), on.x);
-    o.spec = vec4f(finite3(specOut), on.y);
-    o.alb = vec4f(sqrt(P.diff), 1.0);
+    let on = octEncode(n) * 0.5 + 0.5;
+    o.diff = vec4f(finite3(E), 1.0);
+    o.spec = vec4f(clamp(finite3(F), vec3f(0.0), vec3f(1.0)), 1.0);
+    o.alb = vec4f(clamp(sqrt(max(pDiff, vec3f(0.0))), vec3f(0.0), vec3f(1.0)), 1.0);
+    o.normRgh = vec4f(clamp(on, vec2f(0.0), vec2f(1.0)), clamp(pRough, 0.0, 1.0), select(0.0, 1.0, hitUse.id <= -3));
     o.depth = clamp(hitUse.t / 1200.0, 0.0, 0.99999);
   }
   if (holoLayer.a > 0.001) {
@@ -4254,8 +4498,8 @@ struct GOut {
       col += vec3f(0.5, 0.55, 0.7) * streak * (0.05 - fl * 0.02);
     }
   }
-  o.direct = vec4f(finite3(col), rghOut);
-  o.alb.w = T;
+  o.direct = vec4f(finite3(col), 1.0);
+  o.spec.w = clamp(T, 0.0, 1.0);
   return o;
 }
 
@@ -4275,14 +4519,18 @@ struct GOut {
 // ------------------------------------------------------------------ Module 2: Material-free half-res shadow raymarch
 const SHADOW_WGSL = /* wgsl */ `
 @group(1) @binding(0) var gDepth: texture_depth_2d;
-@group(1) @binding(1) var gDirect: texture_2d<f32>;
-@group(1) @binding(2) var gDiffN: texture_2d<f32>; // .a = octN.x
-@group(1) @binding(3) var gSpecF: texture_2d<f32>; // .a = octN.y
+@group(1) @binding(1) var gNormRgh: texture_2d<f32>; // .rg*2-1 = octN, .b = rough, .a > 0.5 = dyn
+@group(1) @binding(2) var gSpecF: texture_2d<f32>;   // .rgb = F * specOcc
 
-fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
+fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, checkActors: bool) -> f32 {
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
   let tEnd = min(tmax, tG);
-  gatherActors(ro, rd, tEnd, true);
+  if (checkActors) {
+    gatherActors(ro, rd, tEnd, true);
+  } else {
+    candN = 0u;
+    pRayMask = 0u;
+  }
   let cs = u.grid.z;
   let invCs = 1.0 / cs;
   let gmin = u.grid.xy;
@@ -4302,7 +4550,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
     if (t >= tEnd) { break; }
     let p = ro + rd * t;
     if (p.y > ceilY && rd.y >= 0.0) { return 1.0; }
-    let eps = 0.0048 + t * 0.002;
+    let eps = 0.012 + t * 0.004;
     var dp = 1e9;
     if (hasDyn) {
       if (t < dynTMin - 0.15) {
@@ -4344,7 +4592,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
           } else {
             let d = mapBandDist(p, br);
             if (d < eps) { return 0.0; }
-            stp = min(d, tExit);
+            stp = select(min(d, tExit), min(d * 1.3, tExit), d > eps * 3.0 && d < tExit);
           }
         }
       }
@@ -4362,6 +4610,9 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
 @fragment fn fsShadow(vin: VSOut) -> @location(0) vec4f {
   skipHolos = true;
   let hp = vec2i(vin.pos.xy);
+  if (u.frame.y > 1.5 && u.frame.y < 2.5 && (((hp.x + hp.y + i32(u.frame.x)) & 1) != 0)) {
+    return vec4f(0.0, 0.0, 0.0, -1.0);
+  }
   let fd = vec2i(textureDimensions(gDepth));
   let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5 && u.frame.y < 2.5);
   let fp = min(hp * 2 + vec2i(i32(k & 1u), i32(k >> 1u)), fd - 1);
@@ -4371,16 +4622,17 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
   let dn = textureLoad(gDepth, fp, 0);
   if (dn >= 0.99999) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
+  if (t > 200.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let tf = u.camFwd.w;
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
   let p = sv.ro + rd * t;
-  let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, textureLoad(gSpecF, fp, 0).a));
+  let n = octDecode(textureLoad(gNormRgh, fp, 0).xy * 2.0 - 1.0);
 
   // find dominant grid light (or sun/moon) purely from diffuse contribution
   let md = skyLightDir();
   let mc = moonCol();
   var pick = md;
-  var pickDist = select(160.0, 60.0, u.city.x < 0.0);
+  var pickDist = select(90.0, 60.0, u.city.x < 0.0);
   var pickE = mc * max(dot(n, md), 0.0);
   var pickW = lum(pickE);
   let ci = cellOf(p);
@@ -4402,8 +4654,8 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
       if (w > pickW) { pick = lv * invD; pickDist = d2 * invD; pickW = w; pickE = e; }
     }
   }
-  if (pickW <= 0.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-  let vis = marchShadow(p + n * 0.05 + pick * 0.02, pick, max(pickDist - 0.7, 0.05), 36);
+  if (pickW < 0.025) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let vis = marchShadow(p + n * 0.05 + pick * 0.02, pick, max(pickDist - 0.7, 0.05), 22, t < 70.0);
   return vec4f(finite3(pickE * (1.0 - vis)), 1.0);
 }
 `;
@@ -4411,9 +4663,8 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32) -> f32 {
 // ------------------------------------------------------------------ Module 3: Half-res Reflections & Quarter-res GI
 const SECONDARY_WGSL = /* wgsl */ `
 @group(1) @binding(0) var gDepth: texture_depth_2d;
-@group(1) @binding(1) var gDirect: texture_2d<f32>; // .a = rough (+2 if dyn)
-@group(1) @binding(2) var gDiffN: texture_2d<f32>;  // .a = octN.x
-@group(1) @binding(3) var gSpecF: texture_2d<f32>;  // .rgb = F * specOcc, .a = octN.y
+@group(1) @binding(1) var gNormRgh: texture_2d<f32>; // .rg*2-1 = octN, .b = rough, .a > 0.5 = dyn
+@group(1) @binding(2) var gSpecF: texture_2d<f32>;   // .rgb = F * specOcc
 
 var<private> rngState: u32 = 1u;
 fn pcgHash(v: u32) -> u32 {
@@ -4455,10 +4706,10 @@ fn mapBandHit(p: vec3f, br: vec2u) -> vec2f {
       let i = primIdx[k];
       if (i32(i) == skipPrimId) { continue; }
       let pr = prims[i];
-      if (checkHolo && (u32(pr.c.w + 0.5) >> 4u) == 7u) { continue; }
+      if (checkHolo && primMat(pr) == 7u) { continue; }
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
-      let thr = d + pr.c.z;
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      let thr = d + primBoundR(pr);
       if (thr <= 0.0) { continue; }
       let dp = p - bc;
       if (dot(dp, dp) >= thr * thr) { continue; }
@@ -4470,12 +4721,11 @@ fn mapBandHit(p: vec3f, br: vec2u) -> vec2f {
       let i = primIdx[k];
       if (i32(i) == skipPrimId) { continue; }
       let pr = prims[i];
-      let pflags = u32(pr.c.w + 0.5);
-      if (checkHolo && (pflags >> 4u) == 7u) { continue; }
-      let op = pflags & 3u;
+      if (checkHolo && primMat(pr) == 7u) { continue; }
+      let op = primOp(pr);
       var bc = pr.a.xyz;
-      if (pr.a.w > 5.5) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
-      let rad = pr.c.z;
+      if (primType(pr) == 6u) { bc = 0.5 * (pr.a.xyz + pr.b.xyz); }
+      let rad = primBoundR(pr);
       var need: f32;
       if (op == 0u) { need = d; } else if (op == 1u) { need = -d; } else { need = d + mats[i].e.z; }
       let thr = need + rad;
@@ -4499,7 +4749,7 @@ fn mapBandHit(p: vec3f, br: vec2u) -> vec2f {
   return vec2f(d, id);
 }
 
-fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlope: f32) -> vec2f {
+fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlope: f32, checkActors: bool) -> vec2f {
   let tG = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
   var gCrater = false;
   if (u.deform.x > 0.5 && u.city.x >= 0.0 && tG < tmax) {
@@ -4508,7 +4758,12 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlo
   }
   let tFloor = select(tG, select(1e9, (ro.y + 28.0) / -rd.y, rd.y < -1e-5), gCrater);
   let tEnd = min(tmax, tFloor);
-  gatherActors(ro, rd, tEnd, false);
+  if (checkActors) {
+    gatherActors(ro, rd, tEnd, false);
+  } else {
+    candN = 0u;
+    pRayMask = 0u;
+  }
   let cs = u.grid.z;
   let invCs = 1.0 / cs;
   let gmin = u.grid.xy;
@@ -4576,7 +4831,7 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlo
           } else {
             let m = mapBandHit(p, br);
             if (m.x < eps) { return vec2f(t, m.y); }
-            stp = min(m.x, tExit);
+            stp = select(min(m.x, tExit), min(m.x * 1.25, tExit), m.x > eps * 4.0 && m.x < tExit);
           }
         }
       }
@@ -4593,7 +4848,7 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlo
 }
 
 fn primNormal(p: vec3f, pr: Prim) -> vec3f {
-  if (i32(pr.a.w + 0.5) <= 4) { return primNormalExact(p, pr); }
+  if (primType(pr) <= 4u) { return primNormalExact(p, pr); }
   let e = vec2f(1.0, -1.0) * 0.004;
   return normalize(
     e.xyy * primDist(p + e.xyy, pr) + e.yyx * primDist(p + e.yyx, pr) +
@@ -4603,13 +4858,13 @@ fn primNormal(p: vec3f, pr: Prim) -> vec3f {
 fn shadeSecondary(p: vec3f, n: vec3f, rd: vec3f, s: Surf) -> vec3f {
   let P = pbrOf(s);
   let v = -rd;
-  let L = sceneLights(p, n, v, 1.0, P, false, false);
+  let L = sceneLights(p, n, v, 1.0, P, false, false, 4u);
   let D = dynLights(p, n, v, 1.0, P, false, false);
-  return s.emit + P.diff * (L.e + D.e + ambientConst(p, n) * 0.8);
+  return s.emit + vec3f(P.diff) * (L.e + D.e + ambientConst(p, n) * 0.8);
 }
 
 fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl: bool) -> vec3f {
-  let h = marchHit(ro, rd, tmax, steps, select(0.012, 0.0048, isRefl), select(0.005, 0.002, isRefl));
+  let h = marchHit(ro, rd, tmax, steps, select(0.012, 0.010, isRefl), select(0.005, 0.0038, isRefl), isRefl && tAcc < 75.0);
   let hid = i32(round(h.y));
   if (hid == -2) { return select(sky(rd), fogColor(rd), u.city.x < 0.0); }
   let p2 = ro + rd * h.x;
@@ -4642,6 +4897,9 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
 // Half-res mirror reflection pass: skips sky and rough pixels immediately; outputs (Lr.rgb, valid)
 @fragment fn fsRefl(vin: VSOut) -> @location(0) vec4f {
   let hp = vec2i(vin.pos.xy);
+  if (u.frame.y > 1.5 && u.frame.y < 2.5 && (((hp.x + hp.y + i32(u.frame.x)) & 1) != 0)) {
+    return vec4f(0.0, 0.0, 0.0, -1.0);
+  }
   let fd = vec2i(textureDimensions(gDepth));
   let k = select(0u, (u32(u.frame.x) + u32(hp.x * 3 + hp.y * 5)) & 3u, u.frame.y > 1.5 && u.frame.y < 2.5);
   let fp = min(hp * 2 + vec2i(i32(k & 1u), i32(k >> 1u)), fd - 1);
@@ -4650,19 +4908,20 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   if (!sv.isActive) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let dn = textureLoad(gDepth, fp, 0);
   if (dn >= 0.99999) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-  let rghRaw = textureLoad(gDirect, fp, 0).a;
-  let rgh = rghRaw - select(0.0, 2.0, rghRaw > 1.5);
+  let nr = textureLoad(gNormRgh, fp, 0);
+  let rgh = nr.z;
   let sp4 = textureLoad(gSpecF, fp, 0);
-  if (rgh >= 0.44 || lum(sp4.rgb) <= 0.012) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+  if (rgh >= 0.36 || lum(sp4.rgb) <= 0.012) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
+  if (t > 180.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   curCamPos = sv.ro;
   let tf = u.camFwd.w;
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
   let p = sv.ro + rd * t;
-  let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, sp4.a));
+  let n = octDecode(nr.xy * 2.0 - 1.0);
   let dir = reflect(rd, n);
-  let range = select(300.0, 110.0, u.city.x < 0.0);
-  var Lr = traceRadiance(p + n * 0.04, dir, range, select(32, 48, rgh < 0.25), t, true);
+  let range = select(150.0, 72.0, u.city.x < 0.0);
+  var Lr = traceRadiance(p + n * 0.04, dir, range, select(16, 24, rgh < 0.14), t, true);
   let lr = lum(Lr);
   if (lr > 12.0) { Lr *= 12.0 / lr; }
   return vec4f(finite3(Lr), 1.0);
@@ -4680,22 +4939,35 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   let dn = textureLoad(gDepth, fp, 0);
   if (dn >= 0.99999) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   let t = dn * 1200.0;
+  if (t > 140.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
   curCamPos = sv.ro;
   let tf = u.camFwd.w;
   let rd = normalize(u.camFwd.xyz + u.camRight.xyz * sv.ndc.x * tf * sv.asp + u.camUp.xyz * sv.ndc.y * tf);
   let p = sv.ro + rd * t;
-  let n = octDecode(vec2f(textureLoad(gDiffN, fp, 0).a, textureLoad(gSpecF, fp, 0).a));
+  let n = octDecode(textureLoad(gNormRgh, fp, 0).xy * 2.0 - 1.0);
   rinit(vin.pos.xy * 3.0 + vec2f(17.0, 5.0), u.frame.x);
-  let range = select(45.0, 22.0, u.city.x < 0.0);
+  let range = select(32.0, 18.0, u.city.x < 0.0);
   let bd = cosineDir(n);
-  var Lb = traceRadiance(p + n * 0.05, bd, range, 24, t, false);
+  var Lb = traceRadiance(p + n * 0.05, bd, range, 16, t, false);
   let lb = lum(Lb);
   if (lb > 4.0) { Lb *= 4.0 / lb; }
   return vec4f(finite3(Lb), 1.0);
 }
 `;
 
-export const SHADER_PRIMARY = COMMON_SDF + MATERIALS_WGSL + PRIMARY_WGSL;
-export const SHADER_SHADOW = COMMON_SDF + SHADOW_WGSL;
-export const SHADER_SECONDARY = COMMON_SDF + MATERIALS_WGSL + SECONDARY_WGSL;
+export function buildShaders(useF16 = false) {
+  const pre = useF16 ? F16_PREAMBLE_ON : F16_PREAMBLE_OFF;
+  return {
+    primary: pre + COMMON_SDF + MATERIALS_WGSL + PRIMARY_WGSL,
+    shadow: pre + COMMON_SDF + SHADOW_WGSL,
+    secondary: pre + COMMON_SDF + MATERIALS_WGSL + SECONDARY_WGSL,
+    prepass: pre + COMMON_SDF + PREPASS_WGSL,
+  };
+}
+
+const _defaultShaders = buildShaders(false);
+export const SHADER_PRIMARY = _defaultShaders.primary;
+export const SHADER_SHADOW = _defaultShaders.shadow;
+export const SHADER_SECONDARY = _defaultShaders.secondary;
+export const SHADER_PREPASS = _defaultShaders.prepass;
 export const SHADER = SHADER_PRIMARY;

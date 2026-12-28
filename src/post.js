@@ -1,23 +1,18 @@
 // Post-processing passes after the deferred SDF raymarch passes (see renderer.js):
-//   temporal    - (q2) normal+depth-aware upsampling of half-res shadow/reflection and
-//                 quarter-res GI buffers, plus 32-bit depth 2x2 temporal reprojection
-//   denoiseH/V  - (q2) separable normal+depth-aware bilateral filter -> linear HDR
-//   fsQ1        - (q1) single-pass normal+depth-aware upsample of half-res shadow & reflection -> HDR
-//   fsFast      - (q0) zero-blur 1-tap combine -> HDR
-//   bloom       - UV-exact 13-tap downsample chain + 4-tap bilinear upsample
-//   final       - 1-tap native or 5-tap normalized Catmull-Rom upscale, bloom, exposure, tonemap, grain
+//   TEMPORAL   - (q2, @compute) slim G-buffer unpack, normal+depth-aware upsampling of half-res
+//                shadow/reflection and quarter-res GI buffers, plus 2x2 depth-aware temporal reprojection
+//   DENOISE_H  - (q2, @compute) horizontal bilateral filter with 16x8 workgroup SRAM tile cache
+//   COMP_V     - (q2, @compute) vertical bilateral filter with 8x16 workgroup SRAM tile cache -> linear HDR
+//   COMP_Q1    - (q1/q3, @compute) single-pass bilateral upsample of half-res shadow & reflection -> linear HDR
+//   COMP_FAST  - (q0, @compute) zero-blur 1-tap combine -> linear HDR
+//   BLOOM_DOWN - (@compute) UV-exact 9-tap Karis/box-tent downsample chain
+//   BLOOM_UP   - (@compute) 4-tap bilinear tent upsample + add
+//   FINAL      - (@fragment) 1-tap native or 5-tap Catmull-Rom upscale, bloom, exposure, tonemap, grain
 import { SHADER } from './shader.js';
 
 const U_STRUCT = SHADER.match(/struct U \{[\s\S]*?\n\};/)[0];
-const COMMON = /* wgsl */ `
-struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  var o: VOut;
-  o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
-  o.uv = vec2f(p.x, 1.0 - p.y);
-  return o;
-}
+
+const COMMON_MATH = /* wgsl */ `
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn ok3(v: vec3f) -> bool { let b = bitcast<vec3u>(v) & vec3u(0x7f800000u); return !any(b == vec3u(0x7f800000u)); }
 fn octDecode(e: vec2f) -> vec3f {
@@ -35,6 +30,17 @@ fn loadDep(tex: texture_depth_2d, px: vec2i) -> f32 {
 }
 fn pow8(x: f32) -> f32 { let a = x * x; let b = a * a; return b * b; }
 fn pow16(x: f32) -> f32 { let a = pow8(x); return a * a; }
+`;
+
+const COMMON_VS = /* wgsl */ `
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  var o: VOut;
+  o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+  o.uv = vec2f(p.x, 1.0 - p.y);
+  return o;
+}
 `;
 
 const SPLIT_HELPERS = /* wgsl */ `
@@ -94,46 +100,56 @@ fn splitView(uv: vec2f) -> SplitView {
 }
 `;
 
-export const TEMPORAL = U_STRUCT + COMMON + /* wgsl */ `
+export const TEMPORAL = U_STRUCT + COMMON_MATH + /* wgsl */ `
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var curDirect: texture_2d<f32>; // .a = rough (+2 if dyn)
-@group(0) @binding(2) var curDiff: texture_2d<f32>;   // .rgb = unshadowed diff, .a = octN.x
-@group(0) @binding(3) var curSpecF: texture_2d<f32>;  // .rgb = F * specOcc, .a = octN.y
+@group(0) @binding(1) var curDiff: texture_2d<f32>;     // rg11b10ufloat: .rgb = unshadowed diff E
+@group(0) @binding(2) var curSpecF: texture_2d<f32>;    // rgba8unorm: .rgb = F * specOcc, .a = T
+@group(0) @binding(3) var curNormRgh: texture_2d<f32>;  // rgb10a2unorm: .xy = octN*0.5+0.5, .z = rgh, .w = dyn
 @group(0) @binding(4) var curDepth: texture_depth_2d;
 @group(0) @binding(5) var prevDepth: texture_depth_2d;
-@group(0) @binding(6) var histDiff: texture_2d<f32>;  // .rgb = accDiff, .a = integer history count
-@group(0) @binding(7) var histSpec: texture_2d<f32>;  // .rgb = accSpec
-@group(0) @binding(8) var giTex: texture_2d<f32>;     // quarter-res bounce (Lb, valid)
-@group(0) @binding(9) var shadowTex: texture_2d<f32>; // half-res shadow delta (pickE*occ, valid)
-@group(0) @binding(10) var reflTex: texture_2d<f32>;  // half-res reflection (Lr, valid)
-struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
+@group(0) @binding(6) var histDiff: texture_2d<f32>;    // .rgb = accDiff, .a = integer history count
+@group(0) @binding(7) var histSpec: texture_2d<f32>;    // .rgb = accSpec
+@group(0) @binding(8) var giTex: texture_2d<f32>;       // quarter-res bounce (Lb, valid)
+@group(0) @binding(9) var shadowTex: texture_2d<f32>;   // half-res shadow delta (pickE*occ, valid)
+@group(0) @binding(10) var reflTex: texture_2d<f32>;    // half-res reflection (Lr, valid)
+@group(0) @binding(11) var outDiff: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var outSpec: texture_storage_2d<rgba16float, write>;
 ` + SPLIT_HELPERS + /* wgsl */ `
 
-@fragment fn fs(vin: VOut) -> TOut {
-  let px = vec2i(vin.pos.xy);
+@compute @workgroup_size(8, 8, 1)
+fn csTemporal(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
   let dimi = vec2i(textureDimensions(curDiff));
+  if (any(px >= dimi)) { return; }
   let dim = vec2f(dimi);
   let uv = (vec2f(px) + 0.5) / dim;
   let sv = splitView(uv);
   let dep = loadDep(curDepth, px);
-  var o: TOut;
-  if (dep < 0.0 || !sv.isActive) { o.diff = vec4f(0.0); o.spec = vec4f(0.0); return o; }
+  if (dep < 0.0 || !sv.isActive) {
+    textureStore(outDiff, px, vec4f(0.0));
+    textureStore(outSpec, px, vec4f(0.0));
+    return;
+  }
 
-  let cd = textureLoad(curDiff, px, 0);
-  let csF = textureLoad(curSpecF, px, 0);
-  let rghRaw = textureLoad(curDirect, px, 0).a;
-  let dyn = rghRaw > 1.5;
-  let rgh = rghRaw - select(0.0, 2.0, dyn);
-  if (!ok3(cd.rgb) || !ok3(csF.rgb)) { o.diff = vec4f(0.0, 0.0, 0.0, 1.0); o.spec = vec4f(0.0, 0.0, 0.0, 1.0); return o; }
-  let nrm = octDecode(vec2f(cd.a, csF.a));
+  let cd = textureLoad(curDiff, px, 0).rgb;
+  let csF = textureLoad(curSpecF, px, 0).rgb;
+  let nr = textureLoad(curNormRgh, px, 0);
+  let rgh = nr.z;
+  let dyn = nr.w > 0.5;
+  if (!ok3(cd) || !ok3(csF)) {
+    textureStore(outDiff, px, vec4f(0.0, 0.0, 0.0, 1.0));
+    textureStore(outSpec, px, vec4f(0.0, 0.0, 0.0, 1.0));
+    return;
+  }
+  let nrm = octDecode(nr.xy * 2.0 - 1.0);
 
   // 3x3 half-res bilateral loop upsamples shadow & reflection together
   let hdim = vec2i(textureDimensions(shadowTex));
   let hb = px / 2;
   let frameU = u32(u.frame.x);
   let tol = 0.02 * dep + 0.05;
-  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.44 && lum(csF.rgb) > 0.012;
-  let sr = smoothstep(0.03, 0.42, rgh);
+  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.36 && lum(csF) > 0.012;
+  let sr = smoothstep(0.03, 0.34, rgh);
   let reflInvSig = 1.0 / (1.4 + sr * 10.0);
 
   var shAcc = vec3f(0.0); var shW = 0.0;
@@ -146,7 +162,7 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
       if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != sv.vp) { continue; }
       let ndep = loadDep(curDepth, nfp);
       if (ndep < 0.0) { continue; }
-      let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
+      let nn = octDecode(textureLoad(curNormRgh, nfp, 0).xy * 2.0 - 1.0);
       let dpx = vec2f(nfp - px);
       let d2 = dot(dpx, dpx);
       let wEdge = exp(-abs(ndep - dep) / tol) * pow16(max(dot(nrm, nn), 0.0));
@@ -180,22 +196,22 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
       if (ndep < 0.0) { continue; }
       let g = textureLoad(giTex, nb, 0);
       if (g.w <= 0.0 || !ok3(g.rgb)) { continue; }
-      let nn = octDecode(vec2f(textureLoad(curDiff, nfp, 0).a, textureLoad(curSpecF, nfp, 0).a));
+      let nn = octDecode(textureLoad(curNormRgh, nfp, 0).xy * 2.0 - 1.0);
       let dpx = vec2f(nfp - px);
       let d2 = dot(dpx, dpx);
       let wg = exp(-d2 * 0.045) * exp(-abs(ndep - dep) / tol) * pow8(max(dot(nrm, nn), 0.0));
       giAcc += g.rgb * wg; giW += wg;
     }
   }
-  var curD = cd.rgb;
+  var curD = cd;
   if (shW > 1e-4) { curD = max(curD - shAcc / shW, vec3f(0.0)); }
   if (giW > 1e-4) { curD += giAcc / giW; }
 
-  let ambSpec = csF.rgb * (vec3f(0.025, 0.022, 0.035) + curD * 0.12);
+  let ambSpec = csF * (vec3f(0.025, 0.022, 0.035) + curD * 0.12);
   var curS = ambSpec;
   if (wantRefl && rfW > 1e-4) {
     let Lr = rfAcc / rfW;
-    curS = mix(csF.rgb * Lr, ambSpec, smoothstep(0.30, 0.44, rgh));
+    curS = mix(csF * Lr, ambSpec, smoothstep(0.24, 0.36, rgh));
   }
 
   // 32-bit reprojection + manual 2x2 depth-aware gather
@@ -248,45 +264,77 @@ struct TOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
     }
   }
   let n = select(1.0, min(floor(hd.w + 0.5), 64.0) + 1.0, ok);
-  o.diff = vec4f(mix(hd.rgb, curD, 1.0 / n), n);
+  textureStore(outDiff, px, vec4f(mix(hd.rgb, curD, 1.0 / n), n));
   // temporal convergence on half-res rotating reflections (settles in ~3-4 frames, clamps spikes)
+  var outS = curS;
   if (ok && wantRefl) {
     let hsc = clamp(hs, curS * 0.35 - vec3f(0.02), curS * 2.5 + vec3f(0.05));
-    o.spec = vec4f(mix(hsc, curS, 0.35), 1.0);
-  } else {
-    o.spec = vec4f(curS, 1.0);
+    outS = mix(hsc, curS, 0.35);
   }
-  return o;
+  textureStore(outSpec, px, vec4f(outS, 1.0));
 }
 `;
 
-// Separable 1D horizontal bilateral filter (quality 2)
-export const DENOISE_H = U_STRUCT + COMMON + /* wgsl */ `
-@group(0) @binding(0) var curDirect: texture_2d<f32>;
-@group(0) @binding(1) var curDiffN: texture_2d<f32>;
-@group(0) @binding(2) var curSpecN: texture_2d<f32>;
-@group(0) @binding(3) var curDepth: texture_depth_2d;
-@group(0) @binding(4) var inDiff: texture_2d<f32>;
-@group(0) @binding(5) var inSpec: texture_2d<f32>;
-@group(0) @binding(6) var<uniform> u: U;
+// Separable 1D horizontal bilateral filter (quality 2) with 16x8 workgroup SRAM tile cache
+export const DENOISE_H = U_STRUCT + COMMON_MATH + /* wgsl */ `
+@group(0) @binding(0) var curNormRgh: texture_2d<f32>;
+@group(0) @binding(1) var curDepth: texture_depth_2d;
+@group(0) @binding(2) var inDiff: texture_2d<f32>;
+@group(0) @binding(3) var inSpec: texture_2d<f32>;
+@group(0) @binding(4) var<uniform> u: U;
+@group(0) @binding(5) var outDiff: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var outSpec: texture_storage_2d<rgba16float, write>;
 
-struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
+var<workgroup> tileDiff: array<vec4f, 128>; // 16x8 horizontal tile (8 inner + 4 left + 4 right halo)
+var<workgroup> tileGeo: array<vec4f, 128>;  // .x = depth, .yzw = decoded unit normal
+var<workgroup> tileRgh: array<f32, 128>;    // roughness
 ` + SPLIT_HELPERS + /* wgsl */ `
 
-@fragment fn fsH(vin: VOut) -> HOut {
-  let px = vec2i(vin.pos.xy);
+@compute @workgroup_size(8, 8, 1)
+fn csH(
+  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) wid: vec3u,
+) {
   let dimi = vec2i(textureDimensions(curDepth));
+  let baseX = i32(wid.x) * 8 - 4;
+  let gy = clamp(i32(wid.y) * 8 + i32(lid.y), 0, dimi.y - 1);
+  let rowOff = i32(lid.y) * 16;
+
+  // Unconditional 2-texel-per-thread tile load before barrier (zero divergent control flow)
+  for (var it = 0; it < 2; it++) {
+    let tx = i32(lid.x) + it * 8;
+    let q = vec2i(clamp(baseX + tx, 0, dimi.x - 1), gy);
+    let idx = rowOff + tx;
+    let d = loadDep(curDepth, q);
+    let nr = textureLoad(curNormRgh, q, 0);
+    let n = select(vec3f(0.0, 1.0, 0.0), octDecode(nr.xy * 2.0 - 1.0), d >= 0.0);
+    tileGeo[idx] = vec4f(d, n.x, n.y, n.z);
+    tileDiff[idx] = textureLoad(inDiff, q, 0);
+    tileRgh[idx] = nr.z;
+  }
+
+  workgroupBarrier();
+
+  let px = vec2i(gid.xy);
+  if (any(px >= dimi)) { return; }
+
   let dim = vec2f(dimi);
   let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
-  let dep = loadDep(curDepth, px);
-  let c = textureLoad(inDiff, px, 0);
+  let cx = i32(lid.x) + 4;
+  let cIdx = rowOff + cx;
+  let geo = tileGeo[cIdx];
+  let dep = geo.x;
+  let c = tileDiff[cIdx];
   let cs = textureLoad(inSpec, px, 0).rgb;
-  var o: HOut;
-  if (dep < 0.0) { o.diff = c; o.spec = vec4f(cs, 1.0); return o; }
+  if (dep < 0.0) {
+    textureStore(outDiff, px, c);
+    textureStore(outSpec, px, vec4f(cs, 1.0));
+    return;
+  }
 
-  let rghRaw = textureLoad(curDirect, px, 0).a;
-  let rough = rghRaw - select(0.0, 2.0, rghRaw > 1.5);
-  let nrm = octDecode(vec2f(textureLoad(curDiffN, px, 0).a, textureLoad(curSpecN, px, 0).a));
+  let rough = tileRgh[cIdx];
+  let nrm = geo.yzw;
   let tol = 0.015 * dep + 0.04;
 
   let hn = max(c.w, 1.0);
@@ -295,83 +343,111 @@ struct HOut { @location(0) diff: vec4f, @location(1) spec: vec4f };
   var e = c.rgb; var w = 1.0;
   for (var dx = -2; dx <= 2; dx++) {
     if (dx == 0) { continue; }
-    let q = clamp(px + vec2i(dx * stride, 0), vec2i(0), dimi - 1);
-    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
-    let dq = loadDep(curDepth, q);
+    let off = dx * stride;
+    let qx = clamp(px.x + off, 0, dimi.x - 1);
+    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(f32(qx), f32(px.y)) + 0.5) / dim) != myVp) { continue; }
+    let tIdx = rowOff + cx + off;
+    let gq = tileGeo[tIdx];
+    let dq = gq.x;
     if (dq < 0.0) { continue; }
-    let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
+    let nq = gq.yzw;
     let k = exp(-f32(dx * dx) * 0.35) * exp(-abs(dq - dep) / tol) * pow8(max(dot(nrm, nq), 0.0)) * nb;
-    e += textureLoad(inDiff, q, 0).rgb * k; w += k;
+    e += tileDiff[tIdx].rgb * k; w += k;
   }
-  o.diff = vec4f(e / w, c.w);
+  textureStore(outDiff, px, vec4f(e / w, c.w));
 
   // glossy reflection smoothing (half-res upsample already handles subtle gloss; only widen medium-rough)
   var es = cs; var ws = 1.0;
-  if (rough > 0.1 && rough < 0.44) {
-    let sr = smoothstep(0.1, 0.42, rough);
+  if (rough > 0.08 && rough < 0.36) {
+    let sr = smoothstep(0.08, 0.34, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
     let sstride = (1.0 + sr * 4.0) * scale;
     for (var dx = -2; dx <= 2; dx++) {
       if (dx == 0) { continue; }
-      let q = clamp(px + vec2i(i32(round(f32(dx) * sstride)), 0), vec2i(0), dimi - 1);
-      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
-      let dq = loadDep(curDepth, q);
+      let off = i32(round(f32(dx) * sstride));
+      let qx = clamp(px.x + off, 0, dimi.x - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(f32(qx), f32(px.y)) + 0.5) / dim) != myVp) { continue; }
+      var dq: f32;
+      var nq: vec3f;
+      if (abs(off) <= 4) {
+        let gq = tileGeo[rowOff + cx + off];
+        dq = gq.x;
+        nq = gq.yzw;
+      } else {
+        let q = vec2i(qx, px.y);
+        dq = loadDep(curDepth, q);
+        nq = octDecode(textureLoad(curNormRgh, q, 0).xy * 2.0 - 1.0);
+      }
       if (dq < 0.0) { continue; }
-      let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
       let k = exp(-f32(dx * dx) * 0.3) * exp(-abs(dq - dep) / tol) * pow16(max(dot(nrm, nq), 0.0)) * sr;
-      es += textureLoad(inSpec, q, 0).rgb * k; ws += k;
+      es += textureLoad(inSpec, vec2i(qx, px.y), 0).rgb * k; ws += k;
     }
   }
-  o.spec = vec4f(es / ws, 1.0);
-  return o;
+  textureStore(outSpec, px, vec4f(es / ws, 1.0));
 }
 `;
 
-// Linear HDR combine passes:
-//   fsFast - q0: zero-blur 1-tap combine
-//   fsQ1   - q1: single-pass bilateral upsample of half-res shadow & reflection + combine
-//   fsV    - q2: vertical bilateral filter + combine
-export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
+// Linear HDR combine (quality 0): zero-blur 1-tap combine
+export const COMP_FAST = /* wgsl */ `
 @group(0) @binding(0) var direct: texture_2d<f32>;
-@group(0) @binding(1) var curDiffN: texture_2d<f32>;
-@group(0) @binding(2) var curSpecN: texture_2d<f32>;
+@group(0) @binding(1) var curDiff: texture_2d<f32>;
+@group(0) @binding(2) var curSpecF: texture_2d<f32>;
 @group(0) @binding(3) var alb: texture_2d<f32>;
-@group(0) @binding(4) var curDepth: texture_depth_2d;
-@group(0) @binding(5) var inDiffH: texture_2d<f32>;
-@group(0) @binding(6) var inSpecH: texture_2d<f32>;
-@group(0) @binding(7) var shadowTex: texture_2d<f32>;
-@group(0) @binding(8) var reflTex: texture_2d<f32>;
-@group(0) @binding(9) var<uniform> u: U;
+@group(0) @binding(4) var outHdr: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn csFast(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
+  let dimi = vec2i(textureDimensions(direct));
+  if (any(px >= dimi)) { return; }
+  let d = textureLoad(direct, px, 0).rgb;
+  let e = textureLoad(curDiff, px, 0).rgb;
+  let s4 = textureLoad(curSpecF, px, 0);
+  let a = textureLoad(alb, px, 0).rgb;
+  let ambSpec = s4.rgb * (vec3f(0.025, 0.022, 0.035) + e * 0.28);
+  textureStore(outHdr, px, vec4f(d + (a * a * e + ambSpec) * s4.a, 1.0));
+}
+`;
+
+// Linear HDR combine (quality 1 & 3): single-pass bilateral upsample of half-res shadow & reflection + combine
+export const COMP_Q1 = U_STRUCT + COMMON_MATH + /* wgsl */ `
+@group(0) @binding(0) var direct: texture_2d<f32>;
+@group(0) @binding(1) var curDiff: texture_2d<f32>;
+@group(0) @binding(2) var curSpecF: texture_2d<f32>;
+@group(0) @binding(3) var alb: texture_2d<f32>;
+@group(0) @binding(4) var curNormRgh: texture_2d<f32>;
+@group(0) @binding(5) var curDepth: texture_depth_2d;
+@group(0) @binding(6) var shadowTex: texture_2d<f32>;
+@group(0) @binding(7) var reflTex: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> u: U;
+@group(0) @binding(9) var outHdr: texture_storage_2d<rgba16float, write>;
 ` + SPLIT_HELPERS + /* wgsl */ `
 
-@fragment fn fsFast(vin: VOut) -> @location(0) vec4f {
-  let px = vec2i(vin.pos.xy);
-  let d = textureLoad(direct, px, 0).rgb;
-  let e = textureLoad(curDiffN, px, 0).rgb;
-  let s = textureLoad(curSpecN, px, 0).rgb;
-  let a = textureLoad(alb, px, 0);
-  return vec4f(d + (a.rgb * a.rgb * e + s) * a.w, 1.0);
-}
-
-@fragment fn fsQ1(vin: VOut) -> @location(0) vec4f {
-  let px = vec2i(vin.pos.xy);
+@compute @workgroup_size(8, 8, 1)
+fn csQ1(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
   let dimi = vec2i(textureDimensions(direct));
+  if (any(px >= dimi)) { return; }
   let dim = vec2f(dimi);
   let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
-  let d4 = textureLoad(direct, px, 0);
+  let d = textureLoad(direct, px, 0).rgb;
   let dep = loadDep(curDepth, px);
-  if (dep < 0.0) { return vec4f(d4.rgb, 1.0); }
+  if (dep < 0.0) {
+    textureStore(outHdr, px, vec4f(d, 1.0));
+    return;
+  }
 
-  let e4 = textureLoad(curDiffN, px, 0);
-  let csF = textureLoad(curSpecN, px, 0);
-  let rgh = d4.a - select(0.0, 2.0, d4.a > 1.5);
-  let nrm = octDecode(vec2f(e4.a, csF.a));
+  let e3 = textureLoad(curDiff, px, 0).rgb;
+  let csF = textureLoad(curSpecF, px, 0);
+  let nr = textureLoad(curNormRgh, px, 0);
+  let rgh = nr.z;
+  let nrm = octDecode(nr.xy * 2.0 - 1.0);
 
   let gd = vec2i(textureDimensions(shadowTex));
   let hb = px / 2;
   let tol = 0.02 * dep + 0.05;
-  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.44 && lum(csF.rgb) > 0.012;
-  let sr = smoothstep(0.03, 0.42, rgh);
+  let wantRefl = u.gridDim.w > 0.5 && rgh < 0.36 && lum(csF.rgb) > 0.012;
+  let sr = smoothstep(0.03, 0.34, rgh);
   let reflInvSig = 1.0 / (1.2 + sr * 14.0);
 
   var shAcc = vec3f(0.0); var shW = 0.0;
@@ -383,7 +459,7 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
       if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != myVp) { continue; }
       let ndep = loadDep(curDepth, nfp);
       if (ndep < 0.0) { continue; }
-      let nn = octDecode(vec2f(textureLoad(curDiffN, nfp, 0).a, textureLoad(curSpecN, nfp, 0).a));
+      let nn = octDecode(textureLoad(curNormRgh, nfp, 0).xy * 2.0 - 1.0);
       let dpx = vec2f(nfp - px);
       let d2 = dot(dpx, dpx);
       let wEdge = exp(-abs(ndep - dep) / tol) * pow16(max(dot(nrm, nn), 0.0));
@@ -402,30 +478,80 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
       }
     }
   }
-  var e = e4.rgb;
+  var e = e3;
   if (shW > 1e-4) { e = max(e - shAcc / shW, vec3f(0.0)); }
   let ambSpec = csF.rgb * (vec3f(0.025, 0.022, 0.035) + e * 0.12);
   var es = ambSpec;
   if (wantRefl && rfW > 1e-4) {
-    es = mix(csF.rgb * (rfAcc / rfW), ambSpec, smoothstep(0.30, 0.44, rgh));
+    es = mix(csF.rgb * (rfAcc / rfW), ambSpec, smoothstep(0.24, 0.36, rgh));
   }
-  let a = textureLoad(alb, px, 0);
-  return vec4f(d4.rgb + (a.rgb * a.rgb * e + es) * a.w, 1.0);
+  let a = textureLoad(alb, px, 0).rgb;
+  textureStore(outHdr, px, vec4f(d + (a * a * e + es) * csF.a, 1.0));
 }
+`;
 
-@fragment fn fsV(vin: VOut) -> @location(0) vec4f {
-  let px = vec2i(vin.pos.xy);
+// Linear HDR combine (quality 2): vertical bilateral filter with 8x16 workgroup SRAM tile cache + combine
+export const COMP_V = U_STRUCT + COMMON_MATH + /* wgsl */ `
+@group(0) @binding(0) var direct: texture_2d<f32>;
+@group(0) @binding(1) var curNormRgh: texture_2d<f32>;
+@group(0) @binding(2) var curSpecF: texture_2d<f32>;
+@group(0) @binding(3) var alb: texture_2d<f32>;
+@group(0) @binding(4) var curDepth: texture_depth_2d;
+@group(0) @binding(5) var inDiffH: texture_2d<f32>;
+@group(0) @binding(6) var inSpecH: texture_2d<f32>;
+@group(0) @binding(7) var<uniform> u: U;
+@group(0) @binding(8) var outHdr: texture_storage_2d<rgba16float, write>;
+
+var<workgroup> tileDiff: array<vec4f, 128>; // 8x16 vertical tile (8 inner + 4 top + 4 bottom halo)
+var<workgroup> tileGeo: array<vec4f, 128>;  // .x = depth, .yzw = decoded unit normal
+var<workgroup> tileRgh: array<f32, 128>;    // roughness
+` + SPLIT_HELPERS + /* wgsl */ `
+
+@compute @workgroup_size(8, 8, 1)
+fn csV(
+  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) wid: vec3u,
+) {
   let dimi = vec2i(textureDimensions(direct));
+  let baseY = i32(wid.y) * 8 - 4;
+  let gx = clamp(i32(wid.x) * 8 + i32(lid.x), 0, dimi.x - 1);
+  let lx = i32(lid.x);
+
+  // Unconditional 2-texel-per-thread tile load before barrier (zero divergent control flow)
+  for (var it = 0; it < 2; it++) {
+    let ty = i32(lid.y) + it * 8;
+    let q = vec2i(gx, clamp(baseY + ty, 0, dimi.y - 1));
+    let idx = ty * 8 + lx;
+    let d = loadDep(curDepth, q);
+    let nr = textureLoad(curNormRgh, q, 0);
+    let n = select(vec3f(0.0, 1.0, 0.0), octDecode(nr.xy * 2.0 - 1.0), d >= 0.0);
+    tileGeo[idx] = vec4f(d, n.x, n.y, n.z);
+    tileDiff[idx] = textureLoad(inDiffH, q, 0);
+    tileRgh[idx] = nr.z;
+  }
+
+  workgroupBarrier();
+
+  let px = vec2i(gid.xy);
+  if (any(px >= dimi)) { return; }
+
   let dim = vec2f(dimi);
   let myVp = splitVpOf((vec2f(px) + 0.5) / dim);
-  let d4 = textureLoad(direct, px, 0);
-  let dep = loadDep(curDepth, px);
-  if (dep < 0.0) { return vec4f(d4.rgb, 1.0); }
+  let d3 = textureLoad(direct, px, 0).rgb;
+  let cy = i32(lid.y) + 4;
+  let cIdx = cy * 8 + lx;
+  let geo = tileGeo[cIdx];
+  let dep = geo.x;
+  if (dep < 0.0) {
+    textureStore(outHdr, px, vec4f(d3, 1.0));
+    return;
+  }
 
-  let c = textureLoad(inDiffH, px, 0);
+  let c = tileDiff[cIdx];
   let cs = textureLoad(inSpecH, px, 0).rgb;
-  let rough = d4.a - select(0.0, 2.0, d4.a > 1.5);
-  let nrm = octDecode(vec2f(textureLoad(curDiffN, px, 0).a, textureLoad(curSpecN, px, 0).a));
+  let rough = tileRgh[cIdx];
+  let nrm = geo.yzw;
   let tol = 0.015 * dep + 0.04;
 
   let hn = max(c.w, 1.0);
@@ -434,77 +560,117 @@ export const COMPOSITE = U_STRUCT + COMMON + /* wgsl */ `
   var e = c.rgb; var w = 1.0;
   for (var dy = -2; dy <= 2; dy++) {
     if (dy == 0) { continue; }
-    let q = clamp(px + vec2i(0, dy * stride), vec2i(0), dimi - 1);
-    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
-    let dq = loadDep(curDepth, q);
+    let off = dy * stride;
+    let qy = clamp(px.y + off, 0, dimi.y - 1);
+    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(f32(px.x), f32(qy)) + 0.5) / dim) != myVp) { continue; }
+    let tIdx = (cy + off) * 8 + lx;
+    let gq = tileGeo[tIdx];
+    let dq = gq.x;
     if (dq < 0.0) { continue; }
-    let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
+    let nq = gq.yzw;
     let k = exp(-f32(dy * dy) * 0.35) * exp(-abs(dq - dep) / tol) * pow8(max(dot(nrm, nq), 0.0)) * nb;
-    e += textureLoad(inDiffH, q, 0).rgb * k; w += k;
+    e += tileDiff[tIdx].rgb * k; w += k;
   }
 
   var es = cs; var ws = 1.0;
-  if (rough > 0.1 && rough < 0.44) {
-    let sr = smoothstep(0.1, 0.42, rough);
+  if (rough > 0.08 && rough < 0.36) {
+    let sr = smoothstep(0.08, 0.34, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
     let sstride = (1.0 + sr * 4.0) * scale;
     for (var dy = -2; dy <= 2; dy++) {
       if (dy == 0) { continue; }
-      let q = clamp(px + vec2i(0, i32(round(f32(dy) * sstride))), vec2i(0), dimi - 1);
-      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(q) + 0.5) / dim) != myVp) { continue; }
-      let dq = loadDep(curDepth, q);
+      let off = i32(round(f32(dy) * sstride));
+      let qy = clamp(px.y + off, 0, dimi.y - 1);
+      if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(f32(px.x), f32(qy)) + 0.5) / dim) != myVp) { continue; }
+      var dq: f32;
+      var nq: vec3f;
+      if (abs(off) <= 4) {
+        let gq = tileGeo[(cy + off) * 8 + lx];
+        dq = gq.x;
+        nq = gq.yzw;
+      } else {
+        let q = vec2i(px.x, qy);
+        dq = loadDep(curDepth, q);
+        nq = octDecode(textureLoad(curNormRgh, q, 0).xy * 2.0 - 1.0);
+      }
       if (dq < 0.0) { continue; }
-      let nq = octDecode(vec2f(textureLoad(curDiffN, q, 0).a, textureLoad(curSpecN, q, 0).a));
       let k = exp(-f32(dy * dy) * 0.3) * exp(-abs(dq - dep) / tol) * pow16(max(dot(nrm, nq), 0.0)) * sr;
-      es += textureLoad(inSpecH, q, 0).rgb * k; ws += k;
+      es += textureLoad(inSpecH, vec2i(px.x, qy), 0).rgb * k; ws += k;
     }
   }
-  let a = textureLoad(alb, px, 0);
-  return vec4f(d4.rgb + (a.rgb * a.rgb * (e / w) + es / ws) * a.w, 1.0);
+  let a = textureLoad(alb, px, 0).rgb;
+  let T = textureLoad(curSpecF, px, 0).a;
+  textureStore(outHdr, px, vec4f(d3 + (a * a * (e / w) + es / ws) * T, 1.0));
 }
 `;
 
-export const BLOOM_DOWN = COMMON + /* wgsl */ `
+export const COMPOSITE = COMP_V;
+
+export const BLOOM_DOWN = COMMON_MATH + /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+
 fn tap(uv: vec2f) -> vec3f { return min(textureSampleLevel(src, samp, uv, 0.0).rgb, vec3f(64.0)); }
 fn down(uv: vec2f, karis: bool) -> vec4f {
-  let sd = vec2f(textureDimensions(src));
-  let t = 1.0 / sd;
-  let a = tap(uv + t * vec2f(-2.0, -2.0)); let b = tap(uv + t * vec2f(0.0, -2.0)); let c = tap(uv + t * vec2f(2.0, -2.0));
-  let d = tap(uv + t * vec2f(-2.0, 0.0));  let e = tap(uv);                       let f = tap(uv + t * vec2f(2.0, 0.0));
-  let g = tap(uv + t * vec2f(-2.0, 2.0));  let h = tap(uv + t * vec2f(0.0, 2.0));  let i = tap(uv + t * vec2f(2.0, 2.0));
+  let t = 1.0 / vec2f(textureDimensions(src));
+  let e = tap(uv);
   let j = tap(uv + t * vec2f(-1.0, -1.0)); let k = tap(uv + t * vec2f(1.0, -1.0));
-  let l = tap(uv + t * vec2f(-1.0, 1.0));  let m = tap(uv + t * vec2f(1.0, 1.0));
+  let l = tap(uv + t * vec2f(-1.0,  1.0)); let m = tap(uv + t * vec2f(1.0,  1.0));
+  let b = tap(uv + t * vec2f( 0.0, -2.0)); let d = tap(uv + t * vec2f(-2.0, 0.0));
+  let f = tap(uv + t * vec2f( 2.0,  0.0)); let h = tap(uv + t * vec2f( 0.0, 2.0));
   if (!karis) {
-    return vec4f(e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125, 1.0);
+    return vec4f(e * 0.25 + (j + k + l + m) * 0.125 + (b + d + f + h) * 0.0625, 1.0);
   }
-  let g0 = (j + k + l + m) * 0.25; let g1 = (a + b + d + e) * 0.25; let g2 = (b + c + e + f) * 0.25;
-  let g3 = (d + e + g + h) * 0.25; let g4 = (e + f + h + i) * 0.25;
+  let g0 = (j + k + l + m) * 0.25;
+  let g1 = (e + b + d + j) * 0.25; let g2 = (e + b + f + k) * 0.25;
+  let g3 = (e + d + h + l) * 0.25; let g4 = (e + f + h + m) * 0.25;
   let w0 = 0.5 / (1.0 + lum(g0)); let w1 = 0.125 / (1.0 + lum(g1)); let w2 = 0.125 / (1.0 + lum(g2));
   let w3 = 0.125 / (1.0 + lum(g3)); let w4 = 0.125 / (1.0 + lum(g4));
   return vec4f((g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4), 1.0);
 }
-@fragment fn fsDown(vin: VOut) -> @location(0) vec4f { return down(vin.uv, false); }
-@fragment fn fsDownKaris(vin: VOut) -> @location(0) vec4f { return down(vin.uv, true); }
-`;
 
-export const BLOOM_UP = COMMON + /* wgsl */ `
-@group(0) @binding(0) var low: texture_2d<f32>;
-@group(0) @binding(1) var cur: texture_2d<f32>;
-@group(0) @binding(2) var samp: sampler;
-@fragment fn fs(vin: VOut) -> @location(0) vec4f {
-  let uv = vin.uv;
-  let h = 0.5 / vec2f(textureDimensions(low));
-  let s = (textureSampleLevel(low, samp, uv + vec2f(-h.x, -h.y), 0.0).rgb
-         + textureSampleLevel(low, samp, uv + vec2f( h.x, -h.y), 0.0).rgb
-         + textureSampleLevel(low, samp, uv + vec2f(-h.x,  h.y), 0.0).rgb
-         + textureSampleLevel(low, samp, uv + vec2f( h.x,  h.y), 0.0).rgb) * 0.25;
-  return vec4f(textureLoad(cur, vec2i(vin.pos.xy), 0).rgb + s, 1.0);
+@compute @workgroup_size(8, 8, 1)
+fn csDown(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
+  let dd = vec2i(textureDimensions(dst));
+  if (any(px >= dd)) { return; }
+  let uv = (vec2f(px) + 0.5) / vec2f(dd);
+  textureStore(dst, px, down(uv, false));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn csDownKaris(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
+  let dd = vec2i(textureDimensions(dst));
+  if (any(px >= dd)) { return; }
+  let uv = (vec2f(px) + 0.5) / vec2f(dd);
+  textureStore(dst, px, down(uv, true));
 }
 `;
 
-export const FINAL = U_STRUCT + COMMON + /* wgsl */ `
+export const BLOOM_UP = /* wgsl */ `
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var hi: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var dst: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn csUp(@builtin(global_invocation_id) gid: vec3u) {
+  let px = vec2i(gid.xy);
+  let dd = vec2i(textureDimensions(dst));
+  if (any(px >= dd)) { return; }
+  let uv = (vec2f(px) + 0.5) / vec2f(dd);
+  let h = 0.5 / vec2f(textureDimensions(src));
+  let s = (textureSampleLevel(src, samp, uv + vec2f(-h.x, -h.y), 0.0).rgb
+         + textureSampleLevel(src, samp, uv + vec2f( h.x, -h.y), 0.0).rgb
+         + textureSampleLevel(src, samp, uv + vec2f(-h.x,  h.y), 0.0).rgb
+         + textureSampleLevel(src, samp, uv + vec2f( h.x,  h.y), 0.0).rgb) * 0.25;
+  textureStore(dst, px, vec4f(textureLoad(hi, px, 0).rgb + s, 1.0));
+}
+`;
+
+export const FINAL = U_STRUCT + COMMON_VS + COMMON_MATH + /* wgsl */ `
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var hdr: texture_2d<f32>;
 @group(0) @binding(2) var bloom: texture_2d<f32>;

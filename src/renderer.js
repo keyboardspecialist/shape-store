@@ -1,17 +1,17 @@
 // WebGPU setup.
 //
 // Per frame (deferred SDF pipeline):
-//   primary   - lean full-res primary raymarch + direct materials/lights into a 4-target
-//               G-buffer (direct+rough, diff+octN.x, Fresnel+octN.y, albedo+T) + depth32float
+//   prepass   - quarter-res conservative depth pre-pass (r32float) to advance primary ray start
+//   primary   - lean full-res primary raymarch + direct materials/lights into a slim 5-target
+//               G-buffer (direct, diff, specF+T, alb, normRgh) + depth32float
 //   shadow    - (q >= 1) dedicated material-free half-res shadow raymarch
 //   refl      - (q >= 1) dedicated half-res mirror reflection raymarch (matte/sky early-out)
 //   gi        - (q >= 2) dedicated quarter-res 1-bounce diffuse GI raymarch
-//   temporal  - (q >= 2) unified normal+depth-aware upsample + 2x2 depth-aware accumulation
-//   denoise   - (q >= 2) separable bilateral filter -> linear HDR (q1: 1-pass upsample+combine; q0: 1-tap combine)
-//   bloom     - UV-exact 13-tap downsample / 4-tap bilinear upsample chain (skipped when bloom == 0)
+//   compute   - single unified compute pass:
+//                 temporal (q2) -> denoiseH (q2) -> composite (compV/compQ1/compFast) -> bloom chain
 //   final     - 1-tap native or 5-tap Catmull-Rom upscale, bloom, exposure, tonemap
-import { SHADER_PRIMARY, SHADER_SHADOW, SHADER_SECONDARY } from './shader.js';
-import { TEMPORAL, DENOISE_H, COMPOSITE, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
+import { buildShaders } from './shader.js';
+import { TEMPORAL, DENOISE_H, COMP_V, COMP_Q1, COMP_FAST, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 import { createVolumeAtlas } from './sdf/volume_atlas.js';
 import { createTextureAtlas } from './sdf/tex_atlas.js';
 
@@ -69,9 +69,27 @@ export async function createRenderer(canvas) {
   if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('No WebGPU adapter found.');
-  const requiredFeatures = adapter.features.has('rg11b10ufloat-renderable') ? ['rg11b10ufloat-renderable'] : [];
-  const device = await adapter.requestDevice(requiredFeatures.length ? { requiredFeatures } : undefined);
+  const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+  const qFlag = (k) => {
+    if (!params || !params.has(k)) return false;
+    const v = params.get(k);
+    return v !== '0' && v !== 'false';
+  };
+  const noF16 = qFlag('nof16');
+  const noPrepass = qFlag('noprepass');
+  const requiredFeatures = [];
+  if (adapter.features.has('rg11b10ufloat-renderable')) requiredFeatures.push('rg11b10ufloat-renderable');
+  if (!noF16 && adapter.features.has('shader-f16')) requiredFeatures.push('shader-f16');
+  const deviceDesc = {};
+  if (requiredFeatures.length) deviceDesc.requiredFeatures = requiredFeatures;
+  const maxCABytes = adapter.limits?.maxColorAttachmentBytesPerSample || 32;
+  if (maxCABytes > 32) {
+    deviceDesc.requiredLimits = { maxColorAttachmentBytesPerSample: Math.min(64, maxCABytes) };
+  }
+  const device = await adapter.requestDevice(Object.keys(deviceDesc).length ? deviceDesc : undefined);
   device.lost.then((info) => console.error('WebGPU device lost:', info.message));
+  const hasF16 = device.features.has('shader-f16');
+  const hasRG11 = device.features.has('rg11b10ufloat-renderable');
 
   const context = canvas.getContext('webgpu');
   const format = navigator.gpu.getPreferredCanvasFormat();
@@ -84,17 +102,26 @@ export async function createRenderer(canvas) {
     if (errors.length) throw new Error(`WGSL compile errors (${name}):\n` + errors.map((x) => `${x.lineNum}:${x.linePos} ${x.message}`).join('\n'));
     return m;
   }
-  const mPrimary = await compile(SHADER_PRIMARY, 'primary');
-  const mShadow = await compile(SHADER_SHADOW, 'shadow');
-  const mSecondary = await compile(SHADER_SECONDARY, 'secondary');
-  const mTemporal = await compile(TEMPORAL, 'temporal');
-  const mDenoiseH = await compile(DENOISE_H, 'denoise-h');
-  const mComposite = await compile(COMPOSITE, 'composite');
-  const mDown = await compile(BLOOM_DOWN, 'bloom-down');
-  const mUp = await compile(BLOOM_UP, 'bloom-up');
-  const mFinal = await compile(FINAL, 'final');
+  const sh = buildShaders(hasF16);
+  const [
+    mPrepass, mPrimary, mShadow, mSecondary,
+    mTemporal, mDenoiseH, mCompV, mCompQ1, mCompFast, mDown, mUp, mFinal,
+  ] = await Promise.all([
+    compile(sh.prepass, 'prepass'),
+    compile(sh.primary, 'primary'),
+    compile(sh.shadow, 'shadow'),
+    compile(sh.secondary, 'secondary'),
+    compile(TEMPORAL, 'temporal'),
+    compile(DENOISE_H, 'denoise-h'),
+    compile(COMP_V, 'comp-v'),
+    compile(COMP_Q1, 'comp-q1'),
+    compile(COMP_FAST, 'comp-fast'),
+    compile(BLOOM_DOWN, 'bloom-down'),
+    compile(BLOOM_UP, 'bloom-up'),
+    compile(FINAL, 'final'),
+  ]);
 
-  // explicit scene layout shared by primary, shadow, secondary (refl/GI), and pick
+  // explicit scene layout shared by prepass, primary, shadow, secondary (refl/GI), and pick
   const F = GPUShaderStage.FRAGMENT;
   const bgl = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: F, buffer: { type: 'uniform' } }]
@@ -107,23 +134,31 @@ export async function createRenderer(canvas) {
       ]),
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+  const bglPre = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: F, texture: { sampleType: 'unfilterable-float' } }],
+  });
+  const primLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl, bglPre] });
   const HDR = 'rgba16float';
-  const HDR_NO_A = device.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : HDR;
-  const GBUF = [HDR, HDR, HDR, 'rgba8unorm'];
+  const HDR_NO_A = hasRG11 ? 'rg11b10ufloat' : HDR;
+  // Slim 5-target G-buffer: g[0]=direct, g[1]=diff, g[2]=specF+T, g[3]=alb, g[4]=normRgh
+  const GBUF = [HDR_NO_A, HDR_NO_A, 'rgba8unorm', 'rgba8unorm', 'rgb10a2unorm'];
   const bglSec = device.createBindGroupLayout({
     entries: [
       { binding: 0, visibility: F, texture: { sampleType: 'depth' } },
       { binding: 1, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 2, visibility: F, texture: { sampleType: 'unfilterable-float' } },
-      { binding: 3, visibility: F, texture: { sampleType: 'unfilterable-float' } },
     ],
   });
   const secLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl, bglSec] });
 
   device.pushErrorScope('validation');
   const tri = { topology: 'triangle-list' };
+  const pPrepass = device.createRenderPipeline({
+    layout, vertex: { module: mPrepass, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mPrepass, entryPoint: 'fsPrepass', targets: [{ format: 'r32float' }] },
+  });
   const pipeline = device.createRenderPipeline({
-    layout, vertex: { module: mPrimary, entryPoint: 'vs' }, primitive: tri,
+    layout: primLayout, vertex: { module: mPrimary, entryPoint: 'vs' }, primitive: tri,
     fragment: { module: mPrimary, entryPoint: 'fs', targets: GBUF.map((f) => ({ format: f })) },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
   });
@@ -143,19 +178,21 @@ export async function createRenderer(canvas) {
     layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri,
     fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] },
   });
-  const post = (m, entry, formats) => device.createRenderPipeline({
-    layout: 'auto', vertex: { module: m, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: m, entryPoint: entry, targets: formats.map((f) => ({ format: f })) },
+  const comp = (m, entry) => device.createComputePipeline({
+    layout: 'auto', compute: { module: m, entryPoint: entry },
   });
-  const pTemporal = post(mTemporal, 'fs', [HDR, HDR_NO_A]);
-  const pDenoiseH = post(mDenoiseH, 'fsH', [HDR, HDR_NO_A]);
-  const pCompV = post(mComposite, 'fsV', [HDR_NO_A]);
-  const pCompQ1 = post(mComposite, 'fsQ1', [HDR_NO_A]);
-  const pCompFast = post(mComposite, 'fsFast', [HDR_NO_A]);
-  const pDownK = post(mDown, 'fsDownKaris', [HDR_NO_A]);
-  const pDown = post(mDown, 'fsDown', [HDR_NO_A]);
-  const pUp = post(mUp, 'fs', [HDR_NO_A]);
-  const pFinal = post(mFinal, 'fs', [format]);
+  const pTemporal = comp(mTemporal, 'csTemporal');
+  const pDenoiseH = comp(mDenoiseH, 'csH');
+  const pCompV = comp(mCompV, 'csV');
+  const pCompQ1 = comp(mCompQ1, 'csQ1');
+  const pCompFast = comp(mCompFast, 'csFast');
+  const pDownK = comp(mDown, 'csDownKaris');
+  const pDown = comp(mDown, 'csDown');
+  const pUp = comp(mUp, 'csUp');
+  const pFinal = device.createRenderPipeline({
+    layout: 'auto', vertex: { module: mFinal, entryPoint: 'vs' }, primitive: tri,
+    fragment: { module: mFinal, entryPoint: 'fs', targets: [{ format }] },
+  });
   const perr = await device.popErrorScope();
   if (perr) throw new Error('Pipeline error: ' + perr.message);
 
@@ -200,25 +237,59 @@ export async function createRenderer(canvas) {
   const ACGRID_OFF = COOP_OFF + COOP_V4 * 16;
   const RIG_HDR_OFF = ACGRID_OFF + (ACGRID_V4_COUNT + SHMASK_V4_COUNT) * 16;
   const RIG_PRIM_OFF = RIG_HDR_OFF + RIG_HDR_V4_COUNT * 16;
-  const actorBuf = device.createBuffer({ size: TOTAL_V4 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const DYN_BYTES = TOTAL_V4 * 16;
+  const actorBuf = device.createBuffer({ size: DYN_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
-  const boundsStaging = new Float32Array(MAX_ACTORS * 4);
-  const dlMask = new Uint32Array(128);
-  const crMask = new Uint32Array(128);
-  const dlGridMeta = new Float32Array(4);
-  const crGridMeta = new Float32Array(4);
-  // Contiguous staging for ACGRID (512 u32) + SHMASK (8 u32) -> single writeBuffer upload
-  const acGridAndSh = new Uint32Array(512 + 8);
+  // Contiguous CPU staging buffer for dynBuf -> coalesced 1-or-2-range flush per frame in render()
+  const dynStage = new ArrayBuffer(DYN_BYTES);
+  const dynF32 = new Float32Array(dynStage);
+  const dynU32 = new Uint32Array(dynStage);
+  const boundsStaging = new Float32Array(dynStage, BOUNDS_OFF, MAX_ACTORS * 4);
+  const dlMask = new Uint32Array(dynStage, DLGRID_OFF, 128);
+  const crMask = new Uint32Array(dynStage, CRGRID_OFF, 128);
+  const acGridAndSh = new Uint32Array(dynStage, ACGRID_OFF, 512 + 8);
   const acMask = acGridAndSh.subarray(0, 512);
   const shMask = acGridAndSh.subarray(512, 520);
+  const dlGridMeta = new Float32Array(4);
+  const crGridMeta = new Float32Array(4);
   const acGridMeta = new Float32Array(4);
   let acMinY = 0, acMaxY = 0, acOccLo = 0, acOccHi = 0, allActorMaxY = 0;
+
+  let dirtyMinA = DYN_BYTES, dirtyMaxA = 0; // dynamic per-frame region [0, RIG_HDR_OFF)
+  let dirtyMinB = DYN_BYTES, dirtyMaxB = 0; // rig region [RIG_HDR_OFF, DYN_BYTES)
+  const markDynA = (lo, hi) => {
+    if (lo < dirtyMinA) dirtyMinA = lo;
+    if (hi > dirtyMaxA) dirtyMaxA = hi;
+  };
+  const markDynB = (lo, hi) => {
+    if (lo < dirtyMinB) dirtyMinB = lo;
+    if (hi > dirtyMaxB) dirtyMaxB = hi;
+  };
+  function flushDynBuf() {
+    const hasA = dirtyMaxA > dirtyMinA;
+    const hasB = dirtyMaxB > dirtyMinB;
+    if (!hasA && !hasB) return;
+    if (hasA && hasB) {
+      if (dirtyMinB - dirtyMaxA <= 2048) {
+        device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxB - dirtyMinA);
+      } else {
+        device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxA - dirtyMinA);
+        device.queue.writeBuffer(actorBuf, dirtyMinB, dynStage, dirtyMinB, dirtyMaxB - dirtyMinB);
+      }
+    } else if (hasA) {
+      device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxA - dirtyMinA);
+    } else {
+      device.queue.writeBuffer(actorBuf, dirtyMinB, dynStage, dirtyMinB, dirtyMaxB - dirtyMinB);
+    }
+    dirtyMinA = DYN_BYTES; dirtyMaxA = 0;
+    dirtyMinB = DYN_BYTES; dirtyMaxB = 0;
+  }
 
   const state = {
     frame: 0, reset: true, prev: new Float32Array(16), hasPrev: false,
     splitCount: 0, activePlayers: 1, splitCams: new Float32Array(16), prevSplit: new Float32Array(16),
     hasPrevSplit: false, hasSplitCamData: false,
-    actorCount: 0, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045,
+    actorCount: 0, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045, prepass: !noPrepass,
   };
 
   function setScene(g) {
@@ -282,7 +353,9 @@ export async function createRenderer(canvas) {
   function setActors(f32, count, lights, nLights) {
     const na = Math.min(count, MAX_ACTORS);
     if (na > 0) {
-      device.queue.writeBuffer(actorBuf, 0, f32.buffer, f32.byteOffset, na * ACTOR_FLOATS * 4);
+      const aSrc = f32.subarray(0, na * ACTOR_FLOATS);
+      dynF32.set(aSrc, 0);
+      markDynA(0, aSrc.byteLength);
       acGridAndSh.fill(0);
       let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
       let maxAllY = -1e9;
@@ -329,7 +402,7 @@ export async function createRenderer(canvas) {
           }
         }
       }
-      device.queue.writeBuffer(actorBuf, BOUNDS_OFF, boundsStaging.buffer, 0, na * 16);
+      markDynA(BOUNDS_OFF, BOUNDS_OFF + na * 16);
       allActorMaxY = maxAllY > -1e8 ? maxAllY : 0;
       if (nonSmoke > 0) {
         const invX = 8 / Math.max(maxX - minX, 1e-3);
@@ -360,7 +433,7 @@ export async function createRenderer(canvas) {
           }
         }
         acOccLo = occLo; acOccHi = occHi;
-        device.queue.writeBuffer(actorBuf, ACGRID_OFF, acGridAndSh.buffer, acGridAndSh.byteOffset, acGridAndSh.byteLength);
+        markDynA(ACGRID_OFF, ACGRID_OFF + acGridAndSh.byteLength);
       } else {
         acGridMeta[0] = acGridMeta[1] = acGridMeta[2] = acGridMeta[3] = 0;
         acMinY = 0; acMaxY = 0; acOccLo = 0; acOccHi = 0;
@@ -374,9 +447,11 @@ export async function createRenderer(canvas) {
     state.dlightCount = 0;
     if (lights && nLights > 0) {
       const n = Math.min(nLights, MAX_DLIGHTS);
-      device.queue.writeBuffer(actorBuf, DLIGHT_OFF, lights.buffer, lights.byteOffset, n * DLIGHT_FLOATS * 4);
+      const lSrc = lights.subarray(0, n * DLIGHT_FLOATS);
+      dynF32.set(lSrc, DLIGHT_OFF >> 2);
+      markDynA(DLIGHT_OFF, DLIGHT_OFF + lSrc.byteLength);
       buildMaskGrid(lights, n, DLIGHT_FLOATS, 1.0, 0.05, dlMask, dlGridMeta);
-      device.queue.writeBuffer(actorBuf, DLGRID_OFF, dlMask.buffer, 0, dlMask.byteLength);
+      markDynA(DLGRID_OFF, DLGRID_OFF + dlMask.byteLength);
       state.dlightCount = n;
     } else {
       dlGridMeta.fill(0);
@@ -386,9 +461,11 @@ export async function createRenderer(canvas) {
   function setCraters(f32, n) {
     const nc = Math.min(n, MAX_CRATERS);
     if (nc > 0) {
-      device.queue.writeBuffer(actorBuf, CRATER_OFF, f32.buffer, f32.byteOffset, nc * DLIGHT_FLOATS * 4);
+      const cSrc = f32.subarray(0, nc * DLIGHT_FLOATS);
+      dynF32.set(cSrc, CRATER_OFF >> 2);
+      markDynA(CRATER_OFF, CRATER_OFF + cSrc.byteLength);
       buildMaskGrid(f32, nc, DLIGHT_FLOATS, 1.65, 0.1, crMask, crGridMeta);
-      device.queue.writeBuffer(actorBuf, CRGRID_OFF, crMask.buffer, 0, crMask.byteLength);
+      markDynA(CRGRID_OFF, CRGRID_OFF + crMask.byteLength);
     } else {
       crGridMeta.fill(0);
     }
@@ -397,18 +474,26 @@ export async function createRenderer(canvas) {
   function setCoopPlayers(f32, n) {
     const nc = Math.max(0, Math.min(MAX_COOP_EXTRA, n | 0));
     if (nc > 0 && f32) {
-      device.queue.writeBuffer(actorBuf, COOP_OFF, f32.buffer, f32.byteOffset, nc * 24 * 4);
+      const pSrc = f32.subarray(0, nc * 24);
+      dynF32.set(pSrc, COOP_OFF >> 2);
+      markDynA(COOP_OFF, COOP_OFF + pSrc.byteLength);
     }
   }
 
   function setRigBuffer(hdrF32, primF32, primCount) {
     if (hdrF32) {
-      const nHdr = Math.min(hdrF32.byteLength, RIG_HDR_V4_COUNT * 16);
-      device.queue.writeBuffer(actorBuf, RIG_HDR_OFF, hdrF32.buffer, hdrF32.byteOffset, nHdr);
+      const nHdrFloats = Math.min(hdrF32.byteLength, RIG_HDR_V4_COUNT * 16) >> 2;
+      if (nHdrFloats > 0) {
+        const hSrc = hdrF32.subarray(0, nHdrFloats);
+        dynF32.set(hSrc, RIG_HDR_OFF >> 2);
+        markDynB(RIG_HDR_OFF, RIG_HDR_OFF + hSrc.byteLength);
+      }
     }
     const np = Math.max(0, Math.min(512, primCount | 0));
     if (np > 0 && primF32) {
-      device.queue.writeBuffer(actorBuf, RIG_PRIM_OFF, primF32.buffer, primF32.byteOffset, np * 64);
+      const pSrc = primF32.subarray(0, np * 16);
+      dynF32.set(pSrc, RIG_PRIM_OFF >> 2);
+      markDynB(RIG_PRIM_OFF, RIG_PRIM_OFF + pSrc.byteLength);
     }
   }
 
@@ -424,18 +509,23 @@ export async function createRenderer(canvas) {
   function tex(w, h, fmt) {
     return device.createTexture({ size: [w, h], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
   }
+  function storTex(w, h) {
+    return device.createTexture({ size: [w, h], format: HDR, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+  }
   function ensureTargets(w, h) {
     if (T && T.w === w && T.h === h) return;
     if (T) for (const t of T.all) t.destroy();
     const all = [];
-    const mk = (ww, hh, f) => { const t = tex(ww, hh, f); all.push(t); return { t, v: t.createView() }; };
+    const mk = (ww, hh, f) => { const t = tex(ww, hh, f); all.push(t); return { t, v: t.createView(), w: ww, h: hh }; };
+    const mkS = (ww, hh) => { const t = storTex(ww, hh); all.push(t); return { t, v: t.createView(), w: ww, h: hh }; };
     const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
     const qw = Math.max(1, (w + 3) >> 2), qh = Math.max(1, (h + 3) >> 2);
-    const nBloom = Math.max(w, h) <= 1024 ? 4 : 5;
-    const g = [mk(w, h, HDR), mk(w, h, HDR), mk(w, h, HDR), mk(w, h, 'rgba8unorm')];
+    const nBloom = Math.max(w, h) <= 1024 ? 3 : 4;
+    const prepass = mk(qw, qh, 'r32float');
+    const g = GBUF.map((f) => mk(w, h, f));
     const depth = [mk(w, h, 'depth32float'), mk(w, h, 'depth32float')];
-    const hist = [[mk(w, h, HDR), mk(w, h, HDR_NO_A)], [mk(w, h, HDR), mk(w, h, HDR_NO_A)]];
-    const hdr = mk(w, h, HDR_NO_A);
+    const hist = [[mkS(w, h), mkS(w, h)], [mkS(w, h), mkS(w, h)]];
+    const hdr = mkS(w, h);
     const shadow = mk(hw, hh, HDR);
     const refl = mk(hw, hh, HDR);
     const gi = mk(qw, qh, HDR);
@@ -444,42 +534,47 @@ export async function createRenderer(canvas) {
     for (let i = 0; i < nBloom; i++) {
       mw = Math.max(1, (mw + 1) >> 1);
       mh = Math.max(1, (mh + 1) >> 1);
-      down.push(mk(mw, mh, HDR_NO_A));
-      if (i < nBloom - 1) up.push(mk(mw, mh, HDR_NO_A));
+      down.push(mkS(mw, mh));
+      if (i < nBloom - 1) up.push(mkS(mw, mh));
     }
 
     const bg = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: entries.map(([b, r]) => ({ binding: b, resource: r })) });
     const seq = (list) => list.map((r, i) => [i, r]);
 
+    const preBG = device.createBindGroup({
+      layout: bglPre,
+      entries: [{ binding: 0, resource: prepass.v }],
+    });
     const secBG = [0, 1].map((k) => device.createBindGroup({
       layout: bglSec,
       entries: [
         { binding: 0, resource: depth[1 - k].v },
-        { binding: 1, resource: g[0].v },
-        { binding: 2, resource: g[1].v },
-        { binding: 3, resource: g[2].v },
+        { binding: 1, resource: g[4].v },
+        { binding: 2, resource: g[2].v },
       ],
     }));
     const temporal = [0, 1].map((k) => bg(pTemporal, seq([
-      { buffer: uniformBuf }, g[0].v, g[1].v, g[2].v, depth[1 - k].v, depth[k].v, hist[k][0].v, hist[k][1].v, gi.v, shadow.v, refl.v,
+      { buffer: uniformBuf }, g[1].v, g[2].v, g[4].v, depth[1 - k].v, depth[k].v,
+      hist[k][0].v, hist[k][1].v, gi.v, shadow.v, refl.v, hist[1 - k][0].v, hist[1 - k][1].v,
     ])));
     const denoiseH = [0, 1].map((k) => bg(pDenoiseH, seq([
-      g[0].v, g[1].v, g[2].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v, { buffer: uniformBuf },
+      g[4].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v, { buffer: uniformBuf }, hist[k][0].v, hist[k][1].v,
     ])));
-    const compV = [0, 1].map((k) => bg(pCompV, [
-      [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [5, hist[k][0].v], [6, hist[k][1].v], [9, { buffer: uniformBuf }],
-    ]));
-    const compQ1 = [0, 1].map((k) => bg(pCompQ1, [
-      [0, g[0].v], [1, g[1].v], [2, g[2].v], [3, g[3].v], [4, depth[1 - k].v], [7, shadow.v], [8, refl.v], [9, { buffer: uniformBuf }],
-    ]));
-    const compFast = bg(pCompFast, seq([g[0].v, g[1].v, g[2].v, g[3].v]));
+    const compV = [0, 1].map((k) => bg(pCompV, seq([
+      g[0].v, g[4].v, g[2].v, g[3].v, depth[1 - k].v, hist[k][0].v, hist[k][1].v, { buffer: uniformBuf }, hdr.v,
+    ])));
+    const compQ1 = [0, 1].map((k) => bg(pCompQ1, seq([
+      g[0].v, g[1].v, g[2].v, g[3].v, g[4].v, depth[1 - k].v, shadow.v, refl.v, { buffer: uniformBuf }, hdr.v,
+    ])));
+    const compFast = bg(pCompFast, seq([g[0].v, g[1].v, g[2].v, g[3].v, hdr.v]));
 
-    const downBG = down.map((t, i) => bg(i === 0 ? pDownK : pDown, seq([i === 0 ? hdr.v : down[i - 1].v, sampler])));
-    const upBG = up.map((t, i) => bg(pUp, seq([i === up.length - 1 ? down[i + 1].v : up[i + 1].v, down[i].v, sampler])));
+    const downBG = down.map((t, i) => bg(i === 0 ? pDownK : pDown, seq([i === 0 ? hdr.v : down[i - 1].v, sampler, t.v])));
+    const upBG = up.map((t, i) => bg(pUp, seq([i === up.length - 1 ? down[i + 1].v : up[i + 1].v, down[i].v, sampler, t.v])));
     const finalBG = bg(pFinal, seq([{ buffer: uniformBuf }, hdr.v, up[0].v, sampler, { buffer: postBuf }]));
 
     // Pre-allocated render pass descriptors (zero per-frame colorAttachments allocations)
-    const sceneAtt = [mkAtt(g[0].v), mkAtt(g[1].v), mkAtt(g[2].v), mkAtt(g[3].v)];
+    const prepassDesc = { colorAttachments: [mkAtt(prepass.v)] };
+    const sceneAtt = g.map((t) => mkAtt(t.v));
     const primaryDescStore = [0, 1].map((k) => ({
       colorAttachments: sceneAtt,
       depthStencilAttachment: { view: depth[1 - k].v, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1.0 },
@@ -491,15 +586,11 @@ export async function createRenderer(canvas) {
     const shadowDesc = { colorAttachments: [mkAtt(shadow.v, CLEAR_INVALID)] };
     const reflDesc = { colorAttachments: [mkAtt(refl.v, CLEAR_INVALID)] };
     const giDesc = { colorAttachments: [mkAtt(gi.v, CLEAR_INVALID)] };
-    const histDesc = [0, 1].map((k) => ({ colorAttachments: [mkAtt(hist[k][0].v), mkAtt(hist[k][1].v)] }));
-    const hdrDesc = { colorAttachments: [mkAtt(hdr.v)] };
-    const downDesc = down.map((t) => ({ colorAttachments: [mkAtt(t.v)] }));
-    const upDesc = up.map((t) => ({ colorAttachments: [mkAtt(t.v)] }));
 
     T = {
-      w, h, nBloom, all, g, depth, hist, hdr, shadow, refl, gi, secBG, down, up,
+      w, h, nBloom, all, prepass, g, depth, hist, hdr, shadow, refl, gi, preBG, secBG, down, up,
       temporal, denoiseH, compV, compQ1, compFast, downBG, upBG, finalBG,
-      primaryDescStore, primaryDescDiscard, shadowDesc, reflDesc, giDesc, histDesc, hdrDesc, downDesc, upDesc,
+      prepassDesc, primaryDescStore, primaryDescDiscard, shadowDesc, reflDesc, giDesc,
       cur: 0,
     };
     state.reset = true;
@@ -583,7 +674,8 @@ export async function createRenderer(canvas) {
       extU32[AB0 + 2] = 0;
       extU32[AB0 + 3] = 0;
     }
-    ext[SM0 + 3] = 0;
+    const runPrepass = state.prepass && ext[28] >= 0;
+    ext[SM0 + 3] = runPrepass ? 1 : 0;
     ext.set(state.splitCams, SC0);
     ext.set(state.hasPrevSplit ? state.prevSplit : state.splitCams, PS0);
 
@@ -604,11 +696,17 @@ export async function createRenderer(canvas) {
       device.queue.writeBuffer(postBuf, 0, postU);
     }
 
+    flushDynBuf();
     const enc = device.createCommandEncoder();
     const k = T.cur;
+    if (runPrepass) pass(enc, T.prepassDesc, pPrepass, bindGroup);
     {
       const sp = enc.beginRenderPass(state.quality === 0 ? T.primaryDescDiscard[k] : T.primaryDescStore[k]);
-      sp.setPipeline(pipeline); sp.setBindGroup(0, bindGroup); sp.draw(3); sp.end();
+      sp.setPipeline(pipeline);
+      sp.setBindGroup(0, bindGroup);
+      sp.setBindGroup(1, T.preBG);
+      sp.draw(3);
+      sp.end();
     }
     if (state.quality >= 1) {
       secPass(enc, T.shadowDesc, pShadow, T.secBG[k]);
@@ -616,19 +714,37 @@ export async function createRenderer(canvas) {
     }
     if (state.quality === 2) {
       secPass(enc, T.giDesc, pGI, T.secBG[k]);
-      pass(enc, T.histDesc[1 - k], pTemporal, T.temporal[k]);
-      pass(enc, T.histDesc[k], pDenoiseH, T.denoiseH[k]);
-      pass(enc, T.hdrDesc, pCompV, T.compV[k]);
+    }
+
+    const gx = (T.w + 7) >> 3, gy = (T.h + 7) >> 3;
+    const cp = enc.beginComputePass();
+    if (state.quality === 2) {
+      cp.setPipeline(pTemporal); cp.setBindGroup(0, T.temporal[k]); cp.dispatchWorkgroups(gx, gy);
+      cp.setPipeline(pDenoiseH); cp.setBindGroup(0, T.denoiseH[k]); cp.dispatchWorkgroups(gx, gy);
+      cp.setPipeline(pCompV); cp.setBindGroup(0, T.compV[k]); cp.dispatchWorkgroups(gx, gy);
       T.cur = 1 - k;
     } else if (state.quality === 1 || state.quality === 3) {
-      pass(enc, T.hdrDesc, pCompQ1, T.compQ1[k]);
+      cp.setPipeline(pCompQ1); cp.setBindGroup(0, T.compQ1[k]); cp.dispatchWorkgroups(gx, gy);
     } else {
-      pass(enc, T.hdrDesc, pCompFast, T.compFast);
+      cp.setPipeline(pCompFast); cp.setBindGroup(0, T.compFast); cp.dispatchWorkgroups(gx, gy);
     }
     if (state.bloom > 0) {
-      for (let i = 0; i < T.nBloom; i++) pass(enc, T.downDesc[i], i === 0 ? pDownK : pDown, T.downBG[i]);
-      for (let i = T.up.length - 1; i >= 0; i--) pass(enc, T.upDesc[i], pUp, T.upBG[i]);
+      for (let i = 0; i < T.nBloom; i++) {
+        const d = T.down[i];
+        if (i === 0) cp.setPipeline(pDownK);
+        else if (i === 1) cp.setPipeline(pDown);
+        cp.setBindGroup(0, T.downBG[i]);
+        cp.dispatchWorkgroups((d.w + 7) >> 3, (d.h + 7) >> 3);
+      }
+      cp.setPipeline(pUp);
+      for (let i = T.up.length - 1; i >= 0; i--) {
+        const uTex = T.up[i];
+        cp.setBindGroup(0, T.upBG[i]);
+        cp.dispatchWorkgroups((uTex.w + 7) >> 3, (uTex.h + 7) >> 3);
+      }
     }
+    cp.end();
+
     finalAtt.view = context.getCurrentTexture().createView();
     pass(enc, finalDesc, pFinal, T.finalBG);
 
@@ -654,10 +770,12 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, volumeAtlas, textureAtlas, setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, render,
+    device, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
+    setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
+    setPrepass: (on) => { state.prepass = !!on; },
     get quality() { return state.quality; },
     onDone: () => device.queue.onSubmittedWorkDone(),
   };

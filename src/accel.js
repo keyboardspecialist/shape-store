@@ -11,7 +11,7 @@
 // cells[ci] = (prim band header offset, nBands, light band header offset, nLBands)
 import { PRIM, EMISSIVE } from './grammar.js';
 
-export const PRIM_FLOATS = 12; // geometry: a, b, c (c.z = bounding radius, c.w = flags | mat<<4)
+export const PRIM_FLOATS = 8; // compact 32B geometry: a(center/A, packed flags+f16 round/r), b(half/B, packed yawU16+f16 boundR)
 export const MAT_FLOATS = 8; // material: d, e
 export const MACRO = 8; // must match shader
 export const BAND = 4; // vertical band height for prims in meters; must match shader
@@ -21,7 +21,53 @@ const BAND_GLOW = 0x20000; // any prim in band is glowing
 const BAND_HOLO = 0x40000; // any prim in band has mat === 7
 const GLOW_PAD = 1.5; // glowing prims pad vertical bands so their halo isn't cut at band edges
 export const LIGHT_FLOATS = 8;
-export const MAX_LIGHTS_PER_CELL = 12;
+export const MAX_LIGHTS_PER_CELL = 8;
+
+const TWO_PI = Math.PI * 2;
+const _packBuf = new ArrayBuffer(4);
+const _packF32 = new Float32Array(_packBuf);
+const _packU32 = new Uint32Array(_packBuf);
+
+export function u32ToF32(u) {
+  _packU32[0] = u >>> 0;
+  return _packF32[0];
+}
+
+// Exact IEEE-754 binary16 encoder (round-to-nearest-even; clamps finite overflow to max finite f16 65504)
+export function f32ToF16Bits(val) {
+  _packF32[0] = val;
+  const x = _packU32[0];
+  const sign = (x >>> 16) & 0x8000;
+  const exp = (x >>> 23) & 0xFF;
+  const mant = x & 0x7FFFFF;
+  if (exp === 0xFF) {
+    return sign | 0x7C00 | (mant ? (0x0200 | (mant >>> 13)) : 0);
+  }
+  const newExp = exp - 127 + 15;
+  if (newExp >= 31) return sign | 0x7BFF;
+  if (newExp <= 0) {
+    if (newExp < -10) return sign;
+    const m = mant | 0x800000;
+    const shift = 14 - newExp;
+    const half = 1 << (shift - 1);
+    const frac = m & ((1 << shift) - 1);
+    let res = m >>> shift;
+    if (frac > half || (frac === half && (res & 1))) res++;
+    return sign | res;
+  }
+  const rem = mant & 0x1FFF;
+  let hMant = mant >>> 13;
+  let hExp = newExp;
+  if (rem > 0x1000 || (rem === 0x1000 && (hMant & 1))) {
+    hMant++;
+    if (hMant === 0x400) {
+      hMant = 0;
+      hExp++;
+      if (hExp >= 31) return sign | 0x7BFF;
+    }
+  }
+  return sign | (hExp << 10) | hMant;
+}
 
 function primAABB(p) {
   if (p.type === PRIM.seg) {
@@ -234,26 +280,33 @@ export function buildGrid(prims, lights, cellSize) {
     }
   }
 
-  // pack prims: geometry and material in separate buffers
-  // primF.c = (cos, sin, tightBoundRadius, op + glowing*8 + mat*16)
+  // pack prims: 32-byte compact geometry (2 prims per 64B cache line) and material in separate buffers
+  // primF.a = (center/A.xyz, u32(type:3 | op:2 | glowing:1 | mat:4 | f16(roundOrSegR):16))
+  // primF.b = (half/B.xyz,   u32(yawU16:16 | f16(boundR * 1.005):16))
   const primF = new Float32Array(Math.max(1, prims.length) * PRIM_FLOATS);
+  const primU = new Uint32Array(primF.buffer);
   const matF = new Float32Array(Math.max(1, prims.length) * MAT_FLOATS);
   for (let i = 0; i < N; i++) {
     const p = prims[i];
     const o = i * PRIM_FLOATS;
     const glowing = EMISSIVE.indexOf(p.mat) >= 0 && p.emit > 0.5 && p.op === 0;
-    const flags = (p.op & 3) + (glowing ? 8 : 0) + ((p.mat & 15) << 4);
+    let roundOrSegR;
+    let yawU16;
     if (p.type === PRIM.seg) {
-      primF[o] = p.a[0]; primF[o + 1] = p.a[1]; primF[o + 2] = p.a[2]; primF[o + 3] = p.type;
-      primF[o + 4] = p.b[0]; primF[o + 5] = p.b[1]; primF[o + 6] = p.b[2]; primF[o + 7] = p.r;
-      primF[o + 8] = 1; primF[o + 9] = 0;
+      primF[o] = p.a[0]; primF[o + 1] = p.a[1]; primF[o + 2] = p.a[2];
+      primF[o + 4] = p.b[0]; primF[o + 5] = p.b[1]; primF[o + 6] = p.b[2];
+      roundOrSegR = p.r;
+      yawU16 = 0;
     } else {
-      primF[o] = p.c[0]; primF[o + 1] = p.c[1]; primF[o + 2] = p.c[2]; primF[o + 3] = p.type;
-      primF[o + 4] = p.h[0]; primF[o + 5] = p.h[1]; primF[o + 6] = p.h[2]; primF[o + 7] = p.round || 0;
-      primF[o + 8] = Math.cos(p.yaw); primF[o + 9] = Math.sin(p.yaw);
+      primF[o] = p.c[0]; primF[o + 1] = p.c[1]; primF[o + 2] = p.c[2];
+      primF[o + 4] = p.h[0]; primF[o + 5] = p.h[1]; primF[o + 6] = p.h[2];
+      roundOrSegR = p.round || 0;
+      const yaw = p.yaw || 0;
+      yawU16 = yaw === 0 ? 0 : (Math.round((((yaw / TWO_PI) % 1) + 1) % 1 * 65536) & 0xFFFF);
     }
-    primF[o + 10] = primBoundRadius(p);
-    primF[o + 11] = flags;
+    const boundR = primBoundRadius(p);
+    primU[o + 3] = ((p.type & 7) | ((p.op & 3) << 3) | (glowing ? 32 : 0) | ((p.mat & 15) << 6) | (f32ToF16Bits(roundOrSegR) << 16)) >>> 0;
+    primU[o + 7] = ((yawU16 & 0xFFFF) | (f32ToF16Bits(boundR * 1.005) << 16)) >>> 0;
     const m = i * MAT_FLOATS;
     matF[m] = p.color[0]; matF[m + 1] = p.color[1]; matF[m + 2] = p.color[2]; matF[m + 3] = p.emit;
     matF[m + 4] = p.p0; matF[m + 5] = p.p1; matF[m + 6] = p.k; matF[m + 7] = p.lot;
