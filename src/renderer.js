@@ -289,7 +289,7 @@ export async function createRenderer(canvas) {
     frame: 0, reset: true, prev: new Float32Array(16), hasPrev: false,
     splitCount: 0, activePlayers: 1, splitCams: new Float32Array(16), prevSplit: new Float32Array(16),
     hasPrevSplit: false, hasSplitCamData: false,
-    actorCount: 0, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045, prepass: !noPrepass,
+    actorCount: 0, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045, prepass: !noPrepass, lastRefl: true,
   };
 
   function setScene(g) {
@@ -642,6 +642,11 @@ export async function createRenderer(canvas) {
     ext[F0] = state.frame;
     ext[F0 + 1] = state.quality;
     ext[F0 + 2] = hasDlights ? state.dlightCount : 0;
+    const reflOn = ext[23] > 0.5;
+    if (reflOn !== state.lastRefl) {
+      state.lastRefl = reflOn;
+      if (reflOn) state.reset = true;
+    }
     ext[F0 + 3] = state.reset ? 1 : 0;
     if (hasDlights) ext.set(dlGridMeta, DL0);
     else { ext[DL0] = ext[DL0 + 1] = ext[DL0 + 2] = ext[DL0 + 3] = 0; }

@@ -207,13 +207,6 @@ fn csTemporal(@builtin(global_invocation_id) gid: vec3u) {
   if (shW > 1e-4) { curD = max(curD - shAcc / shW, vec3f(0.0)); }
   if (giW > 1e-4) { curD += giAcc / giW; }
 
-  let ambSpec = csF * (vec3f(0.025, 0.022, 0.035) + curD * 0.12);
-  var curS = ambSpec;
-  if (wantRefl && rfW > 1e-4) {
-    let Lr = rfAcc / rfW;
-    curS = mix(csF * Lr, ambSpec, smoothstep(0.24, 0.36, rgh));
-  }
-
   // 32-bit reprojection + manual 2x2 depth-aware gather
   var ok = !dyn && u.frame.w < 0.5;
   var hd = vec4f(0.0); var hs = vec3f(0.0);
@@ -264,7 +257,16 @@ fn csTemporal(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   let n = select(1.0, min(floor(hd.w + 0.5), 64.0) + 1.0, ok);
-  textureStore(outDiff, px, vec4f(mix(hd.rgb, curD, 1.0 / n), n));
+  let accD = mix(hd.rgb, curD, 1.0 / n);
+  textureStore(outDiff, px, vec4f(accD, n));
+
+  // Derive ambient specular fallback from temporally accumulated diffuse (not raw 1-sample curD)
+  let ambSpec = csF * (vec3f(0.025, 0.022, 0.035) + accD * 0.12);
+  var curS = ambSpec;
+  if (wantRefl && rfW > 1e-4) {
+    let Lr = rfAcc / rfW;
+    curS = mix(csF * Lr, ambSpec, smoothstep(0.24, 0.36, rgh));
+  }
   // temporal convergence on half-res rotating reflections (settles in ~3-4 frames, clamps spikes)
   var outS = curS;
   if (ok && wantRefl) {
@@ -358,7 +360,7 @@ fn csH(
 
   // glossy reflection smoothing (half-res upsample already handles subtle gloss; only widen medium-rough)
   var es = cs; var ws = 1.0;
-  if (rough > 0.08 && rough < 0.36) {
+  if (u.gridDim.w > 0.5 && rough > 0.08 && rough < 0.36) {
     let sr = smoothstep(0.08, 0.34, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
     let sstride = (1.0 + sr * 4.0) * scale;
@@ -573,7 +575,7 @@ fn csV(
   }
 
   var es = cs; var ws = 1.0;
-  if (rough > 0.08 && rough < 0.36) {
+  if (u.gridDim.w > 0.5 && rough > 0.08 && rough < 0.36) {
     let sr = smoothstep(0.08, 0.34, rough);
     let scale = max(f32(dimi.y) / 720.0, 0.5);
     let sstride = (1.0 + sr * 4.0) * scale;
@@ -599,8 +601,11 @@ fn csV(
     }
   }
   let a = textureLoad(alb, px, 0).rgb;
-  let T = textureLoad(curSpecF, px, 0).a;
-  textureStore(outHdr, px, vec4f(d3 + (a * a * (e / w) + es / ws) * T, 1.0));
+  let s4 = textureLoad(curSpecF, px, 0);
+  let diffE = e / w;
+  let useRefl = u.gridDim.w > 0.5 && rough < 0.36 && lum(s4.rgb) > 0.012;
+  let specFinal = select(s4.rgb * (vec3f(0.025, 0.022, 0.035) + diffE * 0.12), es / ws, useRefl);
+  textureStore(outHdr, px, vec4f(d3 + (a * a * diffE + specFinal) * s4.a, 1.0));
 }
 `;
 
