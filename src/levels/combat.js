@@ -2619,14 +2619,14 @@ export class Sim {
   }
 
   // ------------------------------------------------------------ render packing (zero-allocation)
-  pack(playersInput, isDungeon = false) {
+  pack(playersInput, isDungeon = false, isVisibleFn = null) {
     let players;
     if (Array.isArray(playersInput)) players = playersInput;
     else { this._singlePlayer[0] = playersInput; players = this._singlePlayer; }
     this._packPlayers = players;
     this._packN = 0;
     this._packNLights = 0;
-    const enemyVisR = isDungeon ? 17.2 : PACK_NEAR_R;
+    const enemyVisR = isDungeon ? 18.2 : PACK_NEAR_R;
     const enemyVisR2 = enemyVisR * enemyVisR;
 
     const put = this._putFn;
@@ -2666,13 +2666,13 @@ export class Sim {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (e.dying) continue;
-      if (isDungeon && minDistSq(e.x, e.z, players) > enemyVisR2) continue;
+      if (isDungeon && (minDistSq(e.x, e.z, players) > enemyVisR2 || (isVisibleFn && !isVisibleFn(e.x, e.z)))) continue;
       if (e.flash > 0.05) light(e.x, fy + e.A.by * e.scale, e.z, 4, COL_FLASH, 0.35 * e.flash);
       else if (e.leader) light(e.x, fy + 1.4, e.z, 5.5, e.col, 0.32);
     }
     for (let i = 0; i < this.loot.length; i++) {
       const l = this.loot[i];
-      if (isDungeon && minDistSq(l.x, l.z, players) > enemyVisR2) continue;
+      if (isDungeon && (minDistSq(l.x, l.z, players) > enemyVisR2 || (isVisibleFn && !isVisibleFn(l.x, l.z)))) continue;
       if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, RARITY_RGB[l.item.rarity] || RARITY_RGB[0], 0.06 * l.item.rarity);
     }
     this.phys.packLights(light, near);
@@ -2786,7 +2786,7 @@ export class Sim {
       const e = this.enemies[i];
       if (!isNearAny(e.x, e.z, enemyVisR, players)) continue;
       const d2 = minDistSq(e.x, e.z, players);
-      if (isDungeon && d2 > enemyVisR2) continue;
+      if (isDungeon && (d2 > enemyVisR2 || (isVisibleFn && !isVisibleFn(e.x, e.z)))) continue;
       e._d2 = d2;
       es.push(e);
     }

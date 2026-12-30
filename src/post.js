@@ -409,42 +409,53 @@ fn csFast(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
-// Half-res separable bilateral reflection blur (csReflBlurH + csReflBlurV):
-// Runs at half-res (<0.2ms) before COMP_Q1/TEMPORAL so wet-road & damp-floor reflections
-// blend smoothly across roughness and zoom distance instead of breaking into discrete points.
+// Half-res separable bilateral reflection blur (csReflBlurH + csReflBlurV) with on-chip SRAM tile cache:
+// 16x8 (H) and 8x16 (V) workgroups load only 2 texels/thread (4x fewer VRAM reads than uncached taps!)
+// and run a contiguous stride=1 Gaussian/bilateral filter so wet streets & damp floors stay silky with zero screendoor.
 export const REFL_BLUR = U_STRUCT + COMMON_MATH + /* wgsl */ `
 @group(0) @binding(0) var inRefl: texture_2d<f32>;
 @group(0) @binding(1) var curNormRgh: texture_2d<f32>;
 @group(0) @binding(2) var curDepth: texture_depth_2d;
 @group(0) @binding(3) var<uniform> u: U;
 @group(0) @binding(4) var outRefl: texture_storage_2d<rgba16float, write>;
+
+var<workgroup> rbRefl: array<vec4f, 192>; // 24x8 (H) or 8x24 (V)
+var<workgroup> rbGeo: array<vec4f, 192>;  // .x = depth, .yzw = unit normal
+var<workgroup> rbRgh: array<f32, 192>;    // roughness
 ` + SPLIT_HELPERS + /* wgsl */ `
 
-fn reflBlurPass(hp: vec2i, axis: vec2i) {
-  let hdim = vec2i(textureDimensions(inRefl));
+fn rbLoadTile(idx: i32, nb: vec2i, hdim: vec2i, dimi: vec2i) {
+  let q = clamp(nb, vec2i(0), hdim - 1);
+  let fp = min(q * 2, dimi - 1);
+  let d = loadDep(curDepth, fp);
+  let nr = textureLoad(curNormRgh, fp, 0);
+  let n = select(vec3f(0.0, 1.0, 0.0), octDecode(nr.xy * 2.0 - 1.0), d >= 0.0);
+  rbRefl[idx] = textureLoad(inRefl, q, 0);
+  rbGeo[idx] = vec4f(d, n.x, n.y, n.z);
+  rbRgh[idx] = nr.z;
+}
+
+fn rbFilterCenter(hp: vec2i, cIdx: i32, strideIdx: i32, axis: vec2i, hdim: vec2i, dimi: vec2i) {
   if (any(hp >= hdim)) { return; }
-  let c = textureLoad(inRefl, hp, 0);
+  let c = rbRefl[cIdx];
   if (c.w <= 0.0 || !ok3(c.rgb)) {
     textureStore(outRefl, hp, vec4f(0.0, 0.0, 0.0, -1.0));
     return;
   }
-  let dimi = vec2i(textureDimensions(curDepth));
-  let dim = vec2f(dimi);
-  let fp = min(hp * 2, dimi - 1);
-  let dep = loadDep(curDepth, fp);
+  let geo = rbGeo[cIdx];
+  let dep = geo.x;
   if (dep < 0.0) {
     textureStore(outRefl, hp, c);
     return;
   }
+  let dim = vec2f(dimi);
+  let fp = min(hp * 2, dimi - 1);
   let myVp = splitVpOf((vec2f(fp) + 0.5) / dim);
-  let nr = textureLoad(curNormRgh, fp, 0);
-  let rgh = nr.z;
-  let nrm = octDecode(nr.xy * 2.0 - 1.0);
+  let rgh = rbRgh[cIdx];
+  let nrm = geo.yzw;
   let isFloor = nrm.y > 0.72;
   let sr = smoothstep(0.04, 0.42, rgh);
   let distAmt = smoothstep(10.0, 42.0, dep);
-  // Contiguous kernel (stride = 1, never skipping pixels -> zero screendoor/waffle aliasing!)
-  // Width scales smoothly via sigma from tight mirror puddles up close to wide silky streaks at distance.
   let radius = i32(clamp(round(1.5 + sr * 2.0 + distAmt * 1.5), 2.0, 4.0));
   let sigma = 0.75 + sr * 1.9 + distAmt * 1.4;
   let inv2Sig2 = 0.5 / (sigma * sigma);
@@ -454,14 +465,19 @@ fn reflBlurPass(hp: vec2i, axis: vec2i) {
   var wSum = 1.0;
   for (var d = -radius; d <= radius; d++) {
     if (d == 0) { continue; }
-    let nb = clamp(hp + axis * d, vec2i(0), hdim - 1);
-    let nfp = min(nb * 2, dimi - 1);
-    if (u.splitMeta.x > 1.5 && splitVpOf((vec2f(nfp) + 0.5) / dim) != myVp) { continue; }
-    let s = textureLoad(inRefl, nb, 0);
+    let nb = hp + axis * d;
+    if (nb.x < 0 || nb.y < 0 || nb.x >= hdim.x || nb.y >= hdim.y) { continue; }
+    if (u.splitMeta.x > 1.5) {
+      let nfp = min(nb * 2, dimi - 1);
+      if (splitVpOf((vec2f(nfp) + 0.5) / dim) != myVp) { continue; }
+    }
+    let tIdx = cIdx + d * strideIdx;
+    let s = rbRefl[tIdx];
     if (s.w <= 0.0 || !ok3(s.rgb)) { continue; }
-    let ndep = loadDep(curDepth, nfp);
+    let ng = rbGeo[tIdx];
+    let ndep = ng.x;
     if (ndep < 0.0) { continue; }
-    let nn = octDecode(textureLoad(curNormRgh, nfp, 0).xy * 2.0 - 1.0);
+    let nn = ng.yzw;
     let wDep = exp(-abs(ndep - dep) / tol);
     let ndot = max(dot(nrm, nn), 0.0);
     let sameFloor = isFloor && nn.y > 0.72;
@@ -473,14 +489,44 @@ fn reflBlurPass(hp: vec2i, axis: vec2i) {
   textureStore(outRefl, hp, vec4f(acc / max(wSum, 1e-4), 1.0));
 }
 
-@compute @workgroup_size(8, 8, 1)
-fn csReflBlurH(@builtin(global_invocation_id) gid: vec3u) {
-  reflBlurPass(vec2i(gid.xy), vec2i(1, 0));
+@compute @workgroup_size(16, 8, 1)
+fn csReflBlurH(
+  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) wid: vec3u,
+) {
+  let hdim = vec2i(textureDimensions(inRefl));
+  let dimi = vec2i(textureDimensions(curDepth));
+  let baseX = i32(wid.x) * 16 - 4;
+  let gy = clamp(i32(wid.y) * 8 + i32(lid.y), 0, hdim.y - 1);
+  let lx = i32(lid.x);
+  let ly = i32(lid.y);
+  rbLoadTile(ly * 24 + lx, vec2i(baseX + lx, gy), hdim, dimi);
+  if (lx < 8) {
+    rbLoadTile(ly * 24 + lx + 16, vec2i(baseX + lx + 16, gy), hdim, dimi);
+  }
+  workgroupBarrier();
+  rbFilterCenter(vec2i(gid.xy), ly * 24 + (lx + 4), 1, vec2i(1, 0), hdim, dimi);
 }
 
-@compute @workgroup_size(8, 8, 1)
-fn csReflBlurV(@builtin(global_invocation_id) gid: vec3u) {
-  reflBlurPass(vec2i(gid.xy), vec2i(0, 1));
+@compute @workgroup_size(8, 16, 1)
+fn csReflBlurV(
+  @builtin(global_invocation_id) gid: vec3u,
+  @builtin(local_invocation_id) lid: vec3u,
+  @builtin(workgroup_id) wid: vec3u,
+) {
+  let hdim = vec2i(textureDimensions(inRefl));
+  let dimi = vec2i(textureDimensions(curDepth));
+  let baseY = i32(wid.y) * 16 - 4;
+  let gx = clamp(i32(wid.x) * 8 + i32(lid.x), 0, hdim.x - 1);
+  let lx = i32(lid.x);
+  let ly = i32(lid.y);
+  rbLoadTile(ly * 8 + lx, vec2i(gx, baseY + ly), hdim, dimi);
+  if (ly < 8) {
+    rbLoadTile((ly + 16) * 8 + lx, vec2i(gx, baseY + ly + 16), hdim, dimi);
+  }
+  workgroupBarrier();
+  rbFilterCenter(vec2i(gid.xy), (ly + 4) * 8 + lx, 8, vec2i(0, 1), hdim, dimi);
 }
 `;
 
@@ -799,6 +845,93 @@ fn fromPercep(p: vec3f, ex: f32) -> vec3f {
   let y2 = min(q * q, vec3f(0.99999));
   return y2 / (max(vec3f(1.0) - y2, vec3f(1e-5)) * ex);
 }
+fn easuGrad(dir: ptr<function, vec2f>, len: ptr<function, f32>, w: f32, lC: f32, lW: f32, lE: f32, lN: f32, lS: f32) {
+  let dx = lE - lW;
+  let lenX = max(abs(lE - lC), abs(lC - lW));
+  let gx = clamp(abs(dx) / max(lenX, 1e-4), 0.0, 1.0);
+  let dy = lS - lN;
+  let lenY = max(abs(lS - lC), abs(lC - lN));
+  let gy = clamp(abs(dy) / max(lenY, 1e-4), 0.0, 1.0);
+  *dir += vec2f(dx, dy) * w;
+  *len += (gx * gx + gy * gy) * 0.5 * w;
+}
+fn easuTap(acc: ptr<function, vec3f>, wSum: ptr<function, f32>, off: vec2f, dir: vec2f, len2: vec2f, lob: f32, clp: f32, c: vec3f) {
+  // Rotate offset into local edge frame (v.x along gradient, v.y along edge) and apply anisotropic Lanczos-2
+  let v = vec2f(off.x * dir.x + off.y * dir.y, -off.x * dir.y + off.y * dir.x) * len2;
+  let d2 = min(dot(v, v), clp);
+  let wb = 0.4 * d2 - 1.0;
+  let wa = lob * d2 - 1.0;
+  let w = (1.5625 * wb * wb - 0.5625) * (wa * wa);
+  *acc += c * w;
+  *wSum += w;
+}
+// AMD FSR1-style 12-tap Edge-Adaptive Spatial Upsampling (EASU):
+// Reconstructs crisp diagonal isometric walls, pipes & characters from 0.6x-0.75x with zero temporal ghosting
+// and strict [min4, max4] anti-ringing clamping.
+fn sampleEASU(uv: vec2f, ts: vec2f, uvMin: vec2f, uvMax: vec2f) -> vec3f {
+  let dimi = vec2i(ts);
+  let vpMin = clamp(vec2i(ceil(uvMin * ts - 0.5)), vec2i(0), dimi - vec2i(1));
+  let vpMax = clamp(vec2i(ceil(uvMax * ts - 0.5)) - vec2i(1), vpMin, dimi - vec2i(1));
+  let sp = uv * ts - 0.5;
+  let p = vec2i(floor(sp));
+  let f = sp - vec2f(p);
+
+  let cB = max(textureLoad(hdr, clamp(p + vec2i( 0, -1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cC = max(textureLoad(hdr, clamp(p + vec2i( 1, -1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cE = max(textureLoad(hdr, clamp(p + vec2i(-1,  0), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cF = max(textureLoad(hdr, clamp(p + vec2i( 0,  0), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cG = max(textureLoad(hdr, clamp(p + vec2i( 1,  0), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cH = max(textureLoad(hdr, clamp(p + vec2i( 2,  0), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cI = max(textureLoad(hdr, clamp(p + vec2i(-1,  1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cJ = max(textureLoad(hdr, clamp(p + vec2i( 0,  1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cK = max(textureLoad(hdr, clamp(p + vec2i( 1,  1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cL = max(textureLoad(hdr, clamp(p + vec2i( 2,  1), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cN = max(textureLoad(hdr, clamp(p + vec2i( 0,  2), vpMin, vpMax), 0).rgb, vec3f(0.0));
+  let cO = max(textureLoad(hdr, clamp(p + vec2i( 1,  2), vpMin, vpMax), 0).rgb, vec3f(0.0));
+
+  let ex = max(u.misc.x, 1e-4);
+  let lB = lum(toPercep(cB, ex)); let lC = lum(toPercep(cC, ex));
+  let lE = lum(toPercep(cE, ex)); let lF = lum(toPercep(cF, ex));
+  let lG = lum(toPercep(cG, ex)); let lH = lum(toPercep(cH, ex));
+  let lI = lum(toPercep(cI, ex)); let lJ = lum(toPercep(cJ, ex));
+  let lK = lum(toPercep(cK, ex)); let lL = lum(toPercep(cL, ex));
+  let lN = lum(toPercep(cN, ex)); let lO = lum(toPercep(cO, ex));
+
+  var dir = vec2f(0.0);
+  var elen = 0.0;
+  easuGrad(&dir, &elen, (1.0 - f.x) * (1.0 - f.y), lF, lE, lG, lB, lJ);
+  easuGrad(&dir, &elen, f.x * (1.0 - f.y),         lG, lF, lH, lC, lK);
+  easuGrad(&dir, &elen, (1.0 - f.x) * f.y,         lJ, lI, lK, lF, lN);
+  easuGrad(&dir, &elen, f.x * f.y,                 lK, lJ, lL, lG, lO);
+
+  let d2 = dot(dir, dir);
+  let dirN = select(vec2f(1.0, 0.0), dir * inverseSqrt(d2), d2 > 1e-6);
+  let el = clamp(elen * elen, 0.0, 1.0);
+  // Stretch kernel along edge (dirN perpendicular) and tighten across edge (dirN)
+  let stretch = 1.0 / max(max(abs(dirN.x), abs(dirN.y)), 0.7071);
+  let len2 = vec2f(1.0 + (stretch - 1.0) * el, 1.0 - 0.5 * el);
+  let lob = 0.5 - 0.29 * el;
+  let clp = 1.0 / lob;
+
+  var acc = vec3f(0.0);
+  var wSum = 0.0;
+  easuTap(&acc, &wSum, vec2f( 0.0, -1.0) - f, dirN, len2, lob, clp, cB);
+  easuTap(&acc, &wSum, vec2f( 1.0, -1.0) - f, dirN, len2, lob, clp, cC);
+  easuTap(&acc, &wSum, vec2f(-1.0,  0.0) - f, dirN, len2, lob, clp, cE);
+  easuTap(&acc, &wSum, vec2f( 0.0,  0.0) - f, dirN, len2, lob, clp, cF);
+  easuTap(&acc, &wSum, vec2f( 1.0,  0.0) - f, dirN, len2, lob, clp, cG);
+  easuTap(&acc, &wSum, vec2f( 2.0,  0.0) - f, dirN, len2, lob, clp, cH);
+  easuTap(&acc, &wSum, vec2f(-1.0,  1.0) - f, dirN, len2, lob, clp, cI);
+  easuTap(&acc, &wSum, vec2f( 0.0,  1.0) - f, dirN, len2, lob, clp, cJ);
+  easuTap(&acc, &wSum, vec2f( 1.0,  1.0) - f, dirN, len2, lob, clp, cK);
+  easuTap(&acc, &wSum, vec2f( 2.0,  1.0) - f, dirN, len2, lob, clp, cL);
+  easuTap(&acc, &wSum, vec2f( 0.0,  2.0) - f, dirN, len2, lob, clp, cN);
+  easuTap(&acc, &wSum, vec2f( 1.0,  2.0) - f, dirN, len2, lob, clp, cO);
+
+  let cMin4 = min(min(cF, cG), min(cJ, cK));
+  let cMax4 = max(max(cF, cG), max(cJ, cK));
+  return clamp(acc / max(wSum, 1e-4), cMin4, cMax4);
+}
 fn casSharpen(c: vec3f, uv: vec2f, ts: vec2f, uvMin: vec2f, uvMax: vec2f, strength: f32) -> vec3f {
   let px = 0.75 / ts;
   let halfPx = 0.5 / ts;
@@ -842,10 +975,10 @@ fn hash21(p: vec2f) -> f32 { var q = fract(p * vec2f(123.34, 456.21)); q += dot(
   if (abs(ts.x - post.out.x) < 0.5 && abs(ts.y - post.out.y) < 0.5) {
     col = max(textureLoad(hdr, vec2i(vin.pos.xy), 0).rgb, vec3f(0.0));
   } else {
-    col = sampleCR(uv, ts, sv.uvMin, sv.uvMax);
+    col = select(sampleCR(uv, ts, sv.uvMin, sv.uvMax), sampleEASU(uv, ts, sv.uvMin, sv.uvMax), sv.isActive);
     let scale = clamp(1.0 - ts.x / max(post.out.x, 1.0), 0.0, 0.72);
     if (sv.isActive && scale > 1e-3) {
-      let strength = clamp(scale * 1.45, 0.0, 1.0);
+      let strength = clamp(scale * 1.35, 0.0, 1.0);
       col = casSharpen(col, uv, ts, sv.uvMin, sv.uvMax, strength);
     }
   }

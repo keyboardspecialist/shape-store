@@ -500,13 +500,15 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   const tagPx = Math.round(9.5 * ts);
   const barScale = vp && vp.splitCount >= 4 ? 0.85 : 1;
   const isDungeon = !!(ui && ui.isDungeon);
+  const isVisibleFn = ui && ui.isVisibleFn;
   const partyList = (ui && ui.players && ui.players.length) ? ui.players : null;
   const inFogVision = (wx, wz) => {
     if (!isDungeon || !partyList) return true;
+    if (isVisibleFn && !isVisibleFn(wx, wz)) return false;
     for (let i = 0; i < partyList.length; i++) {
       const pl = partyList[i];
       const dx = wx - pl.x, dz = wz - pl.z;
-      if (dx * dx + dz * dz <= 17.5 * 17.5) return true;
+      if (dx * dx + dz * dz <= 18.5 * 18.5) return true;
     }
     return false;
   };

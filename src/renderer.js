@@ -32,7 +32,7 @@ const SHMASK_V4_COUNT = 2;   // 8 u32 (256-bit shadow-caster mask) = 2 vec4f
 export const MAX_RIG_PRIMS = 1536;
 const RIG_HDR_V4_COUNT = 136;  // 68 runtime SDF rig slots x 2 vec4f
 const RIG_PRIM_V4_COUNT = MAX_RIG_PRIMS * 4; // 1536 runtime SDF primitives x 4 vec4f (64B each)
-const FOW_V4_COUNT = 129; // 1 meta vec4f (w, h, invTileSize, active) + 128 vec4f (512 u32 = 128x128 explored tile bitmask)
+const FOW_V4_COUNT = 257; // 1 meta vec4f (w, h, invTileSize, active) + 128 vec4f expBits + 128 vec4f visBits (2x 128x128 bitmasks)
 const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT + RIG_HDR_V4_COUNT + RIG_PRIM_V4_COUNT + FOW_V4_COUNT;
 
 // Bitmask for non-shadow actor types [4, 5, 6, 7, 9, 11, 12, 14] (16+32+64+128+512+2048+4096+16384 = 0x5AF0)
@@ -586,17 +586,24 @@ export async function createRenderer(canvas) {
     }
   }
 
-  function setFogOfWar(bitsU32, w, h, tileSize) {
-    const active = bitsU32 && w > 0 && h > 0 && tileSize > 0 ? 1 : 0;
+  function setFogOfWar(expU32, visU32, w, h, tileSize) {
+    // Support both (expU32, visU32, w, h, tileSize) and legacy (expU32, w, h, tileSize)
+    if (typeof visU32 === 'number') {
+      tileSize = h; h = w; w = visU32; visU32 = expU32;
+    }
+    const active = expU32 && w > 0 && h > 0 && tileSize > 0 ? 1 : 0;
     const f0 = FOW_OFF >> 2;
     dynF32[f0] = active ? w : 0;
     dynF32[f0 + 1] = active ? h : 0;
     dynF32[f0 + 2] = active ? (1 / tileSize) : 0;
     dynF32[f0 + 3] = active;
     if (active) {
-      const n = Math.min(512, bitsU32.length);
-      dynU32.set(bitsU32.subarray(0, n), f0 + 4);
-      markDynB(FOW_OFF, FOW_OFF + (4 + n) * 4);
+      const nE = Math.min(512, expU32.length);
+      dynU32.set(expU32.subarray(0, nE), f0 + 4);
+      const vSrc = visU32 || expU32;
+      const nV = Math.min(512, vSrc.length);
+      dynU32.set(vSrc.subarray(0, nV), f0 + 516);
+      markDynB(FOW_OFF, FOW_OFF + (4 + 512 + nV) * 4);
     } else {
       markDynB(FOW_OFF, FOW_OFF + 16);
     }
@@ -868,11 +875,10 @@ export async function createRenderer(canvas) {
     }
 
     const gx = (T.w + 7) >> 3, gy = (T.h + 7) >> 3;
-    const hgx = (T.hw + 7) >> 3, hgy = (T.hh + 7) >> 3;
     const cp = enc.beginComputePass();
     if (state.quality >= 1 && ext[23] > 0.5) {
-      cp.setPipeline(pReflBlurH); cp.setBindGroup(0, T.reflBlurH[k]); cp.dispatchWorkgroups(hgx, hgy);
-      cp.setPipeline(pReflBlurV); cp.setBindGroup(0, T.reflBlurV[k]); cp.dispatchWorkgroups(hgx, hgy);
+      cp.setPipeline(pReflBlurH); cp.setBindGroup(0, T.reflBlurH[k]); cp.dispatchWorkgroups((T.hw + 15) >> 4, (T.hh + 7) >> 3);
+      cp.setPipeline(pReflBlurV); cp.setBindGroup(0, T.reflBlurV[k]); cp.dispatchWorkgroups((T.hw + 7) >> 3, (T.hh + 15) >> 4);
     }
     if (state.quality === 2) {
       cp.setPipeline(pTemporal); cp.setBindGroup(0, T.temporal[k]); cp.dispatchWorkgroups(gx, gy);

@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.19';
+const BUILD_VERSION = 'v0.9.20';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -4018,49 +4018,125 @@ function updatePlayer(dt, now, p0Pad) {
   const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
   player.speed += (target - player.speed) * (1 - Math.exp(-dt * 12));
 }
-// 3D GPU Fog-of-War bitmask (128x128 tiles, synced to dynBuf whenever new tiles are explored)
+// Wall-aware 3D GPU Fog-of-War bitmasks (128x128 explored memory + 128x128 live LOS visibility)
 const fowBits = new Uint32Array(512);
+const fowVisBits = new Uint32Array(512);
+let lastFowVisKey = '';
 function resetFogOfWar(L) {
   fowBits.fill(0);
+  fowVisBits.fill(0);
+  lastFowVisKey = '';
   if (renderer && renderer.setFogOfWar && L) {
-    renderer.setFogOfWar(fowBits, Math.min(128, L.W), Math.min(128, L.H), LV.T);
+    renderer.setFogOfWar(fowBits, fowVisBits, Math.min(128, L.W), Math.min(128, L.H), LV.T);
   }
 }
 function disableFogOfWar() {
   fowBits.fill(0);
-  if (renderer && renderer.setFogOfWar) renderer.setFogOfWar(null, 0, 0, 0);
+  fowVisBits.fill(0);
+  lastFowVisKey = '';
+  if (renderer && renderer.setFogOfWar) renderer.setFogOfWar(null, null, 0, 0, 0);
 }
-function stampFowBit(x, z) {
+function stampBit(buf, x, z) {
   if (x < 0 || z < 0 || x >= 128 || z >= 128) return;
   const bit = (z << 7) | x;
-  fowBits[bit >> 5] = (fowBits[bit >> 5] | (1 << (bit & 31))) >>> 0;
+  buf[bit >> 5] = (buf[bit >> 5] | (1 << (bit & 31))) >>> 0;
+}
+function isWorldInLos(wx, wz) {
+  const L = game.layout;
+  if (!L) return true;
+  const tx = Math.floor(wx / LV.T), tz = Math.floor(wz / LV.T);
+  if (tx < 0 || tz < 0 || tx >= 128 || tz >= 128 || tx >= L.W || tz >= L.H) return false;
+  const bit = (tz << 7) | tx;
+  return ((fowVisBits[bit >> 5] >>> (bit & 31)) & 1) !== 0;
 }
 
-// reveal the map around all active players
+// Supercover 2D tile line-of-sight against dungeon VOID walls & adjacent-room dividing walls
+function hasTileLOS(L, x0, z0, x1, z1) {
+  const W = L.W, tile = L.tile, rid = L.rid;
+  if (x0 === x1 && z0 === z1) return true;
+  const dx = x1 - x0, dz = z1 - z0;
+  const steps = Math.max(Math.abs(dx), Math.abs(dz)) * 2;
+  let px = x0, pz = z0;
+  let pIdx = pz * W + px;
+  let pType = tile[pIdx], pRid = rid[pIdx];
+  for (let s = 1; s <= steps; s++) {
+    const f = s / steps;
+    const tx = Math.floor(x0 + 0.5 + dx * f);
+    const tz = Math.floor(z0 + 0.5 + dz * f);
+    if (tx === px && tz === pz) continue;
+    if (tx < 0 || tz < 0 || tx >= W || tz >= L.H) return false;
+    const idx = tz * W + tx;
+    const tType = tile[idx], tRid = rid[idx];
+    // Block diagonal corner squeezing between two walls or separate rooms
+    if (tx !== px && tz !== pz) {
+      const a = tile[pz * W + tx], b = tile[tz * W + px];
+      if (a === 0 && b === 0) return false;
+      if (a === 0 && b === 1 && pType === 1 && rid[tz * W + px] !== pRid) return false;
+      if (b === 0 && a === 1 && pType === 1 && rid[pz * W + tx] !== pRid) return false;
+    }
+    if (tType === 0) return false;
+    // Direct step between two ROOM tiles with different room IDs crosses a solid dividing wall
+    if (pType === 1 && tType === 1 && pRid !== tRid) return false;
+    px = tx; pz = tz; pIdx = idx; pType = tType; pRid = tRid;
+  }
+  return true;
+}
+
+// Wall-aware Fog of War reveal around all active players: updates live LOS bitmask (fowVisBits)
+// and permanent explored memory (fowBits / game.explored) without peeking through walls!
 function revealAround() {
   if (game.mode === 'level' || game.mode === 'arcade') {
     const L = game.layout, T = LV.T;
+    if (!L) return;
+    let key = '';
+    for (let i = 0; i < players.length; i++) {
+      key += Math.floor(players[i].x / T) + ',' + Math.floor(players[i].z / T) + ';';
+    }
+    if (key === lastFowVisKey) return;
+    lastFowVisKey = key;
+
+    fowVisBits.fill(0);
     let revealed = null;
+    const R = 6, R2 = 34; // ~17.5m max LOS radius (clipped by walls!)
+    const markTile = (x, z, markExplored) => {
+      stampBit(fowVisBits, x, z);
+      const idx = z * L.W + x;
+      if (markExplored && !game.explored[idx]) {
+        game.explored[idx] = 1;
+        stampBit(fowBits, x, z);
+        if (!revealed) revealed = [];
+        revealed.push(x, z);
+      } else if (markExplored) {
+        stampBit(fowBits, x, z);
+      }
+    };
+
     for (const pl of players) {
       const cx = Math.floor(pl.x / T), cz = Math.floor(pl.z / T);
-      for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
+      if (cx < 0 || cz < 0 || cx >= L.W || cz >= L.H) continue;
+      for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+        if (dx * dx + dz * dz > R2) continue;
         const x = cx + dx, z = cz + dz;
-        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 22) {
-          const idx = z * L.W + x;
-          if (!game.explored[idx]) {
-            game.explored[idx] = 1;
-            stampFowBit(x, z);
-            if (!revealed) revealed = [];
-            revealed.push(x, z);
+        if (x < 0 || z < 0 || x >= L.W || z >= L.H) continue;
+        if (L.tile[z * L.W + x] === 0) continue; // open tiles first
+        if (!hasTileLOS(L, cx, cz, x, z)) continue;
+        markTile(x, z, true);
+        // Reveal bordering VOID wall shell around each visible open tile so room walls render solid,
+        // without revealing any open floor tile on the other side of the wall!
+        for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+          if (ox === 0 && oz === 0) continue;
+          const wx = x + ox, wz = z + oz;
+          if (wx >= 0 && wz >= 0 && wx < L.W && wz < L.H && L.tile[wz * L.W + wx] === 0) {
+            markTile(wx, wz, true);
           }
         }
       }
     }
-    if (revealed) {
-      if (renderer && renderer.setFogOfWar) renderer.setFogOfWar(fowBits, Math.min(128, L.W), Math.min(128, L.H), T);
-      if (mapCacheMeta.valid && mapCacheMeta.mode === 'level' && mapCacheMeta.layoutRef === L) {
-        stampLevelMapTiles(L, revealed);
-      }
+    if (renderer && renderer.setFogOfWar) {
+      renderer.setFogOfWar(fowBits, fowVisBits, Math.min(128, L.W), Math.min(128, L.H), T);
+    }
+    if (revealed && mapCacheMeta.valid && mapCacheMeta.mode === 'level' && mapCacheMeta.layoutRef === L) {
+      stampLevelMapTiles(L, revealed);
     }
   }
 }
@@ -4598,10 +4674,11 @@ function frame(now) {
   let nActors = 0;
   const needActorUpload = playing || actorsDirty;
   const isDungeonNow = !!(game.world && game.world.kind === 'level');
+  const fowLosFn = isDungeonNow ? isWorldInLos : null;
   _hudExtra.isDungeon = isDungeonNow;
   if (sim && isGameplayMode()) {
     if (needActorUpload) {
-      nActors = sim.pack(players, isDungeonNow);
+      nActors = sim.pack(players, isDungeonNow, fowLosFn);
       lastPackedActors = nActors;
       renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     } else {
@@ -4678,6 +4755,7 @@ function frame(now) {
             party: partyUi,
             players,
             isDungeon: isDungeonNow,
+            isVisibleFn: fowLosFn,
             padAims,
             viewport: {
               x: vp.x, y: vp.y, w: vp.w, h: vp.h,
@@ -4719,6 +4797,7 @@ function frame(now) {
         party: partyUi,
         players,
         isDungeon: isDungeonNow,
+        isVisibleFn: fowLosFn,
       });
       fxWasEmpty = false;
     } else {

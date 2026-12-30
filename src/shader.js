@@ -158,6 +158,7 @@ const RIG_HDR_V4  = 2196u; // 68 slots x 2 vec4f (h0: start, count, boundR, flag
 const RIG_PRIM_V4 = 2332u; // 1536 prims x 4 vec4f (64B/prim: rig prim OR live-SDF world Prim+Mat)
 const FOW_META_V4 = 8476u; // (w, h, invTileSize, active)
 const FOW_BITS_V4 = 8477u; // 128 vec4f = 512 u32 = 128x128 explored dungeon tile bitmask
+const FOW_VIS_V4  = 8605u; // 128 vec4f = 512 u32 = 128x128 live wall-aware LOS tile bitmask
 
 fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 
@@ -338,20 +339,42 @@ fn loadPlayerPos(pi: i32) -> vec4f {
   return dynBuf[COOP_V4 + u32(pi - 1) * 6u];
 }
 
-fn fowBit(ix: i32, iz: i32, w: i32, h: i32) -> f32 {
+fn fowBitAt(base: u32, ix: i32, iz: i32, w: i32, h: i32) -> f32 {
   if (ix < 0 || iz < 0 || ix >= w || iz >= h) { return 0.0; }
   let bit = u32(iz * 128 + ix);
-  let v4 = dynBuf[FOW_BITS_V4 + (bit >> 7u)];
+  let v4 = dynBuf[base + (bit >> 7u)];
   let word = bitcast<u32>(v4[(bit >> 5u) & 3u]);
   return select(0.0, 1.0, (word & (1u << (bit & 31u))) != 0u);
 }
 
-// 3-state Fog of War for Descent dungeons:
-//   .x = liveVision (1.0 inside active player sight radius, 0.0 outside)
-//   .y = exploredMemory (1.0 inside sight or explored tiles, smoothly fading to 0.0 shroud)
+// Wall-aware 3-state Fog of War for Descent dungeons:
+//   .x = liveVision (1.0 ONLY inside tiles with current wall-aware LOS + sight range, 0.0 behind walls)
+//   .y = exploredMemory (1.0 inside explored tiles, smoothly fading to 0.0 shroud on unexplored rooms)
 fn fowAt(xz: vec2f) -> vec2f {
   let fm = dynBuf[FOW_META_V4];
   if (fm.w < 0.5) { return vec2f(1.0, 1.0); }
+  let fw = i32(fm.x + 0.5);
+  let fh = i32(fm.y + 0.5);
+  let gx = xz.x * fm.z - 0.5;
+  let gz = xz.y * fm.z - 0.5;
+  let ix = i32(floor(gx));
+  let iz = i32(floor(gz));
+  let fx = fract(gx);
+  let fz = fract(gz);
+  let e00 = fowBitAt(FOW_BITS_V4, ix, iz, fw, fh);
+  let e10 = fowBitAt(FOW_BITS_V4, ix + 1, iz, fw, fh);
+  let e01 = fowBitAt(FOW_BITS_V4, ix, iz + 1, fw, fh);
+  let e11 = fowBitAt(FOW_BITS_V4, ix + 1, iz + 1, fw, fh);
+  let expMem = mix(mix(e00, e10, fx), mix(e01, e11, fx), fz);
+  if (expMem < 0.005) { return vec2f(0.0, 0.0); }
+
+  let v00 = fowBitAt(FOW_VIS_V4, ix, iz, fw, fh);
+  let v10 = fowBitAt(FOW_VIS_V4, ix + 1, iz, fw, fh);
+  let v01 = fowBitAt(FOW_VIS_V4, ix, iz + 1, fw, fh);
+  let v11 = fowBitAt(FOW_VIS_V4, ix + 1, iz + 1, fw, fh);
+  let visMem = mix(mix(v00, v10, fx), mix(v01, v11, fx), fz);
+  if (visMem < 0.005) { return vec2f(0.0, expMem); }
+
   var minD2 = 1e9;
   let np = coopPlayerCount();
   for (var pi = 0; pi < np; pi++) {
@@ -361,27 +384,14 @@ fn fowAt(xz: vec2f) -> vec2f {
       minD2 = min(minD2, dot(d, d));
     }
   }
-  let liveVis = 1.0 - smoothstep(11.5, 16.5, sqrt(minD2));
-  if (liveVis >= 0.999) { return vec2f(1.0, 1.0); }
-  let fw = i32(fm.x + 0.5);
-  let fh = i32(fm.y + 0.5);
-  let gx = xz.x * fm.z - 0.5;
-  let gz = xz.y * fm.z - 0.5;
-  let ix = i32(floor(gx));
-  let iz = i32(floor(gz));
-  let fx = fract(gx);
-  let fz = fract(gz);
-  let b00 = fowBit(ix, iz, fw, fh);
-  let b10 = fowBit(ix + 1, iz, fw, fh);
-  let b01 = fowBit(ix, iz + 1, fw, fh);
-  let b11 = fowBit(ix + 1, iz + 1, fw, fh);
-  let expMem = mix(mix(b00, b10, fx), mix(b01, b11, fx), fz);
+  let radVis = 1.0 - smoothstep(13.0, 18.5, sqrt(minD2));
+  let liveVis = smoothstep(0.08, 0.52, visMem) * radVis;
   return vec2f(liveVis, max(liveVis, expMem));
 }
 
-// Conservative pre-march Fog-of-War early ray rejection for Descent top-down views.
-// Returns true ONLY when the entire dungeon ray segment [y=topY .. y=-1.0] is outside
-// all players' live sight AND outside every explored FOW tile (zero march steps!).
+// Conservative pre-march wall-aware Fog-of-War early ray rejection for Descent top-down views.
+// Uses expBits directly (which is a superset of live wall-aware LOS) so unexplored rooms
+// right behind a thin wall next to the player are immediately rejected at 0 march steps!
 fn fowRayShrouded(ro: vec3f, rd: vec3f) -> bool {
   if (u.city.x >= 0.0 || rd.y >= -0.05) { return false; }
   let fm = dynBuf[FOW_META_V4];
@@ -392,16 +402,6 @@ fn fowRayShrouded(ro: vec3f, rd: vec3f) -> bool {
   let a = (ro + rd * tHi).xz;
   let b = (ro + rd * tLo).xz;
   let ab = b - a;
-  let ab2 = max(dot(ab, ab), 1e-6);
-  let np = coopPlayerCount();
-  for (var pi = 0; pi < np; pi++) {
-    let pp = loadPlayerPos(pi);
-    if (pp.w > 0.5) {
-      let s = clamp(dot(pp.xz - a, ab) / ab2, 0.0, 1.0);
-      let d = (a + ab * s) - pp.xz;
-      if (dot(d, d) < 17.2 * 17.2) { return false; }
-    }
-  }
   let fw = i32(fm.x + 0.5);
   let fh = i32(fm.y + 0.5);
   let span = length(ab) * fm.z;
@@ -413,8 +413,8 @@ fn fowRayShrouded(ro: vec3f, rd: vec3f) -> bool {
     let gz = pt.y * fm.z - 0.5;
     let ix = i32(floor(gx));
     let iz = i32(floor(gz));
-    if (fowBit(ix, iz, fw, fh) > 0.5 || fowBit(ix + 1, iz, fw, fh) > 0.5 ||
-        fowBit(ix, iz + 1, fw, fh) > 0.5 || fowBit(ix + 1, iz + 1, fw, fh) > 0.5) {
+    if (fowBitAt(FOW_BITS_V4, ix, iz, fw, fh) > 0.5 || fowBitAt(FOW_BITS_V4, ix + 1, iz, fw, fh) > 0.5 ||
+        fowBitAt(FOW_BITS_V4, ix, iz + 1, fw, fh) > 0.5 || fowBitAt(FOW_BITS_V4, ix + 1, iz + 1, fw, fh) > 0.5) {
       return false;
     }
   }
@@ -4710,8 +4710,8 @@ struct FSOut {
     let specOcc = clamp(pow(max(nv + ao, 0.0), exp2(-16.0 * pRough - 1.0)) - 1.0 + ao, 0.0, 1.0);
 
     let wantSpec = pRough < 0.86;
-    let L = sceneLights(p, n, v, nv, P, wantSpec, isAnalyticGI, 8u);
-    let D = dynLights(p, n, v, nv, P, wantSpec, isAnalyticGI, select(48u, 12u, u.city.x < 0.0));
+    let L = sceneLights(p, n, v, nv, P, wantSpec, isAnalyticGI, select(8u, 6u, u.city.x < 0.0));
+    let D = dynLights(p, n, v, nv, P, wantSpec, isAnalyticGI, select(48u, 10u, u.city.x < 0.0));
     col = s.emit + (L.spec + D.spec) * specOcc + pDiff * D.e;
 
     var Eind = ambientConst(p, n) * ao;
@@ -5036,8 +5036,8 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, checkActors: bool
   }
   let isLvlSh = u.city.x < 0.0;
   if (pickW < 0.025) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-  let shSteps = select(22, 18, isLvlSh);
-  let shMaxD = select(pickDist - 0.7, min(pickDist - 0.55, 32.0), isLvlSh);
+  let shSteps = select(20, 14, isLvlSh);
+  let shMaxD = select(pickDist - 0.7, min(pickDist - 0.55, 24.0), isLvlSh);
   let vis = marchShadow(p + n * 0.05 + pick * 0.02, pick, max(shMaxD, 0.05), shSteps, t < 70.0);
   return vec4f(finite3(pickE * (1.0 - vis)), 1.0);
 }
@@ -5313,9 +5313,9 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
     nRefl = normalize(mix(n, vec3f(0.0, 1.0, 0.0), distFlat));
   }
   let dir = reflect(rd, nRefl);
-  let range = select(300.0, 96.0, isLvl);
-  let rSteps = select(32, 48, rgh < 0.25);
-  let rCheckAct = select(true, rgh < 0.30, isLvl);
+  let range = select(240.0, 68.0, isLvl);
+  let rSteps = select(select(24, 34, rgh < 0.25), select(22, 30, rgh < 0.25), isLvl);
+  let rCheckAct = select(true, rgh < 0.28, isLvl);
   var Lr = traceRadiance(p + nRefl * 0.04, dir, range, rSteps, t, true, rCheckAct, rgh);
   let lr = lum(Lr);
   if (lr > 12.0) { Lr *= 12.0 / lr; }
