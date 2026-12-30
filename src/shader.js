@@ -53,6 +53,8 @@ struct U {
   acBoundsY: vec4f,  // minY, maxY, bitcast<f32>(occLo), bitcast<f32>(occHi)
   jumpMin: vec4f,    // minX, minY, minZ, halfDiag
   jumpInv: vec4f,    // invSpanX, invSpanY, invSpanZ, active (>0.5 when baked)
+  fogMin: vec4f,     // minX, minY, minZ, isCity (0=descent, 1=city)
+  fogInv: vec4f,     // invSpanX, invSpanY, invSpanZ, active (>0.5 when baked)
 };
 
 struct SplitView { vp: i32, isActive: bool, ro: vec3f, prevRo: vec3f, ndc: vec2f, asp: f32, uvMin: vec2f, uvMax: vec2f };
@@ -146,6 +148,7 @@ struct Actor { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f };
 @group(0) @binding(11) var sdfTexArr: texture_2d_array<f32>;
 @group(0) @binding(12) var sdfTexSamp: sampler;
 @group(0) @binding(13) var jumpTex: texture_3d<f32>;
+@group(0) @binding(14) var fogVolTex: texture_3d<f32>;
 const DLIGHT_V4 = 1536u;
 const CRATER_V4 = 1632u;
 const BOUNDS_V4 = 1728u;
@@ -159,6 +162,15 @@ const RIG_PRIM_V4 = 2332u; // 1536 prims x 4 vec4f (64B/prim: rig prim OR live-S
 const FOW_META_V4 = 8476u; // (w, h, invTileSize, active)
 const FOW_BITS_V4 = 8477u; // 128 vec4f = 512 u32 = 128x128 explored dungeon tile bitmask
 const FOW_VIS_V4  = 8605u; // 128 vec4f = 512 u32 = 128x128 live wall-aware LOS tile bitmask
+const VBEAM_META_V4 = 8733u; // (count, gain, 0, 0) — R3V Ray-Ray analytical volumetric beams
+const VBEAM_DATA_V4 = 8734u; // 32 beams x 3 vec4f: +0=(ax,ay,az,w0), +1=(bx,by,bz,w1), +2=(r,g,b,scatter)
+
+fn sampleFogVol(p: vec3f) -> vec4f {
+  if (u.fogInv.w < 0.5) { return vec4f(0.0); }
+  let uvw = (p - u.fogMin.xyz) * u.fogInv.xyz;
+  if (any(uvw < vec3f(0.0)) || any(uvw > vec3f(1.0))) { return vec4f(0.0); }
+  return textureSampleLevel(fogVolTex, sdfVolSamp, uvw, 0.0);
+}
 
 fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 
@@ -4198,8 +4210,8 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
 }
 
 struct GeomOut {
-  @location(0) hit0: vec4f,        // rgba32float: (t, id, pureBand|steps, holoId|evals)
-  @location(1) hit1: vec4f,        // rgba16float: (glow.rgb, holoT)
+  @location(0) hit0: vec2f,        // rg32float (8B/px): ((id+1024)*4+flags | steps, holoId | evals)
+  @location(1) hit1: vec4f,        // rgba16float (8B/px): (glow.rgb, holoT)
   @builtin(frag_depth) depth: f32, // depth32float: hitUse.t / 1200.0 (1.0 = sky/shroud)
 };
 
@@ -4207,7 +4219,7 @@ struct GeomOut {
   let uv = vec2f(vin.ndc.x * 0.5 + 0.5, 0.5 - vin.ndc.y * 0.5);
   let sv = splitView(uv);
   var o: GeomOut;
-  o.hit0 = vec4f(1200.0, -2.0, 0.0, -1.0);
+  o.hit0 = vec2f(4088.0, -1.0); // id=-2 -> (1022)*4 + 0 = 4088.0, holoId=-1.0
   o.hit1 = vec4f(0.0, 0.0, 0.0, -1.0);
   o.depth = 1.0;
 
@@ -4247,7 +4259,7 @@ struct GeomOut {
   var hit = march(ro, rd, tStart, 1200.0, min(i32(u.misc.y), 116), true, true, tShell, shellId);
 
   if (u.misc.w > 0.5) {
-    o.hit0 = vec4f(hit.t, f32(hit.id), hit.steps, evals);
+    o.hit0 = vec2f(hit.steps, evals);
     o.hit1 = vec4f(0.0, 0.0, 0.0, -1.0);
     o.depth = select(clamp(hit.t / 1200.0, 0.0, 0.99999), 1.0, hit.id == -2);
     return o;
@@ -4283,8 +4295,8 @@ struct GeomOut {
       if (actorBound(cand[ck]).w > 0.0) { hasSolidCand = true; break; }
     }
   }
-  let hitFlags = select(0.0, 1.0, hitUse.pureBand) + select(0.0, 2.0, hasSolidCand);
-  o.hit0 = vec4f(hitUse.t, f32(hitUse.id), hitFlags, select(-1.0, f32(holoId), holoId >= 0));
+  let hitFlags = select(0, 1, hitUse.pureBand) + select(0, 2, hasSolidCand);
+  o.hit0 = vec2f(f32((hitUse.id + 1024) * 4 + hitFlags), select(-1.0, f32(holoId), holoId >= 0));
   o.hit1 = vec4f(min(finite3(hit.glow), vec3f(60000.0)), holoT);
   o.depth = select(clamp(hitUse.t / 1200.0, 0.0, 0.99999), 1.0, hitUse.id == -2);
   return o;
@@ -4305,8 +4317,9 @@ struct GeomOut {
 
 // ------------------------------------------------------------------ Module 1b: Primary Surface Shading & Lighting (NO march() loop)
 const SHADE_WGSL = /* wgsl */ `
-@group(1) @binding(0) var gHit0: texture_2d<f32>; // rgba32float: (t, id, pureBand|steps, holoId|evals)
-@group(1) @binding(1) var gHit1: texture_2d<f32>; // rgba16float: (glow.rgb, holoT)
+@group(1) @binding(0) var gHit0: texture_2d<f32>;  // rg32float: ((id+1024)*4+flags | steps, holoId | evals)
+@group(1) @binding(1) var gHit1: texture_2d<f32>;  // rgba16float: (glow.rgb, holoT)
+@group(1) @binding(2) var gDepth: texture_depth_2d; // depth32float: hitT / 1200.0 (1.0 = sky/shroud)
 
 fn calcAO(p: vec3f, n: vec3f, t: f32, doDyn: bool) -> f32 {
   if (t >= 65.0) { return 1.0; }
@@ -4605,6 +4618,159 @@ struct FSOut {
   @location(4) normRgh: vec4f,     // g[4] (rgb10a2unorm): .rg = octEncode(n)*0.5+0.5, .b = rough, .a = dyn
 };
 
+// R3V Ray-Voxel Volumetric Fog Integration using Simpson's 3/8 Rule (4 or 7 trilinear taps, zero noise!)
+fn integrateFogVol(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
+  if (u.fogInv.w < 0.5) { return vec3f(0.0); }
+  let isLvl = u.city.x < 0.0;
+  let day = u.camUp.w;
+  let fogGain = clamp(u.res.z * select(42.0, 26.0, isLvl), 0.04, 0.55) * (1.0 - day * 0.72);
+  if (fogGain < 0.005) { return vec3f(0.0); }
+
+  let bmin = u.fogMin.xyz;
+  let bmax = bmin + 1.0 / max(u.fogInv.xyz, vec3f(1e-6));
+  let ird = 1.0 / select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
+  let ta = (bmin - ro) * ird;
+  let tb = (bmax - ro) * ird;
+  let tn = min(ta, tb);
+  let tf = max(ta, tb);
+  let t0 = max(max(max(tn.x, tn.y), tn.z), 0.4);
+  let t1 = min(min(min(tf.x, tf.y), tf.z), min(primaryT, select(135.0, 56.0, isLvl)));
+  let span = t1 - t0;
+  if (span < 0.35) { return vec3f(0.0); }
+
+  let fd = u.res.z * 0.75;
+  var acc = vec3f(0.0);
+  if (span < 16.0) {
+    // 1 Simpson 3/8 composite interval (4 taps: weights 1, 3, 3, 1 * 3*dt/8)
+    let dt = span * 0.33333334;
+    let wts = array<f32, 4>(1.0, 3.0, 3.0, 1.0);
+    for (var i = 0; i < 4; i++) {
+      let t = t0 + f32(i) * dt;
+      let p = ro + rd * t;
+      let fv = sampleFogVol(p);
+      let vis = select(1.0, smoothstep(0.02, 0.45, fowAt(p.xz).y), isLvl);
+      acc += fv.rgb * (fv.a * vis * exp(-t * fd) * wts[i]);
+    }
+    acc *= (3.0 * dt * 0.125);
+  } else {
+    // 2 Simpson 3/8 composite intervals (7 taps: weights 1, 3, 3, 2, 3, 3, 1 * 3*dt/8)
+    let dt = span * 0.16666667;
+    let wts = array<f32, 7>(1.0, 3.0, 3.0, 2.0, 3.0, 3.0, 1.0);
+    for (var i = 0; i < 7; i++) {
+      let t = t0 + f32(i) * dt;
+      let p = ro + rd * t;
+      let fv = sampleFogVol(p);
+      let vis = select(1.0, smoothstep(0.02, 0.45, fowAt(p.xz).y), isLvl);
+      acc += fv.rgb * (fv.a * vis * exp(-t * fd) * wts[i]);
+    }
+    acc *= (3.0 * dt * 0.125);
+  }
+  return acc * fogGain * select(0.024, 0.056, isLvl);
+}
+
+// Fast odd-symmetric Abramowitz-Stegun erf(z) approximation (max error < 5e-4)
+fn erfApprox(z: f32) -> f32 {
+  let a = abs(z);
+  let t = 1.0 / (1.0 + 0.3275911 * a);
+  let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+  return select(-y, y, z >= 0.0);
+}
+
+// Mykhailo Moroz R3V analytical single-scatter difference integral: int (1/h - K(h)) dx
+fn r3vScatterF0(x: f32, d: f32, R: f32) -> f32 {
+  let invR = 1.0 / R;
+  let xr = x * invR;
+  let e = (d * invR) * (d * invR);
+  let y = xr * xr;
+  let poly = 3.75 - 5.0 * (e + y * 0.33333334) + 2.25 * (e * e + 0.6666667 * e * y + 0.2 * y * y);
+  return asinh(x / max(d, 1e-4)) - xr * poly;
+}
+
+// R3V Ray-Ray Analytical Volumetric Beams: exact Gaussian cylinder/cone erf core +
+// deterministic (1/h - K(h)) fog single-scatter halo, depth-clipped to primaryT.
+fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
+  let vbMeta = dynBuf[VBEAM_META_V4];
+  let nBeams = u32(max(vbMeta.x, 0.0));
+  if (nBeams == 0u || vbMeta.y <= 0.001) { return vec3f(0.0); }
+  let isLvl = u.city.x < 0.0;
+  let dayFade = 1.0 - u.camUp.w * 0.72;
+  let fd = u.res.z * 0.65;
+  var total = vec3f(0.0);
+
+  for (var bi = 0u; bi < nBeams; bi++) {
+    let base = VBEAM_DATA_V4 + bi * 3u;
+    let b0 = dynBuf[base];      // A.xyz, w0
+    let b1 = dynBuf[base + 1u]; // B.xyz, w1
+    let b2 = dynBuf[base + 2u]; // color*power.rgb, scatter
+    let ab = b1.xyz - b0.xyz;
+    let L = length(ab);
+    if (L < 0.05) { continue; }
+    let wMax = max(b0.w, b1.w);
+    let R = max(wMax * 5.2, b2.w * 4.2);
+
+    // Quick bounding-sphere cull around beam midpoint
+    let mid = 0.5 * (b0.xyz + b1.xyz);
+    let oc = ro - mid;
+    let bm = dot(oc, rd);
+    let boundR = 0.5 * L + R;
+    let tSphere = -bm;
+    if (tSphere + boundR < 0.0 || tSphere - boundR > primaryT) { continue; }
+    let h2 = dot(oc, oc) - bm * bm;
+    if (h2 > boundR * boundR) { continue; }
+
+    let uDir = ab / L;
+    let co = dot(rd, uDir);
+    let sin2 = max(1.0 - co * co, 1e-4);
+    let sinA = sqrt(sin2);
+    let wVec = ro - b0.xyz;
+    let b = dot(rd, wVec);
+    let c = dot(uDir, wVec);
+    let uClose = (c - co * b) / sin2;
+    let uCl = clamp(uClose, 0.0, L);
+    let pb = b0.xyz + uDir * uCl;
+    let tCl = clamp(dot(pb - ro, rd), 0.0, primaryT);
+    let pr = ro + rd * tCl;
+    let d = length(pr - pb);
+    if (d > R) { continue; }
+
+    let uFrac = uCl / L;
+    let w = max(mix(b0.w, b1.w, uFrac), 0.02);
+    // Smooth finite-segment taper near beam endpoints so cones/lasers end cleanly
+    let segFade = smoothstep(-w * 1.4, w * 0.45, uClose) * smoothstep(L + w * 1.4, L - w * 0.45, uClose);
+    if (segFade <= 0.001) { continue; }
+
+    // Clip ray integration interval to [0, primaryT] so beams NEVER shine through walls in front of them
+    let x0 = (0.0 - tCl) * sinA;
+    let x1 = (primaryT - tCl) * sinA;
+    let invSqrt2W = 0.70710678 / w;
+    let erfSpan = 0.5 * (erfApprox(x1 * invSqrt2W) - erfApprox(x0 * invSqrt2W));
+    let core = exp(-0.5 * (d * d) / (w * w)) * (0.39894228 / (w * max(sinA, 0.24))) * max(erfSpan, 0.0);
+
+    // R3V analytical single-scattered fog halo around the beam: int (1/h - K(h)) dx
+    var scatter = 0.0;
+    if (b2.w > 0.01) {
+      let dEff = sqrt(d * d + w * w);
+      if (dEff < R * 0.995) {
+        let xMax = sqrt(max(R * R - dEff * dEff, 0.0));
+        let sx0 = clamp(x0, -xMax, xMax);
+        let sx1 = clamp(x1, -xMax, xMax);
+        if (sx1 > sx0) {
+          scatter = max(r3vScatterF0(sx1, dEff, R) - r3vScatterF0(sx0, dEff, R), 0.0) / max(sinA, 0.28);
+        }
+      }
+    }
+
+    // Distance fog attenuation + Descent wall-aware FOW masking
+    let fogTrans = exp(-tCl * fd);
+    let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pb.xz).y), isLvl);
+    // Conical power conservation: wider beam spread reduces peak intensity smoothly
+    let spread = w / max(b0.w, 0.05);
+    let coneAtten = 1.0 / (0.65 + 0.35 * spread);
+    total += b2.rgb * ((core * coneAtten + scatter * b2.w * 0.14) * segFade * fogTrans * fowVis);
+  }
+  return total * vbMeta.y * dayFade;
+}
+
 @fragment fn fsShade(vin: VSOut) -> FSOut {
   let uv = vec2f(vin.ndc.x * 0.5 + 0.5, 0.5 - vin.ndc.y * 0.5);
   let sv = splitView(uv);
@@ -4631,36 +4797,39 @@ struct FSOut {
   let px = vec2i(vin.pos.xy);
   let hit0 = textureLoad(gHit0, px, 0);
   let hit1 = textureLoad(gHit1, px, 0);
-
-  // Fast early exit for unexplored FOW shroud / sky / empty void (ONLY hitId == -2; dynamic actors/players have id <= -3!)
-  if (u.misc.w < 0.5 && abs(hit0.y + 2.0) < 0.25 && hit0.w < -0.5 && all(hit1.rgb <= vec3f(1e-5)) && u.city.x < 0.0) {
-    o.direct = vec4f(finite3(fogColor(rd)), 1.0);
-    return o;
-  }
+  let dn = textureLoad(gDepth, px, 0);
 
   if (u.misc.w > 0.5) {
     var dbg: vec3f;
-    if (u.misc.w < 1.5) { dbg = heat(hit0.z / u.misc.y); }
-    else if (u.misc.w > 2.5) { dbg = heat(hit0.w / 600.0); }
+    if (u.misc.w < 1.5) { dbg = heat(hit0.x / u.misc.y); }
+    else if (u.misc.w > 2.5) { dbg = heat(hit0.y / 600.0); }
     else {
-      let pc = ro + rd * min(hit0.x, 400.0);
+      let dt = select(dn * 1200.0, 400.0, dn >= 0.99999);
+      let pc = ro + rd * min(dt, 400.0);
       let ci = cellOf(pc);
       var cnt = 0.0;
       if (ci >= 0) { cnt = f32(bandRange(u32(ci), pc.y).y & 0xFFFFu); }
-      dbg = heat(cnt / 64.0) * select(1.0, 0.4, i32(round(hit0.y)) == -2);
+      dbg = heat(cnt / 64.0) * select(1.0, 0.4, dn >= 0.99999);
     }
     o.direct = vec4f(dbg * 0.6 / max(u.misc.x, 0.1), 1.0);
     return o;
   }
 
-  let hitT = hit0.x;
-  let hitId = i32(round(hit0.y));
-  let hitFlags = u32(max(hit0.z, 0.0) + 0.5);
-  let pureBand = (hitFlags & 1u) != 0u;
-  let rayHadDyn = (hitFlags & 2u) != 0u;
-  let holoId = i32(round(hit0.w));
+  let pk = u32(max(round(hit0.x), 0.0));
+  let hitId = i32(pk >> 2u) - 1024;
+  let pureBand = (pk & 1u) != 0u;
+  let rayHadDyn = (pk & 2u) != 0u;
+  let holoId = i32(round(hit0.y));
   let holoT = hit1.a;
   let hasHolo = holoId >= 0 && holoT >= 0.0;
+
+  // Fast early exit for unexplored FOW shroud / sky / empty void (ONLY hitId == -2; dynamic actors/players have id <= -3!)
+  if (hitId == -2 && !hasHolo && all(hit1.rgb <= vec3f(1e-5)) && u.city.x < 0.0) {
+    o.direct = vec4f(finite3(fogColor(rd)), 1.0);
+    return o;
+  }
+
+  let hitT = select(dn * 1200.0, 1200.0, dn >= 0.99999 || hitId == -2);
   let primaryT = select(hitT, holoT, hasHolo);
 
   var col: vec3f;
@@ -4718,9 +4887,11 @@ struct FSOut {
     if (isRayGI) {
       Eind *= select(0.45, 0.65, u.city.x < 0.0);
     } else if (isAnalyticGI) {
+      let fvBounce = select(vec3f(0.0), sampleFogVol(p + n * select(1.6, 0.9, u.city.x < 0.0)).rgb, u.fogInv.w > 0.5);
       Eind = (ambientConst(p, n) * select(0.72, 0.82, u.city.x < 0.0)
             + L.bounce * select(0.55, 0.48, u.city.x < 0.0)
-            + D.bounce * 0.45) * ao;
+            + D.bounce * 0.45
+            + fvBounce * select(0.24, 0.34, u.city.x < 0.0)) * ao;
     }
     let E = L.e + Eind;
     let F = vec3f(envBRDF(P.f0, hf(nv), P.r)) * specOcc;
@@ -4767,6 +4938,9 @@ struct FSOut {
     }
   }
   col += hit1.rgb * u.res.w * 0.2 * smoothstep(0.015, 0.42, fow.y);
+  // R3V volumetric fog (Simpson's 3/8 rule over wall-occluded 3D radiance grid) + analytical ray-beam shafts
+  col += integrateFogVol(ro, rd, primaryT);
+  col += evalVolBeams(ro, rd, primaryT);
 
   // smoke and gas clouds (packed last in dynBuf)
   let nA = actorCount();
@@ -5317,6 +5491,12 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   let rSteps = select(select(24, 34, rgh < 0.25), select(22, 30, rgh < 0.25), isLvl);
   let rCheckAct = select(true, rgh < 0.28, isLvl);
   var Lr = traceRadiance(p + nRefl * 0.04, dir, range, rSteps, t, true, rCheckAct, rgh);
+  // Smooth rough-bounce ambient fallback from baked 3D radiance volume (zero noise, softens far rough reflections)
+  if (u.fogInv.w > 0.5 && rgh > 0.18) {
+    let fvR = sampleFogVol(p + nRefl * select(1.5, 0.9, isLvl)).rgb;
+    let roughMix = smoothstep(0.18, 0.44, rgh) * 0.26;
+    Lr += fvR * roughMix;
+  }
   let lr = lum(Lr);
   if (lr > 12.0) { Lr *= 12.0 / lr; }
   return vec4f(finite3(Lr), 1.0);

@@ -25,7 +25,7 @@ const INDUSTRIAL_SET = new Set([
 ]);
 
 // Returns lots: {id, x, z, w, d, rot, type, seed, height, hue, detail, lit}
-export function layoutCity(opts, types, typeWeights) {
+export function layoutCity(opts, types, typeWeights, typeDistricts) {
   const o = Object.assign({}, CITY_DEFAULTS, opts || {});
   const R = rng(o.seed);
   const P = o.block + o.street;
@@ -33,9 +33,22 @@ export function layoutCity(opts, types, typeWeights) {
   let id = 1;
   const zoneMode = o.zone || 'mixed';
   const BUILTINS = { Tower: 1, Megablock: 1, Stack: 1, Spire: 1, Plaza: 1 };
-  const availInd = (types || []).filter((ty) => INDUSTRIAL_SET.has(ty));
+  const isIndCustom = (ty) => {
+    const d = typeDistricts && typeDistricts[ty];
+    return Array.isArray(d) ? d.includes('industrial') : INDUSTRIAL_SET.has(ty);
+  };
+  const isDowntownCustom = (ty) => {
+    if (BUILTINS[ty] || ty.indexOf('Holo') === 0) return false;
+    const d = typeDistricts && typeDistricts[ty];
+    if (Array.isArray(d) && d.length) {
+      return zoneMode === 'downtown' ? d.includes('downtown') : (d.includes('downtown') || d.includes('mixed'));
+    }
+    return !INDUSTRIAL_SET.has(ty);
+  };
+  const availInd = (types || []).filter((ty) => INDUSTRIAL_SET.has(ty) || isIndCustom(ty));
+  const extraIndCustom = (types || []).filter((ty) => !BUILTINS[ty] && !INDUSTRIAL_SET.has(ty) && isIndCustom(ty));
   const hasInd = availInd.length > 0;
-  const downtownCustom = (types || []).filter((ty) => !BUILTINS[ty] && !INDUSTRIAL_SET.has(ty) && ty.indexOf('Holo') !== 0);
+  const downtownCustom = (types || []).filter(isDowntownCustom);
 
   const pickFrom = (table) => {
     const valid = table.filter((t) => t[1] > 0 && types.indexOf(t[0]) >= 0);
@@ -50,9 +63,17 @@ export function layoutCity(opts, types, typeWeights) {
   const pickIndustrial = (cx, cz, w, d, dist) => {
     const big = Math.min(w, d) >= 16;
     const corridor = Math.abs(cx) < P * 0.56;
+    const withCustomInd = (tbl) => {
+      for (let i = 0; i < extraIndCustom.length; i++) {
+        const ty = extraIndCustom[i];
+        const cw = typeWeights && typeWeights[ty] !== undefined ? Number(typeWeights[ty]) : 1.5;
+        if (cw > 0) tbl.push([ty, cw]);
+      }
+      return pickFrom(tbl);
+    };
     if (corridor && zoneMode === 'industrial') {
       // Central high-voltage transmission corridor: alternating lattice pylons & substations
-      return pickFrom([
+      return withCustomInd([
         ['GridRelayTower', 5.0],
         ['PowerSubstation', 4.0],
         ['PowerTurbineHall', big ? 1.8 : 0.4],
@@ -60,7 +81,7 @@ export function layoutCity(opts, types, typeWeights) {
     }
     const refinerySide = zoneMode === 'industrial' ? cx < 0 : (Math.sin(cz * 0.04) >= 0);
     if (refinerySide) {
-      return pickFrom([
+      return withCustomInd([
         ['RefineryCracker', 4.6],
         ['ChemTankFarm', 3.6],
         ['CoolingTowerPair', big ? 3.2 : 1.4],
@@ -69,7 +90,7 @@ export function layoutCity(opts, types, typeWeights) {
         ['Stack', 0.8],
       ]);
     }
-    return pickFrom([
+    return withCustomInd([
       ['PowerTurbineHall', big ? 4.0 : 1.6],
       ['PowerSubstation', 3.8],
       ['GridRelayTower', 3.4],

@@ -27,10 +27,12 @@ const state = {
   selPartId: null,
   undo: [],
   showOverlay: true,
+  roomPreview: true,
   neighborTest: false,
   daytime: false,
   spin: false,
   cam: { yaw: 0.65, pitch: 0.36, dist: 58, target: [0, 18, 0] },
+  previewScopeBox: null,
   baseCityRulesSrc: '',
   lastResult: { prims: [], lights: [], sockets: [], boxes: [], traceBoxes: [], warnings: [], ms: 0 },
   renderer: null,
@@ -144,7 +146,12 @@ function projectPoint(p, w, h) {
 function fitCameraToComp(comp) {
   const pv = comp?.preview || { w: 18, h: 46, d: 18 };
   const isLvl = comp?.domain === 'level_prop' || comp?.domain === 'level_arch';
-  if (isLvl) {
+  if (isLvl && state.roomPreview) {
+    state.cam.target = [0.4, 1.4, 0.8];
+    state.cam.dist = 18.2;
+    state.cam.pitch = 0.62;
+    state.cam.yaw = Math.PI + Math.PI * 0.25;
+  } else if (isLvl) {
     state.cam.target = [0, 1.8, 0];
     state.cam.dist = 6.8;
     state.cam.pitch = 0.34;
@@ -177,6 +184,178 @@ function buildGrammarForPreview(comp) {
     installCustomComponent(G, comp, null);
   }
   return G;
+}
+
+// Link pipe_port, power_line, and cable_port sockets inside the live Descent Room preview
+function linkPreviewRoomSockets(em, G, th, WALL, roomOrigin) {
+  if (!em.sockets || em.sockets.length < 2) return;
+  const s = new Shape(em, roomOrigin, 0, [LV.T * 5, WALL, LV.T * 5], { theme: th.look, themeId: th.id }, 611, 0);
+  const roomSocks = em.sockets.slice();
+  const linkKind = (tag, minD, maxD, maxLinks, emitFn) => {
+    const list = roomSocks.filter((sk) => sk.name === tag && !sk.used);
+    let linked = 0;
+    for (let i = 0; i < list.length && linked < maxLinks; i++) {
+      const a = list[i];
+      if (a.used) continue;
+      let best = null, bestD = maxD;
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (b.used) continue;
+        const d = Math.hypot(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]);
+        if (d >= minD && d <= bestD) { best = b; bestD = d; }
+      }
+      if (!best) continue;
+      a.used = true; best.used = true;
+      emitFn(a, best);
+      linked++;
+    }
+  };
+  const toLocal = (p) => [p[0] - s.o[0], p[1] - s.o[1], p[2] - s.o[2]];
+  const isRef = th.id === 'refinery';
+  linkKind('pipe_port', 1.8, 14.5, 6, (a, b) => {
+    const A = toLocal(a.pos), B = toLocal(b.pos);
+    const topY = Math.min(WALL - 0.55, Math.max(A[1], B[1], 3.05));
+    const r = isRef ? 0.14 : 0.11;
+    if (topY > A[1] + 0.15) s.seg(A, [A[0], topY, A[2]], r, 'metal', { color: '#5e4b40', pattern: 'rust', k: 0.06 });
+    if (topY > B[1] + 0.15) s.seg(B, [B[0], topY, B[2]], r, 'metal', { color: '#5e4b40', pattern: 'rust', k: 0.06 });
+    s.seg([A[0], topY, A[2]], [B[0], topY, B[2]], r, 'metal', { color: '#685144', pattern: 'rust', k: 0.06 });
+    if (isRef) {
+      const mx = 0.5 * (A[0] + B[0]), mz = 0.5 * (A[2] + B[2]);
+      s.seg([A[0] + 0.28, topY - 0.22, A[2]], [B[0] + 0.28, topY - 0.22, B[2]], 0.08, 'metal', { color: '#4c5662', pattern: 'ribbed' });
+      s.at(mx - 0.2, topY - 0.2, mz - 0.2, 0.4, 0.4, 0.4).sphere('metal', { color: '#2b3038', pattern: 'panels' });
+    }
+  });
+  linkKind('power_line', 2.0, 15.0, 6, (a, b) => {
+    const A = toLocal(a.pos), B = toLocal(b.pos);
+    const midY = Math.max(2.6, Math.min(A[1], B[1]) - 0.35);
+    const dx = B[0] - A[0], dz = B[2] - A[2];
+    const hl = Math.hypot(dx, dz) || 1;
+    const px = (-dz / hl) * 0.22, pz = (dx / hl) * 0.22;
+    for (const sgn of [-1, 1]) {
+      const a1 = [A[0] + px * sgn, A[1], A[2] + pz * sgn];
+      const b1 = [B[0] + px * sgn, B[1], B[2] + pz * sgn];
+      const m1 = [0.5 * (a1[0] + b1[0]), midY, 0.5 * (a1[2] + b1[2])];
+      s.seg(a1, m1, 0.036, 'dark');
+      s.seg(m1, b1, 0.036, 'dark');
+    }
+    s.at(A[0] - 0.1, A[1] - 0.1, A[2] - 0.1, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+    s.at(B[0] - 0.1, B[1] - 0.1, B[2] - 0.1, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+  });
+  linkKind('cable_port', 2.0, 13.0, 6, (a, b) => {
+    const A = toLocal(a.pos), B = toLocal(b.pos);
+    const mid = [(A[0] + B[0]) * 0.5, Math.max(2.35, Math.min(A[1], B[1]) - 0.35), (A[2] + B[2]) * 0.5];
+    s.seg(A, mid, 0.036, 'dark');
+    s.seg(mid, B, 0.036, 'dark');
+  });
+}
+
+function buildDescentRoomPreview(em, G, comp, pv, th) {
+  const { T, BASE, WALL, THICK } = LV;
+  const N = 5;
+  const half = (N * T) * 0.5; // 7.5m -> room tiles cover [-7.5, +7.5] in X and Z, floor surface at y = 0
+  const seedBase = (pv.seed | 0) || 42;
+  const mockRoom = { id: 1 + (seedBase % 7), role: 'room', x: 0, z: 0, w: N, h: N, tiles: [] };
+  for (let gz = 0; gz < N; gz++) for (let gx = 0; gx < N; gx++) mockRoom.tiles.push([gx, gz]);
+  const baseAttr = { theme: th.look, themeId: th.id, props: th.props, zone: 'room', room: mockRoom, role: 'room' };
+  const mkScope = (o, sz, extra, salt) => {
+    const s = new Shape(em, o, 0, sz, Object.assign({}, baseAttr, extra || {}), 0, 0);
+    s.seed = posSeed([o[0] + seedBase * 0.37, o[1], o[2] - seedBase * 0.29], 0, salt);
+    return s;
+  };
+
+  // 1. Full 5x5 themed floor slab (surface at y = 0)
+  G.invoke('Floor', mkScope([-half, -BASE, -half], [N * T, BASE, N * T], { zone: 'room' }, 11));
+
+  // 2. Four room walls: +Z (back) and +X (right) are full height; -Z (front) and -X (left) are cutaway (1m)
+  const addWall = (o, sz, faceName, cut, dir, salt) => {
+    const strip = mkScope(o, sz, { cut, dir }, salt);
+    const face = strip.faceScope(faceName);
+    face.seed = posSeed([face.o[0] + seedBase, face.o[1], face.o[2]], face.yaw, salt + 2);
+    face._ctr = 0;
+    G.invoke('Wall', face);
+  };
+  // +Z full back wall (5 tiles)
+  addWall([-half, 0, half - T], [N * T, WALL, T], 'back', false, 2, 21);
+  // +X full right wall split around a 1-tile doorway in the middle (z = -1.5..+1.5)
+  addWall([half - T, 0, -half], [T, WALL, 2 * T], 'right', false, 0, 23);
+  addWall([half - T, 0, T * 0.5], [T, WALL, 2 * T], 'right', false, 0, 25);
+  // Door arch on +X middle tile
+  {
+    const dStrip = mkScope([half - T, 0, -T * 0.5], [T, WALL, T], { cut: false, dir: 0 }, 41);
+    const dFace = dStrip.faceScope('right');
+    dFace.seed = posSeed([dFace.o[0] + seedBase, 0, dFace.o[2]], dFace.yaw, 43);
+    dFace._ctr = 0;
+    dFace.at(-0.2, 0, -1.6, dFace.w + 0.4, WALL, 3.2).reserve('doorway');
+    G.invoke('Door', dFace);
+  }
+  // -Z front cutaway wall (5 tiles) & -X left cutaway wall (5 tiles)
+  addWall([-half, 0, -half], [N * T, WALL, T], 'front', true, 3, 27);
+  addWall([-half, 0, -half], [T, WALL, N * T], 'left', true, 1, 29);
+
+  // 3. Four themed corner pillars
+  const corners = [
+    [half, half, false],
+    [-half - THICK, half, true],
+    [half, -half - THICK, true],
+    [-half - THICK, -half - THICK, true],
+  ];
+  for (let i = 0; i < corners.length; i++) {
+    const [px, pz, cut] = corners[i];
+    G.invoke('Pillar', mkScope([px, 0, pz], [THICK, WALL, THICK], { cut }, 31 + i));
+  }
+
+  // 4. Room overhead ambient lights (matching Descent Room rule)
+  const roomScope = mkScope([-half, 0, -half], [N * T, WALL, N * T], {}, 61);
+  roomScope.light(th.look.light, 15, 0.72, [4.5, 5.8, 4.5]);
+  roomScope.light(th.look.light, 15, 0.72, [10.5, 5.8, 10.5]);
+  roomScope.light(th.look.accent || th.look.light, 13, 0.48, [10.5, 5.0, 4.5]);
+
+  // Helper to place a tile prop (dir: 0=+X right wall, 2=+Z back wall, -1=center)
+  const placeTile = (gx, gz, yawDeg, kind, ruleSym, isHero) => {
+    const ox = -half + gx * T;
+    const oz = -half + gz * T;
+    const tileS = mkScope([ox, 0, oz], [T, WALL, T], { slot: kind, cut: false }, isHero ? 53 : (71 + gx * 7 + gz * 13));
+    const s = yawDeg ? tileS.rotate(yawDeg) : tileS;
+    s.seed = posSeed([seedBase + gx * 19, 0, gz * 31], yawDeg, isHero ? 53 : 79);
+    s._ctr = 0;
+    const prevTrace = em._trace;
+    if (!isHero) em._trace = false;
+    if (G.rules[ruleSym]) G.invoke(ruleSym, s);
+    em._trace = prevTrace;
+    if (isHero) {
+      state.previewScopeBox = { minX: ox, maxX: ox + T, minY: 0, maxY: WALL, minZ: oz, maxZ: oz + T };
+    }
+  };
+
+  // Pick biome companion props (different from the hero rule if possible)
+  const wallPool = (th.props?.wall || []).filter((r) => G.rules[r] && r !== comp.ruleName);
+  const centerPool = (th.props?.center || []).filter((r) => G.rules[r] && r !== comp.ruleName);
+  const pickWall = (k) => wallPool.length ? wallPool[(seedBase + k) % wallPool.length] : null;
+  const pickCenter = (k) => centerPool.length ? centerPool[(seedBase + k) % centerPool.length] : null;
+
+  const isCenter = comp.slotKind === 'center';
+  if (isCenter) {
+    // Hero centerpiece right at room center tile (2, 2)
+    placeTile(2, 2, 0, 'center', comp.ruleName, true);
+    // Companion biome wall props along +Z back wall & +X right wall
+    const w0 = pickWall(0), w1 = pickWall(1), w2 = pickWall(2), w3 = pickWall(3);
+    if (w0) placeTile(1, 4, 0, 'wall', w0, false);
+    if (w1) placeTile(3, 4, 0, 'wall', w1, false);
+    if (w2) placeTile(4, 3, 90, 'wall', w2, false);
+    if (w3) placeTile(4, 1, 90, 'wall', w3, false);
+  } else {
+    // Hero wall prop centered on the prominent +Z back wall tile (2, 4)
+    placeTile(2, 4, 0, 'wall', comp.ruleName, true);
+    // Flanking biome wall props + off-center centerpiece (so view to hero stays unobstructed)
+    const w0 = pickWall(0), w1 = pickWall(1), w2 = pickWall(2), c0 = pickCenter(0);
+    if (w0) placeTile(1, 4, 0, 'wall', w0, false);
+    if (w1) placeTile(3, 4, 0, 'wall', w1, false);
+    if (w2) placeTile(4, 1, 90, 'wall', w2, false);
+    if (c0) placeTile(1, 2, 0, 'center', c0, false);
+  }
+
+  // 5. Auto-link room sockets (overhead pipes, powerlines, cables) between hero & companion props!
+  linkPreviewRoomSockets(em, G, th, WALL, [-half, 0, -half]);
 }
 
 function rebuildPreview() {
@@ -223,25 +402,31 @@ function rebuildPreview() {
     });
   }
 
+  state.previewScopeBox = null;
   try {
     if (isLvl) {
       const th = THEME_BY_ID[pv.themeId || 'market'] || THEMES[0];
       const T = LV.T, WALL = LV.WALL;
-      // Floor slab + rear backplate wall (for wall-mounted props) in 3x3m Descent tile context
-      const floorShape = new Shape(em, [-T * 1.5, -0.35, -T * 1.5], 0, [T * 3, 0.35, T * 3], { theme: th.look, themeId: th.id }, 11, 0);
-      floorShape.box('floor', { color: th.look.floorColor, floorPattern: th.look.floor, wet: th.look.wet, emit: 1.5 });
-      if ((comp.slotKind || 'wall') !== 'center') {
-        const backWall = new Shape(em, [-T * 1.5, 0, T * 0.5], 0, [T * 3, WALL, 0.45], { theme: th.look, themeId: th.id }, 13, 0);
-        backWall.box(th.look.wall, { color: th.look.wallColor[0], pattern: th.look.wallPattern });
-        backWall.at(0, WALL, -0.06, T * 3, 0.16, 0.57).box('metal', { color: th.look.trim });
-      }
+      if (state.roomPreview) {
+        buildDescentRoomPreview(em, G, comp, pv, th);
+      } else {
+        // Isolated 3x3m Descent tile showcase pad + rear backplate wall
+        const floorShape = new Shape(em, [-T * 1.5, -0.35, -T * 1.5], 0, [T * 3, 0.35, T * 3], { theme: th.look, themeId: th.id }, 11, 0);
+        floorShape.box('floor', { color: th.look.floorColor, floorPattern: th.look.floor, wet: th.look.wet, emit: 1.5 });
+        if ((comp.slotKind || 'wall') !== 'center') {
+          const backWall = new Shape(em, [-T * 1.5, 0, T * 0.5], 0, [T * 3, WALL, 0.45], { theme: th.look, themeId: th.id }, 13, 0);
+          backWall.box(th.look.wall, { color: th.look.wallColor[0], pattern: th.look.wallPattern });
+          backWall.at(0, WALL, -0.06, T * 3, 0.16, 0.57).box('metal', { color: th.look.trim });
+        }
 
-      const attr = { theme: th.look, themeId: th.id, props: th.props, slot: comp.slotKind || 'wall', cut: false, room: { id: 1, role: 'room' } };
-      const s = new Shape(em, [-T * 0.5, 0, -T * 0.5], 0, [T, WALL, T], attr, posSeed([pv.seed || 1, 0, 1], 0, 53), 0);
-      G.invoke(comp.ruleName, s);
-      // Ambient showcase lights for small level props
-      em.lights.push({ p: [-3.2, 4.2, -3.2], r: 16, color: [0.55, 0.72, 1.0], i: 0.75 });
-      em.lights.push({ p: [3.2, 3.6, -2.5], r: 14, color: [1.0, 0.65, 0.45], i: 0.55 });
+        const attr = { theme: th.look, themeId: th.id, props: th.props, slot: comp.slotKind || 'wall', cut: false, room: { id: 1, role: 'room' } };
+        const s = new Shape(em, [-T * 0.5, 0, -T * 0.5], 0, [T, WALL, T], attr, posSeed([pv.seed || 1, 0, 1], 0, 53), 0);
+        G.invoke(comp.ruleName, s);
+        state.previewScopeBox = { minX: -T * 0.5, maxX: T * 0.5, minY: 0, maxY: WALL, minZ: -T * 0.5, maxZ: T * 0.5 };
+        // Ambient showcase lights for small level props
+        em.lights.push({ p: [-3.2, 4.2, -3.2], r: 16, color: [0.55, 0.72, 1.0], i: 0.75 });
+        em.lights.push({ p: [3.2, 3.6, -2.5], r: 14, color: [1.0, 0.65, 0.45], i: 0.55 });
+      }
     } else if (comp.domain === 'subrule') {
       const sw = pv.w || 12, sh = pv.h || 12, sd = pv.d || 12;
       const lot = {
@@ -342,7 +527,8 @@ function drawOverlay() {
   const sh = isLvl ? LV.WALL : (pv.h || 46);
   const sd = isLvl ? LV.T : (pv.d || 18);
   // Scope bounding box
-  drawBoxWire({ minX: -sw * 0.5, maxX: sw * 0.5, minY: 0, maxY: sh, minZ: -sd * 0.5, maxZ: sd * 0.5 }, 'rgba(5,217,232,0.34)', true, w, h, 1.2);
+  const scopeBox = state.previewScopeBox || { minX: -sw * 0.5, maxX: sw * 0.5, minY: 0, maxY: sh, minZ: -sd * 0.5, maxZ: sd * 0.5 };
+  drawBoxWire(scopeBox, 'rgba(5,217,232,0.44)', true, w, h, 1.3);
 
   // Reserved clearance zones (doorway, etc.)
   for (const b of state.lastResult.boxes) {
@@ -463,20 +649,7 @@ function renderCompList() {
         state.components = state.components.filter((x) => x.id !== c.id);
         if (state.curComp && state.curComp.id === c.id) {
           selectComp(state.components[0] || cloneJson(STARTER_TEMPLATES[0]), false);
-        } else if (comp.domain === 'subrule') {
-      const sw = pv.w || 12, sh = pv.h || 12, sd = pv.d || 12;
-      const lot = {
-        id: 1, x: 0, z: 0, w: sw, d: sd, rot: 0,
-        type: comp.ruleName, seed: (pv.seed | 0) || 42,
-        height: sh, hue: -1, detail: 1, lit: 0.38,
-        neonA: '#ff2a6d', neonB: '#05d9e8', wall: '#2a2b33', metal: '#4a4c55',
-      };
-      const o = [-sw * 0.5, 0, -sd * 0.5];
-      const s = new Shape(em, o, 0, [sw, sh, sd], lot, (lot.seed * 2654435761) >>> 0, 0);
-      G.invoke(comp.ruleName, s);
-      em.lights.push({ p: [-sw * 1.4, sh * 0.9, -sd * 1.4], r: Math.max(35, sh * 1.8), color: [0.35, 0.65, 1.0], i: 0.85 });
-      em.lights.push({ p: [sw * 1.3, sh * 0.6, sd * 1.3], r: Math.max(30, sh * 1.5), color: [1.0, 0.35, 0.55], i: 0.55 });
-    } else {
+        } else {
           renderCompList();
         }
         toast(`Deleted ${c.id}`, 'ok');
@@ -696,9 +869,16 @@ function renderInspector() {
           : `<select id="cSlot" ${state.readOnlyBuiltin || comp.domain !== 'level_prop' ? 'disabled' : ''}>
               <option value="wall" ${(comp.slotKind || 'wall') === 'wall' ? 'selected' : ''}>Wall Slot</option>
               <option value="center" ${comp.slotKind === 'center' ? 'selected' : ''}>Centerpiece</option>
+              <option value="both" ${comp.slotKind === 'both' ? 'selected' : ''}>Wall + Center</option>
             </select>`}
       </label>
     </div>
+    ${comp.domain === 'level_prop' ? `<div class="row2">
+      <label class="fld">Room Spawn Weight
+        <input id="cLvlWeight" type="number" step="1" min="1" max="5" value="${comp.spawnWeight ?? 1}" ${state.readOnlyBuiltin ? 'disabled' : ''} title="1 = standard rarity; 2–5 = appears more often in room prop slots" />
+      </label>
+      <div style="display:flex;align-items:flex-end;font-size:10px;color:var(--dim);padding-bottom:4px;">Copies in room pool</div>
+    </div>` : ''}
   `;
   if (!state.readOnlyBuiltin) {
     cMeta.querySelector('#cName').onchange = (e) => { comp.name = e.target.value.trim() || comp.id; renderCompList(); };
@@ -711,25 +891,62 @@ function renderInspector() {
     };
     if (cMeta.querySelector('#cSlot')) cMeta.querySelector('#cSlot').onchange = (e) => { comp.slotKind = e.target.value; rebuildPreview(); };
     if (cMeta.querySelector('#cWeight')) cMeta.querySelector('#cWeight').onchange = (e) => { comp.spawnWeight = Math.max(0, parseFloat(e.target.value) || 0); };
+    if (cMeta.querySelector('#cLvlWeight')) cMeta.querySelector('#cLvlWeight').onchange = (e) => { comp.spawnWeight = Math.max(1, Math.min(5, Math.round(parseFloat(e.target.value) || 1))); };
     if (comp.domain === 'level_prop') {
       const tg = document.createElement('div');
-      tg.innerHTML = `<div style="font-size:10px;color:var(--dim);margin-bottom:3px;">Active Descent Themes</div>`;
+      comp.themes = Array.isArray(comp.themes) ? comp.themes : ['slums', 'vault', 'market'];
+      tg.innerHTML = `<div class="tag-hdr"><span>Active Descent Biomes (${comp.themes.length}/${THEMES.length})</span><span class="tag-actions"><button type="button" class="btn sm" id="btnBiomesAll" style="padding:1px 5px;">All</button><button type="button" class="btn sm" id="btnBiomesNone" style="padding:1px 5px;">None</button></span></div>`;
       const grid = document.createElement('div');
       grid.className = 'theme-grid';
-      comp.themes = comp.themes || ['slums', 'vault', 'market'];
       for (const th of THEMES) {
-        const lbl = document.createElement('label');
-        lbl.className = 'chk-row';
-        lbl.style.fontSize = '10px';
-        lbl.innerHTML = `<input type="checkbox" ${comp.themes.includes(th.id) ? 'checked' : ''} /> ${th.id}`;
-        lbl.querySelector('input').onchange = (e) => {
+        const active = comp.themes.includes(th.id);
+        const chip = document.createElement('div');
+        chip.className = 'tag-chip' + (active ? ' on' : '');
+        chip.title = th.name;
+        chip.innerHTML = `
+          <label class="chk-row" style="font-size:10px;flex:1;min-width:0;gap:5px;"><input type="checkbox" ${active ? 'checked' : ''} /> <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${th.id}</span></label>
+          <button type="button" class="tag-prev" title="Preview in ${th.name}">👁</button>
+        `;
+        chip.querySelector('input').onchange = (e) => {
           if (e.target.checked && !comp.themes.includes(th.id)) comp.themes.push(th.id);
           else comp.themes = comp.themes.filter((x) => x !== th.id);
+          renderInspector();
         };
-        grid.appendChild(lbl);
+        chip.querySelector('.tag-prev').onclick = () => {
+          comp.preview = comp.preview || { w: 3, h: 4.5, d: 3, seed: 42 };
+          comp.preview.themeId = th.id;
+          $('selTheme').value = th.id;
+          rebuildPreview();
+        };
+        grid.appendChild(chip);
       }
       tg.appendChild(grid);
+      tg.querySelector('#btnBiomesAll').onclick = () => { comp.themes = THEMES.map((t) => t.id); renderInspector(); };
+      tg.querySelector('#btnBiomesNone').onclick = () => { comp.themes = []; renderInspector(); };
       cMeta.appendChild(tg);
+    } else if (comp.domain === 'city') {
+      const dg = document.createElement('div');
+      const isIndDef = /^ind_/.test(comp.id || '') || ['RefineryCracker', 'ChemTankFarm', 'PowerSubstation', 'GridRelayTower', 'CoolingTowerPair', 'PowerTurbineHall'].includes(comp.ruleName);
+      if (!Array.isArray(comp.districts) || !comp.districts.length) {
+        comp.districts = isIndDef ? ['industrial'] : ['downtown', 'mixed'];
+      }
+      dg.innerHTML = `<div class="tag-hdr"><span>City Builder Zones / Districts</span></div>`;
+      const grid = document.createElement('div');
+      grid.className = 'theme-grid';
+      for (const [dk, dlbl] of [['downtown', 'Neon Downtown'], ['industrial', 'Heavy Industrial'], ['mixed', 'Mixed City']]) {
+        const on = comp.districts.includes(dk);
+        const chip = document.createElement('div');
+        chip.className = 'tag-chip' + (on ? ' on' : '');
+        chip.innerHTML = `<label class="chk-row" style="font-size:10px;flex:1;gap:5px;"><input type="checkbox" ${on ? 'checked' : ''} /> ${dlbl}</label>`;
+        chip.querySelector('input').onchange = (e) => {
+          if (e.target.checked && !comp.districts.includes(dk)) comp.districts.push(dk);
+          else comp.districts = comp.districts.filter((x) => x !== dk);
+          renderInspector();
+        };
+        grid.appendChild(chip);
+      }
+      dg.appendChild(grid);
+      cMeta.appendChild(dg);
     }
   }
   body.appendChild(cMeta);
@@ -1089,6 +1306,13 @@ function syncPreviewInputs() {
   $('selTheme').value = pv.themeId || 'market';
   const isLvl = state.curComp?.domain === 'level_prop' || state.curComp?.domain === 'level_arch';
   $('selTheme').style.display = isLvl ? '' : 'none';
+  if ($('btnRoomPreview')) {
+    $('btnRoomPreview').style.display = isLvl ? '' : 'none';
+    $('btnRoomPreview').classList.toggle('active', !!state.roomPreview);
+  }
+  if ($('btnTestGame')) {
+    $('btnTestGame').textContent = isLvl ? 'Test in Descent ↗' : 'Test in City ↗';
+  }
 }
 
 function syncModeUI() {
@@ -1165,19 +1389,6 @@ function bindViewportPointer() {
       state.cam.target[0] -= (right[0] * dx - up[0] * dy) * s;
       state.cam.target[1] -= (right[1] * dx - up[1] * dy) * s;
       state.cam.target[2] -= (right[2] * dx - up[2] * dy) * s;
-    } else if (comp.domain === 'subrule') {
-      const sw = pv.w || 12, sh = pv.h || 12, sd = pv.d || 12;
-      const lot = {
-        id: 1, x: 0, z: 0, w: sw, d: sd, rot: 0,
-        type: comp.ruleName, seed: (pv.seed | 0) || 42,
-        height: sh, hue: -1, detail: 1, lit: 0.38,
-        neonA: '#ff2a6d', neonB: '#05d9e8', wall: '#2a2b33', metal: '#4a4c55',
-      };
-      const o = [-sw * 0.5, 0, -sd * 0.5];
-      const s = new Shape(em, o, 0, [sw, sh, sd], lot, (lot.seed * 2654435761) >>> 0, 0);
-      G.invoke(comp.ruleName, s);
-      em.lights.push({ p: [-sw * 1.4, sh * 0.9, -sd * 1.4], r: Math.max(35, sh * 1.8), color: [0.35, 0.65, 1.0], i: 0.85 });
-      em.lights.push({ p: [sw * 1.3, sh * 0.6, sd * 1.3], r: Math.max(30, sh * 1.5), color: [1.0, 0.35, 0.55], i: 0.55 });
     } else {
       state.cam.yaw -= dx * 0.008;
       state.cam.pitch = Math.max(-0.2, Math.min(1.45, state.cam.pitch + dy * 0.007));
@@ -1266,6 +1477,27 @@ async function init() {
   };
   $('btnUndo').onclick = doUndo;
   $('btnSaveComp').onclick = saveCurrentComp;
+  $('btnTestGame').onclick = async () => {
+    const comp = state.curComp;
+    if (!comp) return;
+    if (!state.readOnlyBuiltin) await saveCurrentComp();
+    const isLvl = comp.domain === 'level_prop' || comp.domain === 'level_arch';
+    if (isLvl) {
+      const thId = (comp.preview && comp.preview.themeId) || (comp.themes && comp.themes[0]) || 'refinery';
+      window.open(`levels.html?theme=${encodeURIComponent(thId)}`, '_blank');
+    } else {
+      const dists = Array.isArray(comp.districts) ? comp.districts : [];
+      const zone = dists.includes('industrial') && !dists.includes('downtown') ? 'industrial'
+        : dists.includes('downtown') && !dists.includes('industrial') ? 'downtown' : 'mixed';
+      window.open(`index.html?zone=${encodeURIComponent(zone)}`, '_blank');
+    }
+  };
+  $('btnRoomPreview').onclick = () => {
+    state.roomPreview = !state.roomPreview;
+    $('btnRoomPreview').classList.toggle('active', state.roomPreview);
+    fitCameraToComp(state.curComp);
+    rebuildPreview();
+  };
   $('btnLive').onclick = () => {
     if (!state.curComp || state.readOnlyBuiltin) return;
     state.curComp.enabled = state.curComp.enabled === false;
@@ -1292,7 +1524,8 @@ async function init() {
   document.querySelectorAll('[data-cam]').forEach((b) => {
     b.onclick = () => {
       const m = b.dataset.cam;
-      if (m === '34') { state.cam.yaw = Math.PI + 0.58; state.cam.pitch = 0.34; }
+      if (m === 'iso') { state.cam.yaw = Math.PI + Math.PI * 0.25; state.cam.pitch = 0.62; }
+      else if (m === '34') { state.cam.yaw = Math.PI + 0.58; state.cam.pitch = 0.34; }
       else if (m === 'front') { state.cam.yaw = Math.PI; state.cam.pitch = 0.14; }
       else if (m === 'top') { state.cam.yaw = Math.PI + 0.01; state.cam.pitch = 1.42; }
     };

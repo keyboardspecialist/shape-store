@@ -15,10 +15,11 @@ import { TEMPORAL, DENOISE_H, REFL_BLUR, COMP_V, COMP_Q1, COMP_FAST, BLOOM_DOWN,
 import { createVolumeAtlas } from './sdf/volume_atlas.js';
 import { createTextureAtlas } from './sdf/tex_atlas.js';
 import { createJumpMapBaker } from './jumpmap.js';
+import { createFogVolumeBaker } from './fogvol.js';
 import { createShellPass } from './shell_prepass.js';
 
-export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 + 9 + 2 + 2 more
-const U_VEC4S = UNIFORM_VEC4S + 7 + 9 + 2 + 2;
+export const UNIFORM_VEC4S = 21; // what callers fill in; the renderer appends 7 + 9 + 2 + 2 + 2 more
+const U_VEC4S = UNIFORM_VEC4S + 7 + 9 + 2 + 2 + 2;
 export const MAX_ACTORS = 256;
 export const ACTOR_FLOATS = 24;
 export const MAX_DLIGHTS = 48;
@@ -33,7 +34,10 @@ export const MAX_RIG_PRIMS = 1536;
 const RIG_HDR_V4_COUNT = 136;  // 68 runtime SDF rig slots x 2 vec4f
 const RIG_PRIM_V4_COUNT = MAX_RIG_PRIMS * 4; // 1536 runtime SDF primitives x 4 vec4f (64B each)
 const FOW_V4_COUNT = 257; // 1 meta vec4f (w, h, invTileSize, active) + 128 vec4f expBits + 128 vec4f visBits (2x 128x128 bitmasks)
-const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT + RIG_HDR_V4_COUNT + RIG_PRIM_V4_COUNT + FOW_V4_COUNT;
+export const MAX_VBEAMS = 32; // R3V Ray-Ray analytical volumetric beams (3 vec4f each)
+export const VBEAM_FLOATS = 12;
+const VBEAM_V4_COUNT = 1 + MAX_VBEAMS * 3; // 1 meta vec4f + 96 beam vec4f = 97 vec4f
+const TOTAL_V4 = MAX_ACTORS * 6 + MAX_DLIGHTS * 2 + MAX_CRATERS * 2 + MAX_ACTORS + GRID_V4 * 2 + COOP_V4 + ACGRID_V4_COUNT + SHMASK_V4_COUNT + RIG_HDR_V4_COUNT + RIG_PRIM_V4_COUNT + FOW_V4_COUNT + VBEAM_V4_COUNT;
 
 // Bitmask for non-shadow actor types [4, 5, 6, 7, 9, 11, 12, 14] (16+32+64+128+512+2048+4096+16384 = 0x5AF0)
 const NO_SHADOW_MASK = 0x5AF0;
@@ -138,6 +142,7 @@ export async function createRenderer(canvas) {
         { binding: 11, visibility: F, texture: { sampleType: 'float', viewDimension: '2d-array' } },
         { binding: 12, visibility: F, sampler: { type: 'filtering' } },
         { binding: 13, visibility: F, texture: { sampleType: 'float', viewDimension: '3d' } },
+        { binding: 14, visibility: F, texture: { sampleType: 'float', viewDimension: '3d' } },
       ]),
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
@@ -152,6 +157,7 @@ export async function createRenderer(canvas) {
     entries: [
       { binding: 0, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 1, visibility: F, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 2, visibility: F, texture: { sampleType: 'depth' } },
     ],
   });
   const shadeLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl, bglShade] });
@@ -176,7 +182,7 @@ export async function createRenderer(canvas) {
   });
   const pGeom = device.createRenderPipeline({
     layout: geomLayout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mGeom, entryPoint: 'fsGeom', targets: [{ format: 'rgba32float' }, { format: HDR }] },
+    fragment: { module: mGeom, entryPoint: 'fsGeom', targets: [{ format: 'rg32float' }, { format: HDR }] },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
   });
   const pShade = device.createRenderPipeline({
@@ -240,6 +246,17 @@ export async function createRenderer(canvas) {
   let jumpTexView = dummyJumpView;
   const jumpMinMeta = new Float32Array(4);
   const jumpInvMeta = new Float32Array(4);
+  const dummyFogTex = device.createTexture({
+    dimension: '3d',
+    size: [1, 1, 1],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: dummyFogTex }, new Uint16Array([0, 0, 0, 0]), { bytesPerRow: 8, rowsPerImage: 1 }, [1, 1, 1]);
+  const dummyFogView = dummyFogTex.createView({ dimension: '3d' });
+  let fogTexView = dummyFogView;
+  const fogMinMeta = new Float32Array(4);
+  const fogInvMeta = new Float32Array(4);
 
   const dummyShellTex = device.createTexture({
     size: [1, 1],
@@ -271,8 +288,23 @@ export async function createRenderer(canvas) {
           { binding: 11, resource: textureAtlas.view },
           { binding: 12, resource: textureAtlas.sampler },
           { binding: 13, resource: jumpTexView },
+          { binding: 14, resource: fogTexView },
         ]),
     });
+  }
+
+  function setFogVolume(view, minVec4, invVec4) {
+    const nextView = view || dummyFogView;
+    const viewChanged = nextView !== fogTexView;
+    fogTexView = nextView;
+    if (view && minVec4 && invVec4) {
+      fogMinMeta[0] = minVec4[0]; fogMinMeta[1] = minVec4[1]; fogMinMeta[2] = minVec4[2]; fogMinMeta[3] = minVec4[3];
+      fogInvMeta[0] = invVec4[0]; fogInvMeta[1] = invVec4[1]; fogInvMeta[2] = invVec4[2]; fogInvMeta[3] = invVec4[3];
+    } else {
+      fogMinMeta.fill(0);
+      fogInvMeta.fill(0);
+    }
+    if (viewChanged && buffers.length) rebuildSceneBindGroup();
   }
 
   function setJumpMap(view, minVec4, invVec4) {
@@ -299,6 +331,7 @@ export async function createRenderer(canvas) {
   const RIG_HDR_OFF = ACGRID_OFF + (ACGRID_V4_COUNT + SHMASK_V4_COUNT) * 16;
   const RIG_PRIM_OFF = RIG_HDR_OFF + RIG_HDR_V4_COUNT * 16;
   const FOW_OFF = RIG_PRIM_OFF + RIG_PRIM_V4_COUNT * 16;
+  const VBEAM_OFF = FOW_OFF + FOW_V4_COUNT * 16;
   const DYN_BYTES = TOTAL_V4 * 16;
   const actorBuf = device.createBuffer({ size: DYN_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
@@ -352,11 +385,13 @@ export async function createRenderer(canvas) {
     splitCount: 0, activePlayers: 1, splitCams: new Float32Array(16), prevSplit: new Float32Array(16),
     hasPrevSplit: false, hasSplitCamData: false,
     actorCount: 0, dlightCount: 0, quality: 2, scale: 1, bloom: 0.045, prepass: !noPrepass,
-    useJumpMap: true, useShell: true,
+    useJumpMap: true, useShell: true, useFogVol: true, useVolBeams: true,
   };
   const jumpBaker = createJumpMapBaker(device);
+  const fogBaker = createFogVolumeBaker(device);
   const shellPass = createShellPass(device);
   let lastJumpBaked = null;
+  let lastFogBaked = null;
   setShellPass((enc, w, h, uBuf, sc) => {
     shellPass.setEnabled(state.useShell);
     shellPass.ensureSize(w, h);
@@ -385,19 +420,31 @@ export async function createRenderer(canvas) {
       jumpTexView = dummyJumpView;
       changed = true;
     }
+    if (fogTexView !== dummyFogView) {
+      fogTexView = dummyFogView;
+      changed = true;
+    }
     jumpMinMeta.fill(0);
     jumpInvMeta.fill(0);
+    fogMinMeta.fill(0);
+    fogInvMeta.fill(0);
     lastJumpBaked = null;
+    lastFogBaked = null;
     if (changed || boundAtlasVer !== volumeAtlas.version || boundTexVer !== textureAtlas.version) {
       rebuildSceneBindGroup();
     }
     if (g.grid && g.stats && g.stats.prims > 0) {
       const bakeEnc = device.createCommandEncoder();
       const jm = jumpBaker.bake(bakeEnc, buffers, g.grid);
+      const fv = fogBaker.bake(bakeEnc, buffers, g.grid, jm);
       device.queue.submit([bakeEnc.finish()]);
       if (jm && jm.view) {
         lastJumpBaked = jm;
         if (state.useJumpMap) setJumpMap(jm.view, jm.min, jm.inv);
+      }
+      if (fv && fv.view) {
+        lastFogBaked = fv;
+        if (state.useFogVol) setFogVolume(fv.view, fv.min, fv.inv);
       }
     }
     shellPass.setBoxes(g.prims || []);
@@ -609,11 +656,27 @@ export async function createRenderer(canvas) {
     }
   }
 
+  function setVolBeams(f32, count, gain = 1.0) {
+    const n = state.useVolBeams && f32 && count > 0 ? Math.min(count | 0, MAX_VBEAMS) : 0;
+    const b0 = VBEAM_OFF >> 2;
+    dynF32[b0] = n;
+    dynF32[b0 + 1] = gain;
+    dynF32[b0 + 2] = 0;
+    dynF32[b0 + 3] = 0;
+    if (n > 0) {
+      const floats = n * VBEAM_FLOATS;
+      for (let i = 0; i < floats; i++) dynF32[b0 + 4 + i] = f32[i];
+      markDynB(VBEAM_OFF, VBEAM_OFF + (4 + floats) * 4);
+    } else {
+      markDynB(VBEAM_OFF, VBEAM_OFF + 16);
+    }
+  }
+
   // ---- render targets & cached views
   let T = null;
   const CLEAR = { r: 0, g: 0, b: 0, a: 0 };
   const CLEAR_INVALID = { r: 0, g: 0, b: 0, a: -1 };
-  const CLEAR_HIT0 = { r: 1200, g: -2, b: 0, a: -1 };
+  const CLEAR_HIT0 = { r: 4088, g: -1, b: 0, a: 0 };
   const mkAtt = (view, clearValue = CLEAR) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue });
   const finalAtt = { view: null, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR };
   const finalDesc = { colorAttachments: [finalAtt] };
@@ -657,7 +720,7 @@ export async function createRenderer(canvas) {
     const qw = Math.max(1, (w + 3) >> 2), qh = Math.max(1, (h + 3) >> 2);
     const nBloom = Math.max(w, h) <= 1024 ? 3 : 4;
     const prepass = mk(qw, qh, 'r32float');
-    const gHit0 = mk(w, h, 'rgba32float');
+    const gHit0 = mk(w, h, 'rg32float');
     const gHit1 = mk(w, h, HDR);
     const g = GBUF.map((f) => mk(w, h, f));
     const depth = [mk(w, h, 'depth32float'), mk(w, h, 'depth32float')];
@@ -687,13 +750,14 @@ export async function createRenderer(canvas) {
         { binding: 1, resource: shellViewOverride || dummyShellView },
       ],
     });
-    const shadeBG = device.createBindGroup({
+    const shadeBG = [0, 1].map((k) => device.createBindGroup({
       layout: bglShade,
       entries: [
         { binding: 0, resource: gHit0.v },
         { binding: 1, resource: gHit1.v },
+        { binding: 2, resource: depth[1 - k].v },
       ],
-    });
+    }));
     const secBG = [0, 1].map((k) => device.createBindGroup({
       layout: bglSec,
       entries: [
@@ -795,7 +859,7 @@ export async function createRenderer(canvas) {
     const hasDlights = (hasActors || state.actorCount === 0) && state.dlightCount > 0;
     const P0 = UNIFORM_VEC4S * 4, F0 = P0 + 16, DL0 = F0 + 4, CR0 = DL0 + 4;
     const SM0 = CR0 + 4, SC0 = SM0 + 4, PS0 = SC0 + 16, AC0 = PS0 + 16, AB0 = AC0 + 4;
-    const JM0 = AB0 + 4, JI0 = JM0 + 4;
+    const JM0 = AB0 + 4, JI0 = JM0 + 4, FM0 = JI0 + 4, FI0 = FM0 + 4;
     ext.set(state.hasPrev ? state.prev : uniforms.subarray(0, 16), P0);
     ext[F0] = state.frame;
     ext[F0 + 1] = state.quality;
@@ -838,6 +902,8 @@ export async function createRenderer(canvas) {
     ext.set(state.hasPrevSplit ? state.prevSplit : state.splitCams, PS0);
     ext.set(jumpMinMeta, JM0);
     ext.set(jumpInvMeta, JI0);
+    ext.set(fogMinMeta, FM0);
+    ext.set(fogInvMeta, FI0);
 
     state.prev.set(uniforms.subarray(0, 16));
     state.hasPrev = true;
@@ -864,8 +930,8 @@ export async function createRenderer(canvas) {
       const sv = shellPassHook(enc, T.w, T.h, uniformBuf, state.splitCount);
       if ((sv || null) !== shellViewOverride) setShellTexture(sv || null);
     }
-    secPass(enc, state.quality === 0 ? T.geomDescDiscard[k] : T.geomDescStore[k], pGeom, T.geomBG);
-    secPass(enc, T.shadeDesc, pShade, T.shadeBG);
+    secPass(enc, T.geomDescStore[k], pGeom, T.geomBG);
+    secPass(enc, T.shadeDesc, pShade, T.shadeBG[k]);
     if (state.quality >= 1) {
       secPass(enc, T.shadowDesc, pShadow, T.secBG[k]);
       if (ext[23] > 0.5) secPass(enc, T.reflDesc, pRefl, T.secBG[k]);
@@ -933,8 +999,8 @@ export async function createRenderer(canvas) {
 
   return {
     device, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
-    setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, setFogOfWar,
-    setJumpMap, setShellTexture, setShellPass, getSceneBuffers: () => buffers, render,
+    setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, setFogOfWar, setVolBeams,
+    setJumpMap, setFogVolume, setShellTexture, setShellPass, getSceneBuffers: () => buffers, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
@@ -943,6 +1009,15 @@ export async function createRenderer(canvas) {
       state.useJumpMap = !!on;
       if (state.useJumpMap && lastJumpBaked) setJumpMap(lastJumpBaked.view, lastJumpBaked.min, lastJumpBaked.inv);
       else setJumpMap(null, null, null);
+    },
+    setFogVolumeEnabled: (on) => {
+      state.useFogVol = !!on;
+      if (state.useFogVol && lastFogBaked) setFogVolume(lastFogBaked.view, lastFogBaked.min, lastFogBaked.inv);
+      else setFogVolume(null, null, null);
+    },
+    setVolBeamsEnabled: (on) => {
+      state.useVolBeams = !!on;
+      if (!state.useVolBeams) setVolBeams(null, 0, 0);
     },
     setShellEnabled: (on) => { state.useShell = !!on; shellPass.setEnabled(state.useShell); },
     get shellBoxCount() { return shellPass.getCount(); },

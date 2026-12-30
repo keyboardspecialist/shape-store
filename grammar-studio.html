@@ -220,6 +220,12 @@
   .chk-row { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--fg); cursor: pointer; }
   .chk-row input { accent-color: var(--cyan); }
   .theme-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .tag-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: var(--dim); margin-bottom: 4px; }
+  .tag-actions { display: flex; gap: 4px; }
+  .tag-chip { display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #070d1a; border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font-size: 10px; }
+  .tag-chip.on { border-color: rgba(5,217,232,0.55); background: rgba(5,217,232,0.08); }
+  .tag-prev { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 10px; padding: 0 2px; line-height: 1; }
+  .tag-prev:hover { color: var(--cyan); }
 
   .toast {
     position: fixed; bottom: 16px; right: 16px; z-index: 99;
@@ -269,6 +275,7 @@
       <button id="btnLive" class="live-toggle on" type="button" title="When ON, saved component loads live into City Builder or Descent">
         <span class="live-dot"></span><span id="liveLabel">Live in Game: ON</span>
       </button>
+      <button id="btnTestGame" class="btn sm primary" type="button" title="Save component and launch Descent or City Builder directly in this biome/zone">Test in Game ↗</button>
       <button id="btnSaveComp" class="btn green" type="button">Save Component</button>
     </div>
   </div>
@@ -327,10 +334,12 @@
             <select id="selTheme" class="vp-select" title="Preview Descent Theme"></select>
           </div>
           <div class="vp-group">
+            <button id="btnRoomPreview" class="btn sm active" type="button" title="Preview component inside a live 5×5 themed Descent room with walls, doorway, companion props & auto-linked sockets">Room Preview</button>
             <button id="btnNeighbor" class="btn sm" type="button" title="Place a mock neighboring tower 1.6m away to test IfClear / hasClearance()">Alley Test</button>
             <button id="btnSockets" class="btn sm active" type="button" title="Show 3D Socket & Clearance Overlays">◈ Overlay</button>
             <button id="btnDay" class="btn sm" type="button">Day</button>
             <button id="btnSpin" class="btn sm" type="button">Spin</button>
+            <button class="btn sm" data-cam="iso" type="button" title="Descent 45° isometric camera">Iso</button>
             <button class="btn sm" data-cam="34" type="button">3/4</button>
             <button class="btn sm" data-cam="front" type="button">Front</button>
             <button class="btn sm" data-cam="top" type="button">Top</button>

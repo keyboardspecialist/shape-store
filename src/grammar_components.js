@@ -537,16 +537,23 @@ export function installCustomComponent(G, comp, themes) {
     if (Array.isArray(G.types) && G.types.indexOf(rName) < 0) G.types.push(rName);
     G.typeWeights = G.typeWeights || {};
     G.typeWeights[rName] = comp.spawnWeight !== undefined ? Number(comp.spawnWeight) : 1.5;
-  } else if (comp.domain === 'level_prop' && Array.isArray(themes)) {
+    G.typeDistricts = G.typeDistricts || {};
+    if (Array.isArray(comp.districts) && comp.districts.length) {
+      G.typeDistricts[rName] = comp.districts.slice();
+    }
+  } else if ((comp.domain === 'level_prop' || comp.domain === 'level_arch') && Array.isArray(themes)) {
     const targetThemes = Array.isArray(comp.themes) && comp.themes.length ? comp.themes : themes.map((t) => t.id);
     const kind = comp.slotKind || 'wall';
+    const copies = Math.max(1, Math.min(5, Math.round(Number(comp.spawnWeight) || 1)));
+    const putPool = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (let i = arr.length - 1; i >= 0; i--) if (arr[i] === rName) arr.splice(i, 1);
+      for (let k = 0; k < copies; k++) arr.push(rName);
+    };
     for (const th of themes) {
       if (targetThemes.indexOf(th.id) < 0 || !th.props) continue;
-      if (kind === 'wall' && Array.isArray(th.props.wall) && th.props.wall.indexOf(rName) < 0) {
-        th.props.wall.push(rName);
-      } else if (kind === 'center' && Array.isArray(th.props.center) && th.props.center.indexOf(rName) < 0) {
-        th.props.center.push(rName);
-      }
+      if (kind === 'wall' || kind === 'both') putPool(th.props.wall);
+      if (kind === 'center' || kind === 'both') putPool(th.props.center);
     }
   }
 }

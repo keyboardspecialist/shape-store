@@ -1,7 +1,7 @@
 // SHAPE//DESCENT: the hub city, a campaign of generated levels, a player, menus.
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
-import { createRenderer, UNIFORM_VEC4S } from '../renderer.js';
+import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from '../renderer.js';
 import { createRigRuntime } from '../sdf/runtime.js';
 import { Sim, PLAYER_COLORS, partyScale } from './combat.js';
 import { newHero, newArcadeHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.20';
+const BUILD_VERSION = 'v0.9.21';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -4947,12 +4947,124 @@ function frame(now) {
     }
     rigRuntime.update(renderer, rigPlayers, U[3]);
   }
+  packDescentVolBeams(U[3], isLevel, fy);
   renderer.render(U, null);
   requestAnimationFrame(frame);
 }
 
 const rigRuntime = createRigRuntime();
 const rigPlayers = [];
+const vbeamBuf = new Float32Array(MAX_VBEAMS * VBEAM_FLOATS);
+let cachedShaftLayout = null;
+let cachedRoomShafts = [];
+
+function hexToRgb01(hex) {
+  if (!hex || typeof hex !== 'string' || hex[0] !== '#') return [0.2, 0.85, 1.0];
+  const v = parseInt(hex.slice(1), 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+}
+
+function rebuildRoomShafts(layout, themeId, floorY) {
+  cachedShaftLayout = layout;
+  cachedRoomShafts = [];
+  if (!layout || !layout.live) return;
+  const th = THEME_BY_ID[themeId] || THEMES[0];
+  const look = th.look;
+  const cA = hexToRgb01(look.light || look.neon[0]);
+  const cB = hexToRgb01(look.neon[0]);
+  const isInd = themeId === 'refinery' || themeId === 'foundry';
+  const isSacred = themeId === 'chapel' || themeId === 'arcology';
+  for (let i = 0; i < layout.live.length; i++) {
+    const rm = layout.live[i];
+    if (rm.tiles.length < 14) continue;
+    const cx = (rm.x + rm.w * 0.5) * LV.T;
+    const cz = (rm.z + rm.h * 0.5) * LV.T;
+    const col = (i & 1) ? cB : cA;
+    // Soft angled volumetric skylight / overhead floodlight cone pouring into room center
+    const tiltX = ((i * 7) % 3 - 1) * 1.15 + 0.95;
+    const tiltZ = (((i * 5) % 3) - 1) * 0.95 + 0.75;
+    const topY = floorY + (isSacred ? 7.2 : 6.2);
+    const botY = floorY + 0.15;
+    cachedRoomShafts.push({
+      cx, cz,
+      ax: cx - tiltX, ay: topY, az: cz - tiltZ, w0: isSacred ? 0.68 : 0.58,
+      bx: cx + tiltX * 0.55, by: botY, bz: cz + tiltZ * 0.55, w1: isSacred ? 2.85 : 2.35,
+      col, pwr: isSacred ? 0.28 : (isInd ? 0.24 : 0.20),
+      scatter: isSacred ? 0.95 : 0.80,
+      phase: i * 1.73,
+      flicker: isInd ? 0.14 : 0.05,
+    });
+    // Large halls get a second soft overhead floodlight cone offset cleanly across the hall
+    if (rm.tiles.length >= 34) {
+      const span = Math.min(rm.w, rm.h) * LV.T * 0.26;
+      cachedRoomShafts.push({
+        cx, cz,
+        ax: cx + span * 0.5 - tiltX * 0.8, ay: topY, az: cz - span * 0.45 - tiltZ * 0.8, w0: 0.62,
+        bx: cx + span * 0.75, by: botY, bz: cz - span * 0.2, w1: 2.45,
+        col: cB, pwr: isInd ? 0.22 : 0.20, scatter: 0.82, phase: i * 2.3, flicker: isInd ? 0.12 : 0.05,
+      });
+    }
+  }
+}
+
+function packDescentVolBeams(tSec, isLevel, fy) {
+  let n = 0;
+  const push = (ax, ay, az, w0, bx, by, bz, w1, r, g, b, sc) => {
+    if (n >= MAX_VBEAMS) return;
+    const o = n * VBEAM_FLOATS;
+    vbeamBuf[o] = ax; vbeamBuf[o + 1] = ay; vbeamBuf[o + 2] = az; vbeamBuf[o + 3] = w0;
+    vbeamBuf[o + 4] = bx; vbeamBuf[o + 5] = by; vbeamBuf[o + 6] = bz; vbeamBuf[o + 7] = w1;
+    vbeamBuf[o + 8] = r;  vbeamBuf[o + 9] = g;  vbeamBuf[o + 10] = b; vbeamBuf[o + 11] = sc;
+    n++;
+  };
+  // 1. Live combat beams (lasers, railgun trails, Server Admin tethers, shock arcs)
+  const sim = game.sim;
+  if (sim && sim.beams && sim.beams.length) {
+    for (let i = 0; i < sim.beams.length && n < 14; i++) {
+      const bm = sim.beams[i];
+      const fade = Math.max(0, 1 - bm.t / Math.max(bm.life, 0.01));
+      const pwr = Math.min(2.6, (bm.emit || 6.0) * 0.24) * fade;
+      if (pwr < 0.04) continue;
+      const rad = Math.max(0.06, (bm.r || 0.05) * 1.45);
+      push(bm.x0, bm.y0, bm.z0, rad, bm.x1, bm.y1, bm.z1, rad,
+        bm.col[0] * pwr, bm.col[1] * pwr, bm.col[2] * pwr, 0.78);
+    }
+  }
+  // 2. Nearest biome atmospheric room light shafts (capped at 12 total beams on screen for M1 speed)
+  if (isLevel && game.layout) {
+    if (game.layout !== cachedShaftLayout) {
+      rebuildRoomShafts(game.layout, game.level.theme, fy);
+    }
+    const px = player.x, pz = player.z;
+    const near = [];
+    for (let i = 0; i < cachedRoomShafts.length; i++) {
+      const s = cachedRoomShafts[i];
+      const d2 = (s.cx - px) ** 2 + (s.cz - pz) ** 2;
+      if (d2 < 34 * 34) near.push([d2, s]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < near.length && n < 14; i++) {
+      const s = near[i][1];
+      const pulse = 1.0 - s.flicker * (0.5 + 0.5 * Math.sin(tSec * 7.3 + s.phase) * Math.sin(tSec * 19.1 + s.phase * 2.1));
+      const k = s.pwr * pulse;
+      push(s.ax, s.ay, s.az, s.w0, s.bx, s.by, s.bz, s.w1,
+        s.col[0] * k, s.col[1] * k, s.col[2] * k, s.scatter);
+    }
+  } else if (!isLevel) {
+    // Hub / Street Royale sweeping skyline searchlights
+    const cols = [[0.06, 0.85, 1.0], [1.0, 0.18, 0.55], [1.0, 0.65, 0.16], [0.22, 0.95, 0.72]];
+    const anchors = [[-26, 36, -24], [26, 40, -24], [-26, 38, 24], [26, 42, 24]];
+    for (let i = 0; i < 4 && n < MAX_VBEAMS; i++) {
+      const a = anchors[i];
+      const az = tSec * (0.28 + i * 0.07) + i * 1.6;
+      const dx = Math.sin(az) * 32, dz = Math.cos(az) * 32;
+      const c = cols[i];
+      push(a[0], a[1], a[2], 0.45, a[0] + dx, a[1] + 58, a[2] + dz, 3.8,
+        c[0] * 0.48, c[1] * 0.48, c[2] * 0.48, 0.75);
+    }
+  }
+  renderer.setVolBeams(vbeamBuf, n, 1.0);
+}
 
 async function main() {
   try { renderer = await createRenderer(canvas); } catch (e) {
@@ -4970,8 +5082,20 @@ async function main() {
   resize();
   game.seed = save ? save.seed : 1337;
   game.plan = planCampaign(game.seed, CAMPAIGN_LEN);
-  enterHubBackdrop();
-  openTitle();
+  const urlTheme = new URLSearchParams(location.search).get('theme');
+  if (urlTheme && THEME_BY_ID[urlTheme]) {
+    // Direct biome test launch from SHAPE//GRAMMAR ("Test in Descent ↗")
+    game.plan[0].theme = urlTheme;
+    game.heroes = [newHero('ronin')];
+    syncRuntimePlayers();
+    setSkillBar();
+    game.menuStack = [];
+    showMenu(null);
+    enterLevel(0);
+  } else {
+    enterHubBackdrop();
+    openTitle();
+  }
   requestAnimationFrame(frame);
 }
 main();

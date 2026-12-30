@@ -2,7 +2,7 @@ import { compileRules, MATERIALS, PRIM } from './grammar.js';
 import { loadCustomGrammars } from './grammar_components.js';
 import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
-import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
+import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from './renderer.js';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
 import { vkey, vunkey, DIRS } from './paint.js';
 import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
@@ -452,7 +452,7 @@ function applyRules(src) {
 function regenerateCity() {
   weapons.clear();
   cityLife.clear(true);
-  scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights);
+  scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts);
   // converted/damaged lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) { e.l = null; e.d = null; }
   nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
@@ -1325,6 +1325,96 @@ const U = new Float32Array(UNIFORM_VEC4S * 4);
 let lastPickValid = false, lastPickTime = 0;
 let lpMx = 0, lpMy = 0, lpCx = 0, lpCy = 0, lpCz = 0, lpYaw = 0, lpPitch = 0, lpPrims = -1, lpRefs = -1;
 let lastActors = 0, lastLights = 0;
+const vbeamBuf = new Float32Array(MAX_VBEAMS * VBEAM_FLOATS);
+let cachedTowers = null;
+let cachedTowersRef = null;
+let cachedTowersLen = -1;
+const SEARCHLIGHT_COLS = [
+  [0.08, 0.82, 1.0],
+  [1.0, 0.18, 0.56],
+  [1.0, 0.62, 0.14],
+  [0.14, 0.96, 0.78],
+  [0.62, 0.24, 1.0],
+  [1.0, 0.36, 0.22],
+];
+function packCityVolBeams(tSec) {
+  let n = 0;
+  const push = (ax, ay, az, w0, bx, by, bz, w1, r, g, b, sc) => {
+    if (n >= MAX_VBEAMS) return;
+    const o = n * VBEAM_FLOATS;
+    vbeamBuf[o] = ax; vbeamBuf[o + 1] = ay; vbeamBuf[o + 2] = az; vbeamBuf[o + 3] = w0;
+    vbeamBuf[o + 4] = bx; vbeamBuf[o + 5] = by; vbeamBuf[o + 6] = bz; vbeamBuf[o + 7] = w1;
+    vbeamBuf[o + 8] = r;  vbeamBuf[o + 9] = g;  vbeamBuf[o + 10] = b; vbeamBuf[o + 11] = sc;
+    n++;
+  };
+  // 1. Active weapon beams (Ion Cannon, Hyper-Railgun, Nuke reentry)
+  const wBeams = weapons.beams;
+  for (let i = 0; i < wBeams.length && n < MAX_VBEAMS; i++) {
+    const bm = wBeams[i];
+    const fade = Math.max(0, 1 - bm.age / Math.max(bm.life, 0.01));
+    const em = (bm.em || 5.0) * fade * 0.65;
+    if (em < 0.05) continue;
+    const r0 = Math.max(0.18, bm.r0 || 0.5);
+    const r1 = Math.max(0.18, bm.r1 || r0);
+    push(bm.a[0], bm.a[1], bm.a[2], r0, bm.e[0], bm.e[1], bm.e[2], r1,
+      bm.col[0] * em, bm.col[1] * em, bm.col[2] * em, 1.5);
+  }
+  // 2. Sweeping megatower searchlights (top 6 tallest buildings)
+  if (scene.lots !== cachedTowersRef || scene.lots.length !== cachedTowersLen) {
+    cachedTowersRef = scene.lots;
+    cachedTowersLen = scene.lots.length;
+    cachedTowers = scene.lots
+      .filter((l) => (l.maxY || l.height || 0) >= 34)
+      .slice()
+      .sort((a, b) => (b.maxY || b.height || 0) - (a.maxY || a.height || 0))
+      .slice(0, 6);
+  }
+  if (cachedTowers && state.view.daytime < 0.7) {
+    for (let i = 0; i < cachedTowers.length && n < MAX_VBEAMS - 8; i++) {
+      const lot = cachedTowers[i];
+      const topY = (lot.maxY || lot.height || 60) + 1.2;
+      const spd = 0.22 + (i % 3) * 0.09;
+      const az = tSec * spd + i * 1.37;
+      const tilt = 0.36 + 0.16 * Math.sin(tSec * (0.31 + i * 0.05) + i);
+      const len = 95.0;
+      const dx = Math.sin(az) * Math.sin(tilt) * len;
+      const dy = Math.cos(tilt) * len;
+      const dz = Math.cos(az) * Math.sin(tilt) * len;
+      const col = SEARCHLIGHT_COLS[i % SEARCHLIGHT_COLS.length];
+      const pwr = 0.58;
+      push(lot.x, topY, lot.z, 0.52, lot.x + dx, topY + dy, lot.z + dz, 4.8,
+        col[0] * pwr, col[1] * pwr, col[2] * pwr, 0.85);
+    }
+  }
+  // 3. Nearest flying spinner volumetric headlight cones
+  const flyers = cityLife.flyers;
+  if (flyers && flyers.length && state.view.daytime < 0.75) {
+    const cx = cam.pos[0], cy = cam.pos[1], cz = cam.pos[2];
+    const near = [];
+    for (let i = 0; i < flyers.length; i++) {
+      const fl = flyers[i];
+      if (!fl.flying) continue;
+      const d2 = (fl.x - cx) ** 2 + (fl.y - cy) ** 2 + (fl.z - cz) ** 2;
+      if (d2 < 175 * 175) near.push([d2, fl]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    const cap = Math.min(near.length, 8);
+    for (let i = 0; i < cap && n < MAX_VBEAMS; i++) {
+      const fl = near[i][1];
+      const sx = Math.sin(fl.yaw), sz = Math.cos(fl.yaw);
+      const ax = fl.x + sx * 2.2, ay = fl.y - 0.15, az = fl.z + sz * 2.2;
+      const len = fl.patrol ? 22.0 : 15.5;
+      const bx = ax + sx * len, by = ay - len * 0.22, bz = az + sz * len;
+      const r = fl.patrol ? 0.18 : 0.95;
+      const g = fl.patrol ? 0.86 : 0.88;
+      const b = fl.patrol ? 1.0 : 0.78;
+      const pwr = fl.patrol ? 0.65 : 0.42;
+      push(ax, ay, az, 0.28, bx, by, bz, fl.patrol ? 2.1 : 1.55,
+        r * pwr, g * pwr, b * pwr, 0.48);
+    }
+  }
+  renderer.setVolBeams(vbeamBuf, n, 1.0);
+}
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
 
@@ -1712,6 +1802,7 @@ function frame(now) {
   U[48] = cur ? cur.max[0] + 0.05 : 0; U[49] = cur ? cur.max[1] + 0.05 : 0; U[50] = cur ? cur.max[2] + 0.05 : 0; U[51] = cur ? cur.color : 0;
   U[52] = pickNdcX; U[53] = pickNdcY; U[54] = nActors; U[55] = 0;
   U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = 0;
+  packCityVolBeams(U[3]);
   renderer.render(U, pickReq);
   requestAnimationFrame(frame);
 }
@@ -1740,6 +1831,10 @@ async function main() {
   $('#rules').value = defaultRules;
   if (!applyRules(defaultRules)) return;
   await loadCustomGrammars(scene.grammar, 'city');
+  const urlZone = new URLSearchParams(location.search).get('zone');
+  if (urlZone && ['mixed', 'industrial', 'downtown'].includes(urlZone)) {
+    state.city.zone = urlZone;
+  }
   buildUI();
   regenerateCity();
   resize();
