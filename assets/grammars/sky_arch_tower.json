@@ -1,0 +1,177 @@
+{
+  "id": "sky_arch_tower",
+  "name": "Twin-Leg Sky Arch",
+  "ruleName": "SkyArchTower",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.4,
+  "preview": {
+    "w": 24,
+    "h": 64,
+    "d": 16,
+    "seed": 108,
+    "themeId": "arcology"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Twin-Leg Arch",
+    "children": [
+      {
+        "id": "sp_v",
+        "type": "split",
+        "name": "Lower Legs + Crown",
+        "axis": "y",
+        "parts": [
+          {
+            "id": "p_legs",
+            "kind": "rel",
+            "size": 1.5,
+            "label": "Split Twin Legs",
+            "children": [
+              {
+                "id": "sp_x",
+                "type": "split",
+                "name": "Left / Void / Right",
+                "axis": "x",
+                "parts": [
+                  {
+                    "id": "legL",
+                    "kind": "rel",
+                    "size": 1,
+                    "label": "Left Tower",
+                    "children": [
+                      {
+                        "id": "sL",
+                        "type": "ruleRef",
+                        "name": "Section",
+                        "target": "Section"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "gap",
+                    "kind": "rel",
+                    "size": 0.9,
+                    "label": "Portal Void",
+                    "children": [
+                      {
+                        "id": "res_portal",
+                        "type": "reserve",
+                        "name": "Portal Clearance",
+                        "tag": "doorway",
+                        "margin": 0,
+                        "rel": true,
+                        "offset": [
+                          0,
+                          0,
+                          -0.2
+                        ],
+                        "size": [
+                          1,
+                          0.6,
+                          1.4
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "legR",
+                    "kind": "rel",
+                    "size": 1,
+                    "label": "Right Tower",
+                    "children": [
+                      {
+                        "id": "sR",
+                        "type": "ruleRef",
+                        "name": "Section",
+                        "target": "Section"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p_bridge",
+            "kind": "rel",
+            "size": 1,
+            "label": "Sky-Span Bridge",
+            "children": [
+              {
+                "id": "br_body",
+                "type": "box",
+                "name": "Glass Sky Span",
+                "mat": "glass",
+                "color": "#0b1824",
+                "windows": "curtain",
+                "win": 1.3,
+                "rel": true,
+                "offset": [
+                  0,
+                  0,
+                  0
+                ],
+                "size": [
+                  1,
+                  1,
+                  1
+                ]
+              },
+              {
+                "id": "br_neo",
+                "type": "neon",
+                "name": "Under-Arch Neon",
+                "color": "neonB",
+                "emit": 4,
+                "light": 18,
+                "lightIntensity": 1.2,
+                "rel": true,
+                "offset": [
+                  0.05,
+                  0,
+                  0.05
+                ],
+                "size": [
+                  0.9,
+                  0.03,
+                  0.9
+                ]
+              },
+              {
+                "id": "br_top",
+                "type": "transform",
+                "name": "Arch Roof",
+                "anchorTop": true,
+                "extrude": 0,
+                "shrink": [
+                  0,
+                  0
+                ],
+                "translate": [
+                  0,
+                  0,
+                  0
+                ],
+                "rotateDeg": 0,
+                "deep": 0,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "cr_ref",
+                    "type": "ruleRef",
+                    "name": "Crown",
+                    "target": "Crown"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "code": "G.rule(\"SkyArchTower\", (s) => {\n  const base = s.h > 0.1 ? s : s.extrude(Math.max(12, s.attr.height || 36));\n  base.group((g) => {\n    g.split(\"y\", [\n      S.rel(1.5, (p) => {\n        p.split(\"x\", [\n          S.rel(1, (p) => {\n            p.to(\"Section\");\n          }),\n          S.rel(0.9, (p) => {\n            p.at(0*p.w, 0*p.h, -0.2*p.d, 1*p.w, 0.6*p.h, 1.4*p.d).reserve(\"doorway\", 0);\n          }),\n          S.rel(1, (p) => {\n            p.to(\"Section\");\n          }),\n        ]);\n      }),\n      S.rel(1, (p) => {\n        p.box(\"glass\", { color: \"#0b1824\", windows: \"curtain\" });\n        p.at(0.05*p.w, 0*p.h, 0.05*p.d, 0.9*p.w, 0.03*p.h, 0.9*p.d).neon((s.attr.neonB || '#05d9e8'), { emit: 4, light: 18 });\n        { const t = p.top(0);\n          t.to(\"Crown\");\n        }\n      }),\n    ]);\n  });\n});"
+}

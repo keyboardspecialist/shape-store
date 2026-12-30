@@ -499,9 +499,21 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   const namePx = Math.round(11 * ts);
   const tagPx = Math.round(9.5 * ts);
   const barScale = vp && vp.splitCount >= 4 ? 0.85 : 1;
+  const isDungeon = !!(ui && ui.isDungeon);
+  const partyList = (ui && ui.players && ui.players.length) ? ui.players : null;
+  const inFogVision = (wx, wz) => {
+    if (!isDungeon || !partyList) return true;
+    for (let i = 0; i < partyList.length; i++) {
+      const pl = partyList[i];
+      const dx = wx - pl.x, dz = wz - pl.z;
+      if (dx * dx + dz * dz <= 17.5 * 17.5) return true;
+    }
+    return false;
+  };
   for (const e of sim.enemies) {
     if (e.dying || e.boss) continue;
     if (!(e.hp < e.maxHp || e.elite || e.leader || e === hoverEnemy)) continue;
+    if (!inFogVision(e.x, e.z)) continue;
     const p = project(e.x, fy + (e.A.by + 1.0) * e.scale + 0.35, e.z);
     if (!inVp(p, 80)) continue;
     const w = Math.round((e.elite ? 64 : e.leader ? 56 : 40) * Math.max(1, ts * 0.92) * barScale);

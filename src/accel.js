@@ -14,12 +14,12 @@ import { PRIM, EMISSIVE } from './grammar.js';
 export const PRIM_FLOATS = 8; // compact 32B geometry: a(center/A, packed flags+f16 round/r), b(half/B, packed yawU16+f16 boundR)
 export const MAT_FLOATS = 8; // material: d, e
 export const MACRO = 8; // must match shader
-export const BAND = 4; // vertical band height for prims in meters; must match shader
+export const BAND = 2; // vertical band height for prims in meters; must match shader
 export const LBAND = 24; // vertical band height for static lights in meters; must match shader
 const BAND_CSG = 0x10000; // any prim in band has op === 1 || op === 2
 const BAND_GLOW = 0x20000; // any prim in band is glowing
 const BAND_HOLO = 0x40000; // any prim in band has mat === 7
-const GLOW_PAD = 1.5; // glowing prims pad vertical bands so their halo isn't cut at band edges
+const GLOW_PAD = 1.25; // glowing prims pad vertical bands so their halo isn't cut at band edges
 export const LIGHT_FLOATS = 8;
 export const MAX_LIGHTS_PER_CELL = 8;
 
@@ -318,7 +318,7 @@ export function buildGrid(prims, lights, cellSize) {
   });
 
   return {
-    primF, matF, lightF, cells, primIdx, lightIdx, cellMaxY,
+    primF, matF, lightF, cells, primIdx, lightIdx, cellMaxY, prims,
     grid: { minX, minZ, cs, nx, nz, maxY },
     stats: { prims: N, lights: lights.length, refs, maxPerCell, cells: nCells, bands: nb, lbands: nlb },
   };

@@ -1,0 +1,161 @@
+{
+  "id": "sub_pipe_manifold",
+  "name": "Overhead Pipe Manifold Rack",
+  "ruleName": "PipeManifoldRack",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 14,
+    "h": 5,
+    "d": 4,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Pipe Manifold Rack",
+    "children": [
+      {
+        "id": "gantry_l",
+        "type": "box",
+        "name": "Left Steel Portal",
+        "mat": "metal",
+        "color": "#3d424a",
+        "pattern": "hazard",
+        "rel": true,
+        "offset": [0.06, 0, 0.12],
+        "size": [0.04, 0.92, 0.76]
+      },
+      {
+        "id": "gantry_r",
+        "type": "box",
+        "name": "Right Steel Portal",
+        "mat": "metal",
+        "color": "#3d424a",
+        "pattern": "hazard",
+        "rel": true,
+        "offset": [0.9, 0, 0.12],
+        "size": [0.04, 0.92, 0.76]
+      },
+      {
+        "id": "beam_top",
+        "type": "box",
+        "name": "Upper Pipe Tray",
+        "mat": "metal",
+        "color": "#2f353d",
+        "pattern": "corrugated",
+        "rel": true,
+        "offset": [0.02, 0.56, 0.18],
+        "size": [0.96, 0.08, 0.64]
+      },
+      {
+        "id": "pipe_main",
+        "type": "cyl",
+        "name": "Main Crude Pipe",
+        "axis": "x",
+        "mat": "metal",
+        "color": "#6b5042",
+        "pattern": "rust",
+        "blendK": 0.14,
+        "rel": true,
+        "offset": [0, 0.68, 0.24],
+        "size": [1, 0.18, 0.22]
+      },
+      {
+        "id": "pipe_sec",
+        "type": "cyl",
+        "name": "High-Pressure Steam Pipe",
+        "axis": "x",
+        "mat": "metal",
+        "color": "#58626e",
+        "pattern": "ribbed",
+        "blendK": 0.12,
+        "rel": true,
+        "offset": [0, 0.7, 0.56],
+        "size": [1, 0.14, 0.18]
+      },
+      {
+        "id": "pipe_bot",
+        "type": "cyl",
+        "name": "Return Coolant Pipe",
+        "axis": "x",
+        "mat": "metal",
+        "color": "#45555a",
+        "pattern": "panels",
+        "rel": true,
+        "offset": [0, 0.36, 0.42],
+        "size": [1, 0.12, 0.14]
+      },
+      {
+        "id": "flange_mid",
+        "type": "box",
+        "name": "Mid Valve Collar",
+        "mat": "metal",
+        "color": "#2b3038",
+        "pattern": "panels",
+        "blendK": 0.12,
+        "rel": true,
+        "offset": [0.46, 0.58, 0.16],
+        "size": [0.08, 0.34, 0.68]
+      },
+      {
+        "id": "brace_a",
+        "type": "seg",
+        "name": "Diagonal Truss A",
+        "a": [0.08, 0.1, 0.2],
+        "b": [0.48, 0.58, 0.2],
+        "rel": true,
+        "r": 0.08,
+        "mat": "metal",
+        "color": "#404650"
+      },
+      {
+        "id": "brace_b",
+        "type": "seg",
+        "name": "Diagonal Truss B",
+        "a": [0.92, 0.1, 0.8],
+        "b": [0.52, 0.58, 0.8],
+        "rel": true,
+        "r": 0.08,
+        "mat": "metal",
+        "color": "#404650"
+      },
+      {
+        "id": "valve_glow",
+        "type": "neon",
+        "name": "Pressure Telemetry Bar",
+        "color": "#ff9e00",
+        "emit": 3.8,
+        "light": 10,
+        "lightIntensity": 0.75,
+        "rel": true,
+        "offset": [0.44, 0.92, 0.42],
+        "size": [0.12, 0.05, 0.16]
+      },
+      {
+        "id": "sk_l",
+        "type": "socket",
+        "name": "Pipe In Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port,pipe_rack",
+        "rel": true,
+        "at": [0.0, 0.76, 0.36],
+        "yawDeg": 180
+      },
+      {
+        "id": "sk_r",
+        "type": "socket",
+        "name": "Pipe Out Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port,pipe_rack",
+        "rel": true,
+        "at": [1.0, 0.76, 0.36],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

@@ -26,7 +26,7 @@ export function buildRoyaleArena(seed, cityGrammar, levelGrammar) {
     sidewalk: ROYALE.sidewalk,
     density: 0.76,
     heightScale: 0.34,
-  }, cityGrammar.types);
+  }, cityGrammar.types, cityGrammar.typeWeights);
 
   // Clear the central combat plaza and keep outer perimeter streets open for flanking
   lots = lots.filter((l) => {

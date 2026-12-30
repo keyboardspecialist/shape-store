@@ -9,8 +9,9 @@ import { drawOverlay, drawSplitChrome, renderSplitPane, updateHud, renderInvento
 import { CLASSES, CLASS_IDS, SKILL_SLOTS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor, abilityId, equipAbility } from './classes.js';
 import { loadRoster, upsertRosterHeroes, deleteRosterHero, ensureHeroMeta, randomHandle } from './roster.js';
 import { generateLayout, VOID } from './layout.js';
-import { planCampaign, layoutParams, THEME_BY_ID } from './themes.js';
+import { planCampaign, layoutParams, THEMES, THEME_BY_ID } from './themes.js';
 import { installLevelRules, LV } from './rules.js';
+import { loadCustomGrammars } from '../grammar_components.js';
 import { buildLevel, viewYaw } from './build.js';
 import { levelNav } from './nav.js';
 import { buildHub, loadCityGrammar, getCityGrammar, HUB } from './hub.js';
@@ -23,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.18';
+const BUILD_VERSION = 'v0.9.19';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -31,8 +32,8 @@ const PLAYER_R = 0.35, RUN = 6.5;
 const load = (k, d) => { try { return Object.assign({}, d, JSON.parse(localStorage.getItem(k) || 'null') || {}); } catch (e) { return Object.assign({}, d); } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } };
 const opts = load(OPT_KEY, {
-  resScale: 0.75, cutaway: true, showPath: false, minimap: true, mapMode: null, mapAlpha: 0.42, rain: true,
-  lighting: matchMedia('(pointer: coarse)').matches ? 1 : 2,
+  resScale: 0.75, autoRes: false, cutaway: true, showPath: false, minimap: true, mapMode: null, mapAlpha: 0.42, rain: true,
+  lighting: matchMedia('(pointer: coarse)').matches ? 1 : 3,
   textScale: 1,
   cursorStyle: 'reticle',
   cursorSize: 32,
@@ -215,7 +216,7 @@ let renderer = null;
 // ------------------------------------------------------------------ worlds
 function setWorld(w) {
   game.world = w;
-  w.grid = buildGrid(w.prims, w.lights, 3);
+  w.grid = buildGrid(w.prims, w.lights, 2);
   renderer.setScene(w.grid);
   if (game.sim && game.sim.nCraters) game.sim.craterDirty = true;
   actorsDirty = true;
@@ -229,6 +230,7 @@ function setWorld(w) {
   }
 }
 function enterHub(spawn) {
+  disableFogOfWar();
   closeAllPersonalMenus();
   const h = buildHub(game.seed, grammar);
   setWorld({
@@ -268,6 +270,7 @@ function enterLevel(i, savedPartySize) {
   game.levelScaleTag = lp.scaleTag || 'standard';
   game.layout = generateLayout(game.level.seed, lp);
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
+  resetFogOfWar(game.layout);
   game.mode = 'level';
   document.body.classList.remove('royale', 'arcade');
   hideRoyaleHud();
@@ -381,6 +384,7 @@ function enterArcadeFloor(i, carry) {
   lp.H = Math.min(lp.H, 48 + (lpSize - 1) * 5);
   game.layout = generateLayout(game.level.seed, lp);
   game.explored = new Uint8Array(game.layout.W * game.layout.H);
+  resetFogOfWar(game.layout);
   game.mode = 'arcade';
   document.body.classList.remove('royale');
   document.body.classList.add('arcade');
@@ -424,6 +428,7 @@ function startArcade(classes) {
   transition(() => enterArcadeFloor(0, { floor: 1, score: 0, kills: 0, bestCombo: 0 }));
 }
 function enterRoyale(seed) {
+  disableFogOfWar();
   closeAllPersonalMenus();
   game.seed = (seed || ((Math.random() * 1e9) >>> 0)) >>> 0;
   const cg = getCityGrammar();
@@ -2178,6 +2183,7 @@ function syncOptions() {
   opts.difficulty = dVal;
   if ($('#optDiff')) { $('#optDiff').value = dVal.toFixed(1); $('#optDiffVal').textContent = diffLabel(dVal); }
   $('#optRes').value = String(opts.resScale);
+  if ($('#optAutoRes')) $('#optAutoRes').checked = opts.autoRes === true;
   $('#optLight').value = String(opts.lighting);
   $('#optText').value = String(opts.textScale || 1);
   $('#optCut').checked = opts.cutaway;
@@ -2309,7 +2315,8 @@ function bindMenus() {
       if (game.sim) game.sim.setDifficulty(v);
     };
   }
-  $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; store(OPT_KEY, opts); resize(); };
+  $('#optRes').onchange = (e) => { opts.resScale = +e.target.value; dynResScale = opts.resScale; store(OPT_KEY, opts); resize(); };
+  if ($('#optAutoRes')) $('#optAutoRes').onchange = (e) => { opts.autoRes = e.target.checked; dynResScale = opts.resScale; ewmaDt = 1 / 60; lastDynAdj = 0; store(OPT_KEY, opts); resize(); };
   $('#optLight').onchange = (e) => { opts.lighting = +e.target.value; store(OPT_KEY, opts); resize(); };
   $('#optText').onchange = (e) => { opts.textScale = +e.target.value; store(OPT_KEY, opts); applyDisplayOpts(); };
   $('#optCut').onchange = (e) => { opts.cutaway = e.target.checked; store(OPT_KEY, opts); if (game.mode === 'level') rebuildLevel(); };
@@ -2609,6 +2616,7 @@ function startGame(seed, deepest, levelIndex, clsOrClasses, savedLevelPartySize)
 }
 // the title screen shows the hub behind the menu
 function enterHubBackdrop() {
+  disableFogOfWar();
   const h = buildHub(game.seed, grammar);
   setWorld({ kind: 'hub', prims: h.prims, lights: h.lights, nav: h.nav, floorY: 0, interact: [], hub: h });
   game.level = null; game.layout = null;
@@ -4010,6 +4018,24 @@ function updatePlayer(dt, now, p0Pad) {
   const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
   player.speed += (target - player.speed) * (1 - Math.exp(-dt * 12));
 }
+// 3D GPU Fog-of-War bitmask (128x128 tiles, synced to dynBuf whenever new tiles are explored)
+const fowBits = new Uint32Array(512);
+function resetFogOfWar(L) {
+  fowBits.fill(0);
+  if (renderer && renderer.setFogOfWar && L) {
+    renderer.setFogOfWar(fowBits, Math.min(128, L.W), Math.min(128, L.H), LV.T);
+  }
+}
+function disableFogOfWar() {
+  fowBits.fill(0);
+  if (renderer && renderer.setFogOfWar) renderer.setFogOfWar(null, 0, 0, 0);
+}
+function stampFowBit(x, z) {
+  if (x < 0 || z < 0 || x >= 128 || z >= 128) return;
+  const bit = (z << 7) | x;
+  fowBits[bit >> 5] = (fowBits[bit >> 5] | (1 << (bit & 31))) >>> 0;
+}
+
 // reveal the map around all active players
 function revealAround() {
   if (game.mode === 'level' || game.mode === 'arcade') {
@@ -4017,20 +4043,24 @@ function revealAround() {
     let revealed = null;
     for (const pl of players) {
       const cx = Math.floor(pl.x / T), cz = Math.floor(pl.z / T);
-      for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
+      for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
         const x = cx + dx, z = cz + dz;
-        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 17) {
+        if (x >= 0 && z >= 0 && x < L.W && z < L.H && dx * dx + dz * dz <= 22) {
           const idx = z * L.W + x;
           if (!game.explored[idx]) {
             game.explored[idx] = 1;
+            stampFowBit(x, z);
             if (!revealed) revealed = [];
             revealed.push(x, z);
           }
         }
       }
     }
-    if (revealed && mapCacheMeta.valid && mapCacheMeta.mode === 'level' && mapCacheMeta.layoutRef === L) {
-      stampLevelMapTiles(L, revealed);
+    if (revealed) {
+      if (renderer && renderer.setFogOfWar) renderer.setFogOfWar(fowBits, Math.min(128, L.W), Math.min(128, L.H), T);
+      if (mapCacheMeta.valid && mapCacheMeta.mode === 'level' && mapCacheMeta.layoutRef === L) {
+        stampLevelMapTiles(L, revealed);
+      }
     }
   }
 }
@@ -4450,15 +4480,21 @@ function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {
   arr[o + 4] = pl.yaw; arr[o + 5] = pl.phase; arr[o + 6] = downed ? 0 : pl.speed; arr[o + 7] = 1;
   writeGearData(arr, o + 8, h, st ? st.swing : 0);
 }
+let dynResScale = opts.resScale || 0.75;
+let curCanvasDpr = 1;
+let ewmaDt = 1 / 60;
+let lastDynAdj = 0;
 function resize() {
-  // the canvas is full resolution; the renderer marches a fraction of it and upscales sharply
-  const maxDpr = (opts.resScale || 0.75) <= 0.75 ? 1 : 1.5;
-  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+  // Always render the final upscaled canvas + 2D HUD at full native Retina DPR (up to 2x)
+  // while raymarching strictly at CSS * effScale (zero extra raymarch pixels, much sharper on M1 Retina!)
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  curCanvasDpr = dpr;
   canvasCssW = canvas.clientWidth || window.innerWidth || 1;
   canvasCssH = canvas.clientHeight || window.innerHeight || 1;
   canvas.width = Math.max(64, Math.floor(canvasCssW * dpr));
   canvas.height = Math.max(64, Math.floor(canvasCssH * dpr));
-  if (renderer) { renderer.setRenderScale(opts.resScale / dpr); renderer.setQuality(opts.lighting); }
+  const effScale = opts.autoRes === true ? Math.min(opts.resScale, dynResScale) : opts.resScale;
+  if (renderer) { renderer.setRenderScale(effScale / dpr); renderer.setQuality(opts.lighting); }
   fxCanvas.width = Math.floor((fxCanvas.clientWidth || canvasCssW) * dpr);
   fxCanvas.height = Math.floor((fxCanvas.clientHeight || canvasCssH) * dpr);
   fxCanvas._dpr = dpr;
@@ -4482,7 +4518,29 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   fpsAcc += dt; fpsN++;
-  if (fpsAcc > 0.5) { if (fpsEl) fpsEl.textContent = `${(fpsN / fpsAcc).toFixed(0)} fps`; fpsAcc = 0; fpsN = 0; }
+  if (opts.autoRes === true && renderer && isGameplayMode() && !game.menu && !busy) {
+    ewmaDt = ewmaDt * 0.86 + dt * 0.14;
+    if (now - lastDynAdj > 500) {
+      const targetMax = opts.resScale || 0.75;
+      if (ewmaDt > 0.0190 && dynResScale > 0.42) {
+        dynResScale = Math.max(0.42, +(dynResScale - 0.05).toFixed(2));
+        renderer.setRenderScale(dynResScale / curCanvasDpr);
+        lastDynAdj = now;
+      } else if (ewmaDt < 0.0172 && dynResScale < targetMax && now - lastDynAdj > 2000) {
+        dynResScale = Math.min(targetMax, +(dynResScale + 0.03).toFixed(2));
+        renderer.setRenderScale(dynResScale / curCanvasDpr);
+        lastDynAdj = now;
+      }
+    }
+  }
+  if (fpsAcc > 0.5) {
+    if (fpsEl) {
+      const fpsStr = `${(fpsN / fpsAcc).toFixed(0)} fps`;
+      fpsEl.textContent = (opts.autoRes === true && dynResScale < (opts.resScale || 0.75) - 0.01)
+        ? `${fpsStr} · ${dynResScale.toFixed(2)}×` : fpsStr;
+    }
+    fpsAcc = 0; fpsN = 0;
+  }
   if (!game.world) { requestAnimationFrame(frame); return; }
   const playing = isGameplayMode() && !game.menu && !busy;
   const splitNow = isSplitRendering();
@@ -4539,9 +4597,11 @@ function frame(now) {
   drawMinimap();
   let nActors = 0;
   const needActorUpload = playing || actorsDirty;
+  const isDungeonNow = !!(game.world && game.world.kind === 'level');
+  _hudExtra.isDungeon = isDungeonNow;
   if (sim && isGameplayMode()) {
     if (needActorUpload) {
-      nActors = sim.pack(players);
+      nActors = sim.pack(players, isDungeonNow);
       lastPackedActors = nActors;
       renderer.setActors(sim.buf, nActors, sim.lightBuf, sim.nLights);
     } else {
@@ -4616,6 +4676,8 @@ function frame(now) {
             padRadius: PAD_AIM_MAX,
             padAiming: !!(pl.padAim && pl.padAim.aiming),
             party: partyUi,
+            players,
+            isDungeon: isDungeonNow,
             padAims,
             viewport: {
               x: vp.x, y: vp.y, w: vp.w, h: vp.h,
@@ -4655,6 +4717,8 @@ function frame(now) {
         padRadius: PAD_AIM_MAX,
         padAiming: padAim.aiming,
         party: partyUi,
+        players,
+        isDungeon: isDungeonNow,
       });
       fxWasEmpty = false;
     } else {
@@ -4766,12 +4830,12 @@ function frame(now) {
   U[8] = right[0]; U[9] = right[1]; U[10] = right[2]; U[11] = canvas.width / canvas.height;
   U[12] = up[0]; U[13] = up[1]; U[14] = up[2]; U[15] = 0;
   U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
-  U[20] = g.nx; U[21] = g.nz; U[22] = -1; U[23] = 1;
+  U[20] = g.nx; U[21] = g.nz; U[22] = -1; U[23] = opts.reflections === false ? 0 : 1;
   U[24] = canvas.width; U[25] = canvas.height; U[26] = isLevel ? look.fog * 0.35 : 0.0022; U[27] = isLevel ? look.glow : 0.035;
   U[28] = isLevel ? -1 : P; U[29] = cityCfg.street; U[30] = cityCfg.sidewalk; U[31] = isLevel ? 1 : 0.8;
   U[32] = 0; U[33] = 0; U[34] = 0; U[35] = 0;
   U[36] = 1; U[37] = 0; U[38] = 0; U[39] = 1;
-  U[40] = isLevel ? look.exposure : 1.3; U[41] = 200; U[42] = !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0; U[43] = 0;
+  U[40] = isLevel ? look.exposure : 1.3; U[41] = opts.maxSteps || (isLevel ? 56 : 140); U[42] = !isLevel && opts.rain && game.mode !== 'boot' ? 1 : 0; U[43] = opts.debug || 0;
   U[44] = dest ? dest[0] - 0.35 : 0; U[45] = fy + 0.02; U[46] = dest ? dest[1] - 0.35 : 0; U[47] = dest ? 1 : 0;
   U[48] = dest ? dest[0] + 0.35 : 0; U[49] = fy + 0.08; U[50] = dest ? dest[1] + 0.35 : 0; U[51] = 0;
   U[52] = 0; U[53] = 0; U[54] = nActors; U[55] = 0;
@@ -4816,7 +4880,10 @@ async function main() {
     $('#fatal').style.display = 'block'; $('#fatal').textContent = 'SHAPE//DESCENT needs WebGPU (Chrome, Edge or Safari).\n\n' + e.message; console.error(e); return;
   }
   rigRuntime.load(renderer.volumeAtlas, renderer.textureAtlas);
-  await loadCityGrammar();
+  await Promise.all([
+    loadCityGrammar(),
+    loadCustomGrammars(grammar, 'level', THEMES),
+  ]);
   bindMenus();
   bindTouchUI();
   if (matchMedia('(pointer: coarse)').matches) setTouch(true);

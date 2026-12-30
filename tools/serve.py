@@ -22,6 +22,8 @@ SDF_DIR = os.path.join(ROOT, "assets", "sdf")
 SDF_INDEX = os.path.join(SDF_DIR, "index.json")
 TEX_DIR = os.path.join(ROOT, "assets", "textures")
 TEX_INDEX = os.path.join(TEX_DIR, "index.json")
+GRAMMAR_DIR = os.path.join(ROOT, "assets", "grammars")
+GRAMMAR_INDEX = os.path.join(GRAMMAR_DIR, "index.json")
 BACKUP_DIR = os.path.join(ROOT, "assets", ".studio_backup")
 DEFAULT_SA3_URL = "http://127.0.0.1:8188"
 SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_\- ]{1,64}$")
@@ -135,6 +137,44 @@ def rebuild_textures_index():
     return texs
 
 
+def list_grammars():
+    os.makedirs(GRAMMAR_DIR, exist_ok=True)
+    items = []
+    for fn in sorted(os.listdir(GRAMMAR_DIR)):
+        if not fn.endswith(".json") or fn == "index.json":
+            continue
+        fp = os.path.join(GRAMMAR_DIR, fn)
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                items.append(json.load(f))
+        except Exception:
+            pass
+    return items
+
+
+def rebuild_grammars_index():
+    items = list_grammars()
+    idx = [
+        {
+            "id": g.get("id"),
+            "name": g.get("name") or g.get("id"),
+            "ruleName": g.get("ruleName") or g.get("id"),
+            "domain": g.get("domain") or "city",
+            "mode": g.get("mode") or "visual",
+            "enabled": bool(g.get("enabled", True)),
+            "themes": g.get("themes") or [],
+            "slotKind": g.get("slotKind") or "wall",
+            "file": f"assets/grammars/{g.get('id')}.json",
+        }
+        for g in items if g.get("id")
+    ]
+    tmp = GRAMMAR_INDEX + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "grammars": idx}, f, indent=2)
+    os.replace(tmp, GRAMMAR_INDEX)
+    return items
+
+
 def load_manifest():
     if os.path.exists(MANIFEST_PATH):
         with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
@@ -232,6 +272,9 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/textures":
             return self._send_json(200, {"textures": list_textures()})
+
+        if parsed.path == "/api/grammars":
+            return self._send_json(200, {"grammars": list_grammars()})
 
         if parsed.path == "/api/sa3/health":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -518,6 +561,55 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
                 os.replace(tmp, fp)
                 texs = rebuild_textures_index()
                 return self._send_json(200, {"ok": True, "id": tid, "file": f"assets/textures/{tid}{ext}", "size": len(raw), "textures": texs})
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+
+        if parsed.path == "/api/textures/delete":
+            try:
+                req = json.loads(self._read_body() or b"{}")
+                tid = str(req.get("id", "")).strip()
+                if not tid or not re.match(r"^[a-zA-Z0-9_\-]{1,64}$", tid):
+                    return self._send_json(400, {"error": "Invalid texture id"})
+                os.makedirs(TEX_DIR, exist_ok=True)
+                for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                    fp = os.path.join(TEX_DIR, f"{tid}{ext}")
+                    if os.path.exists(fp):
+                        shutil.move(fp, backup_path_for("tex", tid, ext))
+                texs = rebuild_textures_index()
+                return self._send_json(200, {"ok": True, "textures": texs})
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+
+        if parsed.path == "/api/grammars/save":
+            try:
+                comp = json.loads(self._read_body() or b"{}")
+                gid = str(comp.get("id", "")).strip()
+                if not gid or not re.match(r"^[a-zA-Z0-9_\-]{1,64}$", gid):
+                    return self._send_json(400, {"error": "Invalid grammar id (use letters, digits, _ or -)"})
+                os.makedirs(GRAMMAR_DIR, exist_ok=True)
+                fp = os.path.join(GRAMMAR_DIR, f"{gid}.json")
+                if os.path.exists(fp):
+                    shutil.copy2(fp, backup_path_for("grammar", gid, ".json"))
+                tmp = fp + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(comp, f, indent=2)
+                os.replace(tmp, fp)
+                items = rebuild_grammars_index()
+                return self._send_json(200, {"ok": True, "grammar": comp, "grammars": items})
+            except Exception as e:
+                return self._send_json(500, {"error": str(e)})
+
+        if parsed.path == "/api/grammars/delete":
+            try:
+                req = json.loads(self._read_body() or b"{}")
+                gid = str(req.get("id", "")).strip()
+                if not gid or not re.match(r"^[a-zA-Z0-9_\-]{1,64}$", gid):
+                    return self._send_json(400, {"error": "Invalid grammar id"})
+                fp = os.path.join(GRAMMAR_DIR, f"{gid}.json")
+                if os.path.exists(fp):
+                    shutil.move(fp, backup_path_for("grammar", gid, ".json"))
+                items = rebuild_grammars_index()
+                return self._send_json(200, {"ok": True, "grammars": items})
             except Exception as e:
                 return self._send_json(500, {"error": str(e)})
 

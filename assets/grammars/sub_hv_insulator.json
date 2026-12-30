@@ -1,0 +1,138 @@
+{
+  "id": "sub_hv_insulator",
+  "name": "High-Voltage Insulator Array",
+  "ruleName": "HVInsulatorArray",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 8,
+    "h": 4.2,
+    "d": 2.4,
+    "seed": 42,
+    "themeId": "vault"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "HV Insulator Crossarm",
+    "children": [
+      {
+        "id": "arm",
+        "type": "box",
+        "name": "Steel Gantry Crossarm",
+        "mat": "metal",
+        "color": "#3c434e",
+        "pattern": "panels",
+        "rel": true,
+        "offset": [0.04, 0.34, 0.38],
+        "size": [0.92, 0.12, 0.24]
+      },
+      {
+        "id": "ins_l",
+        "type": "cyl",
+        "name": "Ceramic Stack L",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#7b8a98",
+        "pattern": "ceramic",
+        "blendK": 0.08,
+        "rel": true,
+        "offset": [0.12, 0.44, 0.34],
+        "size": [0.09, 0.42, 0.32]
+      },
+      {
+        "id": "ins_m",
+        "type": "cyl",
+        "name": "Ceramic Stack M",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#7b8a98",
+        "pattern": "ceramic",
+        "blendK": 0.08,
+        "rel": true,
+        "offset": [0.46, 0.44, 0.34],
+        "size": [0.09, 0.42, 0.32]
+      },
+      {
+        "id": "ins_r",
+        "type": "cyl",
+        "name": "Ceramic Stack R",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#7b8a98",
+        "pattern": "ceramic",
+        "blendK": 0.08,
+        "rel": true,
+        "offset": [0.8, 0.44, 0.34],
+        "size": [0.09, 0.42, 0.32]
+      },
+      {
+        "id": "arc_l",
+        "type": "sphere",
+        "name": "Corona Tip L",
+        "mat": "neon",
+        "color": "#05d9e8",
+        "emit": 5.2,
+        "rel": true,
+        "offset": [0.13, 0.84, 0.42],
+        "size": [0.06, 0.1, 0.16]
+      },
+      {
+        "id": "arc_m",
+        "type": "sphere",
+        "name": "Corona Tip M",
+        "mat": "neon",
+        "color": "#05d9e8",
+        "emit": 5.2,
+        "rel": true,
+        "offset": [0.47, 0.84, 0.42],
+        "size": [0.06, 0.1, 0.16]
+      },
+      {
+        "id": "arc_r",
+        "type": "sphere",
+        "name": "Corona Tip R",
+        "mat": "neon",
+        "color": "#05d9e8",
+        "emit": 5.2,
+        "rel": true,
+        "offset": [0.81, 0.84, 0.42],
+        "size": [0.06, 0.1, 0.16]
+      },
+      {
+        "id": "bus_bar",
+        "type": "seg",
+        "name": "HV Busbar Jumper",
+        "a": [0.16, 0.89, 0.5],
+        "b": [0.84, 0.89, 0.5],
+        "rel": true,
+        "r": 0.06,
+        "mat": "metal",
+        "color": "#8b98a8"
+      },
+      {
+        "id": "hv_light",
+        "type": "light",
+        "name": "Corona Glow",
+        "color": "#05d9e8",
+        "radius": 12,
+        "intensity": 0.9,
+        "rel": true,
+        "at": [0.5, 0.92, 0.5]
+      },
+      {
+        "id": "sk_hv",
+        "type": "socket",
+        "name": "HV Powerline Port",
+        "socketName": "power_line",
+        "tags": "power_line,hv_insulator",
+        "rel": true,
+        "at": [0.5, 0.9, 0.5],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

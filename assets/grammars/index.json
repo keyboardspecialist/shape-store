@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "grammars": [
+    {
+      "id": "cryo_core",
+      "name": "Cryo Data Core (Centerpiece)",
+      "ruleName": "CryoCore",
+      "domain": "level_prop",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [
+        "vault",
+        "arcology",
+        "chapel"
+      ],
+      "slotKind": "center",
+      "file": "assets/grammars/cryo_core.json"
+    },
+    {
+      "id": "cyber_pagoda",
+      "name": "Neon Cyber Pagoda",
+      "ruleName": "CyberPagoda",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/cyber_pagoda.json"
+    },
+    {
+      "id": "drone_dock",
+      "name": "Alley Drone Recharge Dock",
+      "ruleName": "DroneDock",
+      "domain": "level_prop",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [
+        "vault",
+        "slums",
+        "arcology",
+        "foundry"
+      ],
+      "slotKind": "wall",
+      "file": "assets/grammars/drone_dock.json"
+    },
+    {
+      "id": "ind_cooling_towers",
+      "name": "Twin Industrial Cooling Towers",
+      "ruleName": "CoolingTowerPair",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_cooling_towers.json"
+    },
+    {
+      "id": "ind_grid_pylon",
+      "name": "HV Transmission Pylon Tower",
+      "ruleName": "GridRelayTower",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_grid_pylon.json"
+    },
+    {
+      "id": "ind_power_substation",
+      "name": "HV Electrical Grid Substation",
+      "ruleName": "PowerSubstation",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_power_substation.json"
+    },
+    {
+      "id": "ind_refinery_cracker",
+      "name": "Petrochemical Cracking Tower",
+      "ruleName": "RefineryCracker",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_refinery_cracker.json"
+    },
+    {
+      "id": "ind_tank_farm",
+      "name": "Chemical Tank Farm & Pipe Hub",
+      "ruleName": "ChemTankFarm",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_tank_farm.json"
+    },
+    {
+      "id": "ind_turbine_hall",
+      "name": "Heavy Generator Turbine Hall",
+      "ruleName": "PowerTurbineHall",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/ind_turbine_hall.json"
+    },
+    {
+      "id": "lvl_hv_transformer",
+      "name": "HV Grid Transformer Unit",
+      "ruleName": "HVGridCabinet",
+      "domain": "level_prop",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [
+        "refinery",
+        "foundry",
+        "vault"
+      ],
+      "slotKind": "wall",
+      "file": "assets/grammars/lvl_hv_transformer.json"
+    },
+    {
+      "id": "lvl_pipe_scrubber",
+      "name": "Refinery Pressure Scrubber",
+      "ruleName": "RefineryScrubber",
+      "domain": "level_prop",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [
+        "refinery",
+        "foundry",
+        "drains"
+      ],
+      "slotKind": "center",
+      "file": "assets/grammars/lvl_pipe_scrubber.json"
+    },
+    {
+      "id": "sky_arch_tower",
+      "name": "Twin-Leg Sky Arch",
+      "ruleName": "SkyArchTower",
+      "domain": "city",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sky_arch_tower.json"
+    },
+    {
+      "id": "sub_conduit_node",
+      "name": "Conduit & Pipe Junction",
+      "ruleName": "ConduitJunction",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_conduit_node.json"
+    },
+    {
+      "id": "sub_flare_stack",
+      "name": "Refinery Flare Stack Crown",
+      "ruleName": "RefineryFlareStack",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_flare_stack.json"
+    },
+    {
+      "id": "sub_holo_sign_rig",
+      "name": "Holo-Billboard Truss Rig",
+      "ruleName": "HoloSignRig",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_holo_sign_rig.json"
+    },
+    {
+      "id": "sub_hv_insulator",
+      "name": "High-Voltage Insulator Array",
+      "ruleName": "HVInsulatorArray",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_hv_insulator.json"
+    },
+    {
+      "id": "sub_neon_balcony",
+      "name": "Alley-Safe Neon Balcony",
+      "ruleName": "NeonBalconyBay",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_neon_balcony.json"
+    },
+    {
+      "id": "sub_pipe_manifold",
+      "name": "Overhead Pipe Manifold Rack",
+      "ruleName": "PipeManifoldRack",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_pipe_manifold.json"
+    },
+    {
+      "id": "sub_roof_spire",
+      "name": "Rooftop Spire & Mech Crown",
+      "ruleName": "RoofSpireCrown",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_roof_spire.json"
+    },
+    {
+      "id": "sub_sphere_tanks",
+      "name": "Welded Pressure Tank Cluster",
+      "ruleName": "SphereTankCluster",
+      "domain": "subrule",
+      "mode": "visual",
+      "enabled": true,
+      "themes": [],
+      "slotKind": "wall",
+      "file": "assets/grammars/sub_sphere_tanks.json"
+    }
+  ]
+}

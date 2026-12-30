@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SHAPE//TEX — WebGPU Procedural Seamless Texture Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2305070e'/%3E%3Crect x='5' y='5' width='10' height='10' fill='none' stroke='%2305d9e8' stroke-width='2'/%3E%3Crect x='17' y='17' width='10' height='10' fill='none' stroke='%2305d9e8' stroke-width='2'/%3E%3Crect x='17' y='5' width='10' height='10' fill='%23ff2a6d' fill-opacity='0.35' stroke='%23ff2a6d' stroke-width='1.8'/%3E%3Crect x='5' y='17' width='10' height='10' fill='%2339ff8a' fill-opacity='0.25' stroke='%2339ff8a' stroke-width='1.8'/%3E%3C/svg%3E" />
+<script>
+  (function () {
+    var h = location.hostname;
+    var ok = location.protocol === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '::1' ||
+      /^(10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /\.(local|ts\.net)$/.test(h);
+    if (!ok) {
+      document.documentElement.innerHTML = '<body style="background:#05070e;color:#ff2a6d;font-family:monospace;display:grid;place-items:center;height:100vh;margin:0;text-align:center;"><div><h2>SHAPE//TEX — Local Dev Only</h2><p style="color:#7c92b0;">Studio tools are disabled on deployed builds.</p></div></body>';
+      throw new Error('SHAPE//TEX is local-only');
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: #0a0f1c;
+    --panel2: #0e1526;
+    --line: #1b2840;
+    --line2: #283c5e;
+    --fg: #e2ecf8;
+    --dim: #7c92b0;
+    --cyan: #05d9e8;
+    --hot: #ff2a6d;
+    --gold: #ffd02a;
+    --green: #39ff8a;
+    --violet: #a855f7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--mono); font-size: 12px;
+    user-select: none;
+  }
+
+  /* Top Navigation Bar */
+  .topbar {
+    height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; background: #070b16; border-bottom: 1px solid var(--line);
+    gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand h1 {
+    margin: 0; font-size: 14px; letter-spacing: 0.14em; white-space: nowrap;
+    background: linear-gradient(90deg, var(--cyan), var(--hot));
+    -webkit-background-clip: text; color: transparent; font-weight: 800;
+  }
+  .brand .sub { color: var(--dim); font-size: 10px; letter-spacing: 0.08em; white-space: nowrap; }
+  @media (max-width: 1500px) { .brand .sub { display: none; } }
+  .nav-links { display: flex; gap: 5px; margin-left: 4px; white-space: nowrap; }
+  .nav-links a {
+    color: var(--dim); text-decoration: none; font-size: 11px;
+    padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px;
+    transition: border-color 0.12s, color 0.12s;
+  }
+  .nav-links a:hover { color: var(--cyan); border-color: var(--cyan); }
+
+  .mode-tabs {
+    display: flex; gap: 3px; background: #04070f; padding: 3px;
+    border-radius: 6px; border: 1px solid var(--line); white-space: nowrap;
+  }
+  .mode-btn {
+    background: transparent; color: var(--dim); border: none; border-radius: 4px;
+    padding: 4px 10px; font-family: inherit; font-size: 11px; font-weight: 700;
+    cursor: pointer; letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .mode-btn.active { background: rgba(5,217,232,0.16); color: var(--cyan); }
+
+  .top-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+  .btn {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 5px; padding: 5px 9px; font-family: inherit; font-size: 11px;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: border-color 0.12s, background 0.12s, color 0.12s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--cyan); color: #fff; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary { background: rgba(5,217,232,0.14); border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+  .btn.hot { background: rgba(255,42,109,0.14); border-color: var(--hot); color: #ff8fb3; font-weight: 700; }
+  .btn.green { background: rgba(57,255,138,0.14); border-color: var(--green); color: var(--green); font-weight: 700; }
+  .btn.gold { background: rgba(255,208,42,0.12); border-color: var(--gold); color: var(--gold); font-weight: 700; }
+  .btn.active { background: rgba(5,217,232,0.22); border-color: var(--cyan); color: var(--cyan); }
+  .btn.sm { padding: 3px 7px; font-size: 10px; }
+
+  /* Main 3-Column Studio Grid */
+  .layout {
+    display: grid; grid-template-columns: 268px 1fr 324px;
+    height: calc(100vh - 46px);
+  }
+  @media (max-width: 1320px) {
+    .layout { grid-template-columns: 244px 1fr 300px; }
+  }
+
+  /* Left Sidebar: Presets + Texture Library */
+  .sidebar {
+    background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sec-head {
+    padding: 7px 10px; background: #080d19; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan);
+    text-transform: uppercase; flex-shrink: 0;
+  }
+
+  .preset-list {
+    height: 46%; overflow-y: auto; padding: 6px;
+    border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .preset-card {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 5px; border: 1px solid var(--line);
+    background: var(--panel2); cursor: pointer; text-align: left;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .preset-card:hover { border-color: var(--line2); background: #121c33; }
+  .preset-card.active { border-color: var(--cyan); background: rgba(5,217,232,0.11); }
+  .preset-swatches {
+    display: flex; flex-direction: column; width: 10px; height: 28px;
+    border-radius: 3px; overflow: hidden; border: 1px solid rgba(255,255,255,0.15);
+    flex-shrink: 0;
+  }
+  .preset-swatches span { flex: 1; display: block; }
+  .preset-info { min-width: 0; flex: 1; }
+  .preset-name {
+    font-size: 11px; font-weight: 700; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .preset-meta {
+    font-size: 9px; color: var(--dim); display: flex; justify-content: space-between; gap: 4px;
+    margin-top: 2px;
+  }
+  .preset-tag { color: var(--gold); opacity: 0.85; }
+
+  .lib-list {
+    flex: 1; overflow-y: auto; padding: 6px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .lib-row {
+    display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 8px;
+    padding: 5px 6px; border-radius: 5px; border: 1px solid var(--line);
+    background: var(--panel2); cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .lib-row:hover { border-color: var(--line2); background: #121c33; }
+  .lib-row.active { border-color: var(--hot); background: rgba(255,42,109,0.12); }
+  .lib-thumb {
+    width: 40px; height: 40px; border-radius: 4px; object-fit: cover;
+    border: 1px solid var(--line2); background: #04070f; display: block;
+  }
+  .lib-info { min-width: 0; }
+  .lib-id {
+    font-size: 11px; font-weight: 700; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .lib-meta { font-size: 9px; color: var(--dim); margin-top: 2px; }
+  .lib-del {
+    background: transparent; border: 1px solid transparent; color: var(--dim);
+    border-radius: 4px; width: 22px; height: 22px; cursor: pointer;
+    font-size: 11px; display: grid; place-items: center;
+  }
+  .lib-del:hover { color: #ff8fb3; border-color: var(--hot); background: rgba(255,42,109,0.16); }
+  .lib-empty { padding: 14px 8px; text-align: center; color: var(--dim); font-size: 11px; }
+
+  /* Center Dual WebGPU Viewport */
+  .center {
+    display: flex; flex-direction: column; overflow: hidden;
+    position: relative; background: #03050a;
+  }
+  .lib-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 12px; background: rgba(255,42,109,0.13); border-bottom: 1px solid var(--hot);
+    font-size: 11px; color: #ffb3cc; flex-shrink: 0;
+  }
+  .lib-banner.show { display: flex; }
+
+  .vp-split {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr;
+    gap: 1px; background: var(--line); min-height: 0; position: relative;
+  }
+  .vp-split.mode-2d { grid-template-columns: 1fr; }
+  .vp-split.mode-2d #pane3d { display: none; }
+  .vp-split.mode-3d { grid-template-columns: 1fr; }
+  .vp-split.mode-3d #pane2d { display: none; }
+
+  .vp-pane {
+    position: relative; overflow: hidden; background: #03060d; min-width: 0; min-height: 0;
+  }
+  .vp-pane canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  }
+  #canvas3d { cursor: grab; }
+  #canvas3d.dragging { cursor: grabbing; }
+
+  .vp-bar {
+    position: absolute; top: 8px; left: 8px; right: 8px; z-index: 5;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 5px; pointer-events: none;
+  }
+  .vp-group {
+    display: inline-flex; align-items: center; gap: 3px; pointer-events: auto;
+    background: rgba(7,11,22,0.84); backdrop-filter: blur(6px);
+    padding: 4px 5px; border-radius: 6px; border: 1px solid var(--line);
+  }
+  .vp-label {
+    font-size: 9px; font-weight: 700; letter-spacing: 0.08em; color: var(--cyan);
+    padding: 0 5px; text-transform: uppercase;
+  }
+  .vp-select {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 3px 6px; font-family: inherit; font-size: 10px;
+  }
+  .vp-hint {
+    position: absolute; bottom: 8px; left: 10px; z-index: 4; pointer-events: none;
+    font-size: 10px; color: rgba(226,236,248,0.62);
+    background: rgba(5,7,14,0.72); padding: 3px 8px; border-radius: 4px;
+    border: 1px solid rgba(27,40,64,0.7);
+  }
+  .vp-fatal {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(5,7,14,0.94); color: var(--hot); padding: 24px; text-align: center; z-index: 25;
+  }
+
+  /* Right Inspector */
+  .inspector {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .insp-scroll {
+    flex: 1; overflow-y: auto; padding: 9px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .card {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 9px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .card-title {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--cyan);
+    text-transform: uppercase; display: flex; justify-content: space-between; align-items: center;
+  }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  label.fld { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim); }
+  input[type="text"], input[type="number"], select {
+    width: 100%; background: #050811; color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 5px 7px; font-family: inherit; font-size: 11px;
+  }
+  input[type="color"] {
+    width: 100%; height: 28px; padding: 2px; background: #050811;
+    border: 1px solid var(--line2); border-radius: 4px; cursor: pointer;
+  }
+  .color-chip-hex { font-size: 9px; color: var(--dim); text-align: center; letter-spacing: 0.04em; }
+
+  .slider-fld { display: flex; flex-direction: column; gap: 3px; }
+  .slider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--dim);
+  }
+  .slider-val { color: var(--fg); font-weight: 700; font-size: 10px; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin: 0; cursor: pointer; }
+  .gen-desc { font-size: 10px; color: var(--dim); line-height: 1.35; }
+  .seed-row { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: end; }
+
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; z-index: 99;
+    background: #0b1426; border: 1px solid var(--cyan); color: var(--fg);
+    padding: 8px 13px; border-radius: 6px; box-shadow: 0 8px 26px rgba(0,0,0,0.65);
+    opacity: 0; transform: translateY(8px); transition: opacity 0.16s, transform 0.16s;
+    pointer-events: none; font-size: 11px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-color: var(--green); color: var(--green); }
+  .toast.err { border-color: var(--hot); color: #ff94b7; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>SHAPE//TEX</h1>
+      <span class="sub">WEBGPU PROCEDURAL SEAMLESS TEXTURE STUDIO</span>
+      <nav class="nav-links">
+        <a href="studio.html">Audio Studio ↗</a>
+        <a href="sdf-studio.html">SDF Forge ↗</a>
+        <a href="grammar-studio.html">Grammar ↗</a>
+        <a href="levels.html">Descent ↗</a>
+        <a href="index.html">City Builder ↗</a>
+      </nav>
+    </div>
+
+    <div class="mode-tabs">
+      <button id="btnViewSplit" class="mode-btn active" type="button">Split</button>
+      <button id="btnView2D" class="mode-btn" type="button">2D Tile</button>
+      <button id="btnView3D" class="mode-btn" type="button">3D Mesh</button>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnRandomSeedTop" class="btn sm gold" type="button" title="Randomize procedural seed">🎲 Seed</button>
+      <button id="btnDownloadPngTop" class="btn sm" type="button" title="Download seamless Albedo PNG">⬇ PNG</button>
+      <button id="btnDownloadNormalTop" class="btn sm" type="button" title="Download derived Normal Map PNG">⬇ Normal</button>
+      <button id="btnSaveTexTop" class="btn green" type="button" title="Save seamless PNG to assets/textures/ and update atlas index">Save to assets/textures/</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- Left Sidebar: Cyberpunk Presets + Existing Texture Library -->
+    <aside class="sidebar">
+      <div class="sec-head">
+        <span>Cyberpunk Presets (<span id="presetCount">0</span>)</span>
+      </div>
+      <div id="presetList" class="preset-list"></div>
+
+      <div class="sec-head">
+        <span>assets/textures/ (<span id="texCount">0</span>)</span>
+        <button id="btnRefreshLib" class="btn sm" type="button" title="Reload assets/textures/ from dev server">⟳</button>
+      </div>
+      <div id="texLibList" class="lib-list"></div>
+    </aside>
+
+    <!-- Center: Dual WebGPU Viewports (2D Seam Check + 3D Triplanar Mesh) -->
+    <main class="center">
+      <div id="libPreviewBanner" class="lib-banner">
+        <span>Inspecting library texture <strong id="libPreviewName"></strong> (2D tile + derived PBR 3D preview)</span>
+        <button id="btnExitLibPreview" class="btn sm primary" type="button">← Return to Generator</button>
+      </div>
+
+      <div id="vpSplit" class="vp-split">
+        <!-- 2D Tile & Channel Inspector -->
+        <section id="pane2d" class="vp-pane">
+          <canvas id="canvas2d"></canvas>
+          <div class="vp-bar">
+            <div class="vp-group">
+              <span class="vp-label">2D</span>
+              <button id="btnTile1" class="btn sm" type="button">1×1</button>
+              <button id="btnTile2" class="btn sm active" type="button" title="2x2 tiled seam check">2×2 Seam</button>
+              <button id="btnGuides" class="btn sm active" type="button" title="Toggle seam boundary crosshair">Guides</button>
+            </div>
+            <div class="vp-group" id="channelBtns">
+              <button class="btn sm active" data-ch="0" type="button">Albedo</button>
+              <button class="btn sm" data-ch="1" type="button">Height</button>
+              <button class="btn sm" data-ch="2" type="button">Normal</button>
+              <button class="btn sm" data-ch="3" type="button">Rough</button>
+              <button class="btn sm" data-ch="4" type="button">AO</button>
+            </div>
+          </div>
+          <div class="vp-hint">Toroidal Periodic Synthesis · Zero Seams on All 4 Edges</div>
+        </section>
+
+        <!-- 3D Interactive Triplanar Preview -->
+        <section id="pane3d" class="vp-pane">
+          <canvas id="canvas3d"></canvas>
+          <div class="vp-bar">
+            <div class="vp-group" id="shapeBtns">
+              <span class="vp-label">3D</span>
+              <button class="btn sm active" data-shape="0" type="button">Sphere</button>
+              <button class="btn sm" data-shape="1" type="button">Box</button>
+              <button class="btn sm" data-shape="2" type="button">Cyl</button>
+              <button class="btn sm" data-shape="3" type="button">Torus</button>
+            </div>
+            <div class="vp-group">
+              <select id="selLighting" class="vp-select" title="Studio lighting preset">
+                <option value="0">Neon Rim</option>
+                <option value="1">Studio Neutral</option>
+                <option value="2">Foundry Warm</option>
+              </select>
+              <button id="btnSpin" class="btn sm active" type="button" title="Toggle turntable spin">Spin</button>
+              <button id="btnResetCam" class="btn sm" type="button" title="Reset camera orbit">Reset</button>
+            </div>
+          </div>
+          <div class="vp-hint">L-Drag: Orbit · Wheel: Zoom · Dbl-Click: Reset · Triplanar PBR</div>
+        </section>
+
+        <div id="vpFatal" class="vp-fatal"></div>
+      </div>
+    </main>
+
+    <!-- Right Inspector: Parametric Controls & Export -->
+    <aside class="inspector">
+      <div class="sec-head">
+        <span>Texture Inspector</span>
+        <span id="inspModeBadge" style="color:var(--green);font-weight:700;">LIVE GPU</span>
+      </div>
+      <div class="insp-scroll">
+        <!-- Save & Export Card -->
+        <div class="card">
+          <div class="card-title"><span>Save &amp; Export</span><span style="color:var(--dim);font-weight:400;">Seamless PNG</span></div>
+          <div class="row2">
+            <label class="fld">Save Texture ID
+              <input id="inpSaveId" type="text" value="night_city_carbon" placeholder="my_cyber_tex" />
+            </label>
+            <label class="fld">Resolution
+              <select id="selRes">
+                <option value="256" selected>256 × 256 (Atlas)</option>
+                <option value="512">512 × 512 (Hi-Res)</option>
+              </select>
+            </label>
+          </div>
+          <div class="row2">
+            <button id="btnSaveTex" class="btn green" type="button">Save to assets/textures/</button>
+            <button id="btnDownloadPng" class="btn primary" type="button">⬇ Download PNG</button>
+          </div>
+        </div>
+
+        <!-- Generator & Structure Card -->
+        <div class="card">
+          <div class="card-title"><span>Procedural Generator</span></div>
+          <label class="fld">Pattern Type
+            <select id="selGenerator"></select>
+          </label>
+          <div id="genDesc" class="gen-desc"></div>
+          <div class="seed-row">
+            <label class="fld">Seed
+              <input id="inpSeed" type="number" min="0" max="999999" step="1" value="101" />
+            </label>
+            <button id="btnRandomSeed" class="btn gold" type="button">🎲 Random</button>
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Tile Scale (Exact Integer)</span><span id="valScale" class="slider-val">5×</span></div>
+            <input id="rngScale" type="range" min="1" max="12" step="1" value="5" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Detail &amp; Sharpness</span><span id="valDetail" class="slider-val">0.72</span></div>
+            <input id="rngDetail" type="range" min="0" max="1" step="0.01" value="0.72" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Contrast</span><span id="valContrast" class="slider-val">1.15</span></div>
+            <input id="rngContrast" type="range" min="0.2" max="2.2" step="0.01" value="1.15" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Normal / Bump Strength</span><span id="valBump" class="slider-val">1.50</span></div>
+            <input id="rngBump" type="range" min="0" max="3" step="0.02" value="1.5" />
+          </div>
+        </div>
+
+        <!-- Palette & Emissive Card -->
+        <div class="card">
+          <div class="card-title"><span>Palette &amp; Emissive</span></div>
+          <div class="row3">
+            <label class="fld">Primary A
+              <input id="colA" type="color" value="#0d111a" />
+              <span id="hexA" class="color-chip-hex">#0d111a</span>
+            </label>
+            <label class="fld">Secondary B
+              <input id="colB" type="color" value="#263247" />
+              <span id="hexB" class="color-chip-hex">#263247</span>
+            </label>
+            <label class="fld">Accent / Glow
+              <input id="colAccent" type="color" value="#05d9e8" />
+              <span id="hexAccent" class="color-chip-hex">#05d9e8</span>
+            </label>
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Accent Glow Intensity</span><span id="valAccentGlow" class="slider-val">0.35</span></div>
+            <input id="rngAccentGlow" type="range" min="0" max="1" step="0.01" value="0.35" />
+          </div>
+        </div>
+
+        <!-- Weathering Stack Card -->
+        <div class="card">
+          <div class="card-title">
+            <span>Weathering Stack</span>
+            <button id="btnResetWeather" class="btn sm" type="button">Clear</button>
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Scratches</span><span id="valScratches" class="slider-val">0.10</span></div>
+            <input id="rngScratches" type="range" min="0" max="1" step="0.01" value="0.10" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Grime &amp; Crevice Soot</span><span id="valGrime" class="slider-val">0.08</span></div>
+            <input id="rngGrime" type="range" min="0" max="1" step="0.01" value="0.08" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Oxidized Rust</span><span id="valRust" class="slider-val">0.00</span></div>
+            <input id="rngRust" type="range" min="0" max="1" step="0.01" value="0.00" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Edge Wear</span><span id="valEdgeWear" class="slider-val">0.16</span></div>
+            <input id="rngEdgeWear" type="range" min="0" max="1" step="0.01" value="0.16" />
+          </div>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Surface Grain</span><span id="valGrain" class="slider-val">0.12</span></div>
+            <input id="rngGrain" type="range" min="0" max="1" step="0.01" value="0.12" />
+          </div>
+        </div>
+
+        <!-- Overlay Layer Card -->
+        <div class="card">
+          <div class="card-title"><span>Overlay Layer</span></div>
+          <label class="fld">Overlay Mode
+            <select id="selOverlay"></select>
+          </label>
+          <div class="slider-fld">
+            <div class="slider-head"><span>Overlay Strength</span><span id="valOverlayStr" class="slider-val">0.00</span></div>
+            <input id="rngOverlayStr" type="range" min="0" max="1" step="0.01" value="0.00" />
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="src/studio/tex_app.js"></script>
+</body>
+</html>

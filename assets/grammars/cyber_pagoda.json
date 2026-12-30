@@ -1,0 +1,343 @@
+{
+  "id": "cyber_pagoda",
+  "name": "Neon Cyber Pagoda",
+  "ruleName": "CyberPagoda",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.8,
+  "preview": {
+    "w": 18,
+    "h": 46,
+    "d": 18,
+    "seed": 42,
+    "themeId": "market"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Pagoda Assembly",
+    "children": [
+      {
+        "id": "sp1",
+        "type": "split",
+        "name": "Tiered Elevation",
+        "axis": "y",
+        "parts": [
+          {
+            "id": "tier0",
+            "kind": "abs",
+            "size": 6,
+            "label": "Podium Base",
+            "children": [
+              {
+                "id": "pod_ref",
+                "type": "ruleRef",
+                "name": "Street Podium",
+                "target": "Podium"
+              }
+            ]
+          },
+          {
+            "id": "tier1",
+            "kind": "rel",
+            "size": 1.4,
+            "label": "Lower Shaft",
+            "children": [
+              {
+                "id": "sh1",
+                "type": "transform",
+                "name": "Inset Lower",
+                "shrink": [
+                  1.4,
+                  1.4
+                ],
+                "translate": [
+                  0,
+                  0,
+                  0
+                ],
+                "rotateDeg": 0,
+                "extrude": 0,
+                "deep": 0,
+                "anchorTop": false,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "b1",
+                    "type": "box",
+                    "name": "Facade Core",
+                    "mat": "facade",
+                    "color": "wall",
+                    "windows": "ribbon",
+                    "win": 1.8,
+                    "rel": true,
+                    "offset": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "size": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "id": "eave1",
+                    "type": "box",
+                    "name": "Pagoda Eave 1",
+                    "mat": "metal",
+                    "color": "#382a30",
+                    "pattern": "ribbed",
+                    "rel": true,
+                    "offset": [
+                      -0.14,
+                      0.92,
+                      -0.14
+                    ],
+                    "size": [
+                      1.28,
+                      0.08,
+                      1.28
+                    ]
+                  },
+                  {
+                    "id": "neo1",
+                    "type": "neon",
+                    "name": "Eave Neon 1",
+                    "color": "neonA",
+                    "emit": 3.6,
+                    "light": 14,
+                    "lightIntensity": 0.9,
+                    "rel": true,
+                    "offset": [
+                      -0.16,
+                      0.9,
+                      -0.16
+                    ],
+                    "size": [
+                      1.32,
+                      0.03,
+                      1.32
+                    ]
+                  },
+                  {
+                    "id": "fac1",
+                    "type": "comp",
+                    "name": "Alley-Safe Blade Signs",
+                    "face": "sides",
+                    "children": [
+                      {
+                        "id": "clr1",
+                        "type": "ifClear",
+                        "name": "If Clear 3m",
+                        "dist": 3,
+                        "tag": "building",
+                        "children": [
+                          {
+                            "id": "ch1",
+                            "type": "chance",
+                            "name": "Chance 50%",
+                            "prob": 0.5,
+                            "children": [
+                              {
+                                "id": "bs1",
+                                "type": "ruleRef",
+                                "name": "BladeSign",
+                                "target": "BladeSign"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "tier2",
+            "kind": "rel",
+            "size": 1,
+            "label": "Upper Spire Tier",
+            "children": [
+              {
+                "id": "sh2",
+                "type": "transform",
+                "name": "Inset Upper",
+                "shrink": [
+                  3.2,
+                  3.2
+                ],
+                "translate": [
+                  0,
+                  0,
+                  0
+                ],
+                "rotateDeg": 0,
+                "extrude": 0,
+                "deep": 0,
+                "anchorTop": false,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "b2",
+                    "type": "box",
+                    "name": "Glass Lantern Core",
+                    "mat": "glass",
+                    "color": "#0d1b28",
+                    "windows": "curtain",
+                    "win": 1.4,
+                    "rel": true,
+                    "offset": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "size": [
+                      1,
+                      1,
+                      1
+                    ]
+                  },
+                  {
+                    "id": "eave2",
+                    "type": "box",
+                    "name": "Pagoda Eave 2",
+                    "mat": "metal",
+                    "color": "#2b2432",
+                    "pattern": "panels",
+                    "rel": true,
+                    "offset": [
+                      -0.2,
+                      0.88,
+                      -0.2
+                    ],
+                    "size": [
+                      1.4,
+                      0.1,
+                      1.4
+                    ]
+                  },
+                  {
+                    "id": "neo2",
+                    "type": "neon",
+                    "name": "Eave Neon 2",
+                    "color": "neonB",
+                    "emit": 4,
+                    "rel": true,
+                    "offset": [
+                      -0.22,
+                      0.86,
+                      -0.22
+                    ],
+                    "size": [
+                      1.44,
+                      0.035,
+                      1.44
+                    ]
+                  },
+                  {
+                    "id": "roofTop",
+                    "type": "transform",
+                    "name": "Roof Crown",
+                    "anchorTop": true,
+                    "extrude": 5.5,
+                    "shrink": [
+                      0.6,
+                      0.6
+                    ],
+                    "translate": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "rotateDeg": 0,
+                    "deep": 0,
+                    "rel": false,
+                    "children": [
+                      {
+                        "id": "pr1",
+                        "type": "prism",
+                        "name": "Gable Crest",
+                        "mat": "metal",
+                        "color": "#24222c",
+                        "pattern": "ribbed",
+                        "rel": true,
+                        "offset": [
+                          0,
+                          0,
+                          0
+                        ],
+                        "size": [
+                          1,
+                          0.72,
+                          1
+                        ]
+                      },
+                      {
+                        "id": "spk",
+                        "type": "cyl",
+                        "name": "Finial Spire",
+                        "axis": "y",
+                        "mat": "metal",
+                        "color": "#4a4e5a",
+                        "rel": true,
+                        "offset": [
+                          0.46,
+                          0.5,
+                          0.46
+                        ],
+                        "size": [
+                          0.08,
+                          1.2,
+                          0.08
+                        ]
+                      },
+                      {
+                        "id": "orb",
+                        "type": "sphere",
+                        "name": "Beacon Tip",
+                        "mat": "neon",
+                        "color": "neonA",
+                        "emit": 5,
+                        "rel": true,
+                        "offset": [
+                          0.43,
+                          1.65,
+                          0.43
+                        ],
+                        "size": [
+                          0.14,
+                          0.14,
+                          0.14
+                        ]
+                      },
+                      {
+                        "id": "sk_roof",
+                        "type": "socket",
+                        "name": "Roof Beacon Port",
+                        "socketName": "roof_pad",
+                        "tags": "roof_pad,cable_anchor",
+                        "rel": true,
+                        "at": [
+                          0.5,
+                          1.7,
+                          0.5
+                        ],
+                        "yawDeg": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "code": "G.rule(\"CyberPagoda\", (s) => {\n  const base = s.h > 0.1 ? s : s.extrude(Math.max(12, s.attr.height || 36));\n  base.group((g) => {\n    g.split(\"y\", [\n      S.abs(6, (p) => {\n        p.to(\"Podium\");\n      }),\n      S.rel(1.4, (p) => {\n        { const t = p.shrink(1.4, 1.4);\n          t.box(\"facade\", { color: (s.attr.wall || '#2c2e38'), windows: \"ribbon\" });\n          t.at(-0.14*t.w, 0.92*t.h, -0.14*t.d, 1.28*t.w, 0.08*t.h, 1.28*t.d).box(\"metal\", { color: \"#382a30\", pattern: \"ribbed\" });\n          t.at(-0.16*t.w, 0.9*t.h, -0.16*t.d, 1.32*t.w, 0.03*t.h, 1.32*t.d).neon((s.attr.neonA || '#ff2a6d'), { emit: 3.6, light: 14 });\n          t.comp({ sides: (f) => {\n            if (f.hasClearance(3, \"building\")) {\n              if (f.chance(0.5)) {\n                f.to(\"BladeSign\");\n              }\n            }\n          } });\n        }\n      }),\n      S.rel(1, (p) => {\n        { const t = p.shrink(3.2, 3.2);\n          t.box(\"glass\", { color: \"#0d1b28\", windows: \"curtain\" });\n          t.at(-0.2*t.w, 0.88*t.h, -0.2*t.d, 1.4*t.w, 0.1*t.h, 1.4*t.d).box(\"metal\", { color: \"#2b2432\", pattern: \"panels\" });\n          t.at(-0.22*t.w, 0.86*t.h, -0.22*t.d, 1.44*t.w, 0.035*t.h, 1.44*t.d).neon((s.attr.neonB || '#05d9e8'), { emit: 4 });\n          { const t = t.top(5.5).shrink(0.6, 0.6);\n            t.at(0*t.w, 0*t.h, 0*t.d, 1*t.w, 0.72*t.h, 1*t.d).prism(\"metal\", { color: \"#24222c\", pattern: \"ribbed\" });\n            t.at(0.46*t.w, 0.5*t.h, 0.46*t.d, 0.08*t.w, 1.2*t.h, 0.08*t.d).cyl(\"metal\", { color: \"#4a4e5a\" });\n            t.at(0.43*t.w, 1.65*t.h, 0.43*t.d, 0.14*t.w, 0.14*t.h, 0.14*t.d).sphere(\"neon\", { color: (s.attr.neonA || '#ff2a6d'), emit: 5 });\n            t.socket(\"roof_pad\", [0.5*t.w, 1.7*t.h, 0.5*t.d], 0);\n          }\n        }\n      }),\n    ]);\n  });\n});"
+}

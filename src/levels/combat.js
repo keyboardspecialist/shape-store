@@ -102,6 +102,12 @@ const SQUAD_TEMPLATES = {
     { leader: ['hacker', 'Alley Ripperdoc'], minions: [['junkie', 'Wired Twitcher', 2, 4], ['gunner', 'Shanty Lookout', 2, 3]] },
     { leader: ['admin', 'Back-Alley Sysop'], minions: [['thinclient', 'Burner Thin Client', 4, 5]] },
   ],
+  refinery: [
+    { leader: ['admin', 'Grid Load SysAdmin'], minions: [['thinclient', 'Arc Thin Client', 3, 5], ['drone', 'HV Patrol Drone', 1, 2]] },
+    { leader: ['commander', 'Refinery Shift Chief'], minions: [['riot', 'Hazmat Shield Guard', 1, 2], ['gunner', 'Pipe-Deck Trooper', 2, 3]] },
+    { leader: ['hacker', 'Substation Splicer'], minions: [['drone', 'Arc Welder Drone', 2, 3], ['bomber', 'Flare-Charge Drone', 1, 2]] },
+    { leader: ['brute', 'Cracker-Core Juggernaut'], minions: [['crawler', 'Conduit Mite', 3, 5], ['bomber', 'Pressure Ticker', 1, 2]] },
+  ],
 };
 
 // Solo/mixed fallback roster for escorts
@@ -113,11 +119,12 @@ const ROSTER = {
   arcology: [['gunner', 'Security officer', 5], ['thinclient', 'Corp Thin Client', 3], ['riot', 'Corp Riot Unit', 3], ['sniper', 'Corp rail-sniper', 2], ['hacker', 'Exec Netrunner', 2]],
   chapel:   [['thug', 'Signal cultist', 5], ['crawler', 'Choir crawler', 4], ['hacker', 'Choir splicer', 3], ['brute', 'Deacon hulk', 2]],
   slums:    [['junkie', 'Chrome Fiend', 6], ['thinclient', 'Hijacked Thin Client', 4], ['thug', 'Alley scrapper', 3], ['gunner', 'Shanty lookout', 2], ['bomber', 'Pipe-Bomb Drone', 2]],
+  refinery: [['drone', 'Arc Welder Drone', 5], ['gunner', 'Pipe-Deck Trooper', 4], ['thinclient', 'Arc Thin Client', 4], ['bomber', 'Flare-Charge Drone', 3], ['riot', 'Hazmat Shield Guard', 2]],
 };
 const BOSS = {
   drains: ['brute', 'THE PUMP KING'], market: ['commander', 'MADAME LANTERN'], vault: ['admin', 'ARCHIVIST-0 // ROOT'],
   foundry: ['brute', 'THE CRUCIBLE'], arcology: ['commander', 'THE GARDENER'], chapel: ['brute', 'THE BROADCAST SAINT'],
-  slums: ['admin', 'ROOT // KINGPIN'],
+  slums: ['admin', 'ROOT // KINGPIN'], refinery: ['admin', 'THE KILOWATT WARDEN'],
 };
 const ELITE_WORDS = ['Overclocked', 'Chromed', 'Feral', 'Hardened', 'Volatile', 'Apex'];
 
@@ -142,7 +149,7 @@ const COL_STIM = [0.22, 1, 0.55];
 const COL_OVERDRIVE = [0.05, 0.95, 1.0];
 const COL_BOMB = [1.0, 0.18, 0.65];
 const COL_CHIP = [1, 0.8, 0.15];
-const PACK_NEAR_R = 36;
+const PACK_NEAR_R = 24;
 
 const cmpD2 = (a, b) => a._d2 - b._d2;
 
@@ -2612,13 +2619,15 @@ export class Sim {
   }
 
   // ------------------------------------------------------------ render packing (zero-allocation)
-  pack(playersInput) {
+  pack(playersInput, isDungeon = false) {
     let players;
     if (Array.isArray(playersInput)) players = playersInput;
     else { this._singlePlayer[0] = playersInput; players = this._singlePlayer; }
     this._packPlayers = players;
     this._packN = 0;
     this._packNLights = 0;
+    const enemyVisR = isDungeon ? 17.2 : PACK_NEAR_R;
+    const enemyVisR2 = enemyVisR * enemyVisR;
 
     const put = this._putFn;
     const light = this._lightFn;
@@ -2657,11 +2666,13 @@ export class Sim {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (e.dying) continue;
+      if (isDungeon && minDistSq(e.x, e.z, players) > enemyVisR2) continue;
       if (e.flash > 0.05) light(e.x, fy + e.A.by * e.scale, e.z, 4, COL_FLASH, 0.35 * e.flash);
       else if (e.leader) light(e.x, fy + 1.4, e.z, 5.5, e.col, 0.32);
     }
     for (let i = 0; i < this.loot.length; i++) {
       const l = this.loot[i];
+      if (isDungeon && minDistSq(l.x, l.z, players) > enemyVisR2) continue;
       if (l.kind === 'item' && l.item.rarity >= 1) light(l.x, fy + 0.6, l.z, 3.5, RARITY_RGB[l.item.rarity] || RARITY_RGB[0], 0.06 * l.item.rarity);
     }
     this.phys.packLights(light, near);
@@ -2671,16 +2682,19 @@ export class Sim {
     }
 
     const nCand = this._packNLights;
+    const maxL = isDungeon ? Math.min(MAX_DLIGHTS, 20) : MAX_DLIGHTS;
     const tmp = this._lightTmp, dst = this.lightBuf;
-    if (nCand <= MAX_DLIGHTS) {
+    if (nCand <= 8 && nCand <= maxL) {
       this.nLights = nCand;
       const nFloats = nCand * DLIGHT_FLOATS;
       for (let i = 0; i < nFloats; i++) dst[i] = tmp[i];
     } else {
+      // Always sort brightest lights first when >8 so shader per-pixel light cap picks the strongest lights
       const idx = this._lightIdx;
       sortLightIdx(idx, this._lightScore, nCand);
-      this.nLights = MAX_DLIGHTS;
-      for (let i = 0; i < MAX_DLIGHTS; i++) {
+      const take = Math.min(nCand, maxL);
+      this.nLights = take;
+      for (let i = 0; i < take; i++) {
         const so = idx[i] * DLIGHT_FLOATS, doff = i * DLIGHT_FLOATS;
         dst[doff]     = tmp[so];     dst[doff + 1] = tmp[so + 1];
         dst[doff + 2] = tmp[so + 2]; dst[doff + 3] = tmp[so + 3];
@@ -2765,13 +2779,15 @@ export class Sim {
       put(x, fy + y - 1.1 * 0.65, z, A_BOLT, g.t * 8, g.t * 10, 0.65, 0, col, blink, SH_ROCKET, 0, 0.6, 0.7);
     }
 
-    // 7. Enemies (with Leader crown rings & status tinting!)
+    // 7. Enemies (masked to live player vision in dungeons so Fog of War hides unseen enemies!)
     const es = this._nearEnemies;
     es.length = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (!isNearAny(e.x, e.z, PACK_NEAR_R, players)) continue;
-      e._d2 = minDistSq(e.x, e.z, players);
+      if (!isNearAny(e.x, e.z, enemyVisR, players)) continue;
+      const d2 = minDistSq(e.x, e.z, players);
+      if (isDungeon && d2 > enemyVisR2) continue;
+      e._d2 = d2;
       es.push(e);
     }
     if (es.length > 1) es.sort(cmpD2);

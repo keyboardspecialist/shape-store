@@ -1,0 +1,240 @@
+{
+  "id": "ind_grid_pylon",
+  "name": "HV Transmission Pylon Tower",
+  "ruleName": "GridRelayTower",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.4,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 16,
+    "h": 62,
+    "d": 16,
+    "seed": 42,
+    "themeId": "vault"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "High-Voltage Relay Pylon",
+    "children": [
+      {
+        "id": "bunker_base",
+        "type": "box",
+        "name": "Reinforced Pylon Foundation",
+        "mat": "concrete",
+        "color": "#282c34",
+        "rel": true,
+        "offset": [0.1, 0, 0.1],
+        "size": [0.8, 0.08, 0.8]
+      },
+      {
+        "id": "tx_core",
+        "type": "box",
+        "name": "Base Relay Transformer",
+        "mat": "metal",
+        "color": "#263340",
+        "pattern": "circuit",
+        "emit": 0.55,
+        "round": 0.08,
+        "rel": true,
+        "offset": [0.24, 0.08, 0.24],
+        "size": [0.52, 0.12, 0.52]
+      },
+      {
+        "id": "haz_trim",
+        "type": "box",
+        "name": "Hazard Collar",
+        "mat": "metal",
+        "color": "#4f483a",
+        "pattern": "hazard",
+        "rel": true,
+        "offset": [0.22, 0.08, 0.22],
+        "size": [0.56, 0.03, 0.56]
+      },
+      {
+        "id": "mast_l1",
+        "type": "seg",
+        "name": "Tapered Lattice Leg FL",
+        "a": [0.16, 0.06, 0.16],
+        "b": [0.42, 0.94, 0.42],
+        "rel": true,
+        "r": 0.28,
+        "mat": "metal",
+        "color": "#4a525e"
+      },
+      {
+        "id": "mast_l2",
+        "type": "seg",
+        "name": "Tapered Lattice Leg FR",
+        "a": [0.84, 0.06, 0.16],
+        "b": [0.58, 0.94, 0.42],
+        "rel": true,
+        "r": 0.28,
+        "mat": "metal",
+        "color": "#4a525e"
+      },
+      {
+        "id": "mast_l3",
+        "type": "seg",
+        "name": "Tapered Lattice Leg BL",
+        "a": [0.16, 0.06, 0.84],
+        "b": [0.42, 0.94, 0.58],
+        "rel": true,
+        "r": 0.28,
+        "mat": "metal",
+        "color": "#4a525e"
+      },
+      {
+        "id": "mast_l4",
+        "type": "seg",
+        "name": "Tapered Lattice Leg BR",
+        "a": [0.84, 0.06, 0.84],
+        "b": [0.58, 0.94, 0.58],
+        "rel": true,
+        "r": 0.28,
+        "mat": "metal",
+        "color": "#4a525e"
+      },
+      {
+        "id": "x1",
+        "type": "seg",
+        "name": "Lower X-Brace A",
+        "a": [0.2, 0.18, 0.2],
+        "b": [0.74, 0.46, 0.26],
+        "rel": true,
+        "r": 0.16,
+        "mat": "metal",
+        "color": "#3d444e"
+      },
+      {
+        "id": "x2",
+        "type": "seg",
+        "name": "Lower X-Brace B",
+        "a": [0.8, 0.18, 0.2],
+        "b": [0.26, 0.46, 0.26],
+        "rel": true,
+        "r": 0.16,
+        "mat": "metal",
+        "color": "#3d444e"
+      },
+      {
+        "id": "x3",
+        "type": "seg",
+        "name": "Mid X-Brace A",
+        "a": [0.26, 0.46, 0.74],
+        "b": [0.66, 0.76, 0.66],
+        "rel": true,
+        "r": 0.15,
+        "mat": "metal",
+        "color": "#3d444e"
+      },
+      {
+        "id": "x4",
+        "type": "seg",
+        "name": "Mid X-Brace B",
+        "a": [0.74, 0.46, 0.74],
+        "b": [0.34, 0.76, 0.66],
+        "rel": true,
+        "r": 0.15,
+        "mat": "metal",
+        "color": "#3d444e"
+      },
+      {
+        "id": "conduit_core",
+        "type": "cyl",
+        "name": "Central Power Bus Conduit",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#323a46",
+        "pattern": "ribbed",
+        "rel": true,
+        "offset": [0.46, 0.18, 0.46],
+        "size": [0.08, 0.78, 0.08]
+      },
+      {
+        "id": "arm_low",
+        "type": "transform",
+        "name": "Lower HV Crossarm",
+        "translate": [0, 0.56, 0.36],
+        "shrink": [-3.0, 5.5],
+        "rotateDeg": 0,
+        "extrude": 5.5,
+        "deep": 0,
+        "anchorTop": false,
+        "rel": true,
+        "children": [
+          {
+            "id": "ins_low",
+            "type": "ruleRef",
+            "name": "HVInsulatorArray Lower",
+            "target": "HVInsulatorArray"
+          }
+        ]
+      },
+      {
+        "id": "arm_hi",
+        "type": "transform",
+        "name": "Upper HV Crossarm",
+        "translate": [0, 0.78, 0.38],
+        "shrink": [-1.2, 5.8],
+        "rotateDeg": 0,
+        "extrude": 5.0,
+        "deep": 0,
+        "anchorTop": false,
+        "rel": true,
+        "children": [
+          {
+            "id": "ins_hi",
+            "type": "ruleRef",
+            "name": "HVInsulatorArray Upper",
+            "target": "HVInsulatorArray"
+          }
+        ]
+      },
+      {
+        "id": "beacon_top",
+        "type": "sphere",
+        "name": "Skyline Warning Beacon",
+        "mat": "neon",
+        "color": "#ff2a38",
+        "emit": 6.5,
+        "rel": true,
+        "offset": [0.46, 0.95, 0.46],
+        "size": [0.08, 0.04, 0.08]
+      },
+      {
+        "id": "top_light",
+        "type": "light",
+        "name": "Pylon Beacon Glow",
+        "color": "#ff2a38",
+        "radius": 20,
+        "intensity": 1.1,
+        "rel": true,
+        "at": [0.5, 0.97, 0.5]
+      },
+      {
+        "id": "sk_hv_e",
+        "type": "socket",
+        "name": "East Grid Line",
+        "socketName": "power_line",
+        "tags": "power_line",
+        "rel": true,
+        "at": [1.05, 0.65, 0.5],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_hv_w",
+        "type": "socket",
+        "name": "West Grid Line",
+        "socketName": "power_line",
+        "tags": "power_line",
+        "rel": true,
+        "at": [-0.05, 0.65, 0.5],
+        "yawDeg": 180
+      }
+    ]
+  }
+}

@@ -126,7 +126,7 @@ export class PaintLayer {
     this.bridgeVer++;
   }
 
-  begin() { this.stroke = { v: new Map(), f: new Map(), b: null, l: null }; }
+  begin() { this.stroke = { v: new Map(), f: new Map(), b: null, l: null, d: null }; }
   // A generated lot was replaced by painted cells in this stroke: undo brings it back.
   // (Lots live in the scene, so the owner applies these through onLots(add, remove).)
   recordLotRemoved(lot) {
@@ -134,19 +134,52 @@ export class PaintLayer {
     if (!this.stroke.l) this.stroke.l = { add: [], remove: [] };
     this.stroke.l.add.push(lot);
   }
+  // Snapshot a lot's live-SDF fractured state before modifying it in this stroke.
+  recordLotDamage(lot) {
+    if (!this.stroke) return;
+    if (!this.stroke.d) this.stroke.d = new Map();
+    if (this.stroke.d.has(lot)) return;
+    this.stroke.d.set(lot, lot.damagedPrims ? {
+      damagedPrims: lot.damagedPrims,
+      damagedLights: lot.damagedLights,
+      dmgVer: lot.dmgVer || 0,
+      maxY: lot.maxY || 0,
+    } : null);
+  }
   end() {
     const s = this.stroke;
     this.stroke = null;
-    if (!s || (!s.v.size && !s.f.size && !s.b && !s.l)) return;
+    if (!s || (!s.v.size && !s.f.size && !s.b && !s.l && !(s.d && s.d.size))) return;
     this.undoStack.push(s);
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
   }
   _apply(entry) {
-    const inv = { v: new Map(), f: new Map(), b: null, l: null };
+    const inv = { v: new Map(), f: new Map(), b: null, l: null, d: null };
     if (entry.l) {
       inv.l = { add: entry.l.remove, remove: entry.l.add };
       if (this.onLots) this.onLots(entry.l.add, entry.l.remove);
+    }
+    if (entry.d && entry.d.size) {
+      inv.d = new Map();
+      for (const [lot, snap] of entry.d) {
+        inv.d.set(lot, lot.damagedPrims ? {
+          damagedPrims: lot.damagedPrims,
+          damagedLights: lot.damagedLights,
+          dmgVer: lot.dmgVer || 0,
+          maxY: lot.maxY || 0,
+        } : null);
+        if (snap) {
+          lot.damagedPrims = snap.damagedPrims;
+          lot.damagedLights = snap.damagedLights;
+          lot.dmgVer = (snap.dmgVer || 0) + 1;
+          lot.maxY = snap.maxY;
+        } else {
+          delete lot.damagedPrims;
+          delete lot.damagedLights;
+          delete lot.dmgVer;
+        }
+      }
     }
     for (const [k, v] of entry.v) { inv.v.set(k, this.vox.get(k)); this._rawVox(k, v); }
     for (const [k, v] of entry.f) { inv.f.set(k, this.faces.get(k)); this._rawFace(k, v); }

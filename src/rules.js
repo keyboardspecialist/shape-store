@@ -154,8 +154,9 @@ G.rule('ShopFront', f => {
 G.rule('ShopBay', f => {
   const W = f.w;
   if (W < 2.5) return;
-  // recessed storefront opening
+  // recessed storefront opening + reserve doorway clearance so street furniture never blocks it
   f.at(0.45, 0, -0.7, W - 0.9, 2.8, 1.0).carve();
+  f.at(0.35, 0, 0.05, W - 0.7, 3.0, 2.4).reserve('doorway');
   const lit = f.chance(0.75);
   const glow = lit ? f.choose([[5, f.choose(WARM)], [3, '#9fd8ff'], [1, f.attr.neonA]]) : '#3b3e46';
   if (lit) {
@@ -171,10 +172,13 @@ G.rule('ShopBay', f => {
     // closed shop corrugated metal roll-shutter
     f.at(0.45, 0, -0.66, W - 0.9, 2.8, 0.08).box('metal', { color: glow, pattern: 'corrugated' });
   }
-  // corrugated storefront awning
+  // corrugated storefront awning (only if alley/street in front is clear of neighboring buildings)
   if (f.chance(0.6)) {
-    const awnCol = f.chance(0.55) ? f.choose(AWNINGS) : f.attr.metal;
-    f.at(0.25, 2.85, 0, W - 0.5, 0.14, f.rand(1.0, 1.8)).box('metal', { color: awnCol, pattern: 'corrugated' });
+    const awnD = f.rand(1.0, 1.8);
+    if (f.hasClearance(awnD + 0.25, 'building')) {
+      const awnCol = f.chance(0.55) ? f.choose(AWNINGS) : f.attr.metal;
+      f.at(0.25, 2.85, 0, W - 0.5, 0.14, awnD).box('metal', { color: awnCol, pattern: 'corrugated' });
+    }
   }
   // sign over the shop
   if (f.h > 4.2 && f.chance(0.6 * f.attr.detail)) {
@@ -207,6 +211,7 @@ G.rule('BladeSign', f => {
   const y = f.rand(4, Math.max(4.5, f.h - sh - 2));
   const c = f.choose([f.attr.neonA, f.attr.neonB]);
   const gap = 0.35, th = 0.35;
+  if (!f.at(x - 0.3, y, 0.1, 0.6, sh, gap + sw + 0.35).hasClearance(gap + sw + 0.35, 'building')) return;
   f.at(x - th / 2, y, gap, th, sh, sw).box('sign', { color: c, p0: f.randi(0, 9999) });
   f.at(x - th / 2 - 0.08, y - 0.08, gap - 0.04, th + 0.16, 0.12, sw + 0.08).box('metal', { color: '#24262e', pattern: 'panels' });
   f.at(x - th / 2 - 0.08, y + sh - 0.04, gap - 0.04, th + 0.16, 0.12, sw + 0.08).box('metal', { color: '#24262e', pattern: 'panels' });
@@ -220,6 +225,7 @@ G.rule('Billboard', f => {
   const bh = bw * f.rand(0.42, 0.62);
   const x = (f.w - bw) / 2;
   const y = f.rand(8, Math.max(8.5, f.h - bh - 3));
+  if (!f.at(x, y, 0.08, bw, bh, 1.1).hasClearance(1.1, 'building')) return;
   f.at(x - 0.35, y - 0.35, 0, bw + 0.7, bh + 0.7, 0.45).box('metal', { color: '#181a22', pattern: 'panels' });
   f.at(x, y, 0.4, bw, bh, 0.12).box('screen', { color: f.attr.neonA, p0: f.randi(0, 3) * 1000 + f.randi(0, 999) });
   f.light(f.attr.neonA, 24, 1.6, [f.w / 2, y + bh / 2, 4]);
@@ -256,6 +262,7 @@ G.rule('Balconies', f => {
   const bw = f.rand(2.5, 4);
   const x = f.rand(0.5, f.w - bw - 0.5);
   const top = Math.min(f.h - 2, FLOOR * 18);
+  if (!f.at(x, FLOOR, 0.1, bw, Math.max(1, top - FLOOR), 1.5).hasClearance(1.5, 'building')) return;
   f.at(x, FLOOR, 0, bw, top - FLOOR, 1.2).repeat('y', FLOOR, 'Balcony');
 });
 
@@ -602,6 +609,8 @@ G.rule('Kiosk', k => {
 G.rule('StreetFurniture', s => {
   if (s.w < 8 || !s.chance(0.7)) return;
   const x = s.rand(1, s.w - 1);
+  const spot = s.at(x - 0.4, 0, -1.9, 0.8, 4.5, 0.8);
+  if (spot.intersects('doorway', { includeSelf: true }) || spot.intersects('building')) return;
   s.translate(x, 0, -1.6).to('Lamp');
 });
 

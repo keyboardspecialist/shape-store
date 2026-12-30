@@ -121,6 +121,22 @@ export const THEMES = [
       vault: 'Cache', hall: 'ChopShop',
     },
   },
+  {
+    id: 'refinery', clutter: 0.72, name: 'Sector 9 // Refinery Grid', blurb: 'high-voltage electrical switchyards, pressurized cracking columns, overhead pipe racks and humming transformer bays',
+    layout: { arch: 'refinery_grid', roomMin: 5, roomMax: 10, bigRoom: 0.45, pad: 2, corridor: 2, loops: 0.78, turn: 3.2, roomScale: 0.92,
+      shapes: { rect: 5, oct: 2, L: 3, cross: 1 }, center: 'rows', wallDensity: 0.72, centerDensity: 0.78 },
+    look: {
+      wall: 'metal', wallPattern: 'rust', wallColor: ['#3d3430', '#31373e', '#443932'], trim: '#1f2328',
+      floor: 'grating', floorColor: '#25292e', corridorFloor: 'plates', wet: 0.55,
+      neon: ['#ff8a14', '#05d9e8', '#ffd02a', '#ff3822'], light: '#ffa654', accent: '#05d9e8',
+      fog: 0.0052, glow: 0.055, exposure: 1.38,
+    },
+    props: {
+      wall: ['WallPipeRack', 'HVSwitchgear', 'PressureManifold', 'CableBusTray', 'Drums', 'Valve'],
+      center: ['RefineryVessel', 'HVTransformerBay', 'ArcPylonNode', 'PipeJunctionHub', 'RefineryVessel'],
+      vault: 'Cache', hall: 'CrackerCore',
+    },
+  },
 ];
 export const THEME_BY_ID = Object.fromEntries(THEMES.map((t) => [t.id, t]));
 

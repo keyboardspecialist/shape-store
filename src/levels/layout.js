@@ -205,6 +205,20 @@ export function generateLayout(seed, P) {
       const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
       tryPlaceRoom(x, z, w, h, null, P.pad);
     }
+  } else if (arch === 'refinery_grid') {
+    // Heavy industrial switchyard chambers & long refinery pipe galleries with looping haulage corridors
+    const target = Math.max(6, Math.round(P.rooms * 0.82));
+    for (let a = 0; a < target * 115 && rooms.length < target; a++) {
+      const horiz = R() < 0.5;
+      let w = ri(P.roomMin, P.roomMax), h = ri(P.roomMin, P.roomMax);
+      if (R() < P.bigRoom) {
+        if (horiz) w = Math.min(Math.floor(W * 0.38), Math.round(w * 1.45));
+        else h = Math.min(Math.floor(H * 0.38), Math.round(h * 1.45));
+      }
+      if (w > W - 5 || h > H - 5) continue;
+      const x = ri(2, W - w - 2), z = ri(2, H - h - 2);
+      tryPlaceRoom(x, z, w, h, null, P.pad);
+    }
   } else if (arch === 'alley_warren') {
     // Cramped techno-slum back-alleys: irregular tight shanty pockets, elongated alley courts & L-shaped dens
     for (let a = 0; a < P.rooms * 120 && rooms.length < P.rooms; a++) {

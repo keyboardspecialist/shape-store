@@ -1,0 +1,126 @@
+{
+  "id": "sub_neon_balcony",
+  "name": "Alley-Safe Neon Balcony",
+  "ruleName": "NeonBalconyBay",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 5.5,
+    "h": 3.4,
+    "d": 2.2,
+    "seed": 42,
+    "themeId": "market"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Neon Balcony Module",
+    "children": [
+      {
+        "id": "clr_chk",
+        "type": "ifClear",
+        "name": "If Alley Clear (2.2m)",
+        "dist": 2.2,
+        "tag": "building",
+        "children": [
+          {
+            "id": "deck",
+            "type": "box",
+            "name": "Cantilever Deck",
+            "mat": "metal",
+            "color": "metal",
+            "pattern": "panels",
+            "emit": 0,
+            "round": 0.04,
+            "rel": false,
+            "offset": [0.3, 0, 0],
+            "size": [4.6, 0.22, 1.55]
+          },
+          {
+            "id": "rail_front",
+            "type": "box",
+            "name": "Front Glass Parapet",
+            "mat": "glass",
+            "color": "#102432",
+            "emit": 0.15,
+            "round": 0.02,
+            "rel": false,
+            "offset": [0.35, 0.22, 1.44],
+            "size": [4.5, 0.92, 0.08]
+          },
+          {
+            "id": "rail_l",
+            "type": "box",
+            "name": "Left Guardrail",
+            "mat": "metal",
+            "color": "metal",
+            "pattern": "corrugated",
+            "rel": false,
+            "offset": [0.3, 0.22, 0.04],
+            "size": [0.1, 0.92, 1.48]
+          },
+          {
+            "id": "rail_r",
+            "type": "box",
+            "name": "Right Guardrail",
+            "mat": "metal",
+            "color": "metal",
+            "pattern": "corrugated",
+            "rel": false,
+            "offset": [4.8, 0.22, 0.04],
+            "size": [0.1, 0.92, 1.48]
+          },
+          {
+            "id": "rail_neon",
+            "type": "neon",
+            "name": "Handrail Neon Bar",
+            "color": "neonB",
+            "emit": 3.6,
+            "light": 8,
+            "lightIntensity": 0.65,
+            "rel": false,
+            "offset": [0.32, 1.14, 1.43],
+            "size": [4.56, 0.08, 0.1]
+          },
+          {
+            "id": "ac_unit",
+            "type": "box",
+            "name": "AC Condenser",
+            "mat": "metal",
+            "color": "#585d66",
+            "pattern": "corrugated",
+            "round": 0.05,
+            "rel": false,
+            "offset": [0.55, 0.22, 0.12],
+            "size": [0.95, 0.72, 0.56]
+          },
+          {
+            "id": "strut_l",
+            "type": "seg",
+            "name": "Left Support Strut",
+            "a": [0.5, -0.75, 0.02],
+            "b": [0.5, 0.04, 1.35],
+            "rel": false,
+            "r": 0.07,
+            "mat": "metal",
+            "color": "#383d48"
+          },
+          {
+            "id": "strut_r",
+            "type": "seg",
+            "name": "Right Support Strut",
+            "a": [4.7, -0.75, 0.02],
+            "b": [4.7, 0.04, 1.35],
+            "rel": false,
+            "r": 0.07,
+            "mat": "metal",
+            "color": "#383d48"
+          }
+        ]
+      }
+    ]
+  }
+}

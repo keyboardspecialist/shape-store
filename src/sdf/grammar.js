@@ -1,6 +1,17 @@
-// Parametric SDF Shape Grammar Engine for SHAPE//FORGE.
-// Generates rich, editable SDF primitive trees (with CSG booleans, Mirror-X, and PBR materials)
-// for Blades, Firearms, Heavy Melee, Helmets/Visors, Armor/Shields, Street Props, and Characters/Mechs.
+// Unified Parametric + Socket-Driven SDF Shape Grammar Library for SHAPE//FORGE & SHAPE//DESCENT.
+// Built on SdfScope + SdfContext (grammar_engine.js): every grammar emits scoped CSG primitives
+// AND exports typed 3D attachment sockets so cross-category modules (optics, bayonets, turrets,
+// thrusters, crests, stacked crates) snap cleanly onto any compatible object!
+import {
+  SdfContext,
+  SdfScope,
+  ATTACHMENT_MODULES,
+  ATTACHMENT_LIST,
+  compatibleModulesForSocket,
+  applyAttachments,
+} from './grammar_engine.js';
+
+export { ATTACHMENT_MODULES, ATTACHMENT_LIST, compatibleModulesForSocket };
 
 export const GRAMMAR_PALETTES = [
   { id: 'cyan',    name: 'Netrunner Cyan',   body: [0.07, 0.09, 0.12], trim: [0.16, 0.20, 0.25], metal: [0.55, 0.62, 0.70], glow: [0.02, 0.85, 0.91] },
@@ -177,6 +188,17 @@ const GRAMMAR_BLADE = {
     }
     return out;
   },
+  sockets(p) {
+    const gl = p.gripLength || 0.24;
+    const bl = p.bladeLength || 0.96;
+    const bw = p.bladeWidth || 0.024;
+    const guardZ = 0.08;
+    return [
+      { name: 'spine_mount', label: 'Blade Spine', bone: 0, slot: 5, pos: [0, bw * 1.25, guardZ + bl * 0.25], rot: [0, 0, 0], accepts: ['optic', 'underbarrel', 'any'] },
+      { name: 'pommel_mount', label: 'Pommel End', bone: 0, slot: 5, pos: [0, 0, guardZ - gl - 0.05], rot: [0, 180, 0], accepts: ['muzzle', 'crest', 'any'] },
+      { name: 'edge_tip', label: 'Blade Tip', bone: 0, slot: 5, pos: [0, bw * 0.1, guardZ + bl + 0.02], rot: [0, 0, 0], accepts: ['muzzle', 'any'] },
+    ];
+  },
 };
 
 // =====================================================================
@@ -333,6 +355,20 @@ const GRAMMAR_FIREARM = {
     }
     return out;
   },
+  sockets(p) {
+    const rl = p.recLength || 0.36;
+    const rh = p.recHeight || 0.056;
+    const bl = p.barrelLength || 0.42;
+    const recZ = rl * 0.38;
+    const barZ = recZ + rl * 0.42 + bl * 0.5;
+    const tipZ = barZ + bl * 0.5;
+    return [
+      { name: 'top_rail', label: 'Top Picatinny Rail', bone: 0, slot: 5, pos: [0, rh * 1.62, recZ], rot: [0, 0, 0], accepts: ['optic'] },
+      { name: 'muzzle', label: 'Barrel Muzzle', bone: 0, slot: 5, pos: [0, rh * 0.75, tipZ], rot: [0, 0, 0], accepts: ['muzzle', 'underbarrel'] },
+      { name: 'underbarrel', label: 'Underbarrel Rail', bone: 0, slot: 5, pos: [0, rh * 0.02, recZ + rl * 0.48 + bl * 0.22], rot: [0, 0, 0], accepts: ['underbarrel'] },
+      { name: 'mag_well', label: 'Magazine Well', bone: 0, slot: 5, pos: [0, -0.008, recZ + rl * 0.14], rot: [0, 0, 0], accepts: ['mag'] },
+    ];
+  },
 };
 
 // =====================================================================
@@ -402,6 +438,15 @@ const GRAMMAR_HEAVY = {
       }));
     }
     return out;
+  },
+  sockets(p) {
+    const sl = p.shaftLength || 0.9;
+    const hs = p.headScale || 1.0;
+    const headZ = sl * 0.72;
+    return [
+      { name: 'head_top', label: 'Weapon Crown', bone: 0, slot: 5, pos: [0, 0, headZ + 0.11 * hs], rot: [0, 0, 0], accepts: ['muzzle', 'underbarrel', 'any'] },
+      { name: 'pommel_mount', label: 'Haft End', bone: 0, slot: 5, pos: [0, 0, -sl * 0.18], rot: [0, 180, 0], accepts: ['muzzle', 'crest', 'any'] },
+    ];
   },
 };
 
@@ -505,6 +550,14 @@ const GRAMMAR_HELMET = {
       }));
     }
     return out;
+  },
+  sockets(p) {
+    const w = p.width || 0.14;
+    const h = p.height || 0.13;
+    return [
+      { name: 'crest_mount', label: 'Helmet Crown', bone: 3, slot: 1, pos: [0, h + 0.04, 0], rot: [0, 0, 0], accepts: ['crest', 'optic'] },
+      { name: 'side_sensor', label: 'Temple Rail', bone: 3, slot: 1, pos: [w + 0.01, 0.03, 0.02], rot: [0, 0, -90], scale: 0.65, accepts: ['optic', 'crest'] },
+    ];
   },
 };
 
@@ -613,6 +666,18 @@ const GRAMMAR_ARMOR = {
     }
     return out;
   },
+  sockets(p) {
+    const b = p.bulk || 1.0;
+    if (p.kind === 'shield' || p.kind === 'buckler') {
+      return [
+        { name: 'shield_front', label: 'Shield Front Mount', bone: 6, slot: 6, pos: [-0.11, 0.18, 0.10], rot: [0, -90, 0], scale: 0.7, accepts: ['optic', 'underbarrel', 'roof_mount'] },
+      ];
+    }
+    return [
+      { name: 'back_mount', label: 'Back Hardpoint', bone: 2, slot: 2, pos: [0, 0.0, -0.17 * b], rot: [0, 0, 0], accepts: ['back_mount', 'roof_mount'] },
+      { name: 'shoulder_mount', label: 'Shoulder Hardpoint', bone: 2, slot: 2, pos: [-0.34 * b, 0.24, 0.0], rot: [0, 0, 0], accepts: ['shoulder_mount', 'optic'] },
+    ];
+  },
 };
 
 // =====================================================================
@@ -682,6 +747,19 @@ const GRAMMAR_PROP = {
       out.push(prim('latch', 'Status Latch', { shape: 'box', slot: 7, pos: [0, h * 0.25, d * 0.94], size: [w * 0.3, 0.032, 0.025], round: 0.008, color: pal.body, emit: p.trimGlow, emitColor: pal.glow }));
     }
     return out;
+  },
+  sockets(p) {
+    const w = p.width || 0.56, h = p.height || 1.0, d = p.depth || 0.42;
+    if (p.kind === 'car') {
+      return [
+        { name: 'roof_mount', label: 'Cabin Roof Mount', bone: 0, slot: 0, pos: [0, h * 0.78, -d * 0.08], rot: [0, 0, 0], scale: 1.25, accepts: ['roof_mount', 'surface_top'] },
+        { name: 'hood_mount', label: 'Front Hood Mount', bone: 0, slot: 0, pos: [0, h * 0.32, d * 0.62], rot: [0, 0, 0], scale: 0.9, accepts: ['roof_mount', 'optic'] },
+      ];
+    }
+    return [
+      { name: 'surface_top', label: 'Top Surface', bone: 0, slot: 0, pos: [0, h, 0], rot: [0, 0, 0], accepts: ['surface_top', 'roof_mount', 'shoulder_mount'] },
+      { name: 'front_mount', label: 'Front Panel', bone: 0, slot: 0, pos: [0, h * 0.2, d], rot: [0, 0, 0], scale: 0.85, accepts: ['optic', 'roof_mount'] },
+    ];
   },
 };
 
@@ -777,6 +855,117 @@ const GRAMMAR_CHARACTER = {
     }
     return out;
   },
+  sockets(p) {
+    const b = p.bulk || 1.0;
+    if (p.archetype === 'drone') {
+      return [
+        { name: 'roof_mount', label: 'Drone Top Mount', bone: 0, slot: 7, pos: [0, 1.48 + 0.30 * b, 0], rot: [0, 0, 0], scale: 0.7, accepts: ['crest', 'roof_mount', 'optic'] },
+      ];
+    }
+    if (p.archetype === 'spider') {
+      return [
+        { name: 'roof_mount', label: 'Carapace Hardpoint', bone: 0, slot: 7, pos: [0, 0.44 + 0.22 * b, -0.06], rot: [0, 0, 0], scale: 0.85, accepts: ['roof_mount', 'surface_top'] },
+      ];
+    }
+    return [
+      { name: 'head_crest', label: 'Head Crown', bone: 3, slot: 7, pos: [0, 0.145, 0], rot: [0, 0, 0], accepts: ['crest'] },
+      { name: 'back_mount', label: 'Back Hardpoint', bone: 2, slot: 7, pos: [0, 0.0, -0.16 * b], rot: [0, 0, 0], accepts: ['back_mount', 'roof_mount'] },
+      { name: 'shoulder_pod', label: 'Shoulder Hardpoint', bone: 2, slot: 7, pos: [-0.34 * b, 0.24, 0], rot: [0, 0, 0], accepts: ['shoulder_mount', 'optic'] },
+    ];
+  },
+};
+
+// =====================================================================
+// 8. CYBERDECK & NETRUNNER DECK GRAMMAR (Socket-Driven!)
+// =====================================================================
+const DECK_STYLES = {
+  compact: { width: 0.052, height: 0.105, depth: 0.072, antenna: false, screenGlow: 2.4 },
+  overclock: { width: 0.064, height: 0.132, depth: 0.082, antenna: true, screenGlow: 3.0 },
+};
+
+const GRAMMAR_CYBERDECK = {
+  id: 'cyberdeck',
+  name: 'Cyberdeck',
+  category: 'weapon',
+  defaultBone: 0,
+  styles: Object.keys(DECK_STYLES),
+  defaults: { style: 'overclock', palette: 'cyan', ...DECK_STYLES.overclock, surfacePat: 'circuit', useClassTint: true },
+  schema: [
+    { key: 'style',      label: 'Deck Preset',   type: 'select', options: Object.keys(DECK_STYLES) },
+    { key: 'palette',    label: 'Color Palette', type: 'select', options: GRAMMAR_PALETTES.map((p) => p.id) },
+    { key: 'width',      label: 'Chassis Width', type: 'range', min: 0.036, max: 0.085, step: 0.002 },
+    { key: 'height',     label: 'Chassis Height',type: 'range', min: 0.08, max: 0.16, step: 0.005 },
+    { key: 'depth',      label: 'Chassis Depth', type: 'range', min: 0.055, max: 0.11, step: 0.005 },
+    { key: 'antenna',    label: 'Signal Prong',  type: 'toggle' },
+    { key: 'surfacePat', label: 'Deck Texture',  type: 'select', options: ['circuit', 'carbon', 'hex', 'panels', 'none'] },
+    { key: 'screenGlow', label: 'Holo Screen Glow', type: 'range', min: 0, max: 4.0, step: 0.1 },
+    { key: 'useClassTint', label: 'Auto Rarity Tint', type: 'toggle' },
+  ],
+  applyStyle(params, style) { return { ...params, style, ...(DECK_STYLES[style] || {}) }; },
+  build(p) {
+    const pal = getPal(p.palette);
+    const w = p.width || 0.056, h = p.height || 0.115, d = p.depth || 0.076;
+    const out = [
+      prim('deck', 'Deck Chassis', { shape: 'box', pos: [0.04, 0, 0], size: [w, h, d], round: 0.012, color: pal.body, metal: 0.72, rough: 0.28, pattern: p.surfacePat || 'circuit', texScale: 10.0 }),
+      prim('holo', 'Holo Interface', { shape: 'box', pos: [0.04 + w + 0.008, 0, 0], size: [0.012, h * 0.78, d * 0.76], round: 0.004, color: pal.body, metal: 0.2, rough: 0.12, emit: p.screenGlow ?? 2.4, emitColor: pal.glow, useClassTint: !!p.useClassTint, pattern: 'circuit', texScale: 12.0 }),
+    ];
+    if (p.antenna) {
+      out.push(prim('ant', 'Signal Prong', { shape: 'capsule', pos: [0.05, h + 0.06, -0.02], size: [0.011, 0.075, 0.011], round: 0, color: pal.metal, metal: 0.9, rough: 0.2, emit: (p.screenGlow ?? 2.4) * 0.4, emitColor: pal.glow, useClassTint: !!p.useClassTint }));
+    }
+    return out;
+  },
+  sockets(p) {
+    const w = p.width || 0.056, h = p.height || 0.115;
+    return [
+      { name: 'top_port', label: 'Expansion Slot', bone: 0, slot: 5, pos: [0.04, h, 0], rot: [0, 0, 0], scale: 0.65, accepts: ['crest', 'optic', 'any'] },
+      { name: 'front_port', label: 'Data Jack', bone: 0, slot: 5, pos: [0.04 + w, 0, 0], rot: [0, 90, 0], scale: 0.55, accepts: ['muzzle', 'underbarrel', 'any'] },
+    ];
+  },
+};
+
+// =====================================================================
+// 9. MONOWIRE / DATA LASH GRAMMAR
+// =====================================================================
+const LASH_STYLES = {
+  filament:    { wireRadius: 0.011, segments: 2, whipGlow: 2.6 },
+  overcharged: { wireRadius: 0.015, segments: 3, whipGlow: 3.4 },
+};
+
+const GRAMMAR_MONOWIRE = {
+  id: 'monowire',
+  name: 'Monowire Lash',
+  category: 'weapon',
+  defaultBone: 0,
+  styles: Object.keys(LASH_STYLES),
+  defaults: { style: 'filament', palette: 'crimson', ...LASH_STYLES.filament, surfacePat: 'carbon', useClassTint: true },
+  schema: [
+    { key: 'style',      label: 'Lash Preset',   type: 'select', options: Object.keys(LASH_STYLES) },
+    { key: 'palette',    label: 'Color Palette', type: 'select', options: GRAMMAR_PALETTES.map((p) => p.id) },
+    { key: 'wireRadius', label: 'Wire Gauge',    type: 'range', min: 0.007, max: 0.022, step: 0.001 },
+    { key: 'segments',   label: 'Whip Segments', type: 'range', min: 2, max: 3, step: 1 },
+    { key: 'whipGlow',   label: 'Thermal Glow',  type: 'range', min: 0.5, max: 4.0, step: 0.1 },
+    { key: 'useClassTint', label: 'Auto Rarity Tint', type: 'toggle' },
+  ],
+  applyStyle(params, style) { return { ...params, style, ...(LASH_STYLES[style] || {}) }; },
+  build(p) {
+    const pal = getPal(p.palette);
+    const rad = p.wireRadius || 0.012;
+    const gl = p.whipGlow ?? 2.6;
+    const out = [
+      prim('spool', 'Emitter Spool', { shape: 'cylinder', pos: [0, 0, 0], rot: [90, 0, 0], size: [0.034, 0.042, 0.034], round: 0.005, color: pal.trim, metal: 0.85, rough: 0.22, pattern: p.surfacePat || 'carbon' }),
+      prim('lash1', 'Filament A', { shape: 'capsule', pos: [0.02, -0.20, 0.15], rot: [36, 0, -6], size: [rad, 0.24, rad], round: 0, color: pal.body, metal: 0.2, rough: 0.1, emit: gl, emitColor: pal.glow, useClassTint: !!p.useClassTint }),
+      prim('lash2', 'Filament B', { shape: 'capsule', pos: [0.04, -0.54, 0.29], rot: [22, 0, 4], size: [rad * 0.9, 0.24, rad * 0.9], round: 0, color: pal.body, metal: 0.2, rough: 0.1, emit: gl * 1.1, emitColor: pal.glow, useClassTint: !!p.useClassTint }),
+    ];
+    if ((p.segments | 0) >= 3) {
+      out.push(prim('lash3', 'Filament Tip', { shape: 'capsule', pos: [0.03, -0.86, 0.39], rot: [12, 0, -8], size: [rad * 0.78, 0.18, rad * 0.78], round: 0, color: pal.body, metal: 0.2, rough: 0.1, emit: gl * 1.25, emitColor: pal.glow, useClassTint: !!p.useClassTint }));
+    }
+    return out;
+  },
+  sockets() {
+    return [
+      { name: 'spool_mount', label: 'Spool Housing', bone: 0, slot: 5, pos: [0, 0.036, 0], rot: [0, 0, 0], scale: 0.65, accepts: ['optic', 'any'] },
+    ];
+  },
 };
 
 export const GRAMMARS = {
@@ -787,15 +976,57 @@ export const GRAMMARS = {
   armor: GRAMMAR_ARMOR,
   prop: GRAMMAR_PROP,
   character: GRAMMAR_CHARACTER,
+  cyberdeck: GRAMMAR_CYBERDECK,
+  monowire: GRAMMAR_MONOWIRE,
 };
 
 export const GRAMMAR_LIST = Object.values(GRAMMARS);
 
-export function buildFromGrammar(grammarId, params = {}) {
+// Full composable evaluation: returns { prims, sockets, tree, stats }
+export function evaluateGrammar(grammarId, params = {}, attachments = null) {
   const g = GRAMMARS[grammarId];
-  if (!g) return [];
-  const merged = { ...g.defaults, ...params };
-  return g.build(merged);
+  if (!g) return { prims: [], sockets: [], tree: { id: 'root', label: 'Empty', kind: 'root', children: [] }, stats: { prims: 0, sockets: 0, attachments: 0 } };
+  const base = params?.style && typeof g.applyStyle === 'function'
+    ? g.applyStyle({ ...g.defaults }, params.style)
+    : { ...g.defaults };
+  const merged = { ...base, ...params };
+  const pal = getPal(merged.palette);
+  const ctx = new SdfContext(pal, merged.seed || 1337);
+  ctx.tree.label = `${g.name} (${merged.style || 'custom'})`;
+
+  const basePrims = g.build(merged);
+  const rootNode = { id: 'base', label: g.name, kind: 'group', children: [] };
+  ctx.tree.children.push(rootNode);
+  for (const pr of basePrims) {
+    ctx.prims.push(pr);
+    rootNode.children.push({ id: pr.id, label: pr.name, kind: 'prim', shape: pr.shape, op: pr.op });
+  }
+
+  // Register typed 3D sockets exported by this grammar
+  const rootScope = new SdfScope(ctx, { bone: g.defaultBone ?? 0, palette: pal, node: rootNode });
+  if (typeof g.sockets === 'function') {
+    for (const sDef of g.sockets(merged)) {
+      rootScope.socket(sDef.name, sDef);
+    }
+  }
+
+  // Recursively snap any attached cross-category modules onto matching sockets!
+  const attMap = attachments || params?.attachments || null;
+  if (attMap && Object.keys(attMap).length > 0) {
+    applyAttachments(ctx, attMap, getPal, 0);
+  }
+
+  const attCount = ctx.tree.children.filter((n) => n.kind === 'attachment').length;
+  return {
+    prims: ctx.prims,
+    sockets: ctx.sockets,
+    tree: ctx.tree,
+    stats: { prims: ctx.prims.length, sockets: ctx.sockets.length, attachments: attCount },
+  };
+}
+
+export function buildFromGrammar(grammarId, params = {}, attachments = null) {
+  return evaluateGrammar(grammarId, params, attachments).prims;
 }
 
 export function mutateGrammarParams(grammarId, seed = 1337, lockStyle = null) {

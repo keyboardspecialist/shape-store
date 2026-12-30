@@ -33,6 +33,8 @@ jobs:
             --exclude='_site' \
             --exclude='studio.html' \
             --exclude='sdf-studio.html' \
+            --exclude='tex-studio.html' \
+            --exclude='grammar-studio.html' \
             --exclude='src/studio' \
             --exclude='tools' \
             --exclude='assets/.studio_backup' \

@@ -2,6 +2,7 @@
 // around the descent elevator. The player returns here between descents.
 
 import { compileRules, Shape, posSeed } from '../grammar.js';
+import { loadCustomGrammars } from '../grammar_components.js';
 import { Scene, layoutCity } from '../city.js';
 import { NavGrid } from './nav.js';
 import { THEME_BY_ID } from './themes.js';
@@ -14,6 +15,7 @@ export async function loadCityGrammar() {
   if (cityGrammar) return cityGrammar;
   const src = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();
   cityGrammar = compileRules(src);
+  await loadCustomGrammars(cityGrammar, 'city');
   return cityGrammar;
 }
 
@@ -22,7 +24,7 @@ export function buildHub(seed, levelGrammar) {
   const scene = new Scene();
   scene.setGrammar(cityGrammar);
   const P = HUB.block + HUB.street;
-  let lots = layoutCity({ seed: seed ^ 0x5a5a, radius: HUB.radius, block: HUB.block, street: HUB.street, sidewalk: HUB.sidewalk, density: 0.95, heightScale: 0.22 }, cityGrammar.types);
+  let lots = layoutCity({ seed: seed ^ 0x5a5a, radius: HUB.radius, block: HUB.block, street: HUB.street, sidewalk: HUB.sidewalk, density: 0.95, heightScale: 0.22 }, cityGrammar.types, cityGrammar.typeWeights);
   // clear the plaza around the central crossing
   lots = lots.filter((l) => Math.hypot(l.x, l.z) - Math.hypot(l.w, l.d) / 2 > HUB.plaza);
   // 4 freestanding hologram monuments framing the hub plaza & descent elevator

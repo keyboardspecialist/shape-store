@@ -1,0 +1,217 @@
+{
+  "id": "ind_turbine_hall",
+  "name": "Heavy Generator Turbine Hall",
+  "ruleName": "PowerTurbineHall",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.4,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 24,
+    "h": 34,
+    "d": 18,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Power Plant Turbine Hall",
+    "children": [
+      {
+        "id": "hall_base",
+        "type": "box",
+        "name": "Hazard Turbine Plinth",
+        "mat": "metal",
+        "color": "#454038",
+        "pattern": "hazard",
+        "rel": true,
+        "offset": [0.02, 0, 0.04],
+        "size": [0.96, 0.1, 0.92]
+      },
+      {
+        "id": "hall_body",
+        "type": "box",
+        "name": "Corrugated Generator Hall",
+        "mat": "metal",
+        "color": "#38404a",
+        "pattern": "corrugated",
+        "round": 0.1,
+        "rel": true,
+        "offset": [0.05, 0.1, 0.08],
+        "size": [0.9, 0.42, 0.84]
+      },
+      {
+        "id": "hall_ribs",
+        "type": "repeat",
+        "name": "Exterior Structural Buttresses",
+        "axis": "x",
+        "step": 4.4,
+        "children": [
+          {
+            "id": "buttress",
+            "type": "box",
+            "name": "Steel Frame Rib",
+            "mat": "metal",
+            "color": "#2b3038",
+            "pattern": "panels",
+            "blendK": 0.18,
+            "rel": true,
+            "offset": [0.4, 0.08, 0.04],
+            "size": [0.22, 0.46, 0.92]
+          }
+        ]
+      },
+      {
+        "id": "louver_f",
+        "type": "neon",
+        "name": "Turbine Intake Glow Front",
+        "color": "#ff9e00",
+        "emit": 3.4,
+        "light": 14,
+        "lightIntensity": 0.85,
+        "rel": true,
+        "offset": [0.12, 0.34, 0.92],
+        "size": [0.76, 0.05, 0.03]
+      },
+      {
+        "id": "louver_b",
+        "type": "neon",
+        "name": "Turbine Intake Glow Back",
+        "color": "#05d9e8",
+        "emit": 3.2,
+        "light": 0,
+        "rel": true,
+        "offset": [0.12, 0.34, 0.05],
+        "size": [0.76, 0.05, 0.03]
+      },
+      {
+        "id": "roof_deck",
+        "type": "box",
+        "name": "Armored Plant Roof",
+        "mat": "metal",
+        "color": "#2d323a",
+        "pattern": "circuit",
+        "emit": 0.35,
+        "rel": true,
+        "offset": [0.04, 0.52, 0.07],
+        "size": [0.92, 0.05, 0.86]
+      },
+      {
+        "id": "st1",
+        "type": "cyl",
+        "name": "Exhaust Smokestack 1",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#584a42",
+        "pattern": "rust",
+        "blendK": 0.25,
+        "rel": true,
+        "offset": [0.14, 0.54, 0.34],
+        "size": [0.12, 0.42, 0.18]
+      },
+      {
+        "id": "st2",
+        "type": "cyl",
+        "name": "Exhaust Smokestack 2",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4f565e",
+        "pattern": "ribbed",
+        "blendK": 0.25,
+        "rel": true,
+        "offset": [0.36, 0.54, 0.34],
+        "size": [0.12, 0.44, 0.18]
+      },
+      {
+        "id": "st3",
+        "type": "cyl",
+        "name": "Exhaust Smokestack 3",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#584a42",
+        "pattern": "rust",
+        "blendK": 0.25,
+        "rel": true,
+        "offset": [0.58, 0.54, 0.34],
+        "size": [0.12, 0.42, 0.18]
+      },
+      {
+        "id": "st4",
+        "type": "cyl",
+        "name": "Exhaust Smokestack 4",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4f565e",
+        "pattern": "ribbed",
+        "blendK": 0.25,
+        "rel": true,
+        "offset": [0.78, 0.54, 0.34],
+        "size": [0.12, 0.4, 0.18]
+      },
+      {
+        "id": "stack_warn",
+        "type": "neon",
+        "name": "Stack Warning Beacons",
+        "color": "#ff3822",
+        "emit": 4.2,
+        "light": 0,
+        "rel": true,
+        "offset": [0.14, 0.94, 0.41],
+        "size": [0.76, 0.02, 0.04]
+      },
+      {
+        "id": "hv_xf",
+        "type": "transform",
+        "name": "Roof HV Output Gantry",
+        "translate": [0, 0.56, 0.66],
+        "shrink": [5.5, 6.2],
+        "rotateDeg": 0,
+        "extrude": 5.2,
+        "deep": 0,
+        "anchorTop": false,
+        "rel": true,
+        "children": [
+          {
+            "id": "hv_out",
+            "type": "ruleRef",
+            "name": "HVInsulatorArray Out",
+            "target": "HVInsulatorArray"
+          }
+        ]
+      },
+      {
+        "id": "sk_p1",
+        "type": "socket",
+        "name": "Steam Intake Pipe W",
+        "socketName": "pipe_port",
+        "tags": "pipe_port,pipe_rack",
+        "rel": true,
+        "at": [0.02, 0.36, 0.5],
+        "yawDeg": 180
+      },
+      {
+        "id": "sk_p2",
+        "type": "socket",
+        "name": "Steam Exhaust Pipe E",
+        "socketName": "pipe_port",
+        "tags": "pipe_port,pipe_rack",
+        "rel": true,
+        "at": [0.98, 0.36, 0.5],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_hv2",
+        "type": "socket",
+        "name": "Generator Grid Out",
+        "socketName": "power_line",
+        "tags": "power_line",
+        "rel": true,
+        "at": [0.5, 0.68, 0.88],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

@@ -1,10 +1,12 @@
 import { compileRules, MATERIALS, PRIM } from './grammar.js';
+import { loadCustomGrammars } from './grammar_components.js';
 import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S } from './renderer.js';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
 import { vkey, vunkey, DIRS } from './paint.js';
 import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
+import { fractureLotPrims } from './fracture.js';
 import { LIFE_TOOLS, LIFE_TOOL_IDS, PROP_KINDS, CityLifeSim } from './props.js';
 import { createCityGamepad, cityPadLabels } from './citypad.js';
 
@@ -134,8 +136,9 @@ function collapseOrphans(erasedCells, blastCenter, blastRadius, strokeId) {
   }
   if (!q.length) return false;
 
-  // Collect all connected surviving voxels in the damaged building(s)
-  const MAX_SCAN = 4500;
+  // Collect ALL connected surviving voxels in the damaged building(s) without
+  // truncating tall skyscrapers mid-way (previous 4500 cap stranded upper floors!).
+  const MAX_SCAN = 200000;
   for (let qi = 0; qi < q.length && cluster.size < MAX_SCAN; qi++) {
     const [x, y, z] = vunkey(q[qi]);
     for (const d of DIRS) {
@@ -267,9 +270,10 @@ function collapseOrphans(erasedCells, blastCenter, blastRadius, strokeId) {
   return removedAny;
 }
 
-// Structural destruction: voxelize any generated skyscrapers inside the blast
-// volume (within an undoable stroke so ⌘Z restores them), carve voxel blocks,
-// and run gravity collapse on any orphaned or undercut sections.
+// Structural destruction: fracture hit generated lots directly as live SDF
+// primitive assemblies (preserving all grammar geometry, materials, windows,
+// signs & spires while both standing and toppling!), and carve any hand-painted
+// voxel blocks with unbounded gravity collapse. All undoable in one ⌘Z stroke.
 function carveBlast(center, radius, shape) {
   if (!weapons.removeBlocks) return;
   const [cx, cy, cz] = center;
@@ -280,41 +284,80 @@ function carveBlast(center, radius, shape) {
   const strokeId = scene.paint.stroke._wid;
 
   const carveR = radius * 1.18;
-  const pad = carveR + P.cell;
+  const pad = carveR + 2.0;
   const hitLots = scene.lots.filter((lot) => {
     if (shape !== 'column' && cy - carveR > (lot.maxY || lot.height || 0) + 2) return false;
     const lotR = Math.hypot(lot.w, lot.d) * 0.5;
     return Math.hypot(lot.x - cx, lot.z - cz) <= lotR + pad;
   });
-  for (const lot of hitLots) voxelizeLot(lot, true);
 
-  let carved = hitLots.length > 0;
+  let carved = false;
+  for (const lot of hitLots) {
+    let curPrims = lot.damagedPrims;
+    let curLights = lot.damagedLights;
+    if (!curPrims) {
+      const built = scene.cache.get(lot.id) || scene.buildLot(lot);
+      curPrims = (built && built.prims) || [];
+      curLights = (built && built.lights) || [];
+    }
+    if (!curPrims.length) continue;
+    const res = fractureLotPrims(curPrims, curLights, center, carveR, shape, weapons.gravityCollapse);
+    if (!res.changed) continue;
+    carved = true;
+
+    // Sample sparks/rubble at pulverized primitive centers
+    const dStep = Math.max(1, Math.ceil(res.destroyedPts.length / 4));
+    for (let i = 0; i < res.destroyedPts.length; i += dStep) {
+      const pt = res.destroyedPts[i];
+      weapons.spawnRubble(pt[0], Math.max(0.8, pt[1]), pt[2], 2, 16, 1.0);
+    }
+
+    if (res.standingPrims.length === 0) {
+      // Whole building collapsed or pulverized: remove lot cleanly (Undo restores prior state)
+      scene.paint.recordLotRemoved(lot);
+      deleteLot(lot);
+    } else {
+      scene.paint.recordLotDamage(lot);
+      lot.damagedPrims = res.standingPrims;
+      lot.damagedLights = res.standingLights;
+      lot.dmgVer = (lot.dmgVer || 0) + 1;
+      lot.maxY = res.standingMaxY;
+    }
+
+    for (const piece of res.fallingPieces) {
+      weapons.spawnLiveSdfChunk(piece, center, carveR, strokeId);
+    }
+  }
+
+  // Also carve any hand-painted voxel cells inside the blast volume
   const erased = [];
-  const x0 = Math.floor((cx - carveR) / P.cell), x1 = Math.ceil((cx + carveR) / P.cell);
-  const z0 = Math.floor((cz - carveR) / P.cell), z1 = Math.ceil((cz + carveR) / P.cell);
-  const r2 = carveR * carveR;
-  for (let gx = x0; gx <= x1; gx++) {
-    const wx = (gx + 0.5) * P.cell - cx;
-    for (let gz = z0; gz <= z1; gz++) {
-      const wz = (gz + 0.5) * P.cell - cz;
-      const d2xz = wx * wx + wz * wz;
-      if (d2xz > r2) continue;
-      if (shape === 'column') {
-        const top = Math.max(scene.paint.topOf(gx, gz), Math.ceil((cy + carveR) / P.floor));
-        for (let gy = 0; gy < top; gy++) {
-          if (scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
-            carved = true;
-            erased.push([gx, gy, gz]);
+  if (scene.paint.count > 0) {
+    const x0 = Math.floor((cx - carveR) / P.cell), x1 = Math.ceil((cx + carveR) / P.cell);
+    const z0 = Math.floor((cz - carveR) / P.cell), z1 = Math.ceil((cz + carveR) / P.cell);
+    const r2 = carveR * carveR;
+    for (let gx = x0; gx <= x1; gx++) {
+      const wx = (gx + 0.5) * P.cell - cx;
+      for (let gz = z0; gz <= z1; gz++) {
+        const wz = (gz + 0.5) * P.cell - cz;
+        const d2xz = wx * wx + wz * wz;
+        if (d2xz > r2) continue;
+        if (shape === 'column') {
+          const top = Math.max(scene.paint.topOf(gx, gz), Math.ceil((cy + carveR) / P.floor));
+          for (let gy = 0; gy < top; gy++) {
+            if (scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
+              carved = true;
+              erased.push([gx, gy, gz]);
+            }
           }
-        }
-      } else {
-        const y0 = Math.max(0, Math.floor((cy - carveR) / P.floor));
-        const y1 = Math.ceil((cy + carveR) / P.floor);
-        for (let gy = y0; gy <= y1; gy++) {
-          const wy = (gy + 0.5) * P.floor - cy;
-          if (d2xz + wy * wy <= r2 && scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
-            carved = true;
-            erased.push([gx, gy, gz]);
+        } else {
+          const y0 = Math.max(0, Math.floor((cy - carveR) / P.floor));
+          const y1 = Math.ceil((cy + carveR) / P.floor);
+          for (let gy = y0; gy <= y1; gy++) {
+            const wy = (gy + 0.5) * P.floor - cy;
+            if (d2xz + wy * wy <= r2 && scene.paint.has(gx, gy, gz) && scene.paint.setVox(gx, gy, gz, null)) {
+              carved = true;
+              erased.push([gx, gy, gz]);
+            }
           }
         }
       }
@@ -409,9 +452,9 @@ function applyRules(src) {
 function regenerateCity() {
   weapons.clear();
   cityLife.clear(true);
-  scene.lots = layoutCity(state.city, scene.grammar.types);
-  // converted lots from the old layout shouldn't come back on undo
-  for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) e.l = null;
+  scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights);
+  // converted/damaged lots from the old layout shouldn't come back on undo
+  for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) { e.l = null; e.d = null; }
   nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
   if (cityLife.skyTraffic > 0) cityLife.populateSkyways(state.city, cityLife.skyTraffic);
   select(-1);
@@ -1109,6 +1152,13 @@ function buildUI() {
   selectBox(v, 'debug', ['off', 'steps', 'cell load', 'prim evals'], () => ['off', 'steps', 'cell load', 'prim evals'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load', 'prim evals'].indexOf(x)));
 
   const c = $('#cityPanel');
+  selectBox(c, 'layout', ['grid', 'radial', 'organic'], () => state.city.layout || 'grid', (x) => { state.city.layout = x; regenerateCity(); });
+  const ZONE_OPTS = ['mixed districts', 'heavy industrial', 'neon downtown'];
+  const ZONE_IDS = ['mixed', 'industrial', 'downtown'];
+  selectBox(c, 'zone', ZONE_OPTS, () => ZONE_OPTS[Math.max(0, ZONE_IDS.indexOf(state.city.zone || 'mixed'))], (x) => {
+    state.city.zone = ZONE_IDS[Math.max(0, ZONE_OPTS.indexOf(x))];
+    regenerateCity();
+  });
   slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));
   slider(c, 'radius (blocks)', 0, 6, 1, () => state.city.radius, (x) => (state.city.radius = x));
   slider(c, 'block size', 24, 80, 1, () => state.city.block, (x) => (state.city.block = x));
@@ -1547,11 +1597,14 @@ function frame(now) {
   if (dirty && (!weapons.hasActive() || now - lastRebuild > 85)) rebuild();
 
   let nActors = 0, nCraters = Math.min(weapons.craters.length, 48);
-  const anyDyn = weapons.hasActive() || cityLife.hasActive();
+  const anyDyn = weapons.hasActive() || cityLife.hasActive() || weapons.rigDirty;
   if (anyDyn || lastActors > 0 || lastLights > 0 || weapons.craterDirty) {
     const pk = weapons.pack(cam.pos, cityLife.hasActive() ? (pa, pl, cp) => cityLife.packInto(pa, pl, cp) : null);
     nActors = pk.nActors;
     nCraters = pk.nCraters;
+    if (pk.rigUpdated) {
+      renderer.setRigBuffer(weapons.rigHdrBuf, weapons.rigPrimBuf, weapons.rigPrimCount);
+    }
     if (nActors > 0 || pk.nLights > 0 || lastActors > 0 || lastLights > 0) {
       renderer.setActors(weapons.actorBuf, nActors, weapons.lightBuf, pk.nLights);
       lastActors = nActors;
@@ -1647,7 +1700,11 @@ function frame(now) {
   U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
   U[20] = g.nx; U[21] = g.nz; U[22] = state.selected; U[23] = v.reflections ? 1 : 0;
   U[24] = canvas.width; U[25] = canvas.height; U[26] = v.fog; U[27] = glowEff;
-  U[28] = state.city.block + state.city.street; U[29] = state.city.street; U[30] = state.city.sidewalk; U[31] = v.wet;
+  const isGridLayout = (state.city.layout || 'grid') === 'grid';
+  U[28] = isGridLayout ? state.city.block + state.city.street : 4000;
+  U[29] = isGridLayout ? state.city.street : 4000;
+  U[30] = isGridLayout ? state.city.sidewalk : 0;
+  U[31] = v.wet;
   U[32] = gh0; U[33] = gh1; U[34] = gh2; U[35] = gh3;
   U[36] = gh20; U[37] = gh21; U[38] = gh22; U[39] = litEff;
   U[40] = expEff; U[41] = v.steps; U[42] = v.rain ? 1 : 0; U[43] = v.debug;
@@ -1682,6 +1739,7 @@ async function main() {
   }
   $('#rules').value = defaultRules;
   if (!applyRules(defaultRules)) return;
+  await loadCustomGrammars(scene.grammar, 'city');
   buildUI();
   regenerateCity();
   resize();

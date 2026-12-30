@@ -1,0 +1,123 @@
+{
+  "id": "lvl_pipe_scrubber",
+  "name": "Refinery Pressure Scrubber",
+  "ruleName": "RefineryScrubber",
+  "domain": "level_prop",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [
+    "refinery",
+    "foundry",
+    "drains"
+  ],
+  "slotKind": "center",
+  "preview": {
+    "w": 3,
+    "h": 4.5,
+    "d": 3,
+    "seed": 42,
+    "themeId": "refinery"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Pressure Scrubber Vessel",
+    "children": [
+      {
+        "id": "pad_haz",
+        "type": "box",
+        "name": "Containment Pad",
+        "mat": "metal",
+        "color": "#484238",
+        "pattern": "hazard",
+        "round": 0.04,
+        "rel": false,
+        "offset": [0.35, 0, 0.35],
+        "size": [2.3, 0.22, 2.3]
+      },
+      {
+        "id": "drum_main",
+        "type": "cyl",
+        "name": "Scrubber Pressure Drum",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#644e42",
+        "pattern": "rust",
+        "blendK": 0.16,
+        "rel": false,
+        "offset": [0.72, 0.2, 0.72],
+        "size": [1.56, 2.35, 1.56]
+      },
+      {
+        "id": "dome_top",
+        "type": "sphere",
+        "name": "Welded Pressure Dome",
+        "mat": "metal",
+        "color": "#545d66",
+        "pattern": "panels",
+        "blendK": 0.18,
+        "rel": false,
+        "offset": [0.76, 1.95, 0.76],
+        "size": [1.48, 1.1, 1.48]
+      },
+      {
+        "id": "collar_glow",
+        "type": "neon",
+        "name": "Thermal Ring Gauge",
+        "color": "#ff8a14",
+        "emit": 3.6,
+        "light": 9,
+        "lightIntensity": 0.85,
+        "rel": false,
+        "offset": [0.68, 1.65, 0.68],
+        "size": [1.64, 0.08, 1.64]
+      },
+      {
+        "id": "riser_p",
+        "type": "seg",
+        "name": "Side Bypass Pipe",
+        "a": [0.58, 0.45, 1.5],
+        "b": [0.58, 2.95, 1.5],
+        "rel": false,
+        "r": 0.13,
+        "mat": "metal",
+        "color": "#58626c",
+        "pattern": "ribbed",
+        "blendK": 0.08
+      },
+      {
+        "id": "elbow_p",
+        "type": "seg",
+        "name": "Top Elbow Pipe",
+        "a": [0.58, 2.95, 1.5],
+        "b": [1.5, 2.95, 1.5],
+        "rel": false,
+        "r": 0.13,
+        "mat": "metal",
+        "color": "#58626c",
+        "pattern": "ribbed",
+        "blendK": 0.08
+      },
+      {
+        "id": "sk_pipe",
+        "type": "socket",
+        "name": "Scrubber Pipe Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port",
+        "rel": false,
+        "at": [1.5, 3.05, 1.5],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_pwr",
+        "type": "socket",
+        "name": "Scrubber Power Port",
+        "socketName": "power_line",
+        "tags": "power_line,cable_port",
+        "rel": false,
+        "at": [2.2, 2.65, 1.5],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

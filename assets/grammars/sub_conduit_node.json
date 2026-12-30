@@ -1,0 +1,130 @@
+{
+  "id": "sub_conduit_node",
+  "name": "Conduit & Pipe Junction",
+  "ruleName": "ConduitJunction",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 3.2,
+    "h": 3.6,
+    "d": 2.4,
+    "seed": 19,
+    "themeId": "slums"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Utility Conduit Node",
+    "children": [
+      {
+        "id": "plinth",
+        "type": "box",
+        "name": "Hazard Base Plinth",
+        "mat": "metal",
+        "color": "#555046",
+        "pattern": "hazard",
+        "round": 0.04,
+        "rel": true,
+        "offset": [0.1, 0, 0.15],
+        "size": [0.8, 0.14, 0.7]
+      },
+      {
+        "id": "cabinet",
+        "type": "box",
+        "name": "Circuit Control Cabinet",
+        "mat": "metal",
+        "color": "#24303c",
+        "pattern": "circuit",
+        "emit": 0.55,
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.18, 0.14, 0.22],
+        "size": [0.46, 0.62, 0.54]
+      },
+      {
+        "id": "pipe_l",
+        "type": "cyl",
+        "name": "Pressure Manifold A",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#645248",
+        "pattern": "rust",
+        "round": 0.03,
+        "rel": true,
+        "offset": [0.68, 0.14, 0.28],
+        "size": [0.16, 0.74, 0.16]
+      },
+      {
+        "id": "pipe_r",
+        "type": "cyl",
+        "name": "Pressure Manifold B",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4f5962",
+        "pattern": "ribbed",
+        "round": 0.03,
+        "rel": true,
+        "offset": [0.68, 0.14, 0.52],
+        "size": [0.14, 0.68, 0.14]
+      },
+      {
+        "id": "collar_neon",
+        "type": "neon",
+        "name": "Status Strip",
+        "color": "neonB",
+        "emit": 3.5,
+        "light": 7,
+        "lightIntensity": 0.8,
+        "rel": true,
+        "offset": [0.22, 0.66, 0.75],
+        "size": [0.38, 0.045, 0.05]
+      },
+      {
+        "id": "status_orb",
+        "type": "sphere",
+        "name": "Overpressure Beacon",
+        "mat": "neon",
+        "color": "#ff9e00",
+        "emit": 4.6,
+        "rel": true,
+        "offset": [0.35, 0.76, 0.42],
+        "size": [0.12, 0.1, 0.12]
+      },
+      {
+        "id": "hose",
+        "type": "seg",
+        "name": "Cross Conduit Pipe",
+        "a": [0.62, 0.58, 0.48],
+        "b": [0.76, 0.86, 0.36],
+        "rel": true,
+        "r": 0.07,
+        "mat": "metal",
+        "color": "#5d4e46",
+        "pattern": "rust"
+      },
+      {
+        "id": "sk_pipe",
+        "type": "socket",
+        "name": "Pipe Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port",
+        "rel": true,
+        "at": [0.76, 0.88, 0.36],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_cab",
+        "type": "socket",
+        "name": "Cable Port",
+        "socketName": "cable_port",
+        "tags": "cable_port",
+        "rel": true,
+        "at": [0.41, 0.78, 0.48],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

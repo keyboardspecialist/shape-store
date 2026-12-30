@@ -1,0 +1,317 @@
+{
+  "id": "ind_power_substation",
+  "name": "HV Electrical Grid Substation",
+  "ruleName": "PowerSubstation",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.5,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 20,
+    "h": 26,
+    "d": 20,
+    "seed": 42,
+    "themeId": "vault"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Electrical Switchyard",
+    "children": [
+      {
+        "id": "yard_pad",
+        "type": "box",
+        "name": "Reinforced Switchyard Pad",
+        "mat": "concrete",
+        "color": "#262a32",
+        "rel": true,
+        "offset": [0, 0, 0],
+        "size": [1, 0.05, 1]
+      },
+      {
+        "id": "curb_haz",
+        "type": "box",
+        "name": "Hazard Perimeter Curb",
+        "mat": "metal",
+        "color": "#4c4638",
+        "pattern": "hazard",
+        "rel": true,
+        "offset": [0.02, 0.05, 0.02],
+        "size": [0.96, 0.03, 0.96]
+      },
+      {
+        "id": "tx_1",
+        "type": "box",
+        "name": "Step-Down Transformer A",
+        "mat": "metal",
+        "color": "#2a3846",
+        "pattern": "circuit",
+        "emit": 0.55,
+        "round": 0.08,
+        "rel": true,
+        "offset": [0.1, 0.08, 0.22],
+        "size": [0.22, 0.24, 0.28]
+      },
+      {
+        "id": "tx_2",
+        "type": "box",
+        "name": "Step-Down Transformer B",
+        "mat": "metal",
+        "color": "#2a3846",
+        "pattern": "circuit",
+        "emit": 0.55,
+        "round": 0.08,
+        "rel": true,
+        "offset": [0.39, 0.08, 0.22],
+        "size": [0.22, 0.24, 0.28]
+      },
+      {
+        "id": "tx_3",
+        "type": "box",
+        "name": "Step-Down Transformer C",
+        "mat": "metal",
+        "color": "#2a3846",
+        "pattern": "circuit",
+        "emit": 0.55,
+        "round": 0.08,
+        "rel": true,
+        "offset": [0.68, 0.08, 0.22],
+        "size": [0.22, 0.24, 0.28]
+      },
+      {
+        "id": "ctrl_house",
+        "type": "box",
+        "name": "Grid Control Bunker",
+        "mat": "metal",
+        "color": "#343a44",
+        "pattern": "panels",
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.12, 0.08, 0.64],
+        "size": [0.42, 0.22, 0.26]
+      },
+      {
+        "id": "ctrl_scr",
+        "type": "box",
+        "name": "Grid Load Telemetry",
+        "mat": "screen",
+        "color": "#05d9e8",
+        "emit": 3.2,
+        "rel": true,
+        "offset": [0.18, 0.14, 0.9],
+        "size": [0.3, 0.11, 0.03]
+      },
+      {
+        "id": "coil_1",
+        "type": "cyl",
+        "name": "Capacitor Bank A",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4f5c68",
+        "pattern": "ribbed",
+        "blendK": 0.14,
+        "rel": true,
+        "offset": [0.64, 0.08, 0.66],
+        "size": [0.12, 0.26, 0.12]
+      },
+      {
+        "id": "coil_2",
+        "type": "cyl",
+        "name": "Capacitor Bank B",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4f5c68",
+        "pattern": "ribbed",
+        "blendK": 0.14,
+        "rel": true,
+        "offset": [0.78, 0.08, 0.66],
+        "size": [0.12, 0.26, 0.12]
+      },
+      {
+        "id": "coil_arc",
+        "type": "neon",
+        "name": "Arc Stabilizer Ring",
+        "color": "#05d9e8",
+        "emit": 4.4,
+        "light": 14,
+        "lightIntensity": 0.95,
+        "rel": true,
+        "offset": [0.62, 0.34, 0.64],
+        "size": [0.3, 0.03, 0.16]
+      },
+      {
+        "id": "g_leg1",
+        "type": "seg",
+        "name": "North Gantry Leg L",
+        "a": [0.14, 0.08, 0.14],
+        "b": [0.14, 0.72, 0.14],
+        "rel": true,
+        "r": 0.24,
+        "mat": "metal",
+        "color": "#444c58"
+      },
+      {
+        "id": "g_leg2",
+        "type": "seg",
+        "name": "North Gantry Leg R",
+        "a": [0.86, 0.08, 0.14],
+        "b": [0.86, 0.72, 0.14],
+        "rel": true,
+        "r": 0.24,
+        "mat": "metal",
+        "color": "#444c58"
+      },
+      {
+        "id": "g_leg3",
+        "type": "seg",
+        "name": "South Gantry Leg L",
+        "a": [0.14, 0.08, 0.86],
+        "b": [0.14, 0.72, 0.86],
+        "rel": true,
+        "r": 0.24,
+        "mat": "metal",
+        "color": "#444c58"
+      },
+      {
+        "id": "g_leg4",
+        "type": "seg",
+        "name": "South Gantry Leg R",
+        "a": [0.86, 0.08, 0.86],
+        "b": [0.86, 0.72, 0.86],
+        "rel": true,
+        "r": 0.24,
+        "mat": "metal",
+        "color": "#444c58"
+      },
+      {
+        "id": "g_br1",
+        "type": "seg",
+        "name": "North Gantry Truss",
+        "a": [0.14, 0.34, 0.14],
+        "b": [0.86, 0.68, 0.14],
+        "rel": true,
+        "r": 0.12,
+        "mat": "metal",
+        "color": "#4f5866"
+      },
+      {
+        "id": "g_br2",
+        "type": "seg",
+        "name": "South Gantry Truss",
+        "a": [0.86, 0.34, 0.86],
+        "b": [0.14, 0.68, 0.86],
+        "rel": true,
+        "r": 0.12,
+        "mat": "metal",
+        "color": "#4f5866"
+      },
+      {
+        "id": "ins_north_xf",
+        "type": "transform",
+        "name": "North HV Insulator Deck",
+        "translate": [0, 0.62, 0.06],
+        "shrink": [2.2, 7.6],
+        "rotateDeg": 0,
+        "extrude": 5.5,
+        "deep": 0,
+        "anchorTop": false,
+        "rel": true,
+        "children": [
+          {
+            "id": "ins_n",
+            "type": "ruleRef",
+            "name": "HVInsulatorArray N",
+            "target": "HVInsulatorArray"
+          }
+        ]
+      },
+      {
+        "id": "ins_south_xf",
+        "type": "transform",
+        "name": "South HV Insulator Deck",
+        "translate": [0, 0.62, 0.78],
+        "shrink": [2.2, 7.6],
+        "rotateDeg": 0,
+        "extrude": 5.5,
+        "deep": 0,
+        "anchorTop": false,
+        "rel": true,
+        "children": [
+          {
+            "id": "ins_s",
+            "type": "ruleRef",
+            "name": "HVInsulatorArray S",
+            "target": "HVInsulatorArray"
+          }
+        ]
+      },
+      {
+        "id": "hv_span_in",
+        "type": "socketBridge",
+        "name": "Overhead Switchyard Busbars",
+        "tag": "power_line",
+        "style": "hv_lines",
+        "radius": 0.055,
+        "sag": 0.11,
+        "maxDist": 32,
+        "color": "#10161e",
+        "blendK": 0
+      },
+      {
+        "id": "feed_1",
+        "type": "seg",
+        "name": "Transformer A Drop Wire",
+        "a": [0.21, 0.32, 0.36],
+        "b": [0.21, 0.72, 0.16],
+        "rel": true,
+        "r": 0.07,
+        "mat": "metal",
+        "color": "#647280"
+      },
+      {
+        "id": "feed_2",
+        "type": "seg",
+        "name": "Transformer B Drop Wire",
+        "a": [0.5, 0.32, 0.36],
+        "b": [0.5, 0.72, 0.16],
+        "rel": true,
+        "r": 0.07,
+        "mat": "metal",
+        "color": "#647280"
+      },
+      {
+        "id": "feed_3",
+        "type": "seg",
+        "name": "Transformer C Drop Wire",
+        "a": [0.79, 0.32, 0.36],
+        "b": [0.79, 0.72, 0.16],
+        "rel": true,
+        "r": 0.07,
+        "mat": "metal",
+        "color": "#647280"
+      },
+      {
+        "id": "sk_cab_e",
+        "type": "socket",
+        "name": "Substation Conduit E",
+        "socketName": "cable_port",
+        "tags": "cable_port",
+        "rel": true,
+        "at": [0.95, 0.4, 0.5],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_cab_w",
+        "type": "socket",
+        "name": "Substation Conduit W",
+        "socketName": "cable_port",
+        "tags": "cable_port",
+        "rel": true,
+        "at": [0.05, 0.4, 0.5],
+        "yawDeg": 180
+      }
+    ]
+  }
+}

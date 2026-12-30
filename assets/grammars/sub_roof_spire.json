@@ -1,0 +1,160 @@
+{
+  "id": "sub_roof_spire",
+  "name": "Rooftop Spire & Mech Crown",
+  "ruleName": "RoofSpireCrown",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 12,
+    "h": 16,
+    "d": 12,
+    "seed": 42,
+    "themeId": "market"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Roof Spire Assembly",
+    "children": [
+      {
+        "id": "mech_base",
+        "type": "box",
+        "name": "Penthouse Mech Core",
+        "mat": "metal",
+        "color": "metal",
+        "pattern": "corrugated",
+        "emit": 0,
+        "round": 0.08,
+        "rel": true,
+        "offset": [0.16, 0, 0.16],
+        "size": [0.68, 0.24, 0.68]
+      },
+      {
+        "id": "mech_trim",
+        "type": "neon",
+        "name": "Crown Neon Ring",
+        "color": "neonB",
+        "emit": 3.8,
+        "light": 14,
+        "lightIntensity": 0.9,
+        "rel": true,
+        "offset": [0.14, 0.23, 0.14],
+        "size": [0.72, 0.025, 0.72]
+      },
+      {
+        "id": "tank_l",
+        "type": "cyl",
+        "name": "Chiller Tank L",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#55606e",
+        "pattern": "ribbed",
+        "emit": 0,
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.05, 0, 0.28],
+        "size": [0.18, 0.2, 0.18]
+      },
+      {
+        "id": "tank_r",
+        "type": "cyl",
+        "name": "Chiller Tank R",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#55606e",
+        "pattern": "ribbed",
+        "emit": 0,
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.77, 0, 0.54],
+        "size": [0.18, 0.2, 0.18]
+      },
+      {
+        "id": "upper_hub",
+        "type": "box",
+        "name": "Transmitter Hub",
+        "mat": "metal",
+        "color": "#2b323e",
+        "pattern": "circuit",
+        "emit": 0.4,
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.32, 0.24, 0.32],
+        "size": [0.36, 0.18, 0.36]
+      },
+      {
+        "id": "spire_mast",
+        "type": "cyl",
+        "name": "Central Spire Mast",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#7b8494",
+        "pattern": "panels",
+        "emit": 0,
+        "round": 0.02,
+        "rel": true,
+        "offset": [0.46, 0.42, 0.46],
+        "size": [0.08, 0.52, 0.08]
+      },
+      {
+        "id": "spire_ring",
+        "type": "neon",
+        "name": "Relay Ring",
+        "color": "neonA",
+        "emit": 4.2,
+        "light": 0,
+        "rel": true,
+        "offset": [0.38, 0.66, 0.38],
+        "size": [0.24, 0.025, 0.24]
+      },
+      {
+        "id": "beacon",
+        "type": "sphere",
+        "name": "Aviation Beacon",
+        "mat": "neon",
+        "color": "#ff2a6d",
+        "emit": 6.0,
+        "rel": true,
+        "offset": [0.46, 0.93, 0.46],
+        "size": [0.08, 0.06, 0.08]
+      },
+      {
+        "id": "whip_a",
+        "type": "seg",
+        "name": "Side Whip Antenna A",
+        "a": [0.34, 0.42, 0.34],
+        "b": [0.28, 0.84, 0.28],
+        "rel": true,
+        "r": 0.06,
+        "mat": "metal",
+        "color": "#8b94a4",
+        "pattern": "panels"
+      },
+      {
+        "id": "whip_b",
+        "type": "seg",
+        "name": "Side Whip Antenna B",
+        "a": [0.66, 0.42, 0.66],
+        "b": [0.72, 0.78, 0.72],
+        "rel": true,
+        "r": 0.06,
+        "mat": "metal",
+        "color": "#8b94a4",
+        "pattern": "panels"
+      },
+      {
+        "id": "sk_cable",
+        "type": "socket",
+        "name": "Cable Anchor Socket",
+        "socketName": "cable_port",
+        "tags": "cable_port,antenna",
+        "rel": true,
+        "at": [0.5, 0.68, 0.5],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

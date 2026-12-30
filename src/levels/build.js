@@ -1,7 +1,7 @@
 // Turn a level layout into grammar scopes and run the level rules over them.
 // Order matters for CSG: floors first, so the exit stairwell can carve them.
 
-import { Shape, posSeed } from '../grammar.js';
+import { Shape, posSeed, SpatialContext } from '../grammar.js';
 import { DIRS, VOID } from './layout.js';
 import { LV } from './rules.js';
 import { THEME_BY_ID } from './themes.js';
@@ -19,7 +19,8 @@ export function buildLevel(L, level, grammar, opts) {
   const next = level.nextTheme ? THEME_BY_ID[level.nextTheme] : null;
   const { T, BASE, WALL, THICK } = LV;
   const W = L.W, H = L.H;
-  const em = { grammar, prims: [], lights: [], anchors: [], bodies: [], maxBodies: 140, freeTiles: [], lotId: 0, maxPrims: 80000, truncated: false };
+  const ctx = new SpatialContext(6);
+  const em = { grammar, prims: [], lights: [], anchors: [], sockets: [], ctx, bodies: [], maxBodies: 140, freeTiles: [], lotId: 0, maxPrims: 80000, truncated: false };
   grammar.warnings = [];
   const yaw = viewYaw(opts.view);
   const f = [Math.sin(yaw), Math.cos(yaw)];
@@ -109,6 +110,7 @@ export function buildLevel(L, level, grammar, opts) {
     const face = strip.faceScope(FACE[dr.dir]);
     face.seed = posSeed(face.center(), face.yaw, 43);
     face._ctr = 0;
+    face.at(-0.2, 0, -1.6, face.w + 0.4, WALL, 3.2).reserve('doorway');
     run('Door', face);
   }
 

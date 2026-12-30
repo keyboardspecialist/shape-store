@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SHAPE//GRAMMAR — City &amp; Level Shape Grammar Component Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2305070e'/%3E%3Crect x='5' y='5' width='10' height='22' fill='none' stroke='%2305d9e8' stroke-width='2.2'/%3E%3Crect x='17' y='11' width='10' height='16' fill='none' stroke='%23ff2a6d' stroke-width='2.2'/%3E%3Ccircle cx='22' cy='7' r='2.5' fill='%23ffd02a'/%3E%3C/svg%3E" />
+<script>
+  (function () {
+    var h = location.hostname;
+    var ok = location.protocol === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '::1' ||
+      /^(10\.|192\.168\.|100\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /\.(local|ts\.net)$/.test(h);
+    if (!ok) {
+      document.documentElement.innerHTML = '<body style="background:#05070e;color:#ff2a6d;font-family:monospace;display:grid;place-items:center;height:100vh;margin:0;text-align:center;"><div><h2>SHAPE//GRAMMAR — Local Dev Only</h2><p style="color:#7c92b0;">Studio tools are disabled on deployed builds.</p></div></body>';
+      throw new Error('SHAPE//GRAMMAR is local-only');
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: #0a0f1c;
+    --panel2: #0e1526;
+    --line: #1b2840;
+    --line2: #283c5e;
+    --fg: #e2ecf8;
+    --dim: #7c92b0;
+    --cyan: #05d9e8;
+    --hot: #ff2a6d;
+    --gold: #ffd02a;
+    --green: #39ff8a;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--mono); font-size: 12px;
+    user-select: none;
+  }
+  .topbar {
+    height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; background: #070b16; border-bottom: 1px solid var(--line);
+    gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 {
+    margin: 0; font-size: 14px; letter-spacing: 0.14em;
+    background: linear-gradient(90deg, var(--cyan), var(--gold), var(--hot));
+    -webkit-background-clip: text; color: transparent; font-weight: 800;
+  }
+  .nav-links { display: flex; gap: 5px; white-space: nowrap; }
+  .nav-links a {
+    color: var(--dim); text-decoration: none; font-size: 11px;
+    padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px;
+  }
+  .nav-links a:hover { color: var(--cyan); border-color: var(--cyan); }
+  .mode-tabs { display: flex; gap: 4px; background: #04070f; padding: 3px; border-radius: 6px; border: 1px solid var(--line); }
+  .mode-btn {
+    background: transparent; color: var(--dim); border: none; border-radius: 4px;
+    padding: 4px 12px; font-family: inherit; font-size: 11px; font-weight: 700;
+    cursor: pointer; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .mode-btn.active { background: rgba(5,217,232,0.16); color: var(--cyan); }
+  .top-actions { display: flex; align-items: center; gap: 6px; }
+
+  .btn {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 5px; padding: 5px 9px; font-family: inherit; font-size: 11px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: border-color 0.12s, background 0.12s, color 0.12s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--cyan); color: #fff; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary { background: rgba(5,217,232,0.14); border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+  .btn.hot { background: rgba(255,42,109,0.14); border-color: var(--hot); color: #ff8fb3; font-weight: 700; }
+  .btn.green { background: rgba(57,255,138,0.14); border-color: var(--green); color: var(--green); font-weight: 700; }
+  .btn.gold { background: rgba(255,208,42,0.12); border-color: var(--gold); color: var(--gold); font-weight: 700; }
+  .btn.active { background: rgba(5,217,232,0.22); border-color: var(--cyan); color: var(--cyan); }
+  .btn.sm { padding: 3px 6px; font-size: 10px; }
+
+  .live-toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+    border-radius: 99px; border: 1px solid var(--line2); background: var(--panel2);
+    color: var(--fg); font-family: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .live-toggle.on { border-color: var(--green); background: rgba(57,255,138,0.12); color: var(--green); }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+  .live-toggle.on .live-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  .layout {
+    display: grid; grid-template-columns: 280px 1fr 324px;
+    height: calc(100vh - 46px);
+  }
+  .sidebar {
+    background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sec-head {
+    padding: 7px 10px; background: #080d19; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .filter-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .pill {
+    padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line);
+    background: transparent; color: var(--dim); font-family: inherit; font-size: 10px; cursor: pointer;
+  }
+  .pill.active { border-color: var(--hot); color: #fff; background: rgba(255,42,109,0.18); }
+
+  .comp-list { max-height: 35%; overflow-y: auto; padding: 5px; border-bottom: 1px solid var(--line); }
+  .comp-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 8px; border-radius: 5px; border: 1px solid transparent;
+    cursor: pointer; margin-bottom: 2px; gap: 6px;
+  }
+  .comp-row:hover { background: rgba(255,255,255,0.03); border-color: var(--line); }
+  .comp-row.active { background: rgba(5,217,232,0.12); border-color: var(--cyan); }
+  .comp-name { font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .comp-sub { font-size: 10px; color: var(--dim); }
+  .badge {
+    font-size: 9px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--line2);
+    color: var(--dim); text-transform: uppercase; flex-shrink: 0;
+  }
+  .badge.live { border-color: var(--green); color: var(--green); background: rgba(57,255,138,0.12); }
+  .badge.city { border-color: rgba(5,217,232,0.5); color: var(--cyan); }
+  .badge.lvl { border-color: rgba(255,208,42,0.5); color: var(--gold); }
+
+  .add-bar {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
+    border-bottom: 1px solid var(--line); background: #070c17;
+  }
+  .tree-wrap { flex: 1; overflow-y: auto; padding: 5px; }
+  .tree-row {
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px;
+    padding: 4px 6px; border-radius: 4px; border: 1px solid transparent;
+    cursor: pointer; margin-bottom: 2px; font-size: 11px;
+  }
+  .tree-row:hover { background: rgba(255,255,255,0.03); border-color: var(--line); }
+  .tree-row.active { background: rgba(5,217,232,0.14); border-color: var(--cyan); }
+  .tree-row.part-row { background: rgba(255,208,42,0.05); border-left: 2px solid rgba(255,208,42,0.55); }
+  .tree-row.disabled { opacity: 0.42; }
+  .icon-btn {
+    background: transparent; border: none; color: var(--dim); cursor: pointer;
+    padding: 1px 4px; font-size: 11px; border-radius: 3px;
+  }
+  .icon-btn:hover { color: #fff; background: rgba(255,255,255,0.08); }
+
+  /* Center: WebGPU Viewport + Code/Diagnostics Drawer */
+  .center { display: flex; flex-direction: column; overflow: hidden; background: #03050a; }
+  .vp-wrap { flex: 1; position: relative; overflow: hidden; min-height: 240px; }
+  #gpuCanvas, #overlayCanvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  }
+  #overlayCanvas { pointer-events: auto; cursor: grab; }
+  #overlayCanvas.dragging { cursor: grabbing; }
+  .vp-bar {
+    position: absolute; top: 8px; left: 8px; right: 8px; z-index: 5;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 6px; pointer-events: none;
+  }
+  .vp-group {
+    display: inline-flex; align-items: center; gap: 5px; pointer-events: auto;
+    background: rgba(7,11,22,0.84); backdrop-filter: blur(6px);
+    padding: 4px 7px; border-radius: 6px; border: 1px solid var(--line);
+  }
+  .vp-select, .vp-num {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 3px 5px; font-family: inherit; font-size: 10px;
+  }
+  .vp-num { width: 48px; }
+  .vp-hint {
+    position: absolute; bottom: 8px; left: 10px; z-index: 4; pointer-events: none;
+    font-size: 10px; color: rgba(226,236,248,0.68);
+    background: rgba(5,7,14,0.72); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(27,40,64,0.75);
+  }
+  .vp-fatal {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(5,7,14,0.92); color: var(--hot); padding: 24px; text-align: center; z-index: 20;
+  }
+
+  /* Bottom Code & Diagnostics Drawer */
+  .code-drawer {
+    height: 192px; background: var(--panel); border-top: 1px solid var(--line);
+    display: flex; flex-direction: column;
+  }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 10px; border-bottom: 1px solid var(--line); background: #080d19;
+    font-size: 10px;
+  }
+  .code-stats { display: flex; gap: 10px; color: var(--dim); }
+  .code-stats strong { color: var(--cyan); }
+  #codeEditor {
+    flex: 1; width: 100%; border: none; resize: none; outline: none;
+    background: #04070f; color: #b7e8ff; font-family: var(--mono); font-size: 11px;
+    padding: 8px 10px; line-height: 1.45; user-select: text;
+  }
+
+  /* Right Inspector */
+  .inspector {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .insp-scroll { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 9px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .card-title { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--cyan); text-transform: uppercase; display: flex; justify-content: space-between; align-items: center; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  label.fld { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--dim); }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%; background: #050811; color: var(--fg); border: 1px solid var(--line2);
+    border-radius: 4px; padding: 4px 6px; font-family: inherit; font-size: 11px;
+  }
+  input[type="color"] { width: 100%; height: 26px; padding: 1px; background: #050811; border: 1px solid var(--line2); border-radius: 4px; cursor: pointer; }
+  .chk-row { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--fg); cursor: pointer; }
+  .chk-row input { accent-color: var(--cyan); }
+  .theme-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; z-index: 99;
+    background: #0b1426; border: 1px solid var(--cyan); color: var(--fg);
+    padding: 8px 13px; border-radius: 6px; box-shadow: 0 8px 26px rgba(0,0,0,0.65);
+    opacity: 0; transform: translateY(8px); transition: opacity 0.16s, transform 0.16s;
+    pointer-events: none; font-size: 11px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-color: var(--green); color: var(--green); }
+  .toast.err { border-color: var(--hot); color: #ff94b7; }
+
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(2,4,10,0.78);
+    display: none; align-items: center; justify-content: center; z-index: 60;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 460px; max-width: 92vw; background: var(--panel);
+    border: 1px solid var(--cyan); border-radius: 8px; padding: 14px;
+    box-shadow: 0 12px 44px rgba(0,0,0,0.8);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal h3 { margin: 0; font-size: 13px; color: var(--cyan); letter-spacing: 0.08em; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <h1>SHAPE//GRAMMAR</h1>
+      <div class="nav-links">
+        <a href="studio.html">Audio Studio ↗</a>
+        <a href="tex-studio.html">Textures ↗</a>
+        <a href="sdf-studio.html">SDF Forge ↗</a>
+        <a href="levels.html">Descent ↗</a>
+        <a href="index.html">City Builder ↗</a>
+      </div>
+    </div>
+
+    <div class="mode-tabs">
+      <button id="modeVisual" class="mode-btn active" type="button">Visual Tree</button>
+      <button id="modeCode" class="mode-btn" type="button">CGA Code</button>
+    </div>
+
+    <div class="top-actions">
+      <button id="btnUndo" class="btn sm" type="button" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+      <button id="btnLive" class="live-toggle on" type="button" title="When ON, saved component loads live into City Builder or Descent">
+        <span class="live-dot"></span><span id="liveLabel">Live in Game: ON</span>
+      </button>
+      <button id="btnSaveComp" class="btn green" type="button">Save Component</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- Left Sidebar: Component Library + Rule Tree Outliner -->
+    <aside class="sidebar">
+      <div class="sec-head">
+        <span>Components (<span id="compCount">0</span>)</span>
+        <button id="btnNewComp" class="btn sm primary" type="button">+ New</button>
+      </div>
+      <div id="compFilters" class="filter-pills">
+        <button class="pill active" data-dom="all" type="button">All</button>
+        <button class="pill" data-dom="city" type="button">City</button>
+        <button class="pill" data-dom="level" type="button">Level</button>
+        <button class="pill" data-dom="subrule" type="button">Subrules</button>
+        <button class="pill" data-dom="builtin" type="button">Built-ins</button>
+      </div>
+      <div id="compList" class="comp-list"></div>
+
+      <div class="sec-head">
+        <span>Rule Tree</span>
+        <button id="btnDupNode" class="btn sm" type="button">Dup</button>
+      </div>
+      <div id="addNodeBar" class="add-bar">
+        <button class="btn sm" data-add="box" type="button">+Box</button>
+        <button class="btn sm" data-add="cyl" type="button">+Cyl</button>
+        <button class="btn sm" data-add="prism" type="button">+Prm</button>
+        <button class="btn sm" data-add="neon" type="button">+Neon</button>
+        <button class="btn sm hot" data-add="carve" type="button">−Carve</button>
+        <button class="btn sm primary" data-add="split" type="button">+Split</button>
+        <button class="btn sm primary" data-add="repeat" type="button">+Rep</button>
+        <button class="btn sm primary" data-add="comp" type="button">+Faces</button>
+        <button class="btn sm" data-add="transform" type="button">+Xform</button>
+        <button class="btn sm gold" data-add="ifClear" type="button">+IfClear</button>
+        <button class="btn sm gold" data-add="socket" type="button">+◈Sock</button>
+        <button class="btn sm gold" data-add="socketBridge" type="button">+⛓Link</button>
+        <button class="btn sm gold" data-add="ruleRef" type="button">+Rule</button>
+      </div>
+      <div id="ruleTree" class="tree-wrap"></div>
+    </aside>
+
+    <!-- Center: Live Game WebGPU 3D Viewport + CGA Code Drawer -->
+    <main class="center">
+      <div class="vp-wrap" id="vpWrap">
+        <canvas id="gpuCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+
+        <div class="vp-bar">
+          <div class="vp-group">
+            <span style="font-size:10px;color:var(--dim);">W</span><input id="inpW" class="vp-num" type="number" step="1" min="2" max="60" value="18" />
+            <span style="font-size:10px;color:var(--dim);">H</span><input id="inpH" class="vp-num" type="number" step="1" min="2" max="160" value="46" />
+            <span style="font-size:10px;color:var(--dim);">D</span><input id="inpD" class="vp-num" type="number" step="1" min="2" max="60" value="18" />
+            <span style="font-size:10px;color:var(--dim);">Seed</span><input id="inpSeed" class="vp-num" type="number" min="1" max="99999" value="42" />
+            <button id="btnRandSeed" class="btn sm gold" type="button" title="Randomize seed">🎲</button>
+            <select id="selTheme" class="vp-select" title="Preview Descent Theme"></select>
+          </div>
+          <div class="vp-group">
+            <button id="btnNeighbor" class="btn sm" type="button" title="Place a mock neighboring tower 1.6m away to test IfClear / hasClearance()">Alley Test</button>
+            <button id="btnSockets" class="btn sm active" type="button" title="Show 3D Socket & Clearance Overlays">◈ Overlay</button>
+            <button id="btnDay" class="btn sm" type="button">Day</button>
+            <button id="btnSpin" class="btn sm" type="button">Spin</button>
+            <button class="btn sm" data-cam="34" type="button">3/4</button>
+            <button class="btn sm" data-cam="front" type="button">Front</button>
+            <button class="btn sm" data-cam="top" type="button">Top</button>
+          </div>
+        </div>
+
+        <div class="vp-hint">L-Drag: Orbit · Shift/R-Drag: Pan · Wheel: Zoom · Live Game WebGPU SDF Renderer (Q3 Analytical GI)</div>
+        <div id="vpFatal" class="vp-fatal"></div>
+      </div>
+
+      <section class="code-drawer">
+        <div class="code-head">
+          <div class="code-stats">
+            <span style="color:var(--cyan);font-weight:700;">CGA OUTPUT</span>
+            <span>Prims: <strong id="stPrims">0</strong></span>
+            <span>Lights: <strong id="stLights">0</strong></span>
+            <span>Sockets: <strong id="stSockets">0</strong></span>
+            <span>Build: <strong id="stMs">0ms</strong></span>
+            <span id="stWarn" style="color:var(--gold);"></span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="btnRunCode" class="btn sm primary" type="button">▶ Compile Code</button>
+            <button id="btnCopyCode" class="btn sm" type="button">Copy JS</button>
+          </div>
+        </div>
+        <textarea id="codeEditor" spellcheck="false"></textarea>
+      </section>
+    </main>
+
+    <!-- Right Inspector -->
+    <aside class="inspector">
+      <div class="sec-head">
+        <span id="inspHeader">Node Inspector</span>
+        <span id="inspSub" style="color:var(--dim);font-weight:400;"></span>
+      </div>
+      <div id="inspBody" class="insp-scroll"></div>
+    </aside>
+  </div>
+
+  <!-- New Component Modal -->
+  <div id="modalNew" class="modal-bg">
+    <div class="modal">
+      <h3>CREATE NEW GRAMMAR COMPONENT</h3>
+      <div class="row2">
+        <label class="fld">Component ID<input id="newId" type="text" placeholder="neon_shrine" /></label>
+        <label class="fld">Rule Name (PascalCase)<input id="newRule" type="text" placeholder="NeonShrine" /></label>
+      </div>
+      <div class="row2">
+        <label class="fld">Display Name<input id="newName" type="text" placeholder="Neon Cyber Shrine" /></label>
+        <label class="fld">Target Domain
+          <select id="newDomain">
+            <option value="city">City Building / Lot (index.html)</option>
+            <option value="level_prop">Descent Room Prop (3×3m tile)</option>
+            <option value="subrule">Reusable Subrule (called by other rules)</option>
+          </select>
+        </label>
+      </div>
+      <label class="fld">Start From Template
+        <select id="newTpl"></select>
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button id="btnCancelNew" class="btn" type="button">Cancel</button>
+        <button id="btnConfirmNew" class="btn primary" type="button">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="src/studio/grammar_app.js"></script>
+</body>
+</html>

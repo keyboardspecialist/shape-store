@@ -268,6 +268,78 @@
     border: 1px solid var(--line); border-radius: 5px; padding: 10px;
     font-size: 11px; color: #b7e8ff; user-select: text;
   }
+
+  /* Image -> 3D SDF Reconstructor Modal */
+  .modal.modal-i2s {
+    width: 780px; max-width: 95vw; max-height: 92vh; overflow-y: auto;
+    padding: 14px 16px; gap: 10px;
+  }
+  .i2s-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .i2s-grid {
+    display: grid; grid-template-columns: 1.08fr 1fr; gap: 12px; align-items: start;
+  }
+  @media (max-width: 720px) { .i2s-grid { grid-template-columns: 1fr; } }
+  .i2s-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .i2s-drop {
+    border: 1.5px dashed var(--cyan); border-radius: 6px; padding: 10px;
+    text-align: center; background: #040812; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .i2s-drop:hover { background: rgba(5,217,232,0.08); }
+  .i2s-thumbs {
+    display: flex; gap: 6px; overflow-x: auto; padding: 5px;
+    background: #04070f; border: 1px solid var(--line); border-radius: 6px;
+    min-height: 76px; align-items: center;
+  }
+  .i2s-thumb {
+    position: relative; width: 60px; height: 60px; flex: 0 0 60px;
+    border-radius: 5px; border: 1px solid var(--line2); background: #070d1c;
+    overflow: hidden; cursor: pointer;
+  }
+  .i2s-thumb.active { border-color: var(--cyan); box-shadow: 0 0 8px rgba(5,217,232,0.35); }
+  .i2s-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .i2s-thumb-lbl {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: rgba(4,7,15,0.82); color: var(--cyan); font-size: 8.5px;
+    text-align: center; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .i2s-thumb-rm {
+    position: absolute; top: 1px; right: 1px; width: 15px; height: 15px;
+    border: none; border-radius: 3px; background: rgba(255,42,109,0.85); color: #fff;
+    font-size: 9px; line-height: 1; padding: 0; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .i2s-canvases {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .i2s-canvas-box {
+    background: #04070f; border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .i2s-canvas-cap {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    font-size: 9.5px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .i2s-canvas-box canvas {
+    width: 100%; max-width: 156px; aspect-ratio: 1 / 1;
+    image-rendering: pixelated; border-radius: 4px; border: 1px solid var(--line2);
+    background: #060a14; display: block;
+  }
+  .i2s-loss-wrap {
+    background: #04070f; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
+  }
+  .i2s-loss-wrap canvas { width: 100%; height: 78px; display: block; }
+  .i2s-stats {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;
+  }
+  .i2s-stat {
+    background: #04070f; border: 1px solid var(--line); border-radius: 5px;
+    padding: 4px 7px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--dim);
+  }
+  .i2s-stat b { color: var(--fg); font-weight: 700; }
 </style>
 </head>
 <body>
@@ -277,6 +349,8 @@
       <span class="sub">WEBGPU SDF CHARACTER, ITEM &amp; ANIMATION STUDIO</span>
       <div class="nav-links">
         <a href="studio.html">Audio Studio ↗</a>
+        <a href="tex-studio.html">Textures ↗</a>
+        <a href="grammar-studio.html">Grammar ↗</a>
         <a href="levels.html">Descent ↗</a>
         <a href="index.html">City Builder ↗</a>
       </div>
@@ -292,6 +366,7 @@
       <button id="btnUndo" class="btn sm" type="button" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
       <button id="btnRedo" class="btn sm" type="button" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
       <button id="btnImportMesh" class="btn sm gold" type="button" title="Bake an .obj or .glb mesh into a 3D SDF volume on WebGPU">⬆ Import Mesh</button>
+      <button id="btnImg2Sdf" class="btn sm primary" type="button" title="Reconstruct a 3D SDF volume from images via Differentiable Rendering (Wang et al. 2024)">✦ Image → SDF</button>
       <button id="btnExportWgsl" class="btn sm" type="button" title="Export standalone WGSL snippet">WGSL</button>
       <button id="btnLiveOverride" class="live-toggle" type="button" title="When ON, saving this rig overrides the corresponding slot live in SHAPE//DESCENT">
         <span class="live-dot"></span><span id="liveLabel">Live in Descent: OFF</span>
@@ -351,6 +426,7 @@
             <button id="gizRot" class="btn sm" type="button" title="Rotate (E)">Rot</button>
             <button id="gizScale" class="btn sm" type="button" title="Scale (R)">Scale</button>
             <button id="btnToggleBones" class="btn sm active" type="button" title="Show/hide bone skeleton overlay">Bones</button>
+            <button id="btnToggleSockets" class="btn sm active" type="button" title="Show/hide 3D grammar attachment sockets">◈ Sockets</button>
             <button id="btnToggleGrid" class="btn sm active" type="button">Grid</button>
             <button id="btnSpin" class="btn sm" type="button" title="Turntable preview">Spin</button>
           </div>
@@ -459,6 +535,8 @@
           <option value="blade">Melee Blade (Katana / Cleaver / Glaive)</option>
           <option value="firearm">Cyber Firearm (Pistol / SMG / Shotgun / Railgun)</option>
           <option value="heavy_melee">Heavy Melee (Axe / Maul / Baton)</option>
+          <option value="cyberdeck">Cyberdeck (Compact / Overclock Deck)</option>
+          <option value="monowire">Monowire Lash (Filament / Overcharged)</option>
           <option value="helmet">Helmet / Headgear (Visor / Oni Mask / Hood)</option>
           <option value="armor">Armor / Shield (Exo-Rig / Trench / Riot Shield)</option>
           <option value="prop">Street Prop (Car / Vending / Terminal / Bench)</option>
@@ -507,6 +585,153 @@
         <div style="display:flex;gap:8px;">
           <button id="btnCancelMesh" class="btn" type="button">Close</button>
           <button id="btnBakeMesh" class="btn gold" type="button" disabled>⚡ Bake &amp; Add to Rig</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image -> 3D SDF Reconstructor Modal (Wang et al., SIGGRAPH Asia 2024) -->
+  <div id="modalImg2Sdf" class="modal-bg">
+    <div class="modal modal-i2s">
+      <div class="i2s-head">
+        <h3>✦ IMAGE → 3D SDF RECONSTRUCTOR (WANG ET AL., SIGGRAPH ASIA 2024)</h3>
+        <button id="btnI2sCloseX" class="icon-btn" type="button" title="Close">✕</button>
+      </div>
+      <div class="i2s-grid">
+        <!-- Left Column: Inputs & Settings -->
+        <div class="i2s-col">
+          <div style="display:flex;gap:6px;align-items:stretch;">
+            <div id="i2sDropZone" class="i2s-drop" style="flex:1;">
+              <div style="color:var(--cyan);font-weight:700;font-size:11px;">Drop multi-view PNG / JPG / WebP images — or click</div>
+              <div id="i2sFileHint" style="font-size:9.5px;color:var(--dim);margin-top:2px;">Supports 1–24 turntable or orthographic views · Auto background matting</div>
+              <input id="i2sFileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple style="display:none;" />
+            </div>
+            <button id="btnI2sClear" class="btn sm hot" type="button" title="Clear all loaded views">Clear</button>
+          </div>
+
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="i2sDemoPreset" style="flex:1;" title="Synthetic multi-view demo target preset"></select>
+            <button id="btnI2sLoadDemo" class="btn sm gold" type="button">Load Demo Views</button>
+          </div>
+
+          <div id="i2sThumbStrip" class="i2s-thumbs">
+            <span style="font-size:10px;color:var(--dim);margin:auto;">No views loaded — drop images or click Load Demo Views</span>
+          </div>
+
+          <div class="card" style="gap:6px;">
+            <div class="card-title"><span>Reconstruction &amp; Camera Settings</span></div>
+            <div class="row2">
+              <label class="fld">Volume ID (assets/sdf/)
+                <input id="i2sVolId" type="text" value="img2sdf_vol" placeholder="img2sdf_vol" />
+              </label>
+              <label class="fld">Camera Layout
+                <select id="i2sLayout">
+                  <option value="turntable" selected>Turntable 360°</option>
+                  <option value="box6">6-View Box</option>
+                  <option value="ortho12">Single/Dual Ortho</option>
+                </select>
+              </label>
+            </div>
+            <div class="row3">
+              <label class="fld">Elevation°
+                <input id="i2sElevation" type="number" min="-60" max="80" step="1" value="18" />
+              </label>
+              <label class="fld">Background Matte
+                <select id="i2sBgMode">
+                  <option value="auto" selected>Auto Corner Key</option>
+                  <option value="alpha">PNG Alpha</option>
+                  <option value="white">White BG</option>
+                  <option value="black">Dark BG</option>
+                </select>
+              </label>
+              <label class="fld">Key Threshold
+                <input id="i2sThreshold" type="number" min="0.01" max="0.60" step="0.01" value="0.14" />
+              </label>
+            </div>
+            <div class="row2">
+              <label class="fld">Target Resolution
+                <select id="i2sRes">
+                  <option value="48">48³ (Fast)</option>
+                  <option value="64" selected>64³ (Sharp)</option>
+                </select>
+              </label>
+              <label class="fld">Quality
+                <select id="i2sQuality">
+                  <option value="fast">Fast</option>
+                  <option value="balanced" selected>Balanced</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+            </div>
+            <div class="row2">
+              <label class="fld"><span>Relaxed Band ε: <b id="i2sEpsVal" style="color:var(--cyan);">2.0</b></span>
+                <input id="i2sEpsScale" type="range" min="1.5" max="3.0" step="0.1" value="2.0" />
+              </label>
+              <label class="fld">Eikonal Weight
+                <input id="i2sEikonal" type="number" min="0" max="0.5" step="0.01" value="0.08" />
+              </label>
+            </div>
+            <div class="row2">
+              <label class="fld">Attach to Bone
+                <select id="i2sBone"></select>
+              </label>
+              <label class="fld">Initial Size (m)
+                <input id="i2sScale" type="number" min="0.05" max="2.5" step="0.05" value="0.35" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Live Differentiable Optimization Monitor -->
+        <div class="i2s-col">
+          <div class="i2s-canvases">
+            <div class="i2s-canvas-box">
+              <div class="i2s-canvas-cap"><span>Target View</span><span id="i2sViewIdx" style="color:var(--cyan);">—</span></div>
+              <canvas id="i2sTargetCanvas" width="128" height="128"></canvas>
+            </div>
+            <div class="i2s-canvas-box">
+              <div class="i2s-canvas-cap">
+                <span id="i2sPredLabel">Reconstructed SDF</span>
+                <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;text-transform:none;color:var(--gold);">
+                  <input id="i2sShowDiff" type="checkbox" style="margin:0;accent-color:var(--gold);" />Diff
+                </label>
+              </div>
+              <canvas id="i2sPredCanvas" width="128" height="128"></canvas>
+            </div>
+          </div>
+
+          <div class="i2s-loss-wrap">
+            <div class="i2s-canvas-cap" style="margin-bottom:3px;">
+              <span>Differentiable Loss Curve</span>
+              <span id="i2sLossRange" style="color:var(--cyan);">—</span>
+            </div>
+            <canvas id="i2sLossCanvas" width="340" height="78"></canvas>
+          </div>
+
+          <div class="i2s-stats">
+            <div class="i2s-stat"><span>Stage</span><b id="i2sStatStage">Idle</b></div>
+            <div class="i2s-stat"><span>Iteration</span><b id="i2sStatIter">0 / 0</b></div>
+            <div class="i2s-stat"><span>Loss</span><b id="i2sStatLoss">—</b></div>
+            <div class="i2s-stat"><span>Silhouette IoU</span><b id="i2sStatIoU" style="color:var(--green);">—</b></div>
+            <div class="i2s-stat"><span>PSNR</span><b id="i2sStatPsnr">—</b></div>
+            <div class="i2s-stat"><span>Elapsed</span><b id="i2sStatTime">0.0s</b></div>
+          </div>
+
+          <div style="height:8px;background:#04070f;border:1px solid var(--line);border-radius:99px;overflow:hidden;">
+            <div id="i2sProgBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--cyan),var(--hot));transition:width 0.08s;"></div>
+          </div>
+          <div id="i2sStatus" style="font-size:10px;color:var(--dim);min-height:14px;">Load multi-view images or a demo preset to reconstruct a 3D SDF volume on WebGPU.</div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center;margin-top:2px;">
+            <div style="display:flex;gap:6px;">
+              <button id="btnI2sRun" class="btn primary" type="button">▶ Reconstruct SDF</button>
+              <button id="btnI2sStop" class="btn hot" type="button" disabled>■ Stop</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="btnI2sApply" class="btn gold" type="button" disabled>⚡ Save &amp; Add to Rig</button>
+              <button id="btnI2sClose" class="btn" type="button">Close</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

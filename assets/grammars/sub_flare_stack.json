@@ -1,0 +1,153 @@
+{
+  "id": "sub_flare_stack",
+  "name": "Refinery Flare Stack Crown",
+  "ruleName": "RefineryFlareStack",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 8,
+    "h": 22,
+    "d": 8,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Refinery Flare Stack",
+    "children": [
+      {
+        "id": "base_flange",
+        "type": "cyl",
+        "name": "Welded Base Collar",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#4b4340",
+        "pattern": "hazard",
+        "blendK": 0.35,
+        "rel": true,
+        "offset": [0.24, 0, 0.24],
+        "size": [0.52, 0.14, 0.52]
+      },
+      {
+        "id": "stack_low",
+        "type": "cyl",
+        "name": "Lower Exhaust Stack",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#584840",
+        "pattern": "rust",
+        "blendK": 0.25,
+        "rel": true,
+        "offset": [0.34, 0.12, 0.34],
+        "size": [0.32, 0.44, 0.32]
+      },
+      {
+        "id": "stack_hi",
+        "type": "cyl",
+        "name": "Upper Flare Pipe",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#383c44",
+        "pattern": "ribbed",
+        "blendK": 0.2,
+        "rel": true,
+        "offset": [0.4, 0.52, 0.4],
+        "size": [0.2, 0.38, 0.2]
+      },
+      {
+        "id": "nozzle",
+        "type": "cyl",
+        "name": "Burner Shroud",
+        "axis": "y",
+        "mat": "metal",
+        "color": "#24262c",
+        "pattern": "panels",
+        "blendK": 0.16,
+        "rel": true,
+        "offset": [0.36, 0.86, 0.36],
+        "size": [0.28, 0.06, 0.28]
+      },
+      {
+        "id": "flare_core",
+        "type": "sphere",
+        "name": "Petrochemical Flare Plume",
+        "mat": "neon",
+        "color": "#ff6a14",
+        "emit": 7.5,
+        "blendK": 0.3,
+        "rel": true,
+        "offset": [0.38, 0.91, 0.38],
+        "size": [0.24, 0.09, 0.24]
+      },
+      {
+        "id": "guy1",
+        "type": "seg",
+        "name": "Lattice Guy Strut 1",
+        "a": [0.1, 0.02, 0.1],
+        "b": [0.44, 0.72, 0.44],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#454a54"
+      },
+      {
+        "id": "guy2",
+        "type": "seg",
+        "name": "Lattice Guy Strut 2",
+        "a": [0.9, 0.02, 0.1],
+        "b": [0.56, 0.72, 0.44],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#454a54"
+      },
+      {
+        "id": "guy3",
+        "type": "seg",
+        "name": "Lattice Guy Strut 3",
+        "a": [0.1, 0.02, 0.9],
+        "b": [0.44, 0.72, 0.56],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#454a54"
+      },
+      {
+        "id": "guy4",
+        "type": "seg",
+        "name": "Lattice Guy Strut 4",
+        "a": [0.9, 0.02, 0.9],
+        "b": [0.56, 0.72, 0.56],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#454a54"
+      },
+      {
+        "id": "warn_ring",
+        "type": "neon",
+        "name": "Aviation Warning Band",
+        "color": "#ff2a38",
+        "emit": 4.2,
+        "light": 0,
+        "rel": true,
+        "offset": [0.37, 0.72, 0.37],
+        "size": [0.26, 0.02, 0.26]
+      },
+      {
+        "id": "flare_lgt",
+        "type": "light",
+        "name": "Flare Firelight",
+        "color": "#ff721c",
+        "radius": 26,
+        "intensity": 1.6,
+        "rel": true,
+        "at": [0.5, 0.95, 0.5]
+      }
+    ]
+  }
+}

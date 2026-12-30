@@ -12,6 +12,7 @@ export const MUSIC_TRACKS = {
   arcology: 'assets/music/Arcology Atrium.mp3',
   chapel:   'assets/music/Chapel of the Signal.mp3',
   slums:    'assets/music/The Rust Warren.mp3',
+  refinery: 'assets/music/Chrome Foundry.mp3',
   class_ronin:      'assets/music/Ronin.mp3',
   class_netrunner:  'assets/music/Netrunner.mp3',
   class_gunslinger: 'assets/music/Gunslinger.mp3',
@@ -520,6 +521,21 @@ export function createAudio() {
           tone(dest, 'triangle', 340 + Math.random() * 180, 180, 0.22, 0.032, 0, 0.002);
         }
       }, 2100));
+    } else if (ambMode === 'refinery') {
+      // Sector 9 Refinery Grid: deep 60Hz HV transformer hum + pressurized steam vents & electrical arc crackles
+      addDrone([[60.0, 'sawtooth', -2], [120.0, 'triangle', 3], [45.0, 'sine', 0]], 140, 0.125);
+      timers.push(setInterval(() => {
+        if (!ctx || ctx.state !== 'running' || ambVol <= 0.001 || Math.random() > 0.55) return;
+        const dest = pannedOut();
+        if (Math.random() < 0.55) {
+          // Pressurized steam pipe relief hiss
+          noise(dest, 'bandpass', 2600, 1200, 1.8, 0.55, 0.034, 0.12, 0.06);
+        } else {
+          // High-voltage transformer arc crackle
+          noise(dest, 'highpass', 3600, 1400, 2.5, 0.09, 0.032, 0, 0.005);
+          tone(dest, 'sawtooth', 180, 120, 0.14, 0.028, 0.01, 0.005);
+        }
+      }, 2600));
     } else {
       addDrone([[46.25, 'triangle', -3], [69.37, 'sine', 3]], 120, 0.11);
     }

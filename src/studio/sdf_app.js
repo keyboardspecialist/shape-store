@@ -13,8 +13,16 @@ import {
 } from '../sdf/mesh_baker.js';
 import {
   GRAMMARS, GRAMMAR_LIST, GRAMMAR_PALETTES,
-  buildFromGrammar, mutateGrammarParams,
+  ATTACHMENT_MODULES, compatibleModulesForSocket,
+  evaluateGrammar, buildFromGrammar, mutateGrammarParams,
 } from '../sdf/grammar.js';
+import {
+  DEMO_PRESETS,
+  extractImageView,
+  buildCameraViews,
+  generateDemoViews,
+  createImageToSdfOptimizer,
+} from '../sdf/img2sdf.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,6 +52,9 @@ const state = {
   selBone: 2,            // torso
   gizmo: 'move',         // 'move' | 'rot' | 'scale'
   showBones: true,
+  showSockets: true,
+  activeSockets: [],
+  activeGrammarTree: null,
   showGrid: true,
   spin: false,
   lighting: 0,
@@ -187,6 +198,24 @@ async function loadRigsFromServer() {
   selectRig(state.rigs[0]);
 }
 
+async function refreshTextures(showToast = true) {
+  if (!vp?.texAtlas) return;
+  try {
+    const r = await fetch('/api/textures', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const list = d.textures || [];
+    state.textures = list.map((t) => t.id);
+    await Promise.all(
+      list.map((t) => vp.texAtlas.loadTextureFile(t.id, `${t.file}?t=${t.mtime || Date.now()}`).catch(() => {}))
+    );
+    renderInspector();
+    if (showToast) toast(`Refreshed ${list.length} texture${list.length === 1 ? '' : 's'}`, 'ok');
+  } catch (err) {
+    if (showToast) toast('Texture refresh failed: ' + err.message, 'err');
+  }
+}
+
 async function saveCurrentRig() {
   if (!state.curRig) return;
   try {
@@ -221,6 +250,7 @@ function selectRig(rig) {
   state.curRig = rig;
   state.selPrim = rig.prims?.length ? 0 : -1;
   state.selBone = Math.min(2, (getRigBones(rig).length || 1) - 1);
+  refreshActiveGrammarMeta(rig);
   state.undo.length = 0;
   state.redo.length = 0;
   updateUndoBtns();
@@ -563,14 +593,16 @@ function renderInspector() {
         <select id="pTexScale">${TEX_SCALES.map((sc) => `<option value="${sc}" ${Math.abs(sc - (prim.texScale ?? 5.0)) < 0.4 ? 'selected' : ''}>${sc}x</option>`).join('')}</select>
       </label>
     </div>
-    <div style="display:flex;gap:5px;align-items:flex-end;">
-      <label class="fld" style="flex:1;">Triplanar Image (PNG/JPG)
+    <div style="display:flex;gap:4px;align-items:flex-end;">
+      <label class="fld" style="flex:1;min-width:0;">Triplanar Image (PNG/JPG)
         <select id="pTexId">
           <option value="">None</option>
           ${state.textures.map((t) => `<option value="${t}" ${t === (prim.texId || '') ? 'selected' : ''}>${t}</option>`).join('')}
         </select>
       </label>
+      <button id="btnRefreshTex" class="btn sm" type="button" title="Refresh textures from assets/textures/">⟳</button>
       <button id="btnUpTex" class="btn sm primary" type="button" title="Upload a seamless PNG/JPG/WebP texture to assets/textures/">⬆ PNG</button>
+      <a id="btnGenTex" class="btn sm gold" href="tex-studio.html" target="_blank" rel="noopener" style="text-decoration:none;white-space:nowrap;" title="Open SHAPE//TEX Procedural Texture Generator">✦ Gen</a>
       <input id="inpUpTex" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
     </div>
     <label class="chk-row"><input id="pTint" type="checkbox" ${prim.useClassTint ? 'checked' : ''}/> Auto-tint glow by Class / Rarity</label>
@@ -581,6 +613,7 @@ function renderInspector() {
   c3.querySelector('#pPat').onchange = (e) => { pushUndo(); prim.pattern = e.target.value; };
   c3.querySelector('#pTexScale').onchange = (e) => { pushUndo(); prim.texScale = parseFloat(e.target.value) || 5.0; };
   c3.querySelector('#pTexId').onchange = (e) => { pushUndo(); prim.texId = e.target.value || ''; };
+  c3.querySelector('#btnRefreshTex').onclick = () => refreshTextures(true);
   const upInp = c3.querySelector('#inpUpTex');
   c3.querySelector('#btnUpTex').onclick = () => upInp.click();
   upInp.onchange = async () => {
@@ -616,16 +649,29 @@ function renderInspector() {
 
 function defaultGrammarForRig(rig) {
   if (rig.grammar?.id && GRAMMARS[rig.grammar.id]) return rig.grammar;
-  if (rig.category === 'weapon') return { id: 'blade', params: { ...GRAMMARS.blade.defaults } };
-  if (rig.category === 'gear') return { id: (rig.targetSlot | 0) <= 5 ? 'helmet' : 'armor', params: { ...(rig.targetSlot <= 5 ? GRAMMARS.helmet.defaults : GRAMMARS.armor.defaults) } };
-  if (rig.category === 'prop') return { id: 'prop', params: { ...GRAMMARS.prop.defaults } };
-  return { id: 'character', params: { ...GRAMMARS.character.defaults } };
+  if (rig.category === 'weapon') return { id: 'blade', params: { ...GRAMMARS.blade.defaults }, attachments: {} };
+  if (rig.category === 'gear') return { id: (rig.targetSlot | 0) <= 5 ? 'helmet' : 'armor', params: { ...(rig.targetSlot <= 5 ? GRAMMARS.helmet.defaults : GRAMMARS.armor.defaults) }, attachments: {} };
+  if (rig.category === 'prop') return { id: 'prop', params: { ...GRAMMARS.prop.defaults }, attachments: {} };
+  return { id: 'character', params: { ...GRAMMARS.character.defaults }, attachments: {} };
 }
 
-function applyGrammarNow(rig, gId, params, recordUndo = false) {
+function refreshActiveGrammarMeta(rig) {
+  if (!rig) { state.activeSockets = []; state.activeGrammarTree = null; return; }
+  const active = rig.grammar?.id && GRAMMARS[rig.grammar.id] ? rig.grammar : (state.mode === 'grammar' ? defaultGrammarForRig(rig) : null);
+  if (!active) { state.activeSockets = []; state.activeGrammarTree = null; return; }
+  const ev = evaluateGrammar(active.id, active.params || {}, active.attachments || {});
+  state.activeSockets = ev.sockets;
+  state.activeGrammarTree = ev.tree;
+}
+
+function applyGrammarNow(rig, gId, params, recordUndo = false, attachments = undefined) {
   if (recordUndo) pushUndo();
-  rig.grammar = { id: gId, params: { ...params } };
-  rig.prims = buildFromGrammar(gId, rig.grammar.params);
+  const prevAtt = attachments !== undefined ? attachments : (rig.grammar?.id === gId ? (rig.grammar.attachments || {}) : {});
+  rig.grammar = { id: gId, params: { ...params }, attachments: JSON.parse(JSON.stringify(prevAtt || {})) };
+  const ev = evaluateGrammar(gId, rig.grammar.params, rig.grammar.attachments);
+  rig.prims = ev.prims;
+  state.activeSockets = ev.sockets;
+  state.activeGrammarTree = ev.tree;
   state.selPrim = Math.min(state.selPrim, Math.max(0, rig.prims.length - 1));
   renderOutliner();
   renderRigList();
@@ -636,15 +682,19 @@ function renderGrammarInspector(body) {
   const active = defaultGrammarForRig(rig);
   const g = GRAMMARS[active.id] || GRAMMARS.blade;
   const params = { ...g.defaults, ...(active.params || {}) };
+  const attachments = JSON.parse(JSON.stringify(active.attachments || {}));
+  const ev = evaluateGrammar(g.id, params, attachments);
+  state.activeSockets = ev.sockets;
+  state.activeGrammarTree = ev.tree;
 
   $('inspHeader').textContent = 'Shape Grammar Studio';
-  $('inspSub').textContent = g.name;
+  $('inspSub').textContent = `${g.name} · ${ev.sockets.length} sockets`;
 
   // Card 1: Grammar Class + Style Presets + Seeded Randomizer
   const cTop = document.createElement('div');
   cTop.className = 'card';
   cTop.innerHTML = `
-    <div class="card-title"><span>Item Grammar Class</span><span style="color:var(--gold);">${rig.grammar ? 'PARAMETRIC' : 'READY'}</span></div>
+    <div class="card-title"><span>Item Grammar Class</span><span style="color:var(--gold);">${rig.grammar ? 'COMPOSABLE' : 'READY'}</span></div>
     <label class="fld">Grammar Class
       <select id="gClass">${GRAMMAR_LIST.map((gr) => `<option value="${gr.id}" ${gr.id === g.id ? 'selected' : ''}>${gr.name} (${gr.category})</option>`).join('')}</select>
     </label>
@@ -661,27 +711,27 @@ function renderGrammarInspector(body) {
     const nid = e.target.value;
     const ng = GRAMMARS[nid];
     if (!ng) return;
-    applyGrammarNow(rig, nid, { ...ng.defaults }, true);
+    applyGrammarNow(rig, nid, { ...ng.defaults }, true, {});
     renderInspector();
   };
   cTop.querySelector('#gStylePills').onclick = (e) => {
     const st = e.target?.dataset?.st;
     if (!st) return;
     const next = g.applyStyle(params, st);
-    applyGrammarNow(rig, g.id, next, true);
+    applyGrammarNow(rig, g.id, next, true, attachments);
     renderInspector();
   };
   cTop.querySelector('#gSeed').onchange = (e) => { state.grammarSeed = parseInt(e.target.value, 10) || 1337; };
   cTop.querySelector('#gMutate').onclick = () => {
     state.grammarSeed = (state.grammarSeed * 1664525 + 1013904223) % 99999;
     const next = mutateGrammarParams(g.id, state.grammarSeed, params.style);
-    applyGrammarNow(rig, g.id, next, true);
+    applyGrammarNow(rig, g.id, next, true, attachments);
     renderInspector();
   };
   cTop.querySelector('#gRandAll').onclick = () => {
     state.grammarSeed = (state.grammarSeed * 1664525 + 1013904223) % 99999;
     const next = mutateGrammarParams(g.id, state.grammarSeed, null);
-    applyGrammarNow(rig, g.id, next, true);
+    applyGrammarNow(rig, g.id, next, true, attachments);
     renderInspector();
   };
   body.appendChild(cTop);
@@ -699,17 +749,87 @@ function renderGrammarInspector(body) {
     btn.innerHTML = `<span style="width:10px;height:10px;border-radius:50%;background:${rgbToHex(pal.glow)};box-shadow:0 0 6px ${rgbToHex(pal.glow)};flex-shrink:0;"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${pal.id}</span>`;
     btn.onclick = () => {
       params.palette = pal.id;
-      applyGrammarNow(rig, g.id, params, true);
+      applyGrammarNow(rig, g.id, params, true, attachments);
       renderInspector();
     };
     palGrid.appendChild(btn);
   }
   body.appendChild(cPal);
 
+  // Card 2B: 3D Socket Composition (Snap Cross-Category Modules!)
+  const cSock = document.createElement('div');
+  cSock.className = 'card';
+  const attachedCount = Object.values(attachments).filter((a) => a && a.moduleId).length;
+  cSock.innerHTML = `
+    <div class="card-title">
+      <span>◈ 3D Socket Composition</span>
+      <span style="color:var(--cyan);">${attachedCount}/${ev.sockets.length} attached</span>
+    </div>
+    <div style="font-size:10px;color:var(--dim);">Snap cross-class modules onto exported 3D sockets (nested sockets appear automatically).</div>
+    <div id="gSocketList" style="display:flex;flex-direction:column;gap:6px;"></div>
+  `;
+  const sList = cSock.querySelector('#gSocketList');
+  for (const sock of ev.sockets) {
+    const curAtt = attachments[sock.name] || null;
+    const compat = compatibleModulesForSocket(sock);
+    const isNested = sock.name.includes('.');
+    const row = document.createElement('div');
+    row.style.cssText = `background:#060a14;border:1px solid ${curAtt?.moduleId ? 'rgba(255,208,42,0.55)' : 'var(--line)'};border-radius:5px;padding:6px;display:flex;flex-direction:column;gap:5px;${isNested ? 'margin-left:10px;border-left:2px solid var(--cyan);' : ''}`;
+    row.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+        <span style="font-size:10px;font-weight:700;color:${curAtt?.moduleId ? 'var(--gold)' : 'var(--cyan)'};">◈ ${sock.label}</span>
+        <span style="font-size:9px;color:var(--dim);">${sock.accepts.join(', ')}</span>
+      </div>
+      <select class="sockSel">
+        <option value="">— Open Socket —</option>
+        ${compat.map((m) => `<option value="${m.id}" ${curAtt?.moduleId === m.id ? 'selected' : ''}>${m.name}</option>`).join('')}
+      </select>
+    `;
+    row.querySelector('.sockSel').onchange = (e) => {
+      const mid = e.target.value;
+      if (!mid) {
+        delete attachments[sock.name];
+      } else {
+        attachments[sock.name] = { ...(attachments[sock.name] || {}), moduleId: mid, scale: attachments[sock.name]?.scale ?? 1.0 };
+      }
+      applyGrammarNow(rig, g.id, params, true, attachments);
+      renderInspector();
+    };
+    if (curAtt?.moduleId) {
+      const sub = document.createElement('div');
+      sub.className = 'row2';
+      sub.innerHTML = `
+        <label class="fld">Scale
+          <input type="number" class="attScale" step="0.1" min="0.3" max="2.5" value="${curAtt.scale ?? 1.0}" />
+        </label>
+        <label class="fld">Palette
+          <select class="attPal">
+            <option value="">Inherit</option>
+            ${GRAMMAR_PALETTES.map((pl) => `<option value="${pl.id}" ${curAtt.palette === pl.id ? 'selected' : ''}>${pl.id}</option>`).join('')}
+          </select>
+        </label>
+      `;
+      sub.querySelector('.attScale').onchange = (e) => {
+        attachments[sock.name].scale = Math.max(0.3, Math.min(2.5, parseFloat(e.target.value) || 1.0));
+        applyGrammarNow(rig, g.id, params, true, attachments);
+        renderInspector();
+      };
+      sub.querySelector('.attPal').onchange = (e) => {
+        if (e.target.value) attachments[sock.name].palette = e.target.value;
+        else delete attachments[sock.name].palette;
+        applyGrammarNow(rig, g.id, params, true, attachments);
+        renderInspector();
+      };
+      row.appendChild(sub);
+    }
+    sList.appendChild(row);
+  }
+  body.appendChild(cSock);
+
   // Card 3: Parametric Rule Controls (live 60fps regeneration!)
   const cParams = document.createElement('div');
   cParams.className = 'card';
-  cParams.innerHTML = `<div class="card-title"><span>Parametric Rules</span><span style="color:var(--dim);">${rig.prims?.length || 0} prims</span></div>`;
+  cParams.innerHTML = `<div class="card-title"><span>Parametric Rules</span><span style="color:var(--dim);">${ev.prims.length} prims</span></div>`;
 
   for (const field of g.schema) {
     if (field.key === 'style' || field.key === 'palette') continue;
@@ -719,7 +839,8 @@ function renderGrammarInspector(body) {
       lbl.innerHTML = `${field.label}<select>${field.options.map((o) => `<option value="${o}" ${params[field.key] === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
       lbl.querySelector('select').onchange = (e) => {
         params[field.key] = e.target.value;
-        applyGrammarNow(rig, g.id, params, true);
+        applyGrammarNow(rig, g.id, params, true, attachments);
+        renderInspector();
       };
       cParams.appendChild(lbl);
     } else if (field.type === 'toggle') {
@@ -728,7 +849,8 @@ function renderGrammarInspector(body) {
       lbl.innerHTML = `<input type="checkbox" ${params[field.key] ? 'checked' : ''} /> ${field.label}`;
       lbl.querySelector('input').onchange = (e) => {
         params[field.key] = e.target.checked;
-        applyGrammarNow(rig, g.id, params, true);
+        applyGrammarNow(rig, g.id, params, true, attachments);
+        renderInspector();
       };
       cParams.appendChild(lbl);
     } else if (field.type === 'range') {
@@ -740,24 +862,33 @@ function renderGrammarInspector(body) {
       wrap.appendChild(cap);
       wrap.appendChild(makeSlider('•', '', params[field.key] ?? field.min, field.min, field.max, field.step, (v) => {
         params[field.key] = v;
-        applyGrammarNow(rig, g.id, params, false);
+        applyGrammarNow(rig, g.id, params, false, attachments);
       }, pushUndo));
       cParams.appendChild(wrap);
     }
   }
   body.appendChild(cParams);
 
-  // Card 4: Workflow Actions + Recipe JSON
+  // Card 4: Live Derivation Tree + Composable Recipe JSON
   const cAct = document.createElement('div');
   cAct.className = 'card';
+  const recipeObj = { id: g.id, params, attachments };
+  const treeLines = [];
+  const walkTree = (n, pad) => {
+    const icon = n.kind === 'attachment' ? '⚡' : n.kind === 'socket' ? '◈' : n.kind === 'group' ? '▸' : '·';
+    treeLines.push(`${pad}${icon} ${n.label}${n.op && n.op !== 'union' ? ` [${n.op}]` : ''}`);
+    if (n.children) for (const ch of n.children) walkTree(ch, pad + '  ');
+  };
+  walkTree(ev.tree, '');
   cAct.innerHTML = `
-    <div class="card-title"><span>Edit / Recipe</span></div>
+    <div class="card-title"><span>Assembly Tree &amp; Recipe</span></div>
+    <pre style="margin:0;max-height:110px;overflow:auto;background:#04070f;border:1px solid var(--line);border-radius:4px;padding:6px;font-size:9.5px;color:#9fd8ff;user-select:text;">${treeLines.join('\n')}</pre>
     <button id="gGoSculpt" class="btn primary" type="button">→ Fine-Tune Primitives in Sculpt</button>
-    <textarea id="gJson" rows="5" style="font-size:10px;">${JSON.stringify(params, null, 2)}</textarea>
-    <button id="gApplyJson" class="btn sm" type="button">Apply JSON Recipe</button>
+    <textarea id="gJson" rows="5" style="font-size:10px;">${JSON.stringify(recipeObj, null, 2)}</textarea>
+    <button id="gApplyJson" class="btn sm" type="button">Apply Composable Recipe JSON</button>
   `;
   cAct.querySelector('#gGoSculpt').onclick = () => {
-    if (!rig.grammar) applyGrammarNow(rig, g.id, params, true);
+    if (!rig.grammar) applyGrammarNow(rig, g.id, params, true, attachments);
     state.mode = 'sculpt';
     syncModeButtons();
     renderOutliner();
@@ -766,9 +897,13 @@ function renderGrammarInspector(body) {
   cAct.querySelector('#gApplyJson').onclick = () => {
     try {
       const parsed = JSON.parse(cAct.querySelector('#gJson').value);
-      applyGrammarNow(rig, g.id, { ...g.defaults, ...parsed }, true);
+      const nextId = parsed.id && GRAMMARS[parsed.id] ? parsed.id : g.id;
+      const ng = GRAMMARS[nextId];
+      const nextParams = parsed.params ? { ...ng.defaults, ...parsed.params } : { ...ng.defaults, ...parsed };
+      const nextAtt = parsed.attachments || {};
+      applyGrammarNow(rig, nextId, nextParams, true, nextAtt);
       renderInspector();
-      toast('Applied grammar recipe!', 'ok');
+      toast('Applied composable grammar recipe!', 'ok');
     } catch (e) {
       toast('Invalid JSON: ' + e.message, 'err');
     }
@@ -1121,6 +1256,38 @@ function drawOverlay() {
     }
   }
 
+  // 1B. 3D Grammar Attachment Socket Markers (diamond ports in world space)
+  if (state.showSockets && state.activeSockets.length && state.curRig && lastBonesWorld.length) {
+    const atts = state.curRig.grammar?.attachments || {};
+    octx.font = 'bold 10px ui-monospace, monospace';
+    for (const sk of state.activeSockets) {
+      const bw = lastBonesWorld[sk.bone] || lastBonesWorld[0];
+      if (!bw) continue;
+      const off = quatRot(bw.quat, sk.pos);
+      const wp = [bw.pos[0] + off[0], bw.pos[1] + off[1], bw.pos[2] + off[2]];
+      const pt = vp.project(wp, w, h);
+      if (!pt) continue;
+      const attached = !!(atts[sk.name]?.moduleId);
+      const col = attached ? '#ffd02a' : '#05d9e8';
+      const r = attached ? 6.5 : 5.5;
+      octx.save();
+      octx.translate(pt.x, pt.y);
+      octx.rotate(Math.PI / 4);
+      octx.fillStyle = attached ? 'rgba(255,208,42,0.28)' : 'rgba(5,217,232,0.22)';
+      octx.strokeStyle = col;
+      octx.lineWidth = 1.8;
+      octx.fillRect(-r, -r, r * 2, r * 2);
+      octx.strokeRect(-r, -r, r * 2, r * 2);
+      octx.restore();
+      octx.fillStyle = 'rgba(5,7,14,0.78)';
+      const lbl = sk.shortName || sk.name;
+      const tw = octx.measureText(lbl).width + 8;
+      octx.fillRect(pt.x + 9, pt.y - 8, tw, 15);
+      octx.fillStyle = col;
+      octx.fillText(lbl, pt.x + 13, pt.y + 3);
+    }
+  }
+
   // 2. Interactive 3D Transform Gizmo over selected primitive or bone
   const origin = getActiveGizmoOrigin();
   if (origin) {
@@ -1434,6 +1601,8 @@ function bindUI() {
   };
   $('btnImportMesh').onclick = () => openMeshModal();
   bindMeshImporter();
+  $('btnImg2Sdf').onclick = () => openImg2SdfModal();
+  bindImg2SdfModal();
   $('btnDupPrim').onclick = duplicateSelectedPrim;
 
   // Viewport toolbar
@@ -1441,6 +1610,7 @@ function bindUI() {
   $('gizRot').onclick = () => { state.gizmo = 'rot'; syncGizmoButtons(); };
   $('gizScale').onclick = () => { state.gizmo = 'scale'; syncGizmoButtons(); };
   $('btnToggleBones').onclick = () => { state.showBones = !state.showBones; $('btnToggleBones').classList.toggle('active', state.showBones); };
+  if ($('btnToggleSockets')) $('btnToggleSockets').onclick = () => { state.showSockets = !state.showSockets; $('btnToggleSockets').classList.toggle('active', state.showSockets); };
   $('btnToggleGrid').onclick = () => { state.showGrid = !state.showGrid; $('btnToggleGrid').classList.toggle('active', state.showGrid); };
   $('btnSpin').onclick = () => { state.spin = !state.spin; $('btnSpin').classList.toggle('active', state.spin); };
 
@@ -1751,6 +1921,583 @@ function bindMeshImporter() {
       toast('Bake error: ' + e.message, 'err');
     } finally {
       $('btnBakeMesh').disabled = false;
+    }
+  };
+}
+
+// ---- Image -> 3D SDF Reconstructor Modal (Wang et al., SIGGRAPH Asia 2024) ----
+const i2sState = {
+  mode: 'none',       // 'none' | 'demo' | 'upload'
+  rawSources: [],     // [{ name, src }] for uploaded images so matte/layout edits re-extract cleanly
+  rawViews: [],       // output of extractImageView
+  views: [],          // CameraView[] ready for createImageToSdfOptimizer
+  selectedView: 0,
+  running: false,
+  abortCtrl: null,
+  lossHistory: [],
+  stageMarkers: [],   // [{ idx, label }]
+  lastPreview: null,  // { predRgba, targetRgba, size, viewIdx }
+  lastResult: null,   // result returned by optimizer.reconstruct()
+};
+
+function drawCheckerRgba(canvas, rgba, size, diffTargetRgba = null) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width || 128;
+  const h = canvas.height || 128;
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle dark checkerboard background
+  const cell = 8;
+  for (let y = 0; y < h; y += cell) {
+    for (let x = 0; x < w; x += cell) {
+      ctx.fillStyle = (((x / cell) + (y / cell)) & 1) ? '#0a1020' : '#060a14';
+      ctx.fillRect(x, y, cell, cell);
+    }
+  }
+  if (!rgba || !size) return;
+
+  const isFloat = rgba instanceof Float32Array;
+  const img = ctx.createImageData(size, size);
+  const dst = img.data;
+  const n = size * size * 4;
+
+  if (diffTargetRgba) {
+    const tIsFloat = diffTargetRgba instanceof Float32Array;
+    for (let i = 0; i < n; i += 4) {
+      const pr = isFloat ? rgba[i] * 255 : rgba[i];
+      const pg = isFloat ? rgba[i + 1] * 255 : rgba[i + 1];
+      const pb = isFloat ? rgba[i + 2] * 255 : rgba[i + 2];
+      const pa = isFloat ? rgba[i + 3] * 255 : rgba[i + 3];
+      const tr = tIsFloat ? diffTargetRgba[i] * 255 : diffTargetRgba[i];
+      const tg = tIsFloat ? diffTargetRgba[i + 1] * 255 : diffTargetRgba[i + 1];
+      const tb = tIsFloat ? diffTargetRgba[i + 2] * 255 : diffTargetRgba[i + 2];
+      const ta = tIsFloat ? diffTargetRgba[i + 3] * 255 : diffTargetRgba[i + 3];
+      const rgbErr = (Math.abs(pr - tr) + Math.abs(pg - tg) + Math.abs(pb - tb)) / (3 * 255);
+      const aErr = Math.abs(pa - ta) / 255;
+      const err = Math.min(1, (rgbErr * 0.65 + aErr * 1.15) * 2.4);
+      // Heatmap: dark blue -> cyan -> gold -> hot pink
+      let r = 0, g = 0, b = 0;
+      if (err < 0.33) {
+        const u = err / 0.33;
+        r = 10; g = Math.round(24 + u * 195); b = Math.round(45 + u * 190);
+      } else if (err < 0.66) {
+        const u = (err - 0.33) / 0.33;
+        r = Math.round(10 + u * 245); g = Math.round(219 - u * 15); b = Math.round(235 - u * 195);
+      } else {
+        const u = (err - 0.66) / 0.34;
+        r = 255; g = Math.round(204 - u * 162); b = Math.round(40 + u * 69);
+      }
+      dst[i] = r; dst[i + 1] = g; dst[i + 2] = b; dst[i + 3] = 255;
+    }
+  } else {
+    for (let i = 0; i < n; i += 4) {
+      const a = (isFloat ? rgba[i + 3] : rgba[i + 3] / 255);
+      const px = ((i >> 2) % size) >> 3;
+      const py = Math.floor((i >> 2) / size) >> 3;
+      const bgR = ((px + py) & 1) ? 10 : 6;
+      const bgG = ((px + py) & 1) ? 16 : 10;
+      const bgB = ((px + py) & 1) ? 32 : 20;
+      const r = isFloat ? rgba[i] * 255 : rgba[i];
+      const g = isFloat ? rgba[i + 1] * 255 : rgba[i + 1];
+      const b = isFloat ? rgba[i + 2] * 255 : rgba[i + 2];
+      dst[i] = Math.max(0, Math.min(255, Math.round(r * a + bgR * (1 - a))));
+      dst[i + 1] = Math.max(0, Math.min(255, Math.round(g * a + bgG * (1 - a))));
+      dst[i + 2] = Math.max(0, Math.min(255, Math.round(b * a + bgB * (1 - a))));
+      dst[i + 3] = 255;
+    }
+  }
+
+  if (size === w && size === h) {
+    ctx.putImageData(img, 0, 0);
+  } else {
+    const tmp = document.createElement('canvas');
+    tmp.width = size; tmp.height = size;
+    tmp.getContext('2d').putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, w, h);
+  }
+}
+
+function renderI2sPreviewCanvases() {
+  const showDiff = !!$('i2sShowDiff')?.checked;
+  $('i2sPredLabel').textContent = showDiff ? 'Error / Diff Heatmap' : 'Reconstructed SDF';
+  const lp = i2sState.lastPreview;
+  if (lp) {
+    $('i2sViewIdx').textContent = `View #${lp.viewIdx ?? 0}`;
+    drawCheckerRgba($('i2sTargetCanvas'), lp.targetRgba, lp.size);
+    drawCheckerRgba($('i2sPredCanvas'), lp.predRgba, lp.size, showDiff ? lp.targetRgba : null);
+    return;
+  }
+  const v = i2sState.views[i2sState.selectedView] || i2sState.views[0];
+  if (v) {
+    $('i2sViewIdx').textContent = v.label || `View #${i2sState.selectedView}`;
+    drawCheckerRgba($('i2sTargetCanvas'), v.rgba, v.width || 128);
+  } else {
+    $('i2sViewIdx').textContent = '—';
+    drawCheckerRgba($('i2sTargetCanvas'), null, 0);
+  }
+  drawCheckerRgba($('i2sPredCanvas'), null, 0);
+}
+
+function drawI2sLossSparkline() {
+  const canvas = $('i2sLossCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#04070f';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal grid
+  ctx.strokeStyle = 'rgba(40,60,94,0.45)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) {
+    const y = Math.round((h * i) / 4) + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  const hist = i2sState.lossHistory;
+  if (!hist.length) {
+    $('i2sLossRange').textContent = '—';
+    ctx.fillStyle = '#5a6f8c';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText('Loss history will plot here during optimization…', 10, h * 0.54);
+    return;
+  }
+
+  let lo = Infinity, hi = -Infinity;
+  for (const v of hist) {
+    if (Number.isFinite(v)) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+  }
+  if (!Number.isFinite(lo)) return;
+  if (hi - lo < 1e-6) { hi = lo + 1e-3; }
+  const pad = 6;
+  const span = hi - lo;
+  $('i2sLossRange').textContent = `${hist[hist.length - 1].toFixed(4)} (min ${lo.toFixed(4)})`;
+
+  // Stage transition markers
+  ctx.font = '9px ui-monospace, monospace';
+  for (const m of i2sState.stageMarkers) {
+    if (m.idx <= 0 || hist.length < 2) continue;
+    const x = pad + ((w - pad * 2) * m.idx) / Math.max(1, hist.length - 1);
+    ctx.strokeStyle = 'rgba(255,208,42,0.45)';
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,208,42,0.85)';
+    ctx.fillText(m.label, Math.min(w - 28, x + 3), 11);
+  }
+
+  // Area fill under curve
+  const xAt = (i) => pad + ((w - pad * 2) * i) / Math.max(1, hist.length - 1);
+  const yAt = (v) => (h - pad) - ((v - lo) / span) * (h - pad * 2);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(5,217,232,0.32)');
+  grad.addColorStop(1, 'rgba(5,217,232,0.02)');
+  ctx.beginPath();
+  ctx.moveTo(xAt(0), h - pad);
+  for (let i = 0; i < hist.length; i++) ctx.lineTo(xAt(i), yAt(hist[i]));
+  ctx.lineTo(xAt(hist.length - 1), h - pad);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Curve stroke
+  ctx.beginPath();
+  for (let i = 0; i < hist.length; i++) {
+    const x = xAt(i), y = yAt(hist[i]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = '#05d9e8';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Current head dot
+  const lx = xAt(hist.length - 1), ly = yAt(hist[hist.length - 1]);
+  ctx.fillStyle = '#ff2a6d';
+  ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fill();
+}
+
+function renderI2sThumbStrip() {
+  const strip = $('i2sThumbStrip');
+  if (!strip) return;
+  strip.innerHTML = '';
+  if (!i2sState.views.length) {
+    strip.innerHTML = '<span style="font-size:10px;color:var(--dim);margin:auto;">No views loaded — drop images or click Load Demo Views</span>';
+    $('i2sFileHint').textContent = 'Supports 1–24 turntable or orthographic views · Auto background matting';
+    renderI2sPreviewCanvases();
+    return;
+  }
+  if (i2sState.selectedView >= i2sState.views.length) i2sState.selectedView = 0;
+  $('i2sFileHint').textContent = `${i2sState.views.length} view${i2sState.views.length === 1 ? '' : 's'} ready (${i2sState.mode === 'demo' ? 'synthetic multi-view' : 'uploaded images'})`;
+
+  i2sState.views.forEach((v, idx) => {
+    const card = document.createElement('div');
+    card.className = 'i2s-thumb' + (idx === i2sState.selectedView ? ' active' : '');
+    const az = Number.isFinite(v.azimuthDeg) ? `${Math.round(v.azimuthDeg)}°` : `#${idx}`;
+    const lbl = v.label || az;
+    card.innerHTML = `
+      <img src="${v.previewDataUrl || ''}" alt="${lbl}" />
+      <div class="i2s-thumb-lbl">${lbl}</div>
+      <button class="i2s-thumb-rm" type="button" title="Remove view">×</button>
+    `;
+    card.onclick = () => {
+      i2sState.selectedView = idx;
+      if (!i2sState.running) i2sState.lastPreview = null;
+      renderI2sThumbStrip();
+    };
+    card.querySelector('.i2s-thumb-rm').onclick = (e) => {
+      e.stopPropagation();
+      if (i2sState.running) return;
+      if (i2sState.mode === 'upload') {
+        i2sState.rawSources.splice(idx, 1);
+        i2sState.rawViews.splice(idx, 1);
+        rebuildUploadedCameraViews();
+      } else {
+        i2sState.views.splice(idx, 1);
+        if (!i2sState.views.length) i2sState.mode = 'none';
+      }
+      i2sState.lastPreview = null;
+      i2sState.lastResult = null;
+      $('btnI2sApply').disabled = true;
+      renderI2sThumbStrip();
+    };
+    strip.appendChild(card);
+  });
+  renderI2sPreviewCanvases();
+}
+
+function getI2sCameraOpts() {
+  return {
+    layout: $('i2sLayout')?.value || 'turntable',
+    elevationDeg: parseFloat($('i2sElevation')?.value) || 18,
+    distance: 2.6,
+    fovDeg: 42,
+  };
+}
+
+function rebuildUploadedCameraViews() {
+  if (!i2sState.rawViews.length) {
+    i2sState.views = [];
+    i2sState.mode = 'none';
+    return;
+  }
+  i2sState.views = buildCameraViews(i2sState.rawViews, getI2sCameraOpts());
+}
+
+function reextractUploadedViews() {
+  if (i2sState.mode !== 'upload' || !i2sState.rawSources.length) return;
+  const bgMode = $('i2sBgMode')?.value || 'auto';
+  const threshold = Math.max(0.01, Math.min(0.6, parseFloat($('i2sThreshold')?.value) || 0.14));
+  i2sState.rawViews = i2sState.rawSources.map((item) =>
+    extractImageView(item.src, { size: 128, bgMode, threshold })
+  );
+  rebuildUploadedCameraViews();
+  i2sState.lastPreview = null;
+  renderI2sThumbStrip();
+}
+
+async function addUploadedImageFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name) || /^image\//.test(f.type));
+  if (!files.length) return;
+  if (i2sState.mode === 'demo') {
+    i2sState.rawSources = [];
+    i2sState.rawViews = [];
+    i2sState.views = [];
+  }
+  i2sState.mode = 'upload';
+  const bgMode = $('i2sBgMode')?.value || 'auto';
+  const threshold = Math.max(0.01, Math.min(0.6, parseFloat($('i2sThreshold')?.value) || 0.14));
+  for (const f of files) {
+    try {
+      const bmp = await createImageBitmap(f);
+      const view = extractImageView(bmp, { size: 128, bgMode, threshold });
+      i2sState.rawSources.push({ name: f.name, src: bmp });
+      i2sState.rawViews.push(view);
+    } catch (err) {
+      toast(`Failed to read ${f.name}: ${err.message}`, 'err');
+    }
+  }
+  if (i2sState.rawSources.length) {
+    const cleanId = i2sState.rawSources[0].name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_').toLowerCase();
+    if (cleanId && (!$('i2sVolId').value || $('i2sVolId').value === 'img2sdf_vol' || $('i2sVolId').value.startsWith('sdf_'))) {
+      $('i2sVolId').value = cleanId;
+    }
+  }
+  rebuildUploadedCameraViews();
+  i2sState.lastPreview = null;
+  i2sState.lastResult = null;
+  $('btnI2sApply').disabled = true;
+  renderI2sThumbStrip();
+  $('i2sStatus').textContent = `Loaded ${i2sState.views.length} view${i2sState.views.length === 1 ? '' : 's'} — click ▶ Reconstruct SDF.`;
+}
+
+function resetI2sMonitorUI() {
+  i2sState.lossHistory = [];
+  i2sState.stageMarkers = [];
+  i2sState.lastPreview = null;
+  $('i2sStatStage').textContent = 'Idle';
+  $('i2sStatIter').textContent = '0 / 0';
+  $('i2sStatLoss').textContent = '—';
+  $('i2sStatIoU').textContent = '—';
+  $('i2sStatPsnr').textContent = '—';
+  $('i2sStatTime').textContent = '0.0s';
+  $('i2sProgBar').style.width = '0%';
+  drawI2sLossSparkline();
+  renderI2sPreviewCanvases();
+}
+
+function openImg2SdfModal() {
+  const bones = getRigBones(state.curRig);
+  const sel = $('i2sBone');
+  if (sel) {
+    sel.innerHTML = bones.map((b, i) => `<option value="${i}" ${i === state.selBone ? 'selected' : ''}>${b.name}</option>`).join('');
+  }
+  drawI2sLossSparkline();
+  renderI2sPreviewCanvases();
+  $('modalImg2Sdf').classList.add('open');
+}
+
+function closeImg2SdfModal() {
+  if (i2sState.running && i2sState.abortCtrl) {
+    i2sState.abortCtrl.abort();
+  }
+  $('modalImg2Sdf').classList.remove('open');
+}
+
+function bindImg2SdfModal() {
+  // Populate demo preset selector from DEMO_PRESETS
+  const presetSel = $('i2sDemoPreset');
+  if (presetSel && Array.isArray(DEMO_PRESETS)) {
+    presetSel.innerHTML = DEMO_PRESETS.map((p) =>
+      `<option value="${p.id}" title="${p.desc || ''}">${p.name}${p.desc ? ' — ' + p.desc : ''}</option>`
+    ).join('');
+  }
+
+  const drop = $('i2sDropZone');
+  const inp = $('i2sFileInput');
+  drop.onclick = () => inp.click();
+  inp.onchange = () => {
+    if (inp.files?.length) addUploadedImageFiles(inp.files);
+    inp.value = '';
+  };
+  drop.ondragover = (e) => { e.preventDefault(); drop.style.background = 'rgba(5,217,232,0.14)'; };
+  drop.ondragleave = () => { drop.style.background = '#040812'; };
+  drop.ondrop = (e) => {
+    e.preventDefault();
+    drop.style.background = '#040812';
+    if (e.dataTransfer?.files?.length) addUploadedImageFiles(e.dataTransfer.files);
+  };
+
+  $('btnI2sClear').onclick = () => {
+    if (i2sState.running) return;
+    i2sState.mode = 'none';
+    i2sState.rawSources = [];
+    i2sState.rawViews = [];
+    i2sState.views = [];
+    i2sState.selectedView = 0;
+    i2sState.lastResult = null;
+    $('btnI2sApply').disabled = true;
+    resetI2sMonitorUI();
+    renderI2sThumbStrip();
+    $('i2sStatus').textContent = 'Cleared all views.';
+  };
+
+  $('btnI2sLoadDemo').onclick = () => {
+    if (i2sState.running) return;
+    const presetId = $('i2sDemoPreset').value || DEMO_PRESETS?.[0]?.id;
+    if (!presetId) return;
+    const elev = parseFloat($('i2sElevation').value) || 18;
+    try {
+      const views = generateDemoViews(presetId, {
+        numViews: 12,
+        size: 128,
+        elevationDeg: elev,
+        distance: 2.6,
+        fovDeg: 42,
+      });
+      i2sState.mode = 'demo';
+      i2sState.rawSources = [];
+      i2sState.rawViews = [];
+      i2sState.views = views;
+      i2sState.selectedView = 0;
+      i2sState.lastResult = null;
+      $('btnI2sApply').disabled = true;
+      $('i2sVolId').value = `sdf_${presetId.replace(/[^a-zA-Z0-9_\-]/g, '_')}`;
+      resetI2sMonitorUI();
+      renderI2sThumbStrip();
+      $('i2sStatus').textContent = `Loaded ${views.length} synthetic multi-view targets for "${presetId}" — click ▶ Reconstruct SDF.`;
+      toast(`Loaded ${views.length} demo views (${presetId})`, 'ok');
+    } catch (err) {
+      $('i2sStatus').textContent = 'Demo load error: ' + err.message;
+      toast('Demo load error: ' + err.message, 'err');
+    }
+  };
+
+  $('i2sLayout').onchange = () => {
+    if (i2sState.mode === 'upload') {
+      rebuildUploadedCameraViews();
+      renderI2sThumbStrip();
+    }
+  };
+  $('i2sElevation').onchange = () => {
+    if (i2sState.mode === 'upload') {
+      rebuildUploadedCameraViews();
+      renderI2sThumbStrip();
+    }
+  };
+  $('i2sBgMode').onchange = () => reextractUploadedViews();
+  $('i2sThreshold').onchange = () => reextractUploadedViews();
+
+  $('i2sEpsScale').oninput = (e) => {
+    $('i2sEpsVal').textContent = parseFloat(e.target.value).toFixed(1);
+  };
+  $('i2sShowDiff').onchange = () => renderI2sPreviewCanvases();
+
+  $('btnI2sClose').onclick = closeImg2SdfModal;
+  $('btnI2sCloseX').onclick = closeImg2SdfModal;
+
+  $('btnI2sStop').onclick = () => {
+    if (i2sState.abortCtrl) {
+      i2sState.abortCtrl.abort();
+      $('i2sStatus').textContent = 'Stopping optimization…';
+    }
+  };
+
+  $('btnI2sRun').onclick = async () => {
+    if (i2sState.running) return;
+    if (!vp?.device) {
+      toast('WebGPU device unavailable', 'err');
+      return;
+    }
+    if (!i2sState.views.length) {
+      toast('Load images or click Load Demo Views first', 'err');
+      return;
+    }
+
+    const targetRes = parseInt($('i2sRes').value, 10) || 64;
+    const quality = $('i2sQuality').value || 'balanced';
+    const epsilonScale = parseFloat($('i2sEpsScale').value) || 2.0;
+    const eikonalWeight = Math.max(0, parseFloat($('i2sEikonal').value) || 0.08);
+
+    i2sState.running = true;
+    i2sState.lastResult = null;
+    i2sState.abortCtrl = new AbortController();
+    resetI2sMonitorUI();
+    $('btnI2sRun').disabled = true;
+    $('btnI2sStop').disabled = false;
+    $('btnI2sApply').disabled = true;
+    $('i2sStatus').textContent = `Initializing coarse-to-fine WebGPU differentiable SDF (${targetRes}³, ${quality})…`;
+
+    const optimizer = createImageToSdfOptimizer(vp.device);
+    let lastStageKey = '';
+    try {
+      const result = await optimizer.reconstruct({
+        views: i2sState.views,
+        targetRes,
+        quality,
+        epsilonScale,
+        eikonalWeight,
+        signal: i2sState.abortCtrl.signal,
+        onProgress: (info) => {
+          const stageLbl = info.res ? `${info.res}³` : (info.stage || 'Opt');
+          if (stageLbl !== lastStageKey) {
+            lastStageKey = stageLbl;
+            i2sState.stageMarkers.push({ idx: i2sState.lossHistory.length, label: stageLbl });
+          }
+          if (Number.isFinite(info.loss)) {
+            i2sState.lossHistory.push(info.loss);
+          }
+          const pct = info.totalSteps > 0 ? Math.min(100, Math.round((info.step / info.totalSteps) * 100)) : 0;
+          $('i2sStatStage').textContent = info.stage ? `${info.stage} (${info.res}³)` : `${info.res}³`;
+          $('i2sStatIter').textContent = `${info.step} / ${info.totalSteps}`;
+          $('i2sStatLoss').textContent = Number.isFinite(info.loss) ? info.loss.toFixed(4) : '—';
+          $('i2sStatIoU').textContent = Number.isFinite(info.maskIoU) ? `${(info.maskIoU * 100).toFixed(1)}%` : '—';
+          $('i2sStatPsnr').textContent = Number.isFinite(info.psnr) ? `${info.psnr.toFixed(1)} dB` : '—';
+          $('i2sStatTime').textContent = `${((info.elapsedMs || 0) / 1000).toFixed(1)}s`;
+          $('i2sProgBar').style.width = `${pct}%`;
+          $('i2sStatus').textContent = `Optimizing ${info.res}³ SDF — step ${info.step}/${info.totalSteps} · IoU ${((info.maskIoU || 0) * 100).toFixed(1)}%`;
+
+          if (info.predRgba && info.targetRgba) {
+            i2sState.lastPreview = {
+              predRgba: info.predRgba,
+              targetRgba: info.targetRgba,
+              size: info.previewSize || 128,
+              viewIdx: info.previewViewIdx ?? 0,
+            };
+            renderI2sPreviewCanvases();
+          }
+          drawI2sLossSparkline();
+        },
+      });
+
+      if (result) {
+        i2sState.lastResult = result;
+        if (Array.isArray(result.lossHistory) && result.lossHistory.length > i2sState.lossHistory.length) {
+          i2sState.lossHistory = result.lossHistory
+            .map((v) => (typeof v === 'number' ? v : v?.loss))
+            .filter(Number.isFinite);
+          drawI2sLossSparkline();
+        }
+        const dtSec = ((result.elapsedMs || 0) / 1000).toFixed(2);
+        const iouPct = ((result.finalIoU || 0) * 100).toFixed(1);
+        $('i2sStatStage').textContent = `Done (${result.res}³)`;
+        $('i2sStatLoss').textContent = Number.isFinite(result.finalLoss) ? result.finalLoss.toFixed(4) : $('i2sStatLoss').textContent;
+        $('i2sStatIoU').textContent = `${iouPct}%`;
+        $('i2sStatTime').textContent = `${dtSec}s`;
+        $('i2sProgBar').style.width = '100%';
+        $('i2sStatus').textContent = `Reconstructed ${result.res}³ SDF in ${dtSec}s · IoU ${iouPct}% · Ready to save & add to rig!`;
+        $('btnI2sApply').disabled = false;
+        toast(`Reconstructed ${result.res}³ SDF (IoU ${iouPct}%) in ${dtSec}s!`, 'ok');
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || i2sState.abortCtrl?.signal?.aborted) {
+        $('i2sStatus').textContent = 'Reconstruction stopped by user.';
+        toast('Reconstruction stopped');
+      } else {
+        $('i2sStatus').textContent = 'Reconstruction error: ' + err.message;
+        toast('Image → SDF error: ' + err.message, 'err');
+        console.error(err);
+      }
+    } finally {
+      try { optimizer.destroy(); } catch (_) {}
+      i2sState.running = false;
+      i2sState.abortCtrl = null;
+      $('btnI2sRun').disabled = false;
+      $('btnI2sStop').disabled = true;
+    }
+  };
+
+  $('btnI2sApply').onclick = async () => {
+    const res = i2sState.lastResult;
+    if (!res || !vp?.atlas) return;
+    const volId = ($('i2sVolId').value || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+    if (!volId) { toast('Enter a Volume ID', 'err'); return; }
+    const boneIdx = parseInt($('i2sBone').value, 10) || 0;
+    const scaleM = Math.max(0.05, parseFloat($('i2sScale').value) || 0.35);
+
+    $('btnI2sApply').disabled = true;
+    try {
+      const bin = res.arrayBuffer || encodeSDF3D(res);
+      const resp = await fetch('/api/sdf/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Sdf-Id': volId },
+        body: bin,
+      });
+      if (!resp.ok) throw new Error('Server save failed');
+
+      vp.atlas.setVolume(volId, res);
+      if (!state.volumes.includes(volId)) state.volumes.push(volId);
+      addVolumePrimitive(volId, scaleM, boneIdx);
+      $('modalImg2Sdf').classList.remove('open');
+      toast(`Saved "${volId}" (${res.res}³) & added to rig!`, 'ok');
+    } catch (err) {
+      $('i2sStatus').textContent = 'Save error: ' + err.message;
+      toast('Save error: ' + err.message, 'err');
+      $('btnI2sApply').disabled = false;
     }
   };
 }

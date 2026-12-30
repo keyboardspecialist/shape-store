@@ -135,6 +135,9 @@ export function buildLootVisual(it) {
         : pick(R, rar >= 2 ? ['drum', 'curved', 'straight'] : ['straight', 'curved', 'internal']);
       const stock = style === 'pistol' ? 'none'
         : pick(R, ['compact', 'tactical', 'heavy']);
+      const ubAtt = rar >= 2 && R() < 0.65
+        ? { underbarrel: { moduleId: pick(R, ['ub_bayonet', 'ub_grenade', 'ub_laser']), glow, useClassTint: true } }
+        : (rar >= 1 && R() < 0.35 ? { underbarrel: { moduleId: 'ub_laser', glow, useClassTint: true } } : null);
       prims = buildFromGrammar('firearm', {
         style, palette: pal, barrelCount: barrels,
         barrelLength: +(lerp(style === 'pistol' ? 0.18 : 0.28, style === 'pistol' ? 0.28 : 0.66, R())).toFixed(2),
@@ -144,30 +147,27 @@ export function buildLootVisual(it) {
         stockStyle: stock, magStyle: mag, opticStyle: optic, muzzleStyle: muzzle,
         ventCuts: rar >= 1 && R() < 0.65,
         surfacePat: pat, railGlow: glow, useClassTint: true,
-      });
+      }, ubAtt);
       const bTag = barrels === '3_tri' ? 'Tri-Bore' : barrels === '2_side' ? 'Twin-Side' : barrels === '2_vert' ? 'Twin-Rail' : 'Single';
-      frameLabel = `${bTag} ${style[0].toUpperCase() + style.slice(1)}`;
+      const ubTag = ubAtt ? ` + ${ubAtt.underbarrel.moduleId.replace('ub_', '')}` : '';
+      frameLabel = `${bTag} ${style[0].toUpperCase() + style.slice(1)}${ubTag}`;
     } else if (lk === 9) {
-      // Cyberdeck / Arc-Chain Deck variation
-      const w = +(lerp(0.046, 0.068, R())).toFixed(3);
-      const h = +(lerp(0.095, 0.135, R())).toFixed(3);
+      // Cyberdeck / Arc-Chain Deck via unified socket grammar
       const hasAnt = rar >= 1 && R() < 0.7;
-      prims = [
-        { id: 'deck', name: 'Deck Chassis', bone: 0, shape: 'box', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.04, 0, 0], rot: [0, 0, 0], size: [w, h, 0.075], round: 0.012, slot: 5, color: [0.07, 0.09, 0.12], metal: 0.72, rough: 0.28, emit: 0, emitColor: [0.02, 0.85, 0.91], useClassTint: false, pattern: pat, texId, texScale },
-        { id: 'holo', name: 'Holo Interface', bone: 0, shape: 'box', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.04 + w + 0.008, 0, 0], rot: [0, 0, 0], size: [0.012, h * 0.78, 0.056], round: 0.004, slot: 5, color: [0.02, 0.05, 0.08], metal: 0.2, rough: 0.12, emit: glow, emitColor: [0.02, 0.85, 0.91], useClassTint: true, pattern: 'circuit', texId: '', texScale: 12 },
-      ];
-      if (hasAnt) {
-        prims.push({ id: 'ant', name: 'Signal Prong', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.05, h + 0.06, -0.02], rot: [0, 0, 0], size: [0.011, 0.075, 0.011], round: 0, slot: 5, color: [0.3, 0.34, 0.4], metal: 0.9, rough: 0.2, emit: rar >= 2 ? glow * 0.7 : 0, emitColor: [0.02, 0.85, 0.91], useClassTint: true, pattern: 'none', texId: '', texScale: 5 });
-      }
+      prims = buildFromGrammar('cyberdeck', {
+        style: hasAnt ? 'overclock' : 'compact', palette: pal,
+        width: +(lerp(0.046, 0.068, R())).toFixed(3),
+        height: +(lerp(0.095, 0.135, R())).toFixed(3),
+        depth: 0.075, antenna: hasAnt, surfacePat: pat, screenGlow: glow, useClassTint: true,
+      });
       frameLabel = hasAnt ? 'Antenna Deck' : 'Compact Deck';
     } else {
-      // Monowire / Data Lash variation
-      const rad = +(lerp(0.010, 0.016, R())).toFixed(3);
-      prims = [
-        { id: 'spool', name: 'Emitter Spool', bone: 0, shape: 'cylinder', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0, 0, 0], rot: [90, 0, 0], size: [0.034, 0.042, 0.034], round: 0.005, slot: 5, color: [0.1, 0.12, 0.16], metal: 0.85, rough: 0.22, emit: 0, emitColor: [1, 0.2, 0.5], useClassTint: false, pattern: pat, texId, texScale },
-        { id: 'lash1', name: 'Filament A', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.02, -0.20, 0.15], rot: [36, 0, -6], size: [rad, 0.24, rad], round: 0, slot: 5, color: [0.1, 0.04, 0.08], metal: 0.2, rough: 0.1, emit: glow * 1.15, emitColor: [1, 0.2, 0.5], useClassTint: true, pattern: 'none', texId: '', texScale: 5 },
-        { id: 'lash2', name: 'Filament B', bone: 0, shape: 'capsule', op: 'union', scope: 'all', smoothK: 0.01, mirrorX: false, pos: [0.04, -0.54, 0.29], rot: [22, 0, 4], size: [rad * 0.9, 0.24, rad * 0.9], round: 0, slot: 5, color: [0.1, 0.04, 0.08], metal: 0.2, rough: 0.1, emit: glow * 1.25, emitColor: [1, 0.2, 0.5], useClassTint: true, pattern: 'none', texId: '', texScale: 5 },
-      ];
+      // Monowire / Data Lash via unified socket grammar
+      prims = buildFromGrammar('monowire', {
+        style: rar >= 2 ? 'overcharged' : 'filament', palette: pal,
+        wireRadius: +(lerp(0.010, 0.016, R())).toFixed(3),
+        segments: rar >= 2 ? 3 : 2, surfacePat: pat, whipGlow: +(glow * 1.15).toFixed(2), useClassTint: true,
+      });
       frameLabel = rar >= 2 ? 'Overcharged Lash' : 'Mono-Filament';
     }
   } else if (it.slot === 'head') {

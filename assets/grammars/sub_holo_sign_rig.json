@@ -1,0 +1,124 @@
+{
+  "id": "sub_holo_sign_rig",
+  "name": "Holo-Billboard Truss Rig",
+  "ruleName": "HoloSignRig",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 12,
+    "h": 9,
+    "d": 3.5,
+    "seed": 77,
+    "themeId": "market"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Billboard Truss Rig",
+    "children": [
+      {
+        "id": "pylon_l",
+        "type": "box",
+        "name": "Left Steel Pylon",
+        "mat": "metal",
+        "color": "#3a3f4a",
+        "pattern": "panels",
+        "rel": true,
+        "offset": [0.14, 0, 0.38],
+        "size": [0.06, 0.92, 0.22]
+      },
+      {
+        "id": "pylon_r",
+        "type": "box",
+        "name": "Right Steel Pylon",
+        "mat": "metal",
+        "color": "#3a3f4a",
+        "pattern": "panels",
+        "rel": true,
+        "offset": [0.8, 0, 0.38],
+        "size": [0.06, 0.92, 0.22]
+      },
+      {
+        "id": "brace_1",
+        "type": "seg",
+        "name": "Cross Brace A",
+        "a": [0.17, 0.06, 0.49],
+        "b": [0.83, 0.36, 0.49],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#4f5664"
+      },
+      {
+        "id": "brace_2",
+        "type": "seg",
+        "name": "Cross Brace B",
+        "a": [0.83, 0.06, 0.49],
+        "b": [0.17, 0.36, 0.49],
+        "rel": true,
+        "r": 0.09,
+        "mat": "metal",
+        "color": "#4f5664"
+      },
+      {
+        "id": "frame",
+        "type": "box",
+        "name": "Armored Screen Backing",
+        "mat": "metal",
+        "color": "#1e222c",
+        "pattern": "circuit",
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.04, 0.34, 0.3],
+        "size": [0.92, 0.62, 0.24]
+      },
+      {
+        "id": "screen",
+        "type": "box",
+        "name": "Cyberpunk Display Screen",
+        "mat": "screen",
+        "color": "neonA",
+        "emit": 3.4,
+        "rel": true,
+        "offset": [0.07, 0.38, 0.52],
+        "size": [0.86, 0.54, 0.1]
+      },
+      {
+        "id": "bar_top",
+        "type": "neon",
+        "name": "Top Neon Header",
+        "color": "neonB",
+        "emit": 4.0,
+        "light": 14,
+        "lightIntensity": 0.95,
+        "rel": true,
+        "offset": [0.03, 0.96, 0.42],
+        "size": [0.94, 0.04, 0.14]
+      },
+      {
+        "id": "bar_bot",
+        "type": "neon",
+        "name": "Bottom Neon Rail",
+        "color": "neonA",
+        "emit": 3.4,
+        "light": 0,
+        "rel": true,
+        "offset": [0.03, 0.32, 0.42],
+        "size": [0.94, 0.03, 0.14]
+      },
+      {
+        "id": "sk_pow",
+        "type": "socket",
+        "name": "Power Conduit Socket",
+        "socketName": "cable_port",
+        "tags": "cable_port,power",
+        "rel": true,
+        "at": [0.5, 0.34, 0.32],
+        "yawDeg": 0
+      }
+    ]
+  }
+}

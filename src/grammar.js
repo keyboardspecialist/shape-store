@@ -81,6 +81,142 @@ export function posSeed(p, yaw, salt) {
 }
 function or(v, d) { return v === undefined || v === null ? d : v; }
 
+// ---------------------------------------------------------------- SpatialContext
+// Lightweight 3D spatial AABB + typed Socket registry shared across lots, rooms,
+// and props so grammar rules can query occlusion, doorway clearance, and neighbor
+// ports instead of emitting blind geometry.
+export class SpatialContext {
+  constructor(cellSize) {
+    this.cs = cellSize || 8;
+    this.inv = 1 / this.cs;
+    this.cells = new Map();
+    this.boxes = [];
+    this.sockets = [];
+    this._qId = 0;
+  }
+
+  _key(ix, iz) { return ix + ',' + iz; }
+
+  registerBox(b, tag, owner, meta) {
+    const entry = {
+      id: this.boxes.length,
+      minX: b.minX, maxX: b.maxX,
+      minY: b.minY, maxY: b.maxY,
+      minZ: b.minZ, maxZ: b.maxZ,
+      tag: tag || 'solid',
+      owner: owner === undefined ? -1 : owner,
+      meta: meta || null,
+      _seen: 0,
+    };
+    this.boxes.push(entry);
+    const x0 = Math.floor(b.minX * this.inv), x1 = Math.floor(b.maxX * this.inv);
+    const z0 = Math.floor(b.minZ * this.inv), z1 = Math.floor(b.maxZ * this.inv);
+    for (let iz = z0; iz <= z1; iz++) {
+      for (let ix = x0; ix <= x1; ix++) {
+        const k = this._key(ix, iz);
+        let arr = this.cells.get(k);
+        if (!arr) { arr = []; this.cells.set(k, arr); }
+        arr.push(entry);
+      }
+    }
+    return entry;
+  }
+
+  registerOriented(center, half, yaw, tag, owner, meta) {
+    const c = Math.abs(Math.cos(yaw || 0)), s = Math.abs(Math.sin(yaw || 0));
+    const ex = half[0] * c + half[2] * s;
+    const ez = half[0] * s + half[2] * c;
+    return this.registerBox({
+      minX: center[0] - ex, maxX: center[0] + ex,
+      minY: center[1] - half[1], maxY: center[1] + half[1],
+      minZ: center[2] - ez, maxZ: center[2] + ez,
+    }, tag, owner, meta);
+  }
+
+  queryBox(b, filterTag, excludeOwner) {
+    const hits = [];
+    const qId = ++this._qId;
+    const x0 = Math.floor(b.minX * this.inv), x1 = Math.floor(b.maxX * this.inv);
+    const z0 = Math.floor(b.minZ * this.inv), z1 = Math.floor(b.maxZ * this.inv);
+    const hasFilter = !!filterTag;
+    const isArr = Array.isArray(filterTag);
+    for (let iz = z0; iz <= z1; iz++) {
+      for (let ix = x0; ix <= x1; ix++) {
+        const arr = this.cells.get(this._key(ix, iz));
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const e = arr[i];
+          if (e._seen === qId) continue;
+          e._seen = qId;
+          if (excludeOwner !== undefined && excludeOwner !== null && e.owner === excludeOwner) continue;
+          if (hasFilter && (isArr ? filterTag.indexOf(e.tag) < 0 : e.tag !== filterTag)) continue;
+          if (b.maxX <= e.minX || b.minX >= e.maxX) continue;
+          if (b.maxY <= e.minY || b.minY >= e.maxY) continue;
+          if (b.maxZ <= e.minZ || b.minZ >= e.maxZ) continue;
+          hits.push(e);
+        }
+      }
+    }
+    return hits;
+  }
+
+  intersects(b, filterTag, excludeOwner) {
+    const qId = ++this._qId;
+    const x0 = Math.floor(b.minX * this.inv), x1 = Math.floor(b.maxX * this.inv);
+    const z0 = Math.floor(b.minZ * this.inv), z1 = Math.floor(b.maxZ * this.inv);
+    const hasFilter = !!filterTag;
+    const isArr = Array.isArray(filterTag);
+    for (let iz = z0; iz <= z1; iz++) {
+      for (let ix = x0; ix <= x1; ix++) {
+        const arr = this.cells.get(this._key(ix, iz));
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const e = arr[i];
+          if (e._seen === qId) continue;
+          e._seen = qId;
+          if (excludeOwner !== undefined && excludeOwner !== null && e.owner === excludeOwner) continue;
+          if (hasFilter && (isArr ? filterTag.indexOf(e.tag) < 0 : e.tag !== filterTag)) continue;
+          if (b.maxX <= e.minX || b.minX >= e.maxX) continue;
+          if (b.maxY <= e.minY || b.minY >= e.maxY) continue;
+          if (b.maxZ <= e.minZ || b.minZ >= e.maxZ) continue;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  addSocket(sock) {
+    const entry = {
+      id: this.sockets.length,
+      name: sock.name || 'port',
+      pos: sock.pos,
+      yaw: sock.yaw || 0,
+      tags: Array.isArray(sock.tags) ? sock.tags : (sock.tags ? [sock.tags] : [sock.name || 'port']),
+      owner: sock.owner === undefined ? -1 : sock.owner,
+      meta: sock.meta || null,
+      used: false,
+    };
+    this.sockets.push(entry);
+    return entry;
+  }
+
+  findSockets(pos, maxDist, tag, excludeOwner) {
+    const maxD2 = (maxDist || 12) * (maxDist || 12);
+    const out = [];
+    for (let i = 0; i < this.sockets.length; i++) {
+      const s = this.sockets[i];
+      if (excludeOwner !== undefined && excludeOwner !== null && s.owner === excludeOwner) continue;
+      if (tag && s.name !== tag && s.tags.indexOf(tag) < 0) continue;
+      const dx = s.pos[0] - pos[0], dy = s.pos[1] - pos[1], dz = s.pos[2] - pos[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= maxD2) out.push({ socket: s, dist: Math.sqrt(d2) });
+    }
+    out.sort((a, b) => a.dist - b.dist);
+    return out;
+  }
+}
+
 // ---------------------------------------------------------------- Shape
 export class Shape {
   constructor(em, o, yaw, s, attr, seed, depth) {
@@ -132,6 +268,67 @@ export class Shape {
     return [this.o[0] + x * c + z * s, this.o[1] + y, this.o[2] - x * s + z * c];
   }
   center() { return this.local(this.s[0] / 2, this.s[1] / 2, this.s[2] / 2); }
+  aabb(margin) {
+    const m = margin || 0;
+    const ctr = this.center();
+    const hx = Math.max(this.s[0] / 2, 0.02) + m;
+    const hy = Math.max(this.s[1] / 2, 0.02) + m;
+    const hz = Math.max(this.s[2] / 2, 0.02) + m;
+    const c = Math.abs(Math.cos(this.yaw)), s = Math.abs(Math.sin(this.yaw));
+    const ex = hx * c + hz * s;
+    const ez = hx * s + hz * c;
+    return {
+      minX: ctr[0] - ex, maxX: ctr[0] + ex,
+      minY: ctr[1] - hy, maxY: ctr[1] + hy,
+      minZ: ctr[2] - ez, maxZ: ctr[2] + ez,
+    };
+  }
+
+  // ---- spatial context & sockets (occlusion, clearance, cross-object linking)
+  reserve(tag, margin, meta) {
+    if (this.em.ctx) this.em.ctx.registerBox(this.aabb(margin || 0), tag || 'reserved', this.em.lotId, meta);
+    return this;
+  }
+  intersects(filterTag, opts) {
+    if (!this.em.ctx) return false;
+    opts = opts || {};
+    const excl = opts.includeSelf ? null : this.em.lotId;
+    return this.em.ctx.intersects(this.aabb(opts.margin || 0), filterTag || null, excl);
+  }
+  hasClearance(dist, filterTag, opts) {
+    if (!this.em.ctx) return true;
+    opts = opts || {};
+    const d = dist || 1.0;
+    const inset = opts.inset || 0.05;
+    const probe = this.at(inset, inset, opts.startZ || 0.08, Math.max(0.05, this.s[0] - 2 * inset), Math.max(0.05, this.s[1] - 2 * inset), d);
+    const excl = opts.includeSelf ? null : this.em.lotId;
+    return !this.em.ctx.intersects(probe.aabb(0), filterTag || 'building', excl);
+  }
+  socket(name, at, yawDeg, tags, meta) {
+    const p = at ? this.local(at[0], at[1], at[2]) : this.center();
+    const y = this.yaw + ((yawDeg || 0) * Math.PI / 180);
+    const sock = { name: name || 'port', pos: p, yaw: y, tags: tags || name, owner: this.em.lotId, meta: meta || null };
+    if (this.em.sockets) this.em.sockets.push(sock);
+    if (this.em.ctx) this.em.ctx.addSocket(sock);
+    return this;
+  }
+  nearestSocket(tag, maxDist, includeSelf) {
+    if (!this.em.ctx) return null;
+    const list = this.em.ctx.findSockets(this.center(), maxDist || 12, tag, includeSelf ? null : this.em.lotId);
+    return list.length ? list[0] : null;
+  }
+  group(fn) {
+    const start = this.em.prims.length;
+    const gid = (this.em._gid = (this.em._gid || 0) + 1);
+    const prevG = this.em._curGroup || 0;
+    this.em._curGroup = gid;
+    fn(this);
+    this.em._curGroup = prevG;
+    for (let i = start; i < this.em.prims.length; i++) {
+      if (!this.em.prims[i].group) this.em.prims[i].group = gid;
+    }
+    return this;
+  }
 
   derive(o, yaw, s, salt) {
     const c = new Shape(this.em, o, yaw, s, Object.create(this.attr), hashMix(this.seed, salt === undefined ? ++this._ctr * 7919 : salt), this.depth + 1);
@@ -314,16 +511,18 @@ export class Shape {
       o = Object.assign({}, o, { p0: or(o.p0, or(o.wet, 0)), p1: or(o.p1, or(FLOOR_PATTERNS[o.floorPattern], 0)) });
       emit = or(o.emit, 0);
     }
+    const blendK = Math.max(0, o.k !== undefined ? o.k : (this.attr._blendK || 0));
+    const op = o.op !== undefined ? o.op : (blendK > 0 ? OP.smooth : 0);
     em.prims.push({
       type, c: ctr, h, yaw: this.yaw,
-      mat: matId, op: o.op || 0,
+      mat: matId, op,
       color: parseColor(or(o.color, DEFAULT_COLOR[matName])),
       emit,
       p0: or(o.p0, matId === MATERIALS.facade || matId === MATERIALS.glass
         ? or(o.win, 1.7) + 100 * or(WINDOW_SHAPES[o.windows], matId === MATERIALS.glass ? 1 : 0)
         : (this.seed % 997)),
       p1: or(o.p1, o.pattern ? 10 + or(METAL_PATTERNS[o.pattern], 0) : or(o.floor, 3.3)),
-      k: o.k || 0,
+      k: op === OP.smooth ? blendK : 0,
       round: Math.min(o.round || 0, Math.min(h[0], h[1], h[2])),
       lot: em.lotId,
     });
@@ -349,10 +548,12 @@ export class Shape {
     if (em.prims.length >= em.maxPrims) { em.truncated = true; return this; }
     const A = this.local(a[0], a[1], a[2]), B = this.local(b[0], b[1], b[2]);
     const matName = mat || 'dark';
+    const blendK = Math.max(0, o.k !== undefined ? o.k : (this.attr._blendK || 0));
+    const op = o.op !== undefined ? o.op : (blendK > 0 ? OP.smooth : 0);
     em.prims.push({
-      type: PRIM.seg, a: A, b: B, r, mat: MATERIALS[matName], op: o.op || 0,
+      type: PRIM.seg, a: A, b: B, r, mat: MATERIALS[matName], op,
       color: parseColor(or(o.color, DEFAULT_COLOR[matName])), emit: or(o.emit, or(DEFAULT_EMIT[matName], 0)),
-      p0: or(o.p0, 0), p1: 0, k: o.k || 0, lot: em.lotId,
+      p0: or(o.p0, 0), p1: o.pattern ? 10 + or(METAL_PATTERNS[o.pattern], 0) : 0, k: op === OP.smooth ? blendK : 0, lot: em.lotId,
     });
     return this;
   }
@@ -410,8 +611,11 @@ export class Grammar {
   warn(msg) { if (this.warnings.length < 20 && this.warnings.indexOf(msg) < 0) this.warnings.push(msg); }
 
   // Run the grammar for a lot. lot: {x, z, w, d, rot (deg), seed, ...attrs}
-  run(lot, root, maxPrims) {
-    const em = { grammar: this, prims: [], lights: [], anchors: [], lotId: lot.id, maxPrims: maxPrims || 6000, truncated: false };
+  run(lot, root, maxPrims, ctx) {
+    const em = {
+      grammar: this, prims: [], lights: [], anchors: [], sockets: [],
+      ctx: ctx || null, lotId: lot.id, maxPrims: maxPrims || 6000, truncated: false,
+    };
     const yaw = (lot.rot || 0) * Math.PI / 180;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const hx = lot.w / 2, hz = lot.d / 2;

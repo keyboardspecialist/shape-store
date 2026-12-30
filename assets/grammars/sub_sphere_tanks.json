@@ -1,0 +1,141 @@
+{
+  "id": "sub_sphere_tanks",
+  "name": "Welded Pressure Tank Cluster",
+  "ruleName": "SphereTankCluster",
+  "domain": "subrule",
+  "mode": "visual",
+  "enabled": true,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 12,
+    "h": 8,
+    "d": 12,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Pressurized Vessel Cluster",
+    "children": [
+      {
+        "id": "bund",
+        "type": "box",
+        "name": "Hazard Containment Bund",
+        "mat": "metal",
+        "color": "#4a4640",
+        "pattern": "hazard",
+        "round": 0.06,
+        "rel": true,
+        "offset": [0.02, 0, 0.02],
+        "size": [0.96, 0.14, 0.96]
+      },
+      {
+        "id": "v1",
+        "type": "sphere",
+        "name": "Hortonsphere Vessel A",
+        "mat": "metal",
+        "color": "#646c74",
+        "pattern": "panels",
+        "blendK": 0.28,
+        "rel": true,
+        "offset": [0.08, 0.18, 0.08],
+        "size": [0.42, 0.62, 0.42]
+      },
+      {
+        "id": "v2",
+        "type": "sphere",
+        "name": "Hortonsphere Vessel B",
+        "mat": "metal",
+        "color": "#6c564a",
+        "pattern": "rust",
+        "blendK": 0.28,
+        "rel": true,
+        "offset": [0.5, 0.18, 0.5],
+        "size": [0.42, 0.62, 0.42]
+      },
+      {
+        "id": "v3",
+        "type": "cyl",
+        "name": "Horizontal Separator Drum",
+        "axis": "z",
+        "mat": "metal",
+        "color": "#505c64",
+        "pattern": "ribbed",
+        "blendK": 0.22,
+        "rel": true,
+        "offset": [0.58, 0.24, 0.08],
+        "size": [0.3, 0.38, 0.42]
+      },
+      {
+        "id": "legs1",
+        "type": "seg",
+        "name": "Vessel A Support Leg",
+        "a": [0.16, 0.12, 0.16],
+        "b": [0.24, 0.44, 0.24],
+        "rel": true,
+        "r": 0.18,
+        "mat": "metal",
+        "color": "#383d46",
+        "blendK": 0.12
+      },
+      {
+        "id": "legs2",
+        "type": "seg",
+        "name": "Vessel B Support Leg",
+        "a": [0.84, 0.12, 0.84],
+        "b": [0.76, 0.44, 0.76],
+        "rel": true,
+        "r": 0.18,
+        "mat": "metal",
+        "color": "#383d46",
+        "blendK": 0.12
+      },
+      {
+        "id": "xfer_pipe",
+        "type": "seg",
+        "name": "Inter-Vessel Feed Pipe",
+        "a": [0.29, 0.78, 0.29],
+        "b": [0.71, 0.78, 0.71],
+        "rel": true,
+        "r": 0.22,
+        "mat": "metal",
+        "color": "#725444",
+        "pattern": "rust",
+        "blendK": 0.16
+      },
+      {
+        "id": "gauge_glow",
+        "type": "neon",
+        "name": "Pressure Indicator",
+        "color": "#39ff14",
+        "emit": 3.4,
+        "light": 0,
+        "rel": true,
+        "offset": [0.46, 0.78, 0.46],
+        "size": [0.08, 0.06, 0.08]
+      },
+      {
+        "id": "sk_p1",
+        "type": "socket",
+        "name": "Tank Pipe Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port",
+        "rel": true,
+        "at": [0.29, 0.84, 0.29],
+        "yawDeg": 0
+      },
+      {
+        "id": "sk_p2",
+        "type": "socket",
+        "name": "Tank Out Port",
+        "socketName": "pipe_port",
+        "tags": "pipe_port",
+        "rel": true,
+        "at": [0.71, 0.84, 0.71],
+        "yawDeg": 180
+      }
+    ]
+  }
+}

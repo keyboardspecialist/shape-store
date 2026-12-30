@@ -1,0 +1,124 @@
+{
+  "id": "ind_tank_farm",
+  "name": "Chemical Tank Farm & Pipe Hub",
+  "ruleName": "ChemTankFarm",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.4,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 20,
+    "h": 24,
+    "d": 20,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Tank Farm Complex",
+    "children": [
+      {
+        "id": "sp_y",
+        "type": "split",
+        "name": "Tank & Overhead Rack",
+        "axis": "y",
+        "parts": [
+          {
+            "id": "p_tanks",
+            "kind": "abs",
+            "size": 12,
+            "label": "Pressurized Vessel Yard",
+            "children": [
+              {
+                "id": "cluster_ref",
+                "type": "ruleRef",
+                "name": "SphereTankCluster",
+                "target": "SphereTankCluster"
+              },
+              {
+                "id": "silo_tall",
+                "type": "cyl",
+                "name": "Vertical Storage Silo",
+                "axis": "y",
+                "mat": "metal",
+                "color": "#586068",
+                "pattern": "ribbed",
+                "blendK": 0.25,
+                "rel": true,
+                "offset": [0.08, 0.1, 0.58],
+                "size": [0.34, 1.35, 0.34]
+              },
+              {
+                "id": "silo_band",
+                "type": "neon",
+                "name": "Silo Level Indicator",
+                "color": "#ff9e00",
+                "emit": 3.4,
+                "light": 12,
+                "lightIntensity": 0.75,
+                "rel": true,
+                "offset": [0.06, 1.32, 0.56],
+                "size": [0.38, 0.04, 0.38]
+              },
+              {
+                "id": "sk_silo",
+                "type": "socket",
+                "name": "Silo Top Pipe Port",
+                "socketName": "pipe_port",
+                "tags": "pipe_port",
+                "rel": true,
+                "at": [0.25, 1.44, 0.75],
+                "yawDeg": 0
+              }
+            ]
+          },
+          {
+            "id": "p_rack",
+            "kind": "abs",
+            "size": 6.5,
+            "label": "Overhead Pipe Bridge",
+            "children": [
+              {
+                "id": "rack_xf",
+                "type": "transform",
+                "name": "Elevated Manifold Span",
+                "translate": [0, 0, 0],
+                "shrink": [0, 7.2],
+                "rotateDeg": 0,
+                "extrude": 0,
+                "deep": 0,
+                "anchorTop": false,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "rack_ref",
+                    "type": "ruleRef",
+                    "name": "PipeManifoldRack",
+                    "target": "PipeManifoldRack",
+                    "blendK": 0.1
+                  }
+                ]
+              },
+              {
+                "id": "bridge_pipes",
+                "type": "socketBridge",
+                "name": "Auto-Link Tank Pipes",
+                "tag": "pipe_port",
+                "style": "pipe",
+                "radius": 0.24,
+                "sag": 0,
+                "maxDist": 26,
+                "color": "#6c5244",
+                "pattern": "rust",
+                "blendK": 0.12
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

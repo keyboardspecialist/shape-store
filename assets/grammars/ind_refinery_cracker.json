@@ -1,0 +1,313 @@
+{
+  "id": "ind_refinery_cracker",
+  "name": "Petrochemical Cracking Tower",
+  "ruleName": "RefineryCracker",
+  "domain": "city",
+  "mode": "visual",
+  "enabled": true,
+  "spawnWeight": 1.6,
+  "themes": [],
+  "slotKind": "wall",
+  "preview": {
+    "w": 18,
+    "h": 54,
+    "d": 18,
+    "seed": 42,
+    "themeId": "foundry"
+  },
+  "root": {
+    "id": "root",
+    "type": "group",
+    "name": "Refinery Cracker Complex",
+    "children": [
+      {
+        "id": "sp_elev",
+        "type": "split",
+        "name": "Refinery Elevation",
+        "axis": "y",
+        "parts": [
+          {
+            "id": "base_p",
+            "kind": "abs",
+            "size": 7.5,
+            "label": "Furnace & Pump Pad",
+            "children": [
+              {
+                "id": "pad",
+                "type": "box",
+                "name": "Concrete Foundation Slab",
+                "mat": "concrete",
+                "color": "#2c2e34",
+                "rel": true,
+                "offset": [0, 0, 0],
+                "size": [1, 0.16, 1]
+              },
+              {
+                "id": "furnace",
+                "type": "box",
+                "name": "Thermal Cracker Furnace",
+                "mat": "metal",
+                "color": "#423a36",
+                "pattern": "hazard",
+                "round": 0.08,
+                "rel": true,
+                "offset": [0.08, 0.16, 0.08],
+                "size": [0.84, 0.78, 0.84]
+              },
+              {
+                "id": "vent_glow",
+                "type": "neon",
+                "name": "Furnace Intake Glow",
+                "color": "#ff6a14",
+                "emit": 3.8,
+                "light": 14,
+                "lightIntensity": 0.9,
+                "rel": true,
+                "offset": [0.22, 0.34, 0.92],
+                "size": [0.56, 0.16, 0.04]
+              },
+              {
+                "id": "rack_xf",
+                "type": "transform",
+                "name": "Side Pipe Rack Bridge",
+                "translate": [0, 2.2, 0],
+                "shrink": [0, 6.2],
+                "rotateDeg": 0,
+                "extrude": 5.2,
+                "deep": 0,
+                "anchorTop": false,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "rack_call",
+                    "type": "ruleRef",
+                    "name": "PipeManifoldRack",
+                    "target": "PipeManifoldRack",
+                    "blendK": 0.08
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "mid_p",
+            "kind": "rel",
+            "size": 1.6,
+            "label": "Fractionation Columns",
+            "children": [
+              {
+                "id": "col_main",
+                "type": "cyl",
+                "name": "Primary Fractionator",
+                "axis": "y",
+                "mat": "metal",
+                "color": "#645044",
+                "pattern": "rust",
+                "blendK": 0.24,
+                "rel": true,
+                "offset": [0.14, 0, 0.16],
+                "size": [0.42, 1, 0.42]
+              },
+              {
+                "id": "col_sec",
+                "type": "cyl",
+                "name": "Secondary Hydrocracker",
+                "axis": "y",
+                "mat": "metal",
+                "color": "#505a64",
+                "pattern": "ribbed",
+                "blendK": 0.24,
+                "rel": true,
+                "offset": [0.54, 0, 0.48],
+                "size": [0.34, 0.88, 0.34]
+              },
+              {
+                "id": "catwalk_rep",
+                "type": "repeat",
+                "name": "Steel Catwalk Tiers",
+                "axis": "y",
+                "step": 6.8,
+                "children": [
+                  {
+                    "id": "cw_deck",
+                    "type": "box",
+                    "name": "Catwalk Grate Platform",
+                    "mat": "metal",
+                    "color": "#343942",
+                    "pattern": "corrugated",
+                    "blendK": 0.14,
+                    "rel": true,
+                    "offset": [0.06, 0.04, 0.06],
+                    "size": [0.88, 0.09, 0.88]
+                  },
+                  {
+                    "id": "cw_neon",
+                    "type": "neon",
+                    "name": "Worklight Strip",
+                    "color": "#ff9e00",
+                    "emit": 3.0,
+                    "light": 0,
+                    "rel": true,
+                    "offset": [0.05, 0.13, 0.05],
+                    "size": [0.9, 0.025, 0.04]
+                  }
+                ]
+              },
+              {
+                "id": "leg_fl",
+                "type": "seg",
+                "name": "Exoskeleton Leg FL",
+                "a": [0.08, 0, 0.08],
+                "b": [0.08, 1, 0.08],
+                "rel": true,
+                "r": 0.22,
+                "mat": "metal",
+                "color": "#3a3f48"
+              },
+              {
+                "id": "leg_fr",
+                "type": "seg",
+                "name": "Exoskeleton Leg FR",
+                "a": [0.92, 0, 0.08],
+                "b": [0.92, 1, 0.08],
+                "rel": true,
+                "r": 0.22,
+                "mat": "metal",
+                "color": "#3a3f48"
+              },
+              {
+                "id": "leg_bl",
+                "type": "seg",
+                "name": "Exoskeleton Leg BL",
+                "a": [0.08, 0, 0.92],
+                "b": [0.08, 1, 0.92],
+                "rel": true,
+                "r": 0.22,
+                "mat": "metal",
+                "color": "#3a3f48"
+              },
+              {
+                "id": "leg_br",
+                "type": "seg",
+                "name": "Exoskeleton Leg BR",
+                "a": [0.92, 0, 0.92],
+                "b": [0.92, 1, 0.92],
+                "rel": true,
+                "r": 0.22,
+                "mat": "metal",
+                "color": "#3a3f48"
+              },
+              {
+                "id": "brace_1",
+                "type": "seg",
+                "name": "Cross Brace Front",
+                "a": [0.08, 0.05, 0.08],
+                "b": [0.92, 0.95, 0.08],
+                "rel": true,
+                "r": 0.14,
+                "mat": "metal",
+                "color": "#454a54"
+              },
+              {
+                "id": "brace_2",
+                "type": "seg",
+                "name": "Cross Brace Back",
+                "a": [0.92, 0.05, 0.92],
+                "b": [0.08, 0.95, 0.92],
+                "rel": true,
+                "r": 0.14,
+                "mat": "metal",
+                "color": "#454a54"
+              },
+              {
+                "id": "riser_a",
+                "type": "seg",
+                "name": "External Feed Riser A",
+                "a": [0.35, 0.02, 0.88],
+                "b": [0.35, 0.96, 0.58],
+                "rel": true,
+                "r": 0.34,
+                "mat": "metal",
+                "color": "#735342",
+                "pattern": "rust",
+                "blendK": 0.18
+              },
+              {
+                "id": "riser_b",
+                "type": "seg",
+                "name": "Vapor Transfer Loop",
+                "a": [0.36, 0.86, 0.36],
+                "b": [0.71, 0.72, 0.65],
+                "rel": true,
+                "r": 0.32,
+                "mat": "metal",
+                "color": "#58626e",
+                "pattern": "panels",
+                "blendK": 0.2
+              },
+              {
+                "id": "sk_pipe_hi",
+                "type": "socket",
+                "name": "High Pipe Port",
+                "socketName": "pipe_port",
+                "tags": "pipe_port,pipe_rack",
+                "rel": true,
+                "at": [0.96, 0.45, 0.5],
+                "yawDeg": 0
+              },
+              {
+                "id": "sk_pipe_w",
+                "type": "socket",
+                "name": "West Pipe Port",
+                "socketName": "pipe_port",
+                "tags": "pipe_port,pipe_rack",
+                "rel": true,
+                "at": [0.04, 0.45, 0.5],
+                "yawDeg": 180
+              },
+              {
+                "id": "sk_pwr",
+                "type": "socket",
+                "name": "Refinery Power In",
+                "socketName": "power_line",
+                "tags": "power_line,cable_port",
+                "rel": true,
+                "at": [0.5, 0.78, 0.06],
+                "yawDeg": 0
+              }
+            ]
+          },
+          {
+            "id": "top_p",
+            "kind": "abs",
+            "size": 18,
+            "label": "Flare Stack Crown",
+            "children": [
+              {
+                "id": "flare_xf",
+                "type": "transform",
+                "name": "Center Flare Stack",
+                "shrink": [3.5, 3.5],
+                "translate": [0, 0, 0],
+                "rotateDeg": 0,
+                "extrude": 0,
+                "deep": 0,
+                "anchorTop": false,
+                "rel": false,
+                "children": [
+                  {
+                    "id": "flare_ref",
+                    "type": "ruleRef",
+                    "name": "RefineryFlareStack",
+                    "target": "RefineryFlareStack",
+                    "blendK": 0.22
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

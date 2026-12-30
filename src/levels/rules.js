@@ -40,6 +40,7 @@ export function installLevelRules(G) {
     arcology: [0, 1, 2, 7, 6],
     chapel:   [3, 4, 7, 6],
     slums:    [5, 3, 2],
+    refinery: [4, 5, 6],
   };
   const holoSeed = (s, kinds) => {
     const pool = kinds || HOLO_BY_THEME[s.attr.themeId] || [0, 1, 2, 3, 4, 5, 6, 7];
@@ -161,6 +162,19 @@ export function installLevelRules(G) {
     s.at(-0.08, 2.35, -0.08, s.w + 0.16, 0.24, s.d + 0.16).box('metal', { color: '#3a2c24', pattern: 'rust' });
     s.at(-0.1, h - 0.14, -0.1, s.w + 0.2, 0.28, s.d + 0.2).box('metal', { color: L.trim, pattern: 'rust' });
     if (s.chance(0.55)) s.at(-0.06, 2.75, -0.06, 0.06, 1.15, 0.06).neon(neonOf(s, 1), { emit: 2.3 });
+  });
+  G.rule('Pillar_refinery', (s) => {
+    const L = s.attr.theme;
+    const h = s.attr.cut ? CUT : WALL;
+    s.extrude(h).box(L.wall, { color: wallColor(s), pattern: 'rust' });
+    if (s.attr.cut) { s.at(0, h, 0, s.w, 0.06, s.d).neon(neonOf(s, 0), { emit: 1.8 }); return; }
+    // Heavy hazard-striped stanchion + vertical steel pipe riser + glowing ceramic HV insulator cap
+    s.at(-0.1, 0, -0.1, s.w + 0.2, 0.72, s.d + 0.2).box('metal', { pattern: 'hazard' });
+    s.at(-0.14, 0.72, s.d * 0.35, 0.22, h - 0.85, 0.22).cyl('metal', { color: '#58626c', pattern: 'ribbed', k: 0.06 });
+    s.at(-0.09, 2.5, -0.09, s.w + 0.18, 0.22, s.d + 0.18).box('metal', { color: '#2b313a', pattern: 'panels' });
+    s.at(-0.11, h - 0.16, -0.11, s.w + 0.22, 0.3, s.d + 0.22).box('metal', { color: L.trim, pattern: 'panels' });
+    s.at(s.w * 0.5 - 0.12, h + 0.14, s.d * 0.5 - 0.12, 0.24, 0.38, 0.24).cyl('metal', { color: '#7a8a98', pattern: 'ceramic' });
+    s.at(s.w * 0.5 - 0.09, h + 0.52, s.d * 0.5 - 0.09, 0.18, 0.18, 0.18).sphere('neon', { color: '#05d9e8', emit: 3.4 });
   });
 
   // wall decoration: one cell is a [T, h, 0] piece of the inner wall face (room side is -z)
@@ -328,6 +342,31 @@ export function installLevelRules(G) {
     if (c.ix % 3 === 1) c.light(c.attr.theme.light, 7.5, 0.55, [c.w / 2, 2.8, -1.1]);
   });
 
+  // REFINERY: heavy multi-tier overhead pressure pipes, flange collars, HV busbars, circuit switchgear & hazard trim
+  G.rule('WallDeco_refinery', (c) => {
+    // Continuous triple overhead pipe run along every refinery wall
+    inner(c, 0, 3.85, c.w, 0.28, 0.28).cyl('metal', { axis: 'x', color: '#6b4f40', pattern: 'rust' });
+    inner(c, 0, 3.42, c.w, 0.20, 0.20).cyl('metal', { axis: 'x', color: '#505b66', pattern: 'ribbed' });
+    inner(c, 0, 3.12, c.w, 0.12, 0.12).cyl('dark', { axis: 'x' });
+    // Bolted steel pipe-rack bracket + coupling flange every tile
+    inner(c, c.w * 0.5 - 0.09, 2.95, 0.18, 1.25, 0.36).box('metal', { color: '#2b3038', pattern: 'panels', k: 0.05 });
+    // Lower hazard rub-rail along wall base
+    inner(c, 0, 0.0, c.w, 0.34, 0.08).box('metal', { pattern: 'hazard' });
+    if (c.ix % 2 === 0) {
+      // Vertical steel riser + glowing amber/cyan telemetry bar
+      inner(c, 0.38, 0.34, 0.22, 3.5, 0.22).cyl('metal', { color: '#5c4d44', pattern: 'rust', k: 0.05 });
+      inner(c, c.w * 0.5 - 0.45, 2.65, 0.9, 0.08, 0.12).neon(c.ix % 4 === 0 ? '#05d9e8' : '#ff8a14', { emit: 2.8 });
+    } else if (c.chance(0.55)) {
+      // Wall-mounted circuit breaker cabinet + ceramic HV insulator stubs
+      inner(c, 0.55, 1.05, 1.15, 1.25, 0.28).box('metal', { color: '#24323f', pattern: 'circuit', emit: 0.5 });
+      inner(c, 0.72, 2.3, 0.16, 0.32, 0.16).cyl('metal', { color: '#7a8a98', pattern: 'ceramic' });
+      inner(c, 1.35, 2.3, 0.16, 0.32, 0.16).cyl('metal', { color: '#7a8a98', pattern: 'ceramic' });
+      inner(c, 0.75, 2.62, 0.1, 0.1, 0.1).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+      inner(c, 1.38, 2.62, 0.1, 0.1, 0.1).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+    }
+    if (c.ix % 3 === 1) c.light(c.ix % 6 === 1 ? '#05d9e8' : '#ff9438', 9.0, 0.65, [c.w / 2, 2.9, -1.2]);
+  });
+
   // ------------------------------------------------------------- doors (themed per area)
   G.rule('Door', (s) => themed('Door', s));
   G.rule('Door_default', (s) => {
@@ -421,6 +460,33 @@ export function installLevelRules(G) {
       if (vault) s.at(0, WALL - 0.92, -0.46, s.w, 0.22, 0.05).box('metal', { pattern: 'hazard' });
     }
     s.light(vault ? L.accent : '#ff9a38', 7, vault ? 1.2 : 0.75, [s.w / 2, 2.3, -0.8]);
+  });
+
+  // REFINERY: heavy bolted bulkhead & HV switchyard gantry gate with overhead pipe bridge & arc isolators
+  G.rule('Door_refinery', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : '#ff8a14';
+    // Heavy hazard-striped steel I-beam jambs + vertical pipe stanchions
+    s.at(-0.56, 0, -0.38, 0.56, h, 0.76).box('metal', { color: '#383d44', pattern: 'panels' });
+    s.at(s.w, 0, -0.38, 0.56, h, 0.76).box('metal', { color: '#383d44', pattern: 'panels' });
+    s.at(-0.6, 0, -0.42, 0.64, 0.9, 0.84).box('metal', { pattern: 'hazard' });
+    s.at(s.w - 0.04, 0, -0.42, 0.64, 0.9, 0.84).box('metal', { pattern: 'hazard' });
+    s.at(-0.28, 0.95, -0.44, 0.08, h - 1.2, 0.08).neon('#05d9e8', { emit: 2.5 });
+    s.at(s.w + 0.2, 0.95, -0.44, 0.08, h - 1.2, 0.08).neon('#05d9e8', { emit: 2.5 });
+    if (!cut) {
+      // Heavy overhead gantry lintel + twin pressure pipes spanning over the gate
+      s.at(-0.62, WALL - 0.92, -0.44, s.w + 1.24, 0.92, 0.88).box('metal', { color: '#2b313a', pattern: 'circuit', emit: 0.45 });
+      s.at(-0.5, WALL - 0.35, -0.58, s.w + 1.0, 0.26, 0.26).cyl('metal', { axis: 'x', color: '#6b4f40', pattern: 'rust' });
+      s.at(-0.5, WALL - 0.72, -0.56, s.w + 1.0, 0.18, 0.18).cyl('metal', { axis: 'x', color: '#505b66', pattern: 'ribbed' });
+      // Twin glowing cyan HV arc isolator bulbs + hazard header stripe
+      s.at(s.w * 0.22 - 0.12, WALL - 1.15, -0.38, 0.24, 0.24, 0.24).sphere('neon', { color: '#05d9e8', emit: 3.8 });
+      s.at(s.w * 0.78 - 0.12, WALL - 1.15, -0.38, 0.24, 0.24, 0.24).sphere('neon', { color: '#05d9e8', emit: 3.8 });
+      s.at(0, WALL - 0.98, -0.46, s.w, 0.2, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(col, 9, vault ? 1.3 : 0.85, [s.w / 2, 2.6, -0.9]);
   });
 
   // VAULT: beveled security bulkhead doorway with fiber-optic lock strips & keypad
@@ -550,6 +616,33 @@ export function installLevelRules(G) {
     s.light(vault ? L.accent : '#ff9a38', 7, vault ? 1.2 : 0.75, [s.w / 2, 2.3, -0.8]);
   });
 
+  // REFINERY: heavy bolted bulkhead & HV switchyard gantry gate with overhead pipe bridge & arc isolators
+  G.rule('Door_refinery', (s) => {
+    const L = s.attr.theme;
+    const cut = s.attr.cut;
+    const h = cut ? CUT + 0.3 : WALL;
+    const vault = s.attr.role === 'vault';
+    const col = vault ? L.accent : '#ff8a14';
+    // Heavy hazard-striped steel I-beam jambs + vertical pipe stanchions
+    s.at(-0.56, 0, -0.38, 0.56, h, 0.76).box('metal', { color: '#383d44', pattern: 'panels' });
+    s.at(s.w, 0, -0.38, 0.56, h, 0.76).box('metal', { color: '#383d44', pattern: 'panels' });
+    s.at(-0.6, 0, -0.42, 0.64, 0.9, 0.84).box('metal', { pattern: 'hazard' });
+    s.at(s.w - 0.04, 0, -0.42, 0.64, 0.9, 0.84).box('metal', { pattern: 'hazard' });
+    s.at(-0.28, 0.95, -0.44, 0.08, h - 1.2, 0.08).neon('#05d9e8', { emit: 2.5 });
+    s.at(s.w + 0.2, 0.95, -0.44, 0.08, h - 1.2, 0.08).neon('#05d9e8', { emit: 2.5 });
+    if (!cut) {
+      // Heavy overhead gantry lintel + twin pressure pipes spanning over the gate
+      s.at(-0.62, WALL - 0.92, -0.44, s.w + 1.24, 0.92, 0.88).box('metal', { color: '#2b313a', pattern: 'circuit', emit: 0.45 });
+      s.at(-0.5, WALL - 0.35, -0.58, s.w + 1.0, 0.26, 0.26).cyl('metal', { axis: 'x', color: '#6b4f40', pattern: 'rust' });
+      s.at(-0.5, WALL - 0.72, -0.56, s.w + 1.0, 0.18, 0.18).cyl('metal', { axis: 'x', color: '#505b66', pattern: 'ribbed' });
+      // Twin glowing cyan HV arc isolator bulbs + hazard header stripe
+      s.at(s.w * 0.22 - 0.12, WALL - 1.15, -0.38, 0.24, 0.24, 0.24).sphere('neon', { color: '#05d9e8', emit: 3.8 });
+      s.at(s.w * 0.78 - 0.12, WALL - 1.15, -0.38, 0.24, 0.24, 0.24).sphere('neon', { color: '#05d9e8', emit: 3.8 });
+      s.at(0, WALL - 0.98, -0.46, s.w, 0.2, 0.05).box('metal', { pattern: 'hazard' });
+    }
+    s.light(col, 9, vault ? 1.3 : 0.85, [s.w / 2, 2.6, -0.9]);
+  });
+
   // ------------------------------------------------------------- rooms
   G.rule('Room', (s) => {
     const L = s.attr.theme, r = s.attr.room, P = s.attr.props;
@@ -559,6 +652,7 @@ export function installLevelRules(G) {
       s.light(r.role === 'vault' ? L.accent : L.light, 13, 0.55, [(x - r.x + 0.5) * T, 6.0, (z - r.z + 0.5) * T]);
     }
     let firstCenter = true;
+    const sockStart = s.em.sockets ? s.em.sockets.length : 0;
     for (const slot of s.attr.slots) {
       if (slot.attr.slot === 'center') {
         let sym;
@@ -570,6 +664,69 @@ export function installLevelRules(G) {
       } else if (slot.chance(0.85)) {
         slot.to(slot.choose(P.wall));
       }
+    }
+    // Cross-prop socket interaction pass: link nearby pipe_port & cable_port sockets
+    // within this room via overhead industrial pipes and catenary power/data cables.
+    if (s.em.sockets && s.em.sockets.length - sockStart >= 2) {
+      const roomSocks = s.em.sockets.slice(sockStart);
+      const linkKind = (tag, minD, maxD, maxLinks, emitFn) => {
+        const list = roomSocks.filter((sk) => sk.name === tag && !sk.used);
+        let linked = 0;
+        for (let i = 0; i < list.length && linked < maxLinks; i++) {
+          const a = list[i];
+          if (a.used) continue;
+          let best = null, bestD = maxD;
+          for (let j = i + 1; j < list.length; j++) {
+            const b = list[j];
+            if (b.used) continue;
+            const d = Math.hypot(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]);
+            if (d >= minD && d <= bestD) { best = b; bestD = d; }
+          }
+          if (!best) continue;
+          a.used = true; best.used = true;
+          emitFn(a, best);
+          linked++;
+        }
+      };
+      // Convert world coordinates back to Room local coordinates (Room yaw === 0)
+      const toLocal = (p) => [p[0] - s.o[0], p[1] - s.o[1], p[2] - s.o[2]];
+      const isRef = s.attr.themeId === 'refinery';
+      linkKind('pipe_port', 2.0, isRef ? 14.0 : 10.0, isRef ? 6 : 3, (a, b) => {
+        const A = toLocal(a.pos), B = toLocal(b.pos);
+        const topY = Math.min(WALL - 0.55, Math.max(A[1], B[1], 3.05));
+        const r = isRef ? 0.14 : 0.11;
+        if (topY > A[1] + 0.15) s.seg(A, [A[0], topY, A[2]], r, 'metal', { color: '#5e4b40', pattern: 'rust', k: 0.06 });
+        if (topY > B[1] + 0.15) s.seg(B, [B[0], topY, B[2]], r, 'metal', { color: '#5e4b40', pattern: 'rust', k: 0.06 });
+        s.seg([A[0], topY, A[2]], [B[0], topY, B[2]], r, 'metal', { color: '#685144', pattern: 'rust', k: 0.06 });
+        if (isRef) {
+          // Companion steel return pipe + mid-span flange collar
+          const mx = 0.5 * (A[0] + B[0]), mz = 0.5 * (A[2] + B[2]);
+          s.seg([A[0] + 0.28, topY - 0.22, A[2]], [B[0] + 0.28, topY - 0.22, B[2]], 0.08, 'metal', { color: '#4c5662', pattern: 'ribbed' });
+          s.at(mx - 0.2, topY - 0.2, mz - 0.2, 0.4, 0.4, 0.4).sphere('metal', { color: '#2b3038', pattern: 'panels' });
+        }
+      });
+      linkKind('power_line', 2.2, 15.0, isRef ? 6 : 3, (a, b) => {
+        const A = toLocal(a.pos), B = toLocal(b.pos);
+        const midY = Math.max(2.6, Math.min(A[1], B[1]) - 0.35);
+        const dx = B[0] - A[0], dz = B[2] - A[2];
+        const hl = Math.hypot(dx, dz) || 1;
+        const px = (-dz / hl) * 0.22, pz = (dx / hl) * 0.22;
+        for (const sgn of [-1, 1]) {
+          const a1 = [A[0] + px * sgn, A[1], A[2] + pz * sgn];
+          const b1 = [B[0] + px * sgn, B[1], B[2] + pz * sgn];
+          const m1 = [0.5 * (a1[0] + b1[0]), midY, 0.5 * (a1[2] + b1[2])];
+          s.seg(a1, m1, 0.036, 'dark');
+          s.seg(m1, b1, 0.036, 'dark');
+        }
+        s.at(A[0] - 0.1, A[1] - 0.1, A[2] - 0.1, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+        s.at(B[0] - 0.1, B[1] - 0.1, B[2] - 0.1, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 3.4 });
+      });
+      linkKind('cable_port', 2.2, 11.5, isRef ? 6 : 4, (a, b) => {
+        const A = toLocal(a.pos), B = toLocal(b.pos);
+        const mid = [(A[0] + B[0]) * 0.5, Math.max(2.35, Math.min(A[1], B[1]) - 0.35), (A[2] + B[2]) * 0.5];
+        s.seg(A, mid, 0.036, 'dark');
+        s.seg(mid, B, 0.036, 'dark');
+      });
     }
   });
 
@@ -608,6 +765,7 @@ export function installLevelRules(G) {
     s.at(1.3, 0, T - 0.5, 0.3, h, 0.3).cyl('metal', { color: '#3e423c' });
     s.at(0.2, 0.9, T - 0.65, 2.6, 0.5, 0.5).cyl('metal', { axis: 'x', color: '#525a50' });
     s.at(2.2, 0.75, T - 0.8, 0.8, 0.8, 0.12).cyl('metal', { axis: 'z', color: '#8a2a1a' }); // valve wheel
+    if (!s.attr.cut) s.socket('pipe_port', [0.62, Math.min(h - 0.4, 3.2), T - 0.4]);
   });
   G.rule('Valve', (s) => {
     s.at(0.6, 0, T - 0.5, 1.8, tall(s, 2.2), 0.4).box('metal', { color: '#40463e' });
@@ -619,12 +777,14 @@ export function installLevelRules(G) {
     s.at(0.6, 0.4, 1.0, 1.8, 0.9, 0.9).cyl('metal', { axis: 'x', color: '#4a6a4a' });
     s.at(1.3, 0.4, 1.9, 0.4, tall(s, 3.2), 0.4).cyl('metal', { color: '#3e443e' });
     s.at(0.5, 0.45, 0.95, 0.1, 0.1, 0.1).neon('#ff3a1a', { emit: 3 });
+    if (!s.attr.cut) s.socket('pipe_port', [1.5, Math.min(tall(s, 3.2), 3.1), 2.1]);
   });
   G.rule('SludgeVat', (s) => {
     s.at(0.15, 0, 0.15, 2.7, 1.0, 2.7).cyl('metal', { color: '#3a403a', pattern: 'rust' });
     s.at(0.05, 0.95, 0.05, 2.9, 0.12, 2.9).cyl('metal', { color: '#2a2e2a' });
     s.at(0.35, 1.0, 0.35, 2.3, 0.04, 2.3).cyl('neon', { color: '#6aff2a', emit: 2.2 });
     s.light('#6aff2a', 9, 1.2, [T / 2, 1.8, T / 2]);
+    s.socket('pipe_port', [T / 2, 1.05, T / 2]);
   });
   G.rule('SluiceGate', (s) => {
     const h = tall(s, 3.3);
@@ -938,6 +1098,159 @@ export function installLevelRules(G) {
       if (pick === 'crate') s.at(x, 0, z, 0.75, 0.65, 0.75).body('crate', { color: s.choose(['#5a4430', '#44483a', '#4a342c']) });
       else s.at(x, 0, z, 0.72, pick === 'explosive' ? 1.0 : 1.05, 0.72).body(pick, { color: s.choose(['#524034', '#3c483c', '#5a362c']) });
     }
+  });
+  G.rule('Clutter_refinery', (s) => {
+    const pick = s.choose([[4, 'explosive'], [4, 'barrel'], [2, 'metalcrate'], [2, 'toxic'], [1, 'terminal']]);
+    if (pick === 'terminal') { s.at(0.7, 0, T - 1.1, 0.95, 1.25, 0.7).body('terminal', { color: '#05d9e8' }); return; }
+    for (const [x, z] of along(s, s.randi(1, 3), 0.75, 0.75)) {
+      if (pick === 'metalcrate') s.at(x, 0, z, 0.9, 0.8, 0.9).body('metalcrate', { color: '#464c54' });
+      else s.at(x, 0, z, 0.72, pick === 'explosive' ? 1.05 : 1.1, 0.72).body(pick, { color: s.choose(['#6b4a34', '#4e5862', '#7a3c24']) });
+    }
+  });
+
+  // ---- REFINERY & ELECTRICAL GRID PROPS (pipes, HV switchgear, transformers, vessels, arc pylons, cracker core)
+  G.rule('WallPipeRack', (s) => {
+    const h = tall(s, 3.2);
+    s.at(0.15, 0, T - 0.95, T - 0.3, 0.24, 0.85).box('metal', { pattern: 'hazard' });
+    // Twin vertical steel frames + 3 horizontal smooth-blended pressure pipes
+    s.at(0.25, 0.24, T - 0.78, 0.16, h - 0.24, 0.65).box('metal', { color: '#343a42', pattern: 'panels' });
+    s.at(T - 0.41, 0.24, T - 0.78, 0.16, h - 0.24, 0.65).box('metal', { color: '#343a42', pattern: 'panels' });
+    s.at(0.05, 0.85, T - 0.72, T - 0.1, 0.36, 0.36).cyl('metal', { axis: 'x', color: '#6b4f40', pattern: 'rust', k: 0.08 });
+    s.at(0.05, 1.55, T - 0.68, T - 0.1, 0.28, 0.28).cyl('metal', { axis: 'x', color: '#505b66', pattern: 'ribbed', k: 0.08 });
+    if (!s.attr.cut) {
+      s.at(0.05, 2.35, T - 0.66, T - 0.1, 0.32, 0.32).cyl('metal', { axis: 'x', color: '#6b4f40', pattern: 'rust', k: 0.08 });
+      s.at(T * 0.5 - 0.22, 0.85, T - 0.72, 0.44, 1.85, 0.44).cyl('metal', { color: '#3a424c', pattern: 'panels', k: 0.08 });
+      s.at(T * 0.5 - 0.14, 1.88, T - 0.88, 0.28, 0.18, 0.12).neon('#ff8a14', { emit: 3.4 });
+    }
+    s.socket('pipe_port', [T * 0.5, Math.min(h, 2.75), T - 0.52], 0, ['pipe_port']);
+    s.light('#ff8a14', 8, 0.75, [T * 0.5, 1.9, T - 1.1]);
+  });
+
+  G.rule('HVSwitchgear', (s) => {
+    const h = tall(s, 2.5);
+    s.at(0.25, 0, T - 1.25, T - 0.5, 0.22, 1.15).box('metal', { pattern: 'hazard' });
+    s.at(0.35, 0.22, T - 1.18, T - 0.7, h - 0.22, 1.02).box('metal', { color: '#22303c', pattern: 'circuit', emit: 0.6, round: 0.04 });
+    s.at(0.8, 1.15, T - 1.22, 1.4, 0.55, 0.06).box('screen', { color: '#05d9e8', emit: 2.8 });
+    if (!s.attr.cut) {
+      for (const ox of [0.75, 1.5, 2.25]) {
+        s.at(ox - 0.14, h, T - 0.82, 0.28, 0.68, 0.28).cyl('metal', { color: '#7a8a98', pattern: 'ceramic', k: 0.05 });
+        s.at(ox - 0.1, h + 0.66, T - 0.78, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 4.0 });
+      }
+      s.seg([0.75, h + 0.76, T - 0.68], [2.25, h + 0.76, T - 0.68], 0.05, 'metal', { color: '#8a98a8' });
+    }
+    s.socket('power_line', [T * 0.5, Math.min(WALL - 0.6, h + 0.78), T - 0.68], 0, ['power_line']);
+    s.socket('cable_port', [T * 0.5, Math.min(h, 2.2), T - 0.68], 0, ['cable_port']);
+    s.light('#05d9e8', 9, 0.9, [T * 0.5, h + 0.5, T - 1.2]);
+  });
+
+  G.rule('PressureManifold', (s) => {
+    const h = tall(s, 3.0);
+    s.at(0.45, 0, T - 1.35, 2.1, 0.2, 1.2).box('metal', { pattern: 'hazard' });
+    s.at(0.85, 0.2, T - 1.15, 1.3, h - 0.55, 1.0).cyl('metal', { color: '#644d40', pattern: 'rust', k: 0.12 });
+    if (!s.attr.cut) {
+      s.at(0.88, h - 0.72, T - 1.12, 1.24, 0.82, 0.94).sphere('metal', { color: '#505a64', pattern: 'panels', k: 0.14 });
+      s.at(1.22, 1.35, T - 1.22, 0.56, 0.28, 0.12).neon('#ffd02a', { emit: 3.2 });
+      s.seg([0.65, 0.5, T - 0.65], [0.65, h, T - 0.65], 0.12, 'metal', { color: '#58626e', pattern: 'ribbed', k: 0.06 });
+    }
+    s.socket('pipe_port', [1.5, Math.min(WALL - 0.6, h + 0.1), T - 0.65], 0, ['pipe_port']);
+    s.light('#ffd02a', 7.5, 0.7, [1.5, 1.6, T - 1.3]);
+  });
+
+  G.rule('CableBusTray', (s) => {
+    const h = tall(s, 3.3);
+    s.at(0.4, 0, T - 0.55, 2.2, h, 0.45).box('metal', { color: '#2b3038', pattern: 'corrugated' });
+    for (let i = 0; i < 4; i++) {
+      const ox = 0.65 + i * 0.55;
+      s.seg([ox, 0.1, T - 0.62], [ox, h, T - 0.62], 0.08, 'dark');
+    }
+    s.at(0.75, 1.25, T - 0.82, 1.5, 0.75, 0.35).box('metal', { color: '#283440', pattern: 'circuit', emit: 0.5 });
+    s.at(0.95, 1.55, T - 0.86, 1.1, 0.08, 0.06).neon('#05d9e8', { emit: 3.2 });
+    s.socket('cable_port', [1.5, Math.min(h, 2.85), T - 0.62], 0, ['cable_port']);
+    s.socket('power_line', [1.5, Math.min(h, 3.05), T - 0.62], 0, ['power_line']);
+  });
+
+  G.rule('RefineryVessel', (s) => {
+    const h = tall(s, 2.8);
+    s.at(0.3, 0, 0.3, 2.4, 0.22, 2.4).box('metal', { pattern: 'hazard' });
+    // Welded spherical pressure vessel on tripod legs + top riser pipe
+    s.at(0.55, 0.55, 0.55, 1.9, Math.min(1.9, h - 0.4), 1.9).sphere('metal', { color: '#644e42', pattern: 'rust', k: 0.18 });
+    for (const [lx, lz] of [[0.65, 0.65], [2.35, 0.65], [1.5, 2.35]]) {
+      s.seg([lx, 0.2, lz], [1.5, 1.35, 1.5], 0.14, 'metal', { color: '#383e48', k: 0.1 });
+    }
+    s.at(0.52, 1.45, 0.52, 1.96, 0.08, 1.96).cyl('neon', { color: '#ff8a14', emit: 3.2 });
+    if (!s.attr.cut) {
+      s.at(1.22, 2.25, 1.22, 0.56, 0.85, 0.56).cyl('metal', { color: '#4d5660', pattern: 'ribbed', k: 0.12 });
+    }
+    s.socket('pipe_port', [1.5, Math.min(WALL - 0.6, h + 0.3), 1.5], 0, ['pipe_port']);
+    s.light('#ff8a14', 9, 0.85, [1.5, 1.8, 1.5]);
+  });
+
+  G.rule('HVTransformerBay', (s) => {
+    const h = tall(s, 2.2);
+    s.at(0.25, 0, 0.25, 2.5, 0.2, 2.5).box('metal', { pattern: 'hazard' });
+    s.at(0.5, 0.2, 0.55, 2.0, h - 0.2, 1.9).box('metal', { color: '#243240', pattern: 'circuit', emit: 0.6, round: 0.06 });
+    s.at(0.32, 0.35, 0.72, 0.2, h - 0.5, 1.56).box('metal', { color: '#3b444e', pattern: 'ribbed', k: 0.06 });
+    s.at(2.48, 0.35, 0.72, 0.2, h - 0.5, 1.56).box('metal', { color: '#3b444e', pattern: 'ribbed', k: 0.06 });
+    if (!s.attr.cut) {
+      for (const ox of [0.85, 1.5, 2.15]) {
+        s.at(ox - 0.14, h, 1.36, 0.28, 0.82, 0.28).cyl('metal', { color: '#7a8a98', pattern: 'ceramic', k: 0.06 });
+        s.at(ox - 0.11, h + 0.8, 1.39, 0.22, 0.22, 0.22).sphere('neon', { color: '#05d9e8', emit: 4.4 });
+      }
+      s.seg([0.85, h + 0.91, 1.5], [2.15, h + 0.91, 1.5], 0.05, 'metal', { color: '#94a4b4' });
+    }
+    s.socket('power_line', [1.5, Math.min(WALL - 0.55, h + 0.95), 1.5], 0, ['power_line']);
+    s.socket('cable_port', [1.5, Math.min(h, 2.1), 1.5], 0, ['cable_port']);
+    s.light('#05d9e8', 11, 1.1, [1.5, h + 0.9, 1.5]);
+  });
+
+  G.rule('ArcPylonNode', (s) => {
+    const h = tall(s, 3.6);
+    s.at(0.55, 0, 0.55, 1.9, 0.32, 1.9).box('metal', { pattern: 'hazard' });
+    // Tapered indoor steel lattice pylon with glowing cyan HV crossarm
+    for (const [bx, bz, tx, tz] of [[0.7, 0.7, 1.25, 1.25], [2.3, 0.7, 1.75, 1.25], [0.7, 2.3, 1.25, 1.75], [2.3, 2.3, 1.75, 1.75]]) {
+      s.seg([bx, 0.28, bz], [tx, h, tz], 0.1, 'metal', { color: '#454e5a' });
+    }
+    s.seg([0.8, 0.9, 0.8], [2.0, 2.2, 1.0], 0.06, 'metal', { color: '#38404a' });
+    s.seg([2.2, 0.9, 2.2], [1.0, 2.2, 2.0], 0.06, 'metal', { color: '#38404a' });
+    if (!s.attr.cut) {
+      s.at(0.4, h - 0.35, 1.35, 2.2, 0.16, 0.3).box('metal', { color: '#38404c', pattern: 'panels' });
+      s.at(0.45, h - 0.2, 1.38, 0.24, 0.42, 0.24).cyl('metal', { color: '#7a8a98', pattern: 'ceramic' });
+      s.at(2.31, h - 0.2, 1.38, 0.24, 0.42, 0.24).cyl('metal', { color: '#7a8a98', pattern: 'ceramic' });
+      s.at(0.47, h + 0.2, 1.4, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 4.8 });
+      s.at(2.33, h + 0.2, 1.4, 0.2, 0.2, 0.2).sphere('neon', { color: '#05d9e8', emit: 4.8 });
+    }
+    s.socket('power_line', [1.5, Math.min(WALL - 0.5, h + 0.25), 1.5], 0, ['power_line']);
+    s.light('#05d9e8', 12, 1.2, [1.5, h, 1.5]);
+  });
+
+  G.rule('PipeJunctionHub', (s) => {
+    const h = tall(s, 3.1);
+    s.at(0.5, 0, 0.5, 2.0, 0.22, 2.0).box('metal', { pattern: 'hazard' });
+    s.at(1.05, 0.2, 1.05, 0.9, h - 0.2, 0.9).cyl('metal', { color: '#684e40', pattern: 'rust', k: 0.12 });
+    s.at(0.35, 1.2, 1.25, 2.3, 0.5, 0.5).cyl('metal', { axis: 'x', color: '#4f5a64', pattern: 'ribbed', k: 0.12 });
+    s.at(1.25, 1.2, 0.35, 0.5, 0.5, 2.3).cyl('metal', { axis: 'z', color: '#4f5a64', pattern: 'ribbed', k: 0.12 });
+    s.at(1.0, 1.85, 1.0, 1.0, 0.1, 1.0).cyl('neon', { color: '#ffd02a', emit: 3.2 });
+    s.socket('pipe_port', [1.5, Math.min(WALL - 0.55, h), 1.5], 0, ['pipe_port']);
+    s.light('#ffd02a', 8, 0.75, [1.5, 1.9, 1.5]);
+  });
+
+  G.rule('CrackerCore', (s) => {
+    const h = tall(s, 4.1);
+    // Hero hall centerpiece: towering refinery cracking column + glowing furnace + diagonal pipe struts + HV ring
+    s.at(0.1, 0, 0.1, 2.8, 0.3, 2.8).box('metal', { pattern: 'hazard' });
+    s.at(0.65, 0.28, 0.65, 1.7, h - 0.28, 1.7).cyl('metal', { color: '#5c463c', pattern: 'rust', k: 0.18 });
+    s.at(0.42, 1.85, 0.42, 2.16, 0.18, 2.16).cyl('metal', { color: '#343a44', pattern: 'corrugated', k: 0.14 });
+    s.at(0.55, 0.65, 0.55, 1.9, 0.72, 1.9).cyl('neon', { color: '#ff6a14', emit: 4.2 });
+    for (const [lx, lz] of [[0.25, 0.25], [2.75, 0.25], [0.25, 2.75], [2.75, 2.75]]) {
+      s.seg([lx, 0.25, lz], [1.5, h * 0.78, 1.5], 0.13, 'metal', { color: '#505a64', pattern: 'ribbed', k: 0.08 });
+    }
+    if (!s.attr.cut) {
+      s.at(0.48, h - 0.42, 0.48, 2.04, 0.12, 2.04).cyl('neon', { color: '#05d9e8', emit: 3.8 });
+    }
+    s.socket('pipe_port', [1.5, Math.min(WALL - 0.5, h - 0.15), 1.5], 0, ['pipe_port']);
+    s.socket('power_line', [1.5, Math.min(WALL - 0.5, h - 0.35), 1.5], 0, ['power_line']);
+    s.light('#ff721c', 14, 1.5, [1.5, 1.6, 1.5]);
+    s.light('#05d9e8', 12, 1.0, [1.5, h - 0.2, 1.5]);
   });
   G.rule('RobotArm', (s) => {
     const h = s.attr.cut ? 1.2 : 2.6;
@@ -1365,6 +1678,7 @@ export function installLevelRules(G) {
     s.seg([0.75, h - 0.4, T - 0.7], [1.45, 2.2, T - 0.9], 0.04, 'dark');
     s.seg([2.25, h - 0.4, T - 0.7], [1.55, 2.2, T - 0.9], 0.04, 'dark');
     s.light('#ff8c1a', 7, 0.7, [1.5, 2.2, T - 1.2]);
+    if (!s.attr.cut) s.socket('cable_port', [1.5, h - 0.35, T - 0.7]);
   });
 
   G.rule('JunkieMattress', (s) => {
@@ -1398,6 +1712,7 @@ export function installLevelRules(G) {
     s.at(2.15, 0, 0.45, 0.42, 1.35, 0.42).cyl('neon', { color: '#a8ff1a', emit: 3.0 });
     s.light('#a8ff1a', 12, 1.4, [1.5, 2.6, 1.5]);
     s.light('#ff3b6b', 9, 1.0, [1.5, 1.5, 0.6]);
+    if (!s.attr.cut) s.socket('cable_port', [1.5, h - 0.2, 1.5]);
   });
 
   // ------------------------------------------------------------- entrance / exit (3x3 tiles, centered on the marker)

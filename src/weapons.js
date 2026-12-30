@@ -5,8 +5,100 @@
 import {
   MAX_ACTORS, ACTOR_FLOATS,
   MAX_DLIGHTS, DLIGHT_FLOATS,
-  MAX_CRATERS,
+  MAX_CRATERS, MAX_RIG_PRIMS,
 } from './renderer.js';
+import { PRIM, EMISSIVE } from './grammar.js';
+import { f32ToF16Bits } from './accel.js';
+import {
+  primWorldAABB, primVolume, primCenter, isStructuralPrim, clonePrim, selectChunkPrims,
+} from './fracture.js';
+
+const TWO_PI = Math.PI * 2;
+const MAX_SDF_CHUNKS = 32;
+
+function primBoundR(p) {
+  if (p.type === PRIM.seg) {
+    return 0.5 * Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1], p.b[2] - p.a[2]) + (p.r || 0.08);
+  }
+  const h = p.h;
+  switch (p.type) {
+    case PRIM.cylY: return Math.hypot(Math.min(h[0], h[2]), h[1]);
+    case PRIM.cylX: return Math.hypot(Math.min(h[1], h[2]), h[0]);
+    case PRIM.cylZ: return Math.hypot(Math.min(h[0], h[1]), h[2]);
+    case PRIM.sphere: return Math.min(h[0], h[1], h[2]);
+    default: return Math.hypot(h[0], h[1], h[2]);
+  }
+}
+
+function shiftPrimLocal(p, com) {
+  const np = clonePrim(p);
+  if (np.type === PRIM.seg) {
+    np.a[0] -= com[0]; np.a[1] -= com[1]; np.a[2] -= com[2];
+    np.b[0] -= com[0]; np.b[1] -= com[1]; np.b[2] -= com[2];
+  } else {
+    np.c[0] -= com[0]; np.c[1] -= com[1]; np.c[2] -= com[2];
+  }
+  return np;
+}
+
+function buildSdfChunkGeometry(localPrims) {
+  let boundR = 1.5;
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  const solids = [];
+  for (let i = 0; i < localPrims.length; i++) {
+    const p = localPrims[i];
+    if (p.op === 1) continue;
+    const bb = primWorldAABB(p);
+    if (bb[0] < minX) minX = bb[0];
+    if (bb[1] < minY) minY = bb[1];
+    if (bb[2] < minZ) minZ = bb[2];
+    if (bb[3] > maxX) maxX = bb[3];
+    if (bb[4] > maxY) maxY = bb[4];
+    if (bb[5] > maxZ) maxZ = bb[5];
+    const pc = primCenter(p);
+    const pr = Math.hypot(pc[0], pc[1], pc[2]) + primBoundR(p);
+    if (pr > boundR) boundR = pr;
+    solids.push(p);
+  }
+  if (minX > maxX) { minX = minY = minZ = -1; maxX = maxY = maxZ = 1; }
+  const halfExt = [
+    Math.max(0.5, 0.5 * (maxX - minX)),
+    Math.max(0.5, 0.5 * (maxY - minY)),
+    Math.max(0.5, 0.5 * (maxZ - minZ)),
+  ];
+  solids.sort((a, b) => primVolume(b) - primVolume(a));
+  const corners = [];
+  const lim = Math.min(solids.length, 6);
+  for (let i = 0; i < lim; i++) {
+    const p = solids[i];
+    if (p.type === PRIM.seg) {
+      corners.push([p.a[0], p.a[1], p.a[2]], [p.b[0], p.b[1], p.b[2]]);
+      continue;
+    }
+    const yaw = p.yaw || 0;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const [hx, hy, hz] = p.h;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const lx = sx * hx, ly = sy * hy, lz = sz * hz;
+          corners.push([
+            p.c[0] + lx * c + lz * s,
+            p.c[1] + ly,
+            p.c[2] - lx * s + lz * c,
+          ]);
+        }
+      }
+    }
+  }
+  if (!corners.length) {
+    corners.push(
+      [-halfExt[0], -halfExt[1], -halfExt[2]],
+      [halfExt[0], halfExt[1], halfExt[2]],
+    );
+  }
+  return { corners, boundR, halfExt };
+}
 
 export const WEAPONS = [
   {
@@ -368,6 +460,11 @@ export class WeaponSim {
     this.actorBuf = new Float32Array(MAX_ACTORS * ACTOR_FLOATS);
     this.lightBuf = new Float32Array(MAX_DLIGHTS * DLIGHT_FLOATS);
     this.craterBuf = new Float32Array(MAX_CRATERS * DLIGHT_FLOATS);
+    this.rigHdrBuf = new Float32Array(68 * 8);
+    this.rigPrimBuf = new Float32Array(MAX_RIG_PRIMS * 16);
+    this.rigPrimU32 = new Uint32Array(this.rigPrimBuf.buffer);
+    this.rigPrimCount = 0;
+    this.rigDirty = false;
   }
 
   clear() {
@@ -377,6 +474,7 @@ export class WeaponSim {
     this.nukes.length = 0;
     this.rings.length = 0;
     this.fireballs.length = 0;
+    if (this.chunks.length) this.rigDirty = true;
     this.chunks.length = 0;
     this.debris.length = 0;
     this.fires.length = 0;
@@ -392,9 +490,16 @@ export class WeaponSim {
   }
 
   clearChunksForStroke(strokeId) {
-    if (strokeId == null) { this.chunks.length = 0; return; }
+    if (strokeId == null) {
+      if (this.chunks.length) this.rigDirty = true;
+      this.chunks.length = 0;
+      return;
+    }
     for (let i = this.chunks.length - 1; i >= 0; i--) {
-      if (this.chunks[i].strokeId === strokeId) this.chunks.splice(i, 1);
+      if (this.chunks[i].strokeId === strokeId) {
+        if (this.chunks[i].isLiveSdf) this.rigDirty = true;
+        this.chunks.splice(i, 1);
+      }
     }
   }
 
@@ -474,6 +579,308 @@ export class WeaponSim {
     if (this.craters.length >= MAX_CRATERS) this.craters.shift();
     this.craters.push({ x, y, z, r: rad, t: this.time });
     this.craterDirty = true;
+  }
+
+  // Spawn a true live-SDF rigid-body collapsing building section carrying its
+  // actual grammar SDF primitives (real facade/glass/metal/neon/sign/roof/spire).
+  spawnLiveSdfChunk(piece, blastCenter, blastRadius, strokeId) {
+    if (!piece || !piece.prims || !piece.prims.length) return;
+    const maxChunks = 24;
+    while (this.chunks.length >= maxChunks) {
+      const idx = this.chunks.findIndex((c) => c.settled > 1.0);
+      this.chunks.splice(idx >= 0 ? idx : 0, 1);
+      this.rigDirty = true;
+    }
+
+    const com = piece.com.slice();
+    const chosen = selectChunkPrims(piece.prims, 44);
+    const localPrims = chosen.map((p) => shiftPrimLocal(p, com));
+    const { corners, boundR, halfExt } = buildSdfChunkGeometry(localPrims);
+
+    let solidCount = 0;
+    for (let i = 0; i < localPrims.length; i++) {
+      if (isStructuralPrim(localPrims[i])) solidCount++;
+    }
+
+    let tx = 0, tz = 0;
+    if (piece.toppleDir) {
+      tx = piece.toppleDir[0];
+      tz = piece.toppleDir[2];
+    }
+    if (Math.hypot(tx, tz) < 0.05 && blastCenter) {
+      tx = blastCenter[0] - com[0];
+      tz = blastCenter[2] - com[2];
+    }
+    if (Math.hypot(tx, tz) < 0.05) {
+      const a = Math.random() * TWO_PI;
+      tx = Math.cos(a); tz = Math.sin(a);
+    }
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+
+    const tipRate = clamp(1.18 / Math.sqrt(Math.max(4, boundR * 0.22)), 0.30, 1.32) * rand(0.85, 1.25);
+    const omega = [tz * tipRate, rand(-0.20, 0.20), -tx * tipRate];
+
+    const voxEquiv = Math.max(4, (piece.volume || 60) / 52.0);
+    let vx = tx * rand(2.2, 5.4);
+    let vy = rand(-1.2, 1.4);
+    let vz = tz * rand(2.2, 5.4);
+    if (blastCenter) {
+      const dx = com[0] - blastCenter[0];
+      const dy = com[1] - blastCenter[1];
+      const dz = com[2] - blastCenter[2];
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      const kick = clamp((blastRadius * 1.45 - dist) * 0.45, 0, 9.0) / Math.sqrt(Math.max(1, voxEquiv * 0.08));
+      if (kick > 0) {
+        vx += (dx / dist) * kick;
+        vy += Math.max(0, (dy / dist) * kick * 0.45);
+        vz += (dz / dist) * kick;
+      }
+    }
+
+    const mass = Math.max(5, voxEquiv * 1.35);
+    const invM = 1 / mass;
+    const invI = 1 / (mass * Math.max(4, boundR * boundR * 0.34));
+
+    this.chunks.push({
+      isLiveSdf: true,
+      slot: -1,
+      pos: com,
+      origCom: com.slice(),
+      vel: [vx, vy, vz],
+      q: [0, 0, 0, 1],
+      omega,
+      localPrims,
+      cutY: piece.cutY !== undefined ? piece.cutY : -1000,
+      accentCol: piece.accentCol ? piece.accentCol.slice() : [0.22, 0.78, 1.0],
+      seed: Math.random() * 100,
+      halfExt,
+      corners,
+      radius: boundR,
+      mass,
+      invM,
+      invI,
+      em: 1.05,
+      dmg: 0.10,
+      hits: 0,
+      canSplit: solidCount > 1 || boundR > 7.5,
+      settled: 0,
+      age: 0,
+      life: 32.0,
+      strokeId: strokeId || 0,
+    });
+    this.rigDirty = true;
+
+    const botY = Math.max(0.5, com[1] - halfExt[1] * 0.75);
+    this.spawnSmoke(com[0], botY, com[2], 2.5, Math.min(14, boundR * 0.8), 0.17, rand(2.0, 4.5), rand(3.5, 5.5), [0.22, 0.2, 0.24], 0.18);
+    this.spawnBurst(com[0], botY, com[2], true, 9, 17, 0.14, [1.0, 0.72, 0.28], 5.5, 0.9);
+    if (this.sound && voxEquiv >= 6 && !this._audio.sample('city_collapse', 0.85, 0.45, 0.96, 260)) {
+      this._audio.boom(0.28, 0.85, 68);
+    }
+  }
+
+  _shatterLiveSdfChunk(c, impactPos, impactSpeed) {
+    this.rigDirty = true;
+    const structs = [];
+    const decors = [];
+    const cutters = [];
+    for (let i = 0; i < c.localPrims.length; i++) {
+      const p = c.localPrims[i];
+      if (p.op === 1) cutters.push(p);
+      else if (isStructuralPrim(p)) structs.push(p);
+      else decors.push(p);
+    }
+
+    const clusters = [];
+    if (structs.length >= 2) {
+      // Split live structural primitives along the chunk's longest spatial axis
+      let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+      for (const p of structs) {
+        const pc = primCenter(p);
+        if (pc[0] < minX) minX = pc[0]; if (pc[0] > maxX) maxX = pc[0];
+        if (pc[1] < minY) minY = pc[1]; if (pc[1] > maxY) maxY = pc[1];
+        if (pc[2] < minZ) minZ = pc[2]; if (pc[2] > maxZ) maxZ = pc[2];
+      }
+      const sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
+      const axis = sy >= sx && sy >= sz ? 1 : (sx >= sz ? 0 : 2);
+      structs.sort((a, b) => primCenter(a)[axis] - primCenter(b)[axis]);
+      const k = structs.length >= 6 && c.radius > 16 ? 3 : 2;
+      for (let ci = 0; ci < k; ci++) clusters.push([]);
+      for (let i = 0; i < structs.length; i++) {
+        const ci = Math.min(k - 1, Math.floor((i * k) / structs.length));
+        clusters[ci].push(structs[i]);
+      }
+      // Keep decorative signs/neon/antennas bonded to their closest structural cluster
+      for (const dp of decors) {
+        const dc = primCenter(dp);
+        let bestCi = 0, bestD2 = 1e18;
+        for (let ci = 0; ci < clusters.length; ci++) {
+          for (const sp of clusters[ci]) {
+            const sc = primCenter(sp);
+            const d2 = (dc[0] - sc[0]) ** 2 + (dc[1] - sc[1]) ** 2 + (dc[2] - sc[2]) ** 2;
+            if (d2 < bestD2) { bestD2 = d2; bestCi = ci; }
+          }
+        }
+        clusters[bestCi].push(dp);
+      }
+      for (const cp of cutters) {
+        const cc = primCenter(cp);
+        let bestCi = 0, bestD2 = 1e18;
+        for (let ci = 0; ci < clusters.length; ci++) {
+          for (const sp of clusters[ci]) {
+            const sc = primCenter(sp);
+            const d2 = (cc[0] - sc[0]) ** 2 + (cc[1] - sc[1]) ** 2 + (cc[2] - sc[2]) ** 2;
+            if (d2 < bestD2) { bestD2 = d2; bestCi = ci; }
+          }
+        }
+        clusters[bestCi].push(clonePrim(cp));
+      }
+    } else if (structs.length === 1 && (structs[0].type === PRIM.box || structs[0].type === PRIM.cylY || structs[0].type === PRIM.prism)) {
+      // Cleave a single huge live SDF monolith cleanly into 2 real live SDF halves
+      const p0 = structs[0];
+      const h = p0.h;
+      const axis = (p0.type === PRIM.cylY || (h[1] >= h[0] && h[1] >= h[2])) ? 1 : (h[0] >= h[2] ? 0 : 2);
+      const nh = [h[0], h[1], h[2]];
+      nh[axis] = Math.max(0.85, h[axis] * 0.48);
+      const yaw = p0.yaw || 0;
+      const cs = Math.cos(yaw), sn = Math.sin(yaw);
+      const halves = [];
+      for (const sgn of [-1, 1]) {
+        const np = clonePrim(p0);
+        const shift = [0, 0, 0];
+        shift[axis] = sgn * nh[axis] * 1.02;
+        np.c[0] += shift[0] * cs + shift[2] * sn;
+        np.c[1] += shift[1];
+        np.c[2] += -shift[0] * sn + shift[2] * cs;
+        np.h = nh.slice();
+        if (np.round) np.round = Math.min(np.round, Math.min(nh[0], nh[1], nh[2]) * 0.45);
+        halves.push([np]);
+      }
+      for (const dp of decors) {
+        const dc = primCenter(dp);
+        const c0 = halves[0][0].c, c1 = halves[1][0].c;
+        const d0 = (dc[0] - c0[0]) ** 2 + (dc[1] - c0[1]) ** 2 + (dc[2] - c0[2]) ** 2;
+        const d1 = (dc[0] - c1[0]) ** 2 + (dc[1] - c1[1]) ** 2 + (dc[2] - c1[2]) ** 2;
+        halves[d1 < d0 ? 1 : 0].push(dp);
+      }
+      clusters.push(halves[0], halves[1]);
+    }
+
+    for (const cl of clusters) {
+      if (!cl.length || this.chunks.length >= 28) break;
+      let totV = 0, mx = 0, my = 0, mz = 0;
+      let nStruct = 0;
+      for (const p of cl) {
+        if (p.op === 1) continue;
+        if (isStructuralPrim(p)) nStruct++;
+        const v = Math.max(0.2, primVolume(p));
+        const pc = primCenter(p);
+        mx += pc[0] * v; my += pc[1] * v; mz += pc[2] * v;
+        totV += v;
+      }
+      if (totV < 1.5) continue;
+      const subOff = [mx / totV, my / totV, mz / totV];
+      const newLocal = selectChunkPrims(cl, 32).map((p) => shiftPrimLocal(p, subOff));
+      const { corners, boundR, halfExt } = buildSdfChunkGeometry(newLocal);
+      const wOff = qrotVec(c.q, subOff);
+      const newPos = [c.pos[0] + wOff[0], Math.max(halfExt[1] * 0.45, c.pos[1] + wOff[1]), c.pos[2] + wOff[2]];
+      const newOrigCom = [c.origCom[0] + subOff[0], c.origCom[1] + subOff[1], c.origCom[2] + subOff[2]];
+      const dx = newPos[0] - impactPos[0];
+      const dz = newPos[2] - impactPos[2];
+      const dl = Math.hypot(dx, dz) || 1;
+      const burst = clamp(impactSpeed * 0.25, 2.4, 9.2);
+      const mass = Math.max(3, c.mass / clusters.length);
+
+      this.chunks.push({
+        isLiveSdf: true,
+        slot: -1,
+        pos: newPos,
+        origCom: newOrigCom,
+        vel: [
+          c.vel[0] * 0.55 + (dx / dl) * burst + rand(-2.4, 2.4),
+          Math.max(2.0, Math.abs(c.vel[1]) * 0.28 + rand(1.4, 5.2)),
+          c.vel[2] * 0.55 + (dz / dl) * burst + rand(-2.4, 2.4),
+        ],
+        q: c.q.slice(),
+        omega: [
+          c.omega[0] * 0.8 + rand(-2.1, 2.1),
+          c.omega[1] * 0.8 + rand(-1.7, 1.7),
+          c.omega[2] * 0.8 + rand(-2.1, 2.1),
+        ],
+        localPrims: newLocal,
+        cutY: -halfExt[1] + 0.15,
+        accentCol: c.accentCol.slice(),
+        seed: c.seed + rand(3.1, 17.7),
+        halfExt,
+        corners,
+        radius: boundR,
+        mass,
+        invM: 1 / mass,
+        invI: 1 / (mass * Math.max(3, boundR * boundR * 0.35)),
+        em: c.em * 0.62,
+        dmg: clamp(c.dmg + 0.34, 0, 0.95),
+        hits: c.hits + 1,
+        canSplit: (nStruct > 1 || boundR > 8.0) && c.hits < 1,
+        settled: 0,
+        age: Math.max(0, c.age * 0.45),
+        life: 24.0,
+        strokeId: c.strokeId,
+      });
+    }
+  }
+
+  packRigChunks() {
+    this.rigHdrBuf.fill(0);
+    let cursor = 0;
+    let slot = 0;
+    const f = this.rigPrimBuf;
+    const u = this.rigPrimU32;
+    for (let ci = 0; ci < this.chunks.length; ci++) {
+      const c = this.chunks[ci];
+      if (!c.isLiveSdf) continue;
+      if (slot >= MAX_SDF_CHUNKS || cursor >= MAX_RIG_PRIMS) {
+        c.slot = -1;
+        continue;
+      }
+      const n = Math.min(c.localPrims.length, MAX_RIG_PRIMS - cursor);
+      const ho = slot * 8;
+      this.rigHdrBuf[ho] = cursor;
+      this.rigHdrBuf[ho + 1] = n;
+      this.rigHdrBuf[ho + 2] = c.radius;
+      this.rigHdrBuf[ho + 3] = 1;
+      this.rigHdrBuf[ho + 4] = c.origCom[0];
+      this.rigHdrBuf[ho + 5] = c.origCom[1];
+      this.rigHdrBuf[ho + 6] = c.origCom[2];
+      this.rigHdrBuf[ho + 7] = 0;
+
+      for (let i = 0; i < n; i++) {
+        const p = c.localPrims[i];
+        const o = cursor * 16;
+        const glowing = EMISSIVE.indexOf(p.mat) >= 0 && (p.emit || 0) > 0.5 && (p.op || 0) === 0;
+        let roundOrSegR = 0;
+        let yawU16 = 0;
+        if (p.type === PRIM.seg) {
+          f[o] = p.a[0]; f[o + 1] = p.a[1]; f[o + 2] = p.a[2];
+          f[o + 4] = p.b[0]; f[o + 5] = p.b[1]; f[o + 6] = p.b[2];
+          roundOrSegR = p.r || 0.08;
+        } else {
+          f[o] = p.c[0]; f[o + 1] = p.c[1]; f[o + 2] = p.c[2];
+          f[o + 4] = p.h[0]; f[o + 5] = p.h[1]; f[o + 6] = p.h[2];
+          roundOrSegR = p.round || 0;
+          const yaw = p.yaw || 0;
+          yawU16 = yaw === 0 ? 0 : (Math.round((((yaw / TWO_PI) % 1) + 1) % 1 * 65536) & 0xFFFF);
+        }
+        const br = primBoundR(p);
+        u[o + 3] = ((p.type & 7) | (((p.op || 0) & 3) << 3) | (glowing ? 32 : 0) | ((p.mat & 15) << 6) | (f32ToF16Bits(roundOrSegR) << 16)) >>> 0;
+        u[o + 7] = ((yawU16 & 0xFFFF) | (f32ToF16Bits(br * 1.005) << 16)) >>> 0;
+        f[o + 8] = p.color[0]; f[o + 9] = p.color[1]; f[o + 10] = p.color[2]; f[o + 11] = p.emit || 0;
+        f[o + 12] = p.p0 || 0; f[o + 13] = p.p1 || 0; f[o + 14] = p.k || 0; f[o + 15] = p.lot || 0;
+        cursor++;
+      }
+      c.slot = slot++;
+    }
+    this.rigPrimCount = cursor;
+    this.rigDirty = false;
   }
 
   // Spawn a physically simulated compound building piece that detaches, tilts,
@@ -581,6 +988,10 @@ export class WeaponSim {
   }
 
   _shatterChunk(c, impactPos, impactSpeed) {
+    if (c.isLiveSdf) {
+      this._shatterLiveSdfChunk(c, impactPos, impactSpeed);
+      return;
+    }
     const pieces = [];
     if (c.boxes.length > 1) {
       // Break compound building into its individual architectural slabs
@@ -1301,7 +1712,11 @@ export class WeaponSim {
     for (let i = this.chunks.length - 1; i >= 0; i--) {
       const c = this.chunks[i];
       c.age += dt;
-      if (c.age >= c.life) { this.chunks.splice(i, 1); continue; }
+      if (c.age >= c.life) {
+        if (c.isLiveSdf) this.rigDirty = true;
+        this.chunks.splice(i, 1);
+        continue;
+      }
       c.vel[1] -= 26.0 * dt;
       c.pos[0] += c.vel[0] * dt;
       c.pos[1] += c.vel[1] * dt;
@@ -1654,11 +2069,34 @@ export class WeaponSim {
       );
     }
 
-    // Collapsing compound building chunks (type 8, mat 9 - architectural facade)
+    // Pack live-SDF collapsing building primitives into rig buffer whenever topology changed
+    let rigUpdated = false;
+    if (this.rigDirty) {
+      this.packRigChunks();
+      rigUpdated = true;
+    }
+
+    // Collapsing building chunks: live-SDF assemblies (sh=17) OR painted-voxel compound slabs (mat=9)
     for (const c of this.chunks) {
       if (na >= maxNonSmoke) break;
       const k = clamp(c.age / c.life, 0, 1);
       const shrink = k > 0.88 ? Math.max(0.05, (1 - k) / 0.12) : 1.0;
+      if (c.isLiveSdf) {
+        if (c.slot < 0) continue;
+        const br = (c.radius + 0.25) * shrink;
+        pushActor(
+          c.pos[0], c.pos[1], c.pos[2], 8,
+          c.slot, c.seed, shrink, 0,
+          c.accentCol[0], c.accentCol[1], c.accentCol[2], c.em * shrink,
+          17, c.dmg, br, c.cutY,
+          c.q[0], c.q[1], c.q[2], c.q[3],
+          c.halfExt[0] * shrink, c.halfExt[1] * shrink, c.halfExt[2] * shrink, 17,
+        );
+        if (c.em > 0.45) {
+          pushLight(c.pos[0], c.pos[1], c.pos[2], 24 + c.radius, c.accentCol, c.em * 0.7 * shrink);
+        }
+        continue;
+      }
       for (const b of c.boxes) {
         if (na >= maxNonSmoke) break;
         const wOff = qrotVec(c.q, b.off);
@@ -1759,6 +2197,7 @@ export class WeaponSim {
       nLights: nl,
       nCraters: Math.min(this.craters.length, MAX_CRATERS),
       craterDirty,
+      rigUpdated,
     };
   }
 }
