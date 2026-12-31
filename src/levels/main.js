@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.25';
+const BUILD_VERSION = 'v0.9.26';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -42,6 +42,7 @@ const opts = load(OPT_KEY, {
   playerCursors: null,
   padStyle: 'auto',
   padLock: true,
+  padIgnoreMouse: false,
   rumble: true,
   p1PadMode: 'auto',
   sfxVol: 0.75,
@@ -1014,7 +1015,7 @@ function openPersonalMenu(pIdx = 0, kind = 'inventory') {
       mouse = null;
       attackHeld.on = false;
       keys.delete('mouse0'); keys.delete('mouse2');
-      releasePointerLock();
+      if (!padState.active && !isIgnoreMouseActive()) releasePointerLock();
     }
   }
   swallowSlotCompat(padSlotForPlayer(idx));
@@ -1325,6 +1326,7 @@ function showMenu(id, ownerPad) {
     if (id && id !== 'inventory-menu' && id !== 'vendor-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
   }
   actorsDirty = true;
+  syncPadLockHint();
   syncPadMenuLegend();
 }
 function pushMenu(id) { game.menuStack.push(game.menu); showMenu(id); }
@@ -1401,7 +1403,7 @@ function renderPlayerInputRows(root, count, classes, allowRemove, onUpdate) {
       const shortName = st && st.connected ? `${padLabels(st.style).name} — ${st.id.slice(0, 26)}` : 'not connected';
       const owner = players.findIndex((p, pi) => pi !== i && pi < count && p.padSlot === s);
       const taken = owner >= 0 ? ` [currently P${owner + 1}]` : '';
-      addOpt(`pad:${s}`, `Pad #${s + 1} (${shortName})${taken}`);
+      addOpt(`pad:${s}`, `Pad #${padNum(s)} (${shortName})${taken}`);
     }
     sel.onchange = () => {
       setPlayerInputPref(i, sel.value);
@@ -1443,7 +1445,7 @@ function openJoinSelect(padSlot, info, returnMenu = null) {
   };
   const col = PLAYER_COLORS[nextIdx] || '#05d9e8';
   const padDesc = padSlot >= 0 && info
-    ? `${info.labels.name} Pad #${padSlot + 1}`
+    ? `${info.labels.name} Pad #${padNum(padSlot)}`
     : 'Unassigned (assign in Co-op Party or press a controller)';
   $('#joinTitle').textContent = `PLAYER ${nextIdx + 1} JOINING`;
   $('#joinTitle').style.color = col;
@@ -2148,6 +2150,20 @@ function cycleMapMode(silent) {
   if (!silent) toast(`minimap: ${MAP_MODE_NAME[opts.mapMode]}`, '#05d9e8');
 }
 const isPointerLocked = () => document.pointerLockElement === canvas;
+function padNum(slot) {
+  return (gamepad && gamepad.displayNumber) ? gamepad.displayNumber(slot) : (slot + 1);
+}
+function isIgnoreMouseActive() {
+  return opts.padIgnoreMouse === true && game.coopInputs[0] !== 'kbm' && !!(gamepad && gamepad.isConnected());
+}
+function isPadLockExemptTarget(el) {
+  if (!el || !el.closest) return false;
+  if (el.id === 'padLockHint' || el.closest('#padLockHint')) return true;
+  if (el.id === 'optPadIgnoreMouse' || el.closest('#optPadIgnoreMouse')) return true;
+  const optRow = el.closest('.opt');
+  if (optRow && optRow.querySelector('#optPadIgnoreMouse')) return true;
+  return false;
+}
 function tryLockPointer() {
   if (opts.padLock === false || isPointerLocked() || !canvas.requestPointerLock) return;
   try {
@@ -2163,7 +2179,8 @@ function releasePointerLock() {
 function syncPadLockHint() {
   if (!padLockHintEl) return;
   const anyPadActive = !!(gamepad && gamepad.isActive());
-  const show = anyPadActive && game.coopInputs[0] !== 'kbm' && opts.padLock !== false && !isPointerLocked() && !game.menu && isGameplayMode();
+  const wantLock = anyPadActive || isIgnoreMouseActive();
+  const show = wantLock && game.coopInputs[0] !== 'kbm' && opts.padLock !== false && !isPointerLocked();
   if (show !== prevPadLockShow) {
     prevPadLockShow = show;
     padLockHintEl.classList.toggle('hidden', !show);
@@ -2171,7 +2188,7 @@ function syncPadLockHint() {
 }
 document.addEventListener('pointerlockchange', () => {
   syncPadLockHint();
-  if (isPointerLocked() && padState.active) toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
+  if (isPointerLocked() && (padState.active || isIgnoreMouseActive())) toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
 });
 
 function diffLabel(v) {
@@ -2218,7 +2235,7 @@ const syncOptionsUi = syncOptions;
 function bindMenus() {
   const p0PadActive = () => player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   const act = {
-    continue: () => { if (!save) return; whenEngineReady(() => { if (p0PadActive()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); }); },
+    continue: () => { if (!save) return; whenEngineReady(() => { if (p0PadActive() || isIgnoreMouseActive()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); }); },
     new: () => { game.pickMode = 'descent'; if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
     arcade: () => { game.pickMode = 'arcade'; openClassSelect(); },
@@ -2226,7 +2243,7 @@ function bindMenus() {
     'class-go': () => {
       const classes = game.coopClasses.slice(0, game.coopCount);
       whenEngineReady(() => {
-        if (p0PadActive()) tryLockPointer();
+        if (p0PadActive() || isIgnoreMouseActive()) tryLockPointer();
         if (game.pickMode === 'arcade') {
           startArcade(classes);
         } else if (game.pickMode === 'royale') {
@@ -2345,8 +2362,12 @@ function bindMenus() {
       store(OPT_KEY, opts);
       if (opts.padIgnoreMouse) {
         p1PreferKbm = false; mouse = null; hover.x = -1; hover.y = -1;
-        if (gamepad && gamepad.isConnected()) document.body.classList.add('pad-active');
+        if (gamepad && gamepad.isConnected()) {
+          document.body.classList.add('pad-active');
+          tryLockPointer();
+        }
       }
+      syncPadLockHint();
       refreshKeyHints();
     };
   }
@@ -2398,12 +2419,13 @@ function renderPadDiag() {
   const el = $('#padDiag');
   if (!el || ctrlTab !== 'pad' || game.menu !== 'keys-menu') return;
   const diags = gamepad ? gamepad.diagnostics() : [];
-  if (!diags.length) {
+  const ignored = (gamepad && gamepad.ignoredSlots) ? gamepad.ignoredSlots() : [];
+  if (!diags.length && !ignored.length) {
     el.innerHTML = 'No controller detected yet — press any button on your controller to connect.';
     return;
   }
   const style = activePadStyle();
-  el.innerHTML = diags.map((d) => {
+  const activeHtml = diags.map((d) => {
     const btns = d.pressedLogical.length
       ? d.pressedLogical.map((i) => padTokenName(`btn:${i}`, style)).join(' ')
       : 'none';
@@ -2411,11 +2433,17 @@ function renderPadDiag() {
       ? d.rawButtons.map(([i, v]) => `B${i}=${v}`).join(' ')
       : '—';
     const axStr = d.rawAxes.map((v, i) => `A${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ');
-    return `<div><b>Pad #${d.slot + 1}</b> ${d.id.slice(0, 42)} · <b>${d.mode}</b> (mapping: ${d.mapping}, ${d.nButtons}b/${d.nAxes}a · trig: ${d.trigMode.join('/')})</div>`
+    const num = padNum(d.slot);
+    const rawTag = num !== d.slot + 1 ? ` (raw #${d.slot + 1})` : '';
+    return `<div><b>Pad #${num}</b>${rawTag} ${d.id.slice(0, 42)} · <b>${d.mode}</b> (mapping: ${d.mapping}, ${d.nButtons}b/${d.nAxes}a · trig: ${d.trigMode.join('/')})</div>`
       + `<div>Active: <span class="live">${btns}</span> · Raw: ${rawB}</div>`
       + `<div>Axes: ${axStr}</div>`;
-  }).join('')
-  + `<div style="margin-top:6px;color:var(--dim);font-size:11px;">SteamOS tip: if moving a controller's right stick moves the OS mouse cursor while Axes above stay 0.00, Steam Input is mapping that controller to "Web Browser/Desktop" before the browser sees it. Set the browser's Steam Controller Layout to <b>Gamepad</b> (or disable Steam Input for the browser).</div>`;
+  }).join('');
+  const ignoredHtml = ignored.length
+    ? `<div style="margin-top:4px;color:var(--dim);font-size:11px;">Ignored non-gamepad HID: ${ignored.map((x) => `raw #${x.slot + 1} ${x.id.slice(0, 32)} (${x.nButtons}b/${x.nAxes}a)`).join(' · ')}</div>`
+    : '';
+  el.innerHTML = activeHtml + ignoredHtml
+  + `<div style="margin-top:6px;color:var(--dim);font-size:11px;">SteamOS tip: if moving a controller's right stick moves the OS mouse cursor while Axes above stay 0.00, Steam Input is mapping that controller to "Web Browser/Desktop" before the browser sees it. Set the browser's Steam Controller Layout to <b>Gamepad</b> (or click the top Lock Mouse banner).</div>`;
 }
 function beginPadCapture(id, slot) {
   game.capture = { kind: 'pad', id, slot };
@@ -2779,11 +2807,12 @@ function runActions(acts, o) {
 function handleSyntheticSteamMouse(kind) {
   if (!gamepad) return false;
   if (isPointerLocked()) return true;
-  // Explicit "Ignore mouse in gameplay (SteamOS / co-op)" option: never let OS mouse interrupt gameplay!
-  if (opts.padIgnoreMouse === true && !game.menu && !personalMenus[0] && gamepad.isConnected()) {
+  // Explicit "Ignore mouse when controller connected (SteamOS)" option: never let OS mouse interrupt title, menus, OR gameplay!
+  if (isIgnoreMouseActive()) {
     p1PreferKbm = false;
     mouse = null; hover.x = -1; hover.y = -1;
     document.body.classList.add('pad-active');
+    if (kind === 'click' && opts.padLock !== false) tryLockPointer();
     return true;
   }
   // Respect explicit "KB+M only" lock on P1
@@ -2792,6 +2821,7 @@ function handleSyntheticSteamMouse(kind) {
   // SteamOS right-stick mouse emulation NEVER moves hover/mouse even after unplugging a wireless mouse!
   const slot = gamepad.detectSyntheticMouseSlot(kind, null);
   if (slot < 0) return false;
+  if (kind === 'click' && opts.padLock !== false) tryLockPointer();
   // Immediately hand control back to pad mode (even before the next rAF poll!) so it can NEVER get stuck in mouse mode.
   if (players.length === 1 && !personalMenus[0]) {
     if (player.padSlot !== slot) {
@@ -2819,6 +2849,23 @@ function handleSyntheticSteamMouse(kind) {
   }
   return true;
 }
+
+// Capture-phase window mousemove/pointermove guard so SteamOS synthetic mouse movement
+// or "ignore mouse" stays suppressed across the Title Screen & Menus (not just canvas gameplay!)
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || !gamepad) return;
+  if (isPointerLocked() || isIgnoreMouseActive()) {
+    if (!isPadLockExemptTarget(e.target)) {
+      hover.x = -1; hover.y = -1;
+      document.body.classList.add('pad-active');
+    }
+    return;
+  }
+  if (game.menu && handleSyntheticSteamMouse('move')) {
+    hover.x = -1; hover.y = -1;
+    document.body.classList.add('pad-active');
+  }
+}, true);
 
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
@@ -2852,10 +2899,11 @@ canvas.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  // Explicit click on the SteamOS pointer-lock pill
-  if (e.target === $('#padLockHint')) return;
-  // Absorb synthetic SteamOS desktop-mode mouse clicks in BOTH gameplay and menus
-  // (even right after unplugging a wireless mouse!) so triggers/A never double-click or trap pad in mouse mode.
+  // Allow clicking the lock banner OR the "ignore mouse" checkbox itself (so user can always uncheck it after Esc)
+  if (isPadLockExemptTarget(e.target)) return;
+  // Absorb synthetic SteamOS desktop-mode mouse clicks (and all OS mouse clicks when ignore-mouse is on)
+  // across Title Screen, Menus, AND Gameplay — and immediately engage Pointer Lock so the OS cursor
+  // can't trigger Chrome's fullscreen menu bar!
   if (handleSyntheticSteamMouse('click')) {
     e.preventDefault(); e.stopPropagation();
     return;
@@ -2873,6 +2921,16 @@ window.addEventListener('pointerdown', (e) => {
     syncPadLockHint();
     syncPadMenuLegend();
     refreshKeyHints();
+  }
+}, true);
+// Block real/SteamOS OS mouse clicks on title/menu buttons when pointer-locked or ignore-mouse is active,
+// while letting JS-synthesized controller clicks (e.isTrusted === false) pass through cleanly!
+window.addEventListener('click', (e) => {
+  if (!e.isTrusted || !gamepad) return;
+  if (isPadLockExemptTarget(e.target)) return;
+  if (isPointerLocked() || isIgnoreMouseActive()) {
+    if (opts.padLock !== false && !isPointerLocked()) tryLockPointer();
+    e.preventDefault(); e.stopPropagation();
   }
 }, true);
 const endPointer = (e) => {
@@ -3442,7 +3500,7 @@ function inputLabelForPlayer(pi) {
   if (slot >= 0) {
     const st = gamepad ? gamepad.getSlot(slot) : null;
     const styleName = st && st.connected ? padLabels(st.style).name : 'Pad';
-    return pi === 0 ? `KB+M / Pad #${slot + 1} (${styleName})` : `Pad #${slot + 1} (${styleName})`;
+    return pi === 0 ? `KB+M / Pad #${padNum(slot)} (${styleName})` : `Pad #${padNum(slot)} (${styleName})`;
   }
   if (pi === 0) return pref === 'kbm' ? 'KB+M only' : 'KB+M (or press any pad)';
   return pref === 'none' ? 'Unassigned' : 'Press Start/stick on pad';
@@ -3516,14 +3574,14 @@ const gamepad = createGamepad({
       document.body.classList.add('pad-active');
       syncPadLockHint();
       refreshKeyHints();
-      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padSlot + 1}`, '#05d9e8');
+      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padNum(padSlot)}`, '#05d9e8');
       return;
     }
     // 2. Otherwise, if an already-added co-op player (P2-P4) is waiting for a controller, claim this pad for them!
     const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
     if (waiting) {
       assignPadToPlayer(waiting.idx, padSlot);
-      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
+      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padNum(padSlot)}`, waiting.color);
     }
   },
   onUnboundPress: (padSlot, info, btnKind) => {
@@ -3543,13 +3601,13 @@ const gamepad = createGamepad({
       document.body.classList.add('pad-active');
       syncPadLockHint();
       refreshKeyHints();
-      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padSlot + 1}`, '#05d9e8');
+      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padNum(padSlot)}`, '#05d9e8');
       return false;
     }
     const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
     if (waiting) {
       assignPadToPlayer(waiting.idx, padSlot);
-      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padSlot + 1}`, waiting.color);
+      toast(`P${waiting.idx + 1} bound to ${info.labels.name} Pad #${padNum(padSlot)}`, waiting.color);
       return false;
     }
     if (players.length < 4) {
@@ -3585,7 +3643,9 @@ const gamepad = createGamepad({
   onConnect: (info) => {
     p1PreferKbm = false;
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && playerIdxForPad(info.slot) < 0) assignPadToPlayer(0, info.slot);
-    toast(`${info.labels.name} Pad #${info.slot + 1} connected`, '#05d9e8');
+    if (isIgnoreMouseActive()) document.body.classList.add('pad-active');
+    syncPadLockHint();
+    toast(`${info.labels.name} Pad #${padNum(info.slot)} connected`, '#05d9e8');
     refreshKeyHints();
     if (game.menu === 'coop-menu') openCoopMenu();
     if (game.menu === 'class-menu') openClassSelect();
@@ -3602,11 +3662,11 @@ const gamepad = createGamepad({
     }
     if (player.padSlot < 0) {
       clearPadFocus();
-      releasePointerLock();
+      if (!isIgnoreMouseActive()) releasePointerLock();
       document.body.classList.remove('pad-active');
     }
     syncPadLockHint();
-    toast(`Pad #${(slot || 0) + 1} disconnected`, '#7a8aa0');
+    toast(`Pad #${padNum(slot || 0)} disconnected`, '#7a8aa0');
     refreshKeyHints();
   },
   onActiveChange: (on) => {
@@ -3617,11 +3677,11 @@ const gamepad = createGamepad({
         p1PreferKbm = false; mouse = null; player.target = null; attackHeld.on = false; keys.delete('mouse0'); keys.delete('mouse2');
       }
     }
-    document.body.classList.toggle('pad-active', p0UsesPad && !personalMenus[0]);
+    document.body.classList.toggle('pad-active', (p0UsesPad && !personalMenus[0]) || isIgnoreMouseActive());
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
       if (game.menu) focusDefaultMenuEl();
-    } else {
+    } else if (!isIgnoreMouseActive()) {
       clearPadFocus();
       releasePointerLock();
     }
@@ -3772,6 +3832,11 @@ const NON_KBM_SWITCH_KEYS = new Set([
 ]);
 window.addEventListener('keydown', (e) => {
   if (NON_KBM_SWITCH_KEYS.has(e.key)) return;
+  // Don't let SteamOS Web-Browser/Desktop keyboard emulation (Arrow/Enter/Tab) break controller lock
+  if (isIgnoreMouseActive() && !(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA'))) {
+    if (opts.padLock !== false && !isPointerLocked()) tryLockPointer();
+    return;
+  }
   lastKbmTime = performance.now();
   p1PreferKbm = true;
   const p0Slot = padSlotForPlayer(0);

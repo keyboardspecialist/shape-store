@@ -146,7 +146,7 @@
   .pad-focus { outline: 2px solid var(--fc, var(--acc)) !important; outline-offset: 2px; box-shadow: 0 0 14px color-mix(in srgb, var(--fc, var(--acc)) 55%, transparent) !important; }
   body.pad-active, body.pad-active * { cursor: none !important; }
   body.pad-active #bars, body.pad-active #prompt { pointer-events: none; }
-  #padLockHint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto; padding: 6px 14px; font-size: calc(12px * var(--ts)); background: rgba(8, 12, 22, 0.9); border: 1px solid var(--acc); color: var(--acc); cursor: pointer !important; z-index: 7; box-shadow: 0 0 14px rgba(5, 217, 232, 0.3); white-space: nowrap; }
+  #padLockHint { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto; padding: 6px 14px; font-size: calc(12px * var(--ts)); background: rgba(8, 12, 22, 0.94); border: 1px solid var(--acc); color: var(--acc); cursor: pointer !important; z-index: 51; box-shadow: 0 0 14px rgba(5, 217, 232, 0.35); white-space: nowrap; }
   #padLockHint:hover { background: #102034; color: #fff; }
   #padLegend { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 50; pointer-events: none; padding: 5px 14px; background: rgba(6, 10, 18, 0.92); border: 1px solid #24344a; border-left: 2px solid var(--acc); color: var(--fg); font-size: calc(12px * var(--ts)); letter-spacing: 0.04em; white-space: nowrap; box-shadow: 0 4px 20px rgba(0,0,0,0.7); }
   #padLegend b { color: var(--acc); font-weight: normal; }
@@ -949,7 +949,6 @@
   <div id="royaleHud" class="hidden"></div>
   <canvas id="minimap" width="220" height="220"></canvas>
   <div id="prompt" class="hidden"></div>
-  <button id="padLockHint" class="hidden" type="button">SteamOS Desktop? Click here to lock mouse cursor · Esc unlocks</button>
   <div id="hint">click: move / attack · shift+click: attack in place · RMB: pulse · 1 nova · 2 dash · Q stim · I inventory · Alt: loot · E: interact · Z/C: rotate · M: map</div>
   <div id="bossbar" class="hidden"><div class="name"></div><div class="track"><div class="fill"></div></div></div>
   <div id="toasts"></div>
@@ -994,7 +993,7 @@
     </div>
     <div class="note" id="saveNote"></div>
     <div class="note" id="bootStatus" style="color:var(--acc);opacity:0.85;">warming GPU shaders…</div>
-    <div class="ver" id="buildVer">BUILD v0.9.25</div>
+    <div class="ver" id="buildVer">BUILD v0.9.26</div>
   </div>
 </div>
 
@@ -1085,7 +1084,7 @@
     <div class="opt-sep">Controller (Xbox / Nintendo Pro)</div>
     <div class="opt"><label>controller layout</label><select id="optPadStyle"><option value="auto">auto-detect</option><option value="xbox">Xbox (A/B/X/Y · LT/RT)</option><option value="nintendo">Nintendo Pro (B/A/Y/X · ZL/ZR)</option></select></div>
     <div class="opt"><label>lock system mouse for controller</label><input type="checkbox" id="optPadLock"></div>
-    <div class="opt"><label>ignore mouse in gameplay (SteamOS / co-op)</label><input type="checkbox" id="optPadIgnoreMouse"></div>
+    <div class="opt"><label>ignore mouse when controller connected (SteamOS)</label><input type="checkbox" id="optPadIgnoreMouse"></div>
     <div class="opt"><label>controller rumble</label><input type="checkbox" id="optRumble"></div>
     <div class="items" style="margin-top:16px"><button data-act="controls">Controls…</button><button data-act="back">Back</button></div>
   </div>
@@ -1198,6 +1197,7 @@
 
 <div id="tip" class="hidden"></div>
 <div id="itemPop" class="hidden"></div>
+<button id="padLockHint" class="hidden" type="button">Click here to lock mouse cursor for controller (stops fullscreen bar) · Esc unlocks</button>
 <div id="padLegend" class="hidden"></div>
 <div id="fade"></div>
 <div id="fatal"></div>

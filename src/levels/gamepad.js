@@ -8,7 +8,7 @@
 const DEAD = 0.17;
 const MAX_RAW_PADS = 8;
 const NINTENDO_RE = /nintendo|switch|pro controller|joy-?con|057e/i;
-const BOGUS_PAD_RE = /\b(mouse|keyboard|touchpad|trackpad|motion sensors?|imu|gyro|accelerometer|consumer control|system control|headset|audio)\b/i;
+const BOGUS_PAD_RE = /\b(mouse|keyboard|touchpad|trackpad|touchscreen|virtual pointer|pen|stylus|unifying|logi bolt|receiver|motion sensors?|imu|gyro|accelerometer|consumer control|system control|headset|audio)\b/i;
 const PAD_BIND_STORE = 'shape.descent.padbinds.v1';
 
 export function isRealGamepad(gp) {
@@ -877,6 +877,28 @@ export function createGamepad(hooks) {
     return slots.filter((s) => s.connected && s.diag).map((s) => s.diag);
   }
 
+  function ignoredSlots() {
+    const list = rawPads();
+    const out = [];
+    for (let si = 0; si < MAX_RAW_PADS; si++) {
+      const gp = list[si];
+      if (!gp || !gp.connected || isRealGamepad(gp)) continue;
+      out.push({
+        slot: si,
+        id: gp.id || '(unknown HID)',
+        nButtons: (gp.buttons && gp.buttons.length) || 0,
+        nAxes: (gp.axes && gp.axes.length) || 0,
+      });
+    }
+    return out;
+  }
+
+  function displayNumber(slot) {
+    const conn = slots.filter((s) => s.connected).map((s) => s.slot);
+    const idx = conn.indexOf(slot);
+    return idx >= 0 ? idx + 1 : (slot + 1);
+  }
+
   return {
     poll,
     pollAll,
@@ -890,6 +912,8 @@ export function createGamepad(hooks) {
     cancelCapture,
     isCapturing: () => !!capture,
     diagnostics,
+    ignoredSlots,
+    displayNumber,
     isActive: anyActive,
     isConnected: anyConnected,
     connectedSlots: () => slots.filter((s) => s.connected).map((s) => s.slot),
