@@ -48,10 +48,16 @@
   .cur-ptabs button.on { border-color: var(--pc); background: #122238; color: #fff; box-shadow: 0 0 10px color-mix(in srgb, var(--pc) 35%, transparent); }
   #curPreview { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; background: radial-gradient(circle, #181428, #06080f); border: 1px solid #24344a; border-radius: 4px; flex-shrink: 0; }
   #keys-menu .box { max-height: 90vh; display: flex; flex-direction: column; padding: 16px 22px; }
-  #keyList { flex: 1 1 auto; min-height: 120px; max-height: 38vh; overflow-y: auto; padding-right: 6px; min-width: 460px; }
+  #keyList { flex: 1 1 auto; min-height: 160px; max-height: 44vh; overflow-y: auto; padding-right: 6px; min-width: 480px; }
   .ctrl-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
   .ctrl-tabs button { flex: 1; padding: 6px 10px; font-size: calc(12px * var(--ts)); letter-spacing: 0.1em; }
   .ctrl-tabs button.on { border-color: var(--acc); background: #10243a; color: #fff; box-shadow: 0 0 10px rgba(5,217,232,0.3); }
+  .ctrl-pbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; padding: 6px 8px; background: #070d17; border: 1px solid #1d2a3a; border-radius: 4px; }
+  .ctrl-pbar .cur-ptabs { flex-wrap: wrap; }
+  .ctrl-pbar-opts { display: flex; align-items: center; gap: 6px; font-size: calc(11.5px * var(--ts)); color: var(--dim); }
+  .ctrl-pbar-opts select { background: #0a0f18; color: var(--fg); border: 1px solid #24344a; font: inherit; padding: 3px 6px; }
+  .ctrl-pbar-opts button { padding: 3px 8px; font-size: calc(11px * var(--ts)); }
+  #padDiag .diag-active { border-left: 2px solid var(--acc); padding-left: 6px; margin: 2px 0; }
   #padDiag { background: #070c14; border: 1px solid #1d2a3a; border-left: 3px solid var(--acc); padding: 7px 10px; margin-bottom: 10px; font-size: calc(11px * var(--ts)); color: var(--dim); line-height: 1.45; }
   #padDiag b { color: var(--acc); font-weight: normal; }
   #padDiag .live { color: #39ff8a; }
@@ -1028,7 +1034,7 @@
     </div>
     <div class="note" id="saveNote"></div>
     <div class="note" id="bootStatus" style="color:var(--acc);opacity:0.85;">warming GPU shaders…</div>
-    <div class="ver" id="buildVer">BUILD v0.9.27</div>
+    <div class="ver" id="buildVer">BUILD v0.9.28</div>
   </div>
 </div>
 
@@ -1130,14 +1136,31 @@
     <h2>CONTROLS</h2>
     <div class="ctrl-tabs">
       <button type="button" id="tabCtrlKbm" data-act="ctrl-kbm">Keyboard &amp; Mouse</button>
-      <button type="button" id="tabCtrlPad" data-act="ctrl-pad">Controller</button>
+      <button type="button" id="tabCtrlPad" data-act="ctrl-pad">Controller (P1–P4)</button>
+    </div>
+    <div id="ctrlPadPlayerWrap" class="ctrl-pbar hidden">
+      <div class="cur-ptabs" id="ctrlPadPlayer">
+        <button type="button" data-p="0" style="--pc:#05d9e8" class="on">P1</button>
+        <button type="button" data-p="1" style="--pc:#ff2a6d">P2</button>
+        <button type="button" data-p="2" style="--pc:#39ff14">P3</button>
+        <button type="button" data-p="3" style="--pc:#ffe600">P4</button>
+      </div>
+      <div class="ctrl-pbar-opts">
+        <label for="ctrlPadLayout">layout</label>
+        <select id="ctrlPadLayout">
+          <option value="auto">auto-detect</option>
+          <option value="xbox">Xbox (A/B/X/Y)</option>
+          <option value="nintendo">Nintendo Pro (B/A/Y/X)</option>
+        </select>
+        <button type="button" id="btnCopyP1Binds" data-act="pad-copy-p1" class="hidden">Copy from P1</button>
+      </div>
     </div>
     <div id="padDiag" class="hidden"></div>
     <div class="sub" id="ctrlSub">Click a slot, then press a key or mouse button. Backspace clears it, Esc cancels.</div>
     <div id="keyList"></div>
-    <div class="items" style="margin-top:14px">
+    <div class="items row" style="margin-top:10px;flex-wrap:wrap">
       <button data-act="pad-recal" id="btnPadRecal" class="hidden">Recalibrate sticks &amp; triggers</button>
-      <button data-act="keys-reset">Reset to defaults</button>
+      <button data-act="keys-reset" id="btnKeysReset">Reset to defaults</button>
       <button data-act="back">Back</button>
     </div>
   </div>
@@ -1176,7 +1199,7 @@
     <div class="opt-sep">Per-Player Input Assignment</div>
     <div id="coopInputs" class="coop-inputs"></div>
     <div class="note" id="coopPadNote"></div>
-    <div class="items row" style="margin-top:14px"><button data-act="coop-add" id="btnCoopAdd">+ Add player (pick class)</button><button data-act="back">Back</button></div>
+    <div class="items row" style="margin-top:14px"><button data-act="coop-add" id="btnCoopAdd">+ Add player (pick class)</button><button data-act="controls">Per-Player Controls…</button><button data-act="back">Back</button></div>
   </div>
 </div>
 
@@ -1196,7 +1219,7 @@
     </div>
     <div id="classLobbyBar"></div>
     <div id="classList"></div>
-    <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="back" id="btnClassBack">Back</button></div>
+    <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="controls">Controls…</button><button data-act="back" id="btnClassBack">Back</button></div>
   </div>
 </div>
 

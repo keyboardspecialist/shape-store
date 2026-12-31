@@ -10,6 +10,7 @@ const MAX_RAW_PADS = 8;
 const NINTENDO_RE = /nintendo|switch|pro controller|joy-?con|057e/i;
 const BOGUS_PAD_RE = /\b(mouse|keyboard|touchpad|trackpad|touchscreen|virtual pointer|pen|stylus|unifying|logi bolt|receiver|motion sensors?|imu|gyro|accelerometer|consumer control|system control|headset|audio)\b/i;
 const PAD_BIND_STORE = 'shape.descent.padbinds.v1';
+const PAD_BIND_STORE_V2 = 'shape.descent.padbinds.v2';
 
 export function isRealGamepad(gp) {
   if (!gp || !gp.connected) return false;
@@ -62,6 +63,33 @@ export function loadPadBinds() {
 
 export function savePadBinds(b) {
   try { localStorage.setItem(PAD_BIND_STORE, JSON.stringify(b)); } catch (_) { /* ignore */ }
+}
+
+export function loadAllPadBinds(count = 4) {
+  const out = Array.from({ length: count }, () => defaultPadBinds());
+  try {
+    const rawV2 = JSON.parse(localStorage.getItem(PAD_BIND_STORE_V2) || 'null');
+    if (Array.isArray(rawV2) && rawV2.length) {
+      for (let pi = 0; pi < count; pi++) {
+        const src = rawV2[pi];
+        if (!src || typeof src !== 'object') continue;
+        for (const a of PAD_ACTIONS) {
+          if (Array.isArray(src[a.id])) out[pi][a.id] = [String(src[a.id][0] || ''), String(src[a.id][1] || '')];
+        }
+      }
+      return out;
+    }
+  } catch (_) { /* ignore */ }
+  // Migrate legacy single-player v1 bindings into P1 cleanly
+  out[0] = loadPadBinds();
+  return out;
+}
+
+export function saveAllPadBinds(all) {
+  try {
+    localStorage.setItem(PAD_BIND_STORE_V2, JSON.stringify(all));
+    if (Array.isArray(all) && all[0]) localStorage.setItem(PAD_BIND_STORE, JSON.stringify(all[0]));
+  } catch (_) { /* ignore */ }
 }
 
 export function assignPadBind(b, id, slot, tok) {
@@ -212,6 +240,8 @@ export function createGamepad(hooks) {
     lastInputMs: 0,
     lastRsMs: 0,
     lastBtnMs: 0,
+    lastRumbleMs: 0,
+    lastRumbleMag: 0,
     menuExitLock: 0,
     prevInMenu: false,
     navRepeatT: 0,
@@ -226,13 +256,19 @@ export function createGamepad(hooks) {
     return navigator.getGamepads() || [];
   }
 
-  function currentBinds() {
-    return (hooks.getBinds && hooks.getBinds()) || defaultPadBinds();
+  function currentBinds(slot = 0) {
+    return (hooks.getBinds && hooks.getBinds(slot)) || defaultPadBinds();
   }
 
   function rumble(strong = 0.4, weak = 0.3, duration = 120, padSlot = 0) {
     const s = slots[padSlot];
     if (!s || !s.connected || !s.active || (hooks.rumbleEnabled && !hooks.rumbleEnabled())) return;
+    // Per-pad BT-safe rate limit (prevents flooding Bluetooth HCI TX queues in multi-pad co-op)
+    const nowMs = performance.now();
+    const mag = Math.max(strong, weak);
+    if ((nowMs - s.lastRumbleMs) < 110 && mag <= s.lastRumbleMag + 0.15) return;
+    s.lastRumbleMs = nowMs;
+    s.lastRumbleMag = mag;
     const list = rawPads();
     const gp = list[padSlot];
     const act = gp && gp.vibrationActuator;
@@ -380,15 +416,17 @@ export function createGamepad(hooks) {
     }
   }
 
-  function pollAll(dt, inMenuOrFn, stylePref) {
+  function pollAll(dt, inMenuOrFn, stylePrefOrFn) {
     const list = rawPads();
     const wasAnyActive = anyActive();
-    const binds = currentBinds();
     const isMenuFn = typeof inMenuOrFn === 'function';
+    const isStyleFn = typeof stylePrefOrFn === 'function';
     let globalMenuOpened = false;
 
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
+      const binds = currentBinds(si);
+      const stylePref = isStyleFn ? stylePrefOrFn(si) : stylePrefOrFn;
       const gp = isRealGamepad(list[si]) ? list[si] : null;
       if (!gp) {
         if (s.connected) {
@@ -567,31 +605,34 @@ export function createGamepad(hooks) {
 
       // ---- Controller binding capture mode (Options -> Controls -> Controller)
       if (capture) {
+        const filterOk = capture.filterSlot < 0 || !slots[capture.filterSlot] || !slots[capture.filterSlot].connected || capture.filterSlot === si;
         let anyDown = false;
         for (let i = 0; i < 18; i++) if (cur[i]) anyDown = true;
-        if (!capture.armed) {
-          if (!anyDown) capture.armed = true;
-        } else {
-          let capturedTok = null;
-          // 1) Any newly pressed logical button
-          for (let i = 0; i < 18; i++) {
-            if (cur[i] === 1 && s.prev[i] === 0) { capturedTok = `btn:${i}`; s.swallow[i] = 1; break; }
-          }
-          // 2) Fallback: any non-stick trigger axis pulled past threshold
-          if (!capturedTok) {
-            const stickAxes = new Set([0, 1, rsXIdx, rsYIdx]);
-            for (let ai = 0; ai < nAxes; ai++) {
-              if (stickAxes.has(ai)) continue;
-              if (axisAct[ai * 2] === 1 && s.axisPrevAct[ai * 2] === 0) { capturedTok = `axis+:${ai}`; break; }
-              if (axisAct[ai * 2 + 1] === 1 && s.axisPrevAct[ai * 2 + 1] === 0) { capturedTok = `axis-:${ai}`; break; }
+        if (filterOk) {
+          if (!capture.armed) {
+            if (!anyDown) capture.armed = true;
+          } else {
+            let capturedTok = null;
+            // 1) Any newly pressed logical button
+            for (let i = 0; i < 18; i++) {
+              if (cur[i] === 1 && s.prev[i] === 0) { capturedTok = `btn:${i}`; s.swallow[i] = 1; break; }
             }
-          }
-          if (capturedTok) {
-            const cb = capture.cb;
-            capture = null;
-            s.menuExitLock = 0.25;
-            for (let i = 0; i < 20; i++) s.swallow[i] = 1;
-            cb(capturedTok, si);
+            // 2) Fallback: any non-stick trigger axis pulled past threshold
+            if (!capturedTok) {
+              const stickAxes = new Set([0, 1, rsXIdx, rsYIdx]);
+              for (let ai = 0; ai < nAxes; ai++) {
+                if (stickAxes.has(ai)) continue;
+                if (axisAct[ai * 2] === 1 && s.axisPrevAct[ai * 2] === 0) { capturedTok = `axis+:${ai}`; break; }
+                if (axisAct[ai * 2 + 1] === 1 && s.axisPrevAct[ai * 2 + 1] === 0) { capturedTok = `axis-:${ai}`; break; }
+              }
+            }
+            if (capturedTok) {
+              const cb = capture.cb;
+              capture = null;
+              s.menuExitLock = 0.25;
+              for (let i = 0; i < 20; i++) s.swallow[i] = 1;
+              cb(capturedTok, si);
+            }
           }
         }
         for (let i = 0; i < 20; i++) s.prev[i] = cur[i];
@@ -868,8 +909,8 @@ export function createGamepad(hooks) {
     for (let i = 0; i < 20; i++) s.swallow[i] = 1;
   }
 
-  function startCapture(cb) {
-    capture = { cb, armed: false };
+  function startCapture(cb, filterSlot = -1) {
+    capture = { cb, armed: false, filterSlot };
   }
 
   function cancelCapture() {
