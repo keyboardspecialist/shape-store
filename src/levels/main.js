@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.21';
+const BUILD_VERSION = 'v0.9.22';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -2162,8 +2162,8 @@ function releasePointerLock() {
 }
 function syncPadLockHint() {
   if (!padLockHintEl) return;
-  const p0Active = player.padSlot >= 0 && padState && padState.active && !personalMenus[0];
-  const show = p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && isGameplayMode();
+  const anyPadActive = !!(gamepad && gamepad.isActive());
+  const show = anyPadActive && game.coopInputs[0] !== 'kbm' && opts.padLock !== false && !isPointerLocked() && !game.menu && isGameplayMode();
   if (show !== prevPadLockShow) {
     prevPadLockShow = show;
     padLockHintEl.classList.toggle('hidden', !show);
@@ -2215,16 +2215,16 @@ function syncOptions() {
 }
 const syncOptionsUi = syncOptions;
 function bindMenus() {
-  const p0PadConnected = () => player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).connected && !personalMenus[0];
+  const p0PadActive = () => player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   const act = {
-    continue: () => { if (!save) return; if (p0PadConnected()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
+    continue: () => { if (!save) return; if (p0PadActive()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
     new: () => { game.pickMode = 'descent'; if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
     arcade: () => { game.pickMode = 'arcade'; openClassSelect(); },
     royale: () => { game.pickMode = 'royale'; openClassSelect(); },
     'class-go': () => {
       const classes = game.coopClasses.slice(0, game.coopCount);
-      if (p0PadConnected()) tryLockPointer();
+      if (p0PadActive()) tryLockPointer();
       if (game.pickMode === 'arcade') {
         startArcade(classes);
       } else if (game.pickMode === 'royale') {
@@ -2719,9 +2719,11 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (game.menu || personalMenus[0]) return;
-  if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
-    const recentPad = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
-    if (isPointerLocked() || recentPad) { e.preventDefault(); return; }
+  const p0ActiveClick = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active;
+  const guardSteamMouse = !p1PreferKbm && game.coopInputs[0] !== 'kbm';
+  if (e.pointerType === 'mouse' && gamepad && (isPointerLocked() || ((p0ActiveClick || guardSteamMouse) && gamepad.isSyntheticMouseEvent('click')))) {
+    e.preventDefault();
+    return;
   }
   hover.x = e.clientX; hover.y = e.clientY;
   pickHover();
@@ -2769,43 +2771,51 @@ canvas.addEventListener('pointermove', (e) => {
       return;
     }
   }
-  if (e.pointerType === 'mouse') lastKbmTime = performance.now();
-  if (e.pointerType === 'mouse' && gamepad && player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active) {
-    // While pointer-locked or actively using sticks/buttons (e.g. SteamOS desktop right-stick mouse emulation),
-    // ignore OS mouse movement deltas so we never drop out of controller mode or revert skill bar icons!
-    const recentPad = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
-    if (isPointerLocked() || recentPad) return;
-    if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
-    if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 10) return;
-    // Only deactivate P1's controller; never interrupt P2-P4 controllers!
-    p1PreferKbm = true;
-    gamepad.setInactive(player.padSlot);
+  if (e.pointerType === 'mouse') {
+    const p0Active = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
+    const guardSteamMouse = p0Active || (!p1PreferKbm && game.coopInputs[0] !== 'kbm');
+    // Absorb SteamOS Desktop Mode right-stick mouse emulation from ANY connected controller (P1 or P2-P4!)
+    // BEFORE updating lastKbmTime or hover, while still allowing simultaneous P1-KB+M + P2-Pad co-op when P1 chose KB+M.
+    if (isPointerLocked() || (guardSteamMouse && gamepad && gamepad.isSyntheticMouseEvent('move'))) return;
+    if (p0Active) {
+      const recentP0 = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 450;
+      if (recentP0) return;
+      if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
+      if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 18) return;
+      // Deliberate real mouse movement -> cleanly switch P1 to KB+M without interrupting P2-P4 controllers!
+      p1PreferKbm = true;
+      gamepad.setInactive(player.padSlot);
+      document.body.classList.remove('pad-active');
+      refreshKeyHints();
+    }
+    lastKbmTime = performance.now();
   }
   lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
   hover.x = e.clientX; hover.y = e.clientY; if (mouse) { mouse.x = e.clientX; mouse.y = e.clientY; }
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
+  // Explicit click on the SteamOS pointer-lock pill
+  if (e.target === $('#padLockHint')) return;
   const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
-  const recentPad = p0Active && (performance.now() - gamepad.lastInputTime(player.padSlot)) < 1500;
-  if (p0Active && !game.menu && (isPointerLocked() || recentPad)) {
-    // Absorb synthetic SteamOS desktop-mode mouse clicks while using controller so they never trigger mouse0/mouse2 skills!
+  const guardSteamMouse = p0Active || (!p1PreferKbm && game.coopInputs[0] !== 'kbm');
+  // Absorb synthetic SteamOS desktop-mode mouse clicks from ANY connected controller (P1 or P2-P4!)
+  if (!game.menu && (isPointerLocked() || (guardSteamMouse && gamepad.isSyntheticMouseEvent('click')))) {
     e.preventDefault(); e.stopPropagation();
-    if (!isPointerLocked() && opts.padLock !== false && (e.target === canvas || e.target === $('#padLockHint'))) tryLockPointer();
     return;
   }
   lastKbmTime = performance.now();
-  if (p0Active && opts.padLock !== false && !isPointerLocked() && !game.menu && (e.target === canvas || e.target === $('#padLockHint'))) {
-    // First click while P1 is using controller locks the system mouse instead of kicking out of controller mode
-    e.preventDefault(); e.stopPropagation();
-    tryLockPointer();
-    return;
-  }
   if (p0Active) {
+    // Genuine human mouse click -> cleanly switch P1 to KB+M and let the click work immediately!
     releasePointerLock();
     lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
     p1PreferKbm = true;
     gamepad.setInactive(player.padSlot);
+    document.body.classList.remove('pad-active');
+    clearPadFocus();
+    syncPadLockHint();
+    syncPadMenuLegend();
+    refreshKeyHints();
   }
 }, true);
 const endPointer = (e) => {
@@ -3394,19 +3404,59 @@ const gamepad = createGamepad({
     }
     // Independent per-player side-by-side windows allow every player to control their own window simultaneously
     if (game.menu === 'inventory-menu' || game.menu === 'vendor-menu') return true;
-    // Shared menus are strictly owned by P1 or whomever initiated the menu (prevents fighting over buttons!)
+    // Shared menus: allow active menu owner, OR seamlessly hand ownership to any connected pad
+    // if the current owner has been idle (>1.2s) — essential on SteamOS when slot 0 is the idle Deck!
     const owner = resolveMenuOwnerPad();
-    return owner < 0 || padSlot === owner;
+    if (owner < 0 || padSlot === owner) return true;
+    const ownerIdle = !gamepad.getSlot(owner).connected || (performance.now() - gamepad.lastInputTime(owner)) > 1200;
+    if (ownerIdle) {
+      game.menuOwnerPad = padSlot;
+      if (players.length === 1 && game.coopInputs[0] !== 'kbm' && playerIdxForPad(padSlot) < 0) {
+        assignPadToPlayer(0, padSlot);
+      }
+      syncPadMenuLegend();
+      return true;
+    }
+    return false;
+  },
+  onSlotActive: (slot, on) => {
+    const isP0 = slot === player.padSlot;
+    if (on) {
+      audio.unlock();
+      if (isP0 && !personalMenus[0]) {
+        p1PreferKbm = false;
+        mouse = null; player.target = null; attackHeld.on = false;
+        keys.delete('mouse0'); keys.delete('mouse2');
+        lastRealMouse.x = -1; lastRealMouse.y = -1;
+        document.body.classList.add('pad-active');
+        if (game.menu) focusDefaultMenuEl();
+      }
+    } else if (isP0) {
+      document.body.classList.remove('pad-active');
+    }
+    syncPadLockHint();
+    syncPadMenuLegend();
+    refreshKeyHints();
   },
   onUnboundMove: (padSlot, info) => {
     if (!isGameplayMode() || game.menu || busy) return;
-    // 1. If P1 has no controller yet and isn't locked to KB+M only, moving/pressing claims this pad for P1 first!
-    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm') {
+    // 1. In solo play, if P1 has no pad OR P1's bound pad has been idle (>2.5s, e.g. docked Steam Deck on slot 0),
+    //    moving a stick on a secondary controller seamlessly takes over P1!
+    const p1Idle = players.length === 1 && game.coopInputs[0] !== 'kbm' && (
+      player.padSlot < 0 ||
+      gamepad.lastInputTime(player.padSlot) === 0 ||
+      (performance.now() - gamepad.lastInputTime(player.padSlot)) > 2500
+    );
+    if (p1Idle) {
+      const switched = player.padSlot >= 0 && player.padSlot !== padSlot;
       assignPadToPlayer(0, padSlot);
+      mouse = null; player.target = null; attackHeld.on = false;
+      keys.delete('mouse0'); keys.delete('mouse2');
+      lastRealMouse.x = -1; lastRealMouse.y = -1;
       document.body.classList.add('pad-active');
-      if (!game.menu && !personalMenus[0]) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
+      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padSlot + 1}`, '#05d9e8');
       return;
     }
     // 2. Otherwise, if an already-added co-op player (P2-P4) is waiting for a controller, claim this pad for them!
@@ -3418,13 +3468,22 @@ const gamepad = createGamepad({
   },
   onUnboundPress: (padSlot, info, btnKind) => {
     if (!isGameplayMode() || game.menu || busy) return false;
-    const kbmActive = (performance.now() - lastKbmTime) < 6000;
-    if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && !(btnKind === 'start' && kbmActive)) {
+    const kbmActive = (performance.now() - lastKbmTime) < 3500;
+    const p1Idle = players.length === 1 && game.coopInputs[0] !== 'kbm' && (
+      player.padSlot < 0 ||
+      gamepad.lastInputTime(player.padSlot) === 0 ||
+      (performance.now() - gamepad.lastInputTime(player.padSlot)) > 2500
+    );
+    if (p1Idle && !(btnKind === 'start' && kbmActive)) {
+      const switched = player.padSlot >= 0 && player.padSlot !== padSlot;
       assignPadToPlayer(0, padSlot);
+      mouse = null; player.target = null; attackHeld.on = false;
+      keys.delete('mouse0'); keys.delete('mouse2');
+      lastRealMouse.x = -1; lastRealMouse.y = -1;
       document.body.classList.add('pad-active');
-      if (!game.menu && !personalMenus[0]) tryLockPointer();
       syncPadLockHint();
       refreshKeyHints();
+      if (switched) toast(`Switched P1 to ${info.labels.name} Pad #${padSlot + 1}`, '#05d9e8');
       return false;
     }
     const waiting = players.find((p, i) => i > 0 && p.padSlot < 0 && game.coopInputs[i] !== 'none');
@@ -3501,8 +3560,7 @@ const gamepad = createGamepad({
     document.body.classList.toggle('pad-active', p0UsesPad && !personalMenus[0]);
     if (on) {
       lastRealMouse.x = -1; lastRealMouse.y = -1;
-      if (!game.menu && p0UsesPad && !personalMenus[0]) tryLockPointer();
-      else if (game.menu) focusDefaultMenuEl();
+      if (game.menu) focusDefaultMenuEl();
     } else {
       clearPadFocus();
       releasePointerLock();
@@ -3646,12 +3704,25 @@ function updatePadAimFor(pl, ps, dt) {
   }
 }
 
-window.addEventListener('keydown', () => {
+const NON_KBM_SWITCH_KEYS = new Set([
+  'Escape', 'Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'NumLock', 'ScrollLock',
+  'ContextMenu', 'OS', 'Unidentified',
+  'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+  'AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute', 'MediaPlayPause', 'MediaTrackNext', 'MediaTrackPrevious',
+]);
+window.addEventListener('keydown', (e) => {
+  if (NON_KBM_SWITCH_KEYS.has(e.key)) return;
   lastKbmTime = performance.now();
   p1PreferKbm = true;
   const p0Slot = padSlotForPlayer(0);
-  if (p0Slot >= 0 && gamepad.getSlot(p0Slot).active) gamepad.setInactive(p0Slot);
-  else refreshKeyHints();
+  if (p0Slot >= 0 && gamepad.getSlot(p0Slot).active) {
+    releasePointerLock();
+    gamepad.setInactive(p0Slot);
+    document.body.classList.remove('pad-active');
+    clearPadFocus();
+  } else {
+    refreshKeyHints();
+  }
 }, true);
 
 function useSkill(id, auto) { useSkillFor(player, id, auto, padStateForPlayer(0)); }

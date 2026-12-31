@@ -704,7 +704,16 @@ function endStroke() {
   state.stroke = null;
 }
 
+let lastCityMouse = { x: -1, y: -1 };
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && cityPad.isSyntheticMouseEvent('click')) {
+    e.preventDefault();
+    return;
+  }
+  if (e.pointerType === 'mouse' && cityPad.isActive()) {
+    lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY;
+    cityPad.setInactive();
+  }
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
   drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
   if (isBrush() && e.button === 0) startStroke(e);
@@ -720,8 +729,16 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerType === 'mouse' && cityPad.isActive() && (performance.now() - cityPad.lastInputTime()) < 1200) return;
-  if (e.pointerType === 'mouse' && cityPad.isActive()) cityPad.setInactive();
+  if (e.pointerType === 'mouse') {
+    if (cityPad.isSyntheticMouseEvent('move')) return;
+    if (cityPad.isActive()) {
+      if ((performance.now() - cityPad.lastInputTime()) < 450) return;
+      if (lastCityMouse.x < 0) { lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY; return; }
+      if (Math.hypot(e.clientX - lastCityMouse.x, e.clientY - lastCityMouse.y) < 18) return;
+      cityPad.setInactive();
+    }
+    lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY;
+  }
   const ray = rayFromScreen(e.clientX, e.clientY);
   state.hover = groundHit(ray);
   state.mouse = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
@@ -1376,14 +1393,14 @@ function packCityVolBeams(tSec) {
       const spd = 0.22 + (i % 3) * 0.09;
       const az = tSec * spd + i * 1.37;
       const tilt = 0.36 + 0.16 * Math.sin(tSec * (0.31 + i * 0.05) + i);
-      const len = 95.0;
+      const len = 135.0;
       const dx = Math.sin(az) * Math.sin(tilt) * len;
       const dy = Math.cos(tilt) * len;
       const dz = Math.cos(az) * Math.sin(tilt) * len;
       const col = SEARCHLIGHT_COLS[i % SEARCHLIGHT_COLS.length];
-      const pwr = 0.58;
-      push(lot.x, topY, lot.z, 0.52, lot.x + dx, topY + dy, lot.z + dz, 4.8,
-        col[0] * pwr, col[1] * pwr, col[2] * pwr, 0.85);
+      const pwr = 0.28;
+      push(lot.x, topY, lot.z, 0.55, lot.x + dx, topY + dy, lot.z + dz, 6.2,
+        col[0] * pwr, col[1] * pwr, col[2] * pwr, 0.75);
     }
   }
   // 3. Nearest flying spinner volumetric headlight cones
@@ -1430,7 +1447,11 @@ let skyTrafficCtrl = null;
 let padLifeLast = null;
 const cityPad = createCityGamepad({
   onConnect: (info) => {
-    flash(`${info.labels.name} controller connected`);
+    flash(`${info.labels.name} Pad #${(info.slot ?? 0) + 1} connected`);
+    updatePadHelp();
+  },
+  onSwitch: (info) => {
+    flash(`Switched to ${info.labels.name} Pad #${(info.slot ?? 0) + 1}`);
     updatePadHelp();
   },
   onDisconnect: () => {
@@ -1439,9 +1460,15 @@ const cityPad = createCityGamepad({
   },
   onActiveChange: (on) => {
     document.body.classList.toggle('pad-active', on);
+    if (on) { lastCityMouse.x = -1; lastCityMouse.y = -1; drag = null; }
     updatePadHelp();
   },
 });
+window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+  if (['Escape', 'Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'OS', 'Unidentified'].includes(e.key) || /^F\d+$/.test(e.key)) return;
+  if (cityPad.isActive()) cityPad.setInactive();
+}, true);
 function updatePadHelp() {
   const el = $('#help');
   if (!el) return;

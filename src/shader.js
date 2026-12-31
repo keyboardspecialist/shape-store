@@ -4686,8 +4686,11 @@ fn r3vScatterF0(x: f32, d: f32, R: f32) -> f32 {
   return asinh(x / max(d, 1e-4)) - xr * poly;
 }
 
-// R3V Ray-Ray Analytical Volumetric Beams: exact Gaussian cylinder/cone erf core +
-// deterministic (1/h - K(h)) fog single-scatter halo, depth-clipped to primaryT.
+// R3V Ray-Ray Analytical Volumetric Beams:
+//   - Exact ray-vs-beam-cylinder/slab interval [tMin, tMax] clipped to [0, primaryT] (zero grazing/zenith arcing!)
+//   - Cylindrical beams (lasers/weapons): exact Moroz R3V Gaussian erf core + (1/h - K(h)) arsinh scatter
+//   - Conical beams (searchlights/headlights/floodlights): Simpson's 3/8 integral over exact ray-cone span
+//     with smooth inverse-square axial fade reaching zero cleanly before the far end (no hard endcaps!).
 fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
   let vbMeta = dynBuf[VBEAM_META_V4];
   let nBeams = u32(max(vbMeta.x, 0.0));
@@ -4705,68 +4708,170 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     let ab = b1.xyz - b0.xyz;
     let L = length(ab);
     if (L < 0.05) { continue; }
-    let wMax = max(b0.w, b1.w);
-    let R = max(wMax * 5.2, b2.w * 4.2);
+    let w0 = max(b0.w, 0.02);
+    let w1 = max(b1.w, 0.02);
+    let wMax = max(w0, w1);
+    let isCone = w1 > w0 * 1.08;
+    let R = select(max(wMax * 4.8, b2.w * 3.8), max(wMax * 2.8, b2.w * 3.2), isCone);
 
     // Quick bounding-sphere cull around beam midpoint
     let mid = 0.5 * (b0.xyz + b1.xyz);
     let oc = ro - mid;
     let bm = dot(oc, rd);
     let boundR = 0.5 * L + R;
-    let tSphere = -bm;
-    if (tSphere + boundR < 0.0 || tSphere - boundR > primaryT) { continue; }
-    let h2 = dot(oc, oc) - bm * bm;
-    if (h2 > boundR * boundR) { continue; }
+    if (-bm + boundR < 0.0 || -bm - boundR > primaryT) { continue; }
+    if (dot(oc, oc) - bm * bm > boundR * boundR) { continue; }
 
+    // Decompose ray into axial coordinate u(t) = u0 + ud*t and perpendicular vector pPerp(t) = p0 + dp*t
     let uDir = ab / L;
-    let co = dot(rd, uDir);
-    let sin2 = max(1.0 - co * co, 1e-4);
-    let sinA = sqrt(sin2);
     let wVec = ro - b0.xyz;
-    let b = dot(rd, wVec);
-    let c = dot(uDir, wVec);
-    let uClose = (c - co * b) / sin2;
-    let uCl = clamp(uClose, 0.0, L);
-    let pb = b0.xyz + uDir * uCl;
-    let tCl = clamp(dot(pb - ro, rd), 0.0, primaryT);
-    let pr = ro + rd * tCl;
-    let d = length(pr - pb);
-    if (d > R) { continue; }
+    let u0 = dot(wVec, uDir);
+    let ud = dot(rd, uDir);
+    let p0 = wVec - uDir * u0;
+    let dp = rd - uDir * ud;
 
-    let uFrac = uCl / L;
-    let w = max(mix(b0.w, b1.w, uFrac), 0.02);
-    // Smooth finite-segment taper near beam endpoints so cones/lasers end cleanly
-    let segFade = smoothstep(-w * 1.4, w * 0.45, uClose) * smoothstep(L + w * 1.4, L - w * 0.45, uClose);
-    if (segFade <= 0.001) { continue; }
+    // 1. Exact axial slab intersection: u(t) in [0, L]
+    var tMin = 0.05;
+    var tMax = primaryT;
+    if (abs(ud) > 1e-5) {
+      let invUd = 1.0 / ud;
+      let ta = -u0 * invUd;
+      let tb = (L - u0) * invUd;
+      tMin = max(tMin, min(ta, tb));
+      tMax = min(tMax, max(ta, tb));
+    } else if (u0 < 0.0 || u0 > L) {
+      continue;
+    }
+    if (tMax <= tMin) { continue; }
 
-    // Clip ray integration interval to [0, primaryT] so beams NEVER shine through walls in front of them
-    let x0 = (0.0 - tCl) * sinA;
-    let x1 = (primaryT - tCl) * sinA;
-    let invSqrt2W = 0.70710678 / w;
-    let erfSpan = 0.5 * (erfApprox(x1 * invSqrt2W) - erfApprox(x0 * invSqrt2W));
-    let core = exp(-0.5 * (d * d) / (w * w)) * (0.39894228 / (w * max(sinA, 0.24))) * max(erfSpan, 0.0);
+    if (!isCone) {
+      // 2a. Exact radial outer-cylinder intersection: |p0 + dp*t| <= R
+      let qa = dot(dp, dp);
+      let qb = dot(p0, dp);
+      let qc = dot(p0, p0) - R * R;
+      if (qa > 1e-6) {
+        let disc = qb * qb - qa * qc;
+        if (disc <= 0.0) { continue; }
+        let sq = sqrt(disc);
+        let invQa = 1.0 / qa;
+        tMin = max(tMin, (-qb - sq) * invQa);
+        tMax = min(tMax, (-qb + sq) * invQa);
+      } else if (qc >= 0.0) {
+        continue;
+      }
+      if (tMax <= tMin) { continue; }
 
-    // R3V analytical single-scattered fog halo around the beam: int (1/h - K(h)) dx
-    var scatter = 0.0;
-    if (b2.w > 0.01) {
-      let dEff = sqrt(d * d + w * w);
-      if (dEff < R * 0.995) {
-        let xMax = sqrt(max(R * R - dEff * dEff, 0.0));
-        let sx0 = clamp(x0, -xMax, xMax);
-        let sx1 = clamp(x1, -xMax, xMax);
-        if (sx1 > sx0) {
-          scatter = max(r3vScatterF0(sx1, dEff, R) - r3vScatterF0(sx0, dEff, R), 0.0) / max(sinA, 0.28);
+      // Cylindrical laser / weapon beam: exact Moroz R3V Gaussian erf core + (1/h - K(h)) arsinh scatter
+      let sinA = sqrt(max(qa, 1e-5));
+      let tClose = clamp(-qb / max(qa, 1e-6), tMin, tMax);
+      let perpVec = p0 + dp * tClose;
+      let d = length(perpVec);
+      let w = 0.5 * (w0 + w1);
+      let x0 = (tMin - tClose) * sinA;
+      let x1 = (tMax - tClose) * sinA;
+      let invSqrt2W = 0.70710678 / w;
+      let erfSpan = 0.5 * (erfApprox(x1 * invSqrt2W) - erfApprox(x0 * invSqrt2W));
+      let core = exp(-0.5 * (d * d) / (w * w)) * (0.39894228 / (w * max(sinA, 0.25))) * max(erfSpan, 0.0);
+
+      var scatter = 0.0;
+      if (b2.w > 0.01) {
+        let dEff = sqrt(d * d + w * w);
+        if (dEff < R * 0.995) {
+          let xMax = sqrt(max(R * R - dEff * dEff, 0.0));
+          let sx0 = clamp(x0, -xMax, xMax);
+          let sx1 = clamp(x1, -xMax, xMax);
+          if (sx1 > sx0) {
+            scatter = max(r3vScatterF0(sx1, dEff, R) - r3vScatterF0(sx0, dEff, R), 0.0) / max(sinA, 0.28);
+          }
         }
       }
-    }
+      let pMid = ro + rd * tClose;
+      let fogTrans = exp(-tClose * fd);
+      let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pMid.xz).y), isLvl);
+      total += b2.rgb * ((core + scatter * b2.w * 0.14) * fogTrans * fowVis);
+    } else {
+      // 2b. Strictly positive-definite bounding cylinder (qa = dot(dp, dp) >= 0 ALWAYS:
+      // zero double-cone nappes, zero qa<0 circle artifacts, zero branch discontinuities at any angle!)
+      let R0 = w0 * 2.8;
+      let R1 = w1 * 2.8;
+      let kSlope = (R1 - R0) / L;
+      let qa = dot(dp, dp);
+      let qb = dot(p0, dp);
+      let p0sq = dot(p0, p0);
+      let qc = p0sq - R1 * R1;
+      if (qa > 1e-6) {
+        let disc = qb * qb - qa * qc;
+        if (disc <= 0.0) { continue; }
+        let sq = sqrt(disc);
+        let invQa = 1.0 / qa;
+        tMin = max(tMin, (-qb - sq) * invQa);
+        tMax = min(tMax, (-qb + sq) * invQa);
+        if (tMax <= tMin) { continue; }
+        // Tighten radial bounds to local cone radius at closest approach for transverse rays
+        // (keeps Simpson taps tightly packed even near the narrow emitter w0!)
+        if (qa > 0.03) {
+          let tClose = clamp(-qb * invQa, tMin, tMax);
+          let uClose = clamp(u0 + ud * tClose, 0.0, L);
+          let rBase = clamp((R0 + kSlope * uClose) * 1.5, R0 * 1.4, R1);
+          let rTight = mix(R1, rBase, smoothstep(0.03, 0.14, qa));
+          let discT = qb * qb - qa * (p0sq - rTight * rTight);
+          if (discT <= 0.0) { continue; }
+          let sqT = sqrt(discT);
+          tMin = max(tMin, (-qb - sqT) * invQa);
+          tMax = min(tMax, (-qb + sqT) * invQa);
+        }
+      } else if (qc >= 0.0) {
+        continue;
+      }
+      if (tMax <= tMin) { continue; }
 
-    // Distance fog attenuation + Descent wall-aware FOW masking
-    let fogTrans = exp(-tCl * fd);
-    let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pb.xz).y), isLvl);
-    // Conical power conservation: wider beam spread reduces peak intensity smoothly
-    let spread = w / max(b0.w, 0.05);
-    let coneAtten = 1.0 / (0.65 + 0.35 * spread);
-    total += b2.rgb * ((core * coneAtten + scatter * b2.w * 0.14) * segFade * fogTrans * fowVis);
+      // Conical searchlight / headlight / floodlight: Simpson's 3/8 integral over [tMin, tMax]
+      // Smoothly vanishes to exact 0 at u=L and r=2.8*w(u) (zero endcaps, zero circles, zero arcs!)
+      let span = tMax - tMin;
+      var coneSum = 0.0;
+      if (span < 14.0) {
+        let dt = span * 0.33333334;
+        let wts = array<f32, 4>(1.0, 3.0, 3.0, 1.0);
+        for (var si = 0; si < 4; si++) {
+          let t = tMin + f32(si) * dt;
+          let uFrac = clamp((u0 + ud * t) / L, 0.0, 1.0);
+          let w = mix(w0, w1, uFrac);
+          let rLoc = w * 2.8;
+          let r2 = dot(p0 + dp * t, p0 + dp * t);
+          let env = max(1.0 - r2 / (rLoc * rLoc), 0.0);
+          if (env <= 0.0) { continue; }
+          let gCore = exp(-0.5 * r2 / (w * w)) * (0.39894228 / w) * env;
+          let gHalo = (b2.w * 0.075) * env * env / sqrt(r2 + w * w * 2.0);
+          let endFade = 1.0 - uFrac;
+          let axial = smoothstep(0.0, 0.025, uFrac) * (endFade * endFade) / (0.35 + 1.8 * uFrac * uFrac);
+          let pSample = ro + rd * t;
+          let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pSample.xz).y), isLvl);
+          coneSum += (gCore + gHalo) * axial * exp(-t * fd) * fowVis * wts[si];
+        }
+        coneSum *= (3.0 * dt * 0.125);
+      } else {
+        let dt = span * 0.16666667;
+        let wts = array<f32, 7>(1.0, 3.0, 3.0, 2.0, 3.0, 3.0, 1.0);
+        for (var si = 0; si < 7; si++) {
+          let t = tMin + f32(si) * dt;
+          let uFrac = clamp((u0 + ud * t) / L, 0.0, 1.0);
+          let w = mix(w0, w1, uFrac);
+          let rLoc = w * 2.8;
+          let r2 = dot(p0 + dp * t, p0 + dp * t);
+          let env = max(1.0 - r2 / (rLoc * rLoc), 0.0);
+          if (env <= 0.0) { continue; }
+          let gCore = exp(-0.5 * r2 / (w * w)) * (0.39894228 / w) * env;
+          let gHalo = (b2.w * 0.075) * env * env / sqrt(r2 + w * w * 2.0);
+          let endFade = 1.0 - uFrac;
+          let axial = smoothstep(0.0, 0.025, uFrac) * (endFade * endFade) / (0.35 + 1.8 * uFrac * uFrac);
+          let pSample = ro + rd * t;
+          let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pSample.xz).y), isLvl);
+          coneSum += (gCore + gHalo) * axial * exp(-t * fd) * fowVis * wts[si];
+        }
+        coneSum *= (3.0 * dt * 0.125);
+      }
+      total += b2.rgb * coneSum;
+    }
   }
   return total * vbMeta.y * dayFade;
 }

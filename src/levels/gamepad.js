@@ -144,13 +144,23 @@ function btnRaw(gp, i) {
   return { raw, pressed: hasPressed ? b.pressed : raw > 0.5, hasPressed };
 }
 
-function isEvdevLayout(gp) {
+function isEvdevLayout(gp, axisRest = null) {
   if (!gp) return false;
   if (gp.mapping === 'standard') return false;
   const nA = (gp.axes && gp.axes.length) || 0;
   const nB = (gp.buttons && gp.buttons.length) || 0;
-  // Linux xpad / Steam Virtual Gamepad / Xbox raw evdev: 6-8 axes and 11-15 buttons
-  return nA >= 6 && nB <= 15;
+  if (nA < 6) return false;
+  // Standard Linux xpad / Steam Virtual Gamepad raw evdev (<=15 buttons), OR any non-standard
+  // Linux controller (e.g. DualSense / Switch Pro / 8BitDo with 16-18 buttons) whose axis 2 or 5
+  // rests at ±1 (analog trigger axis instead of right-stick X).
+  if (nB <= 15) return true;
+  if (axisRest) {
+    if (Math.abs(axisRest[2] || 0) > 0.72 || Math.abs(axisRest[5] || 0) > 0.72) return true;
+  } else {
+    const a2 = gp.axes[2] || 0, a5 = gp.axes[5] || 0;
+    if (Math.abs(a2) > 0.72 || Math.abs(a5) > 0.72) return true;
+  }
+  return false;
 }
 
 function emptyPadState(slot) {
@@ -190,6 +200,8 @@ export function createGamepad(hooks) {
     axisPrevAct: new Uint8Array(24), // 2 per axis: [axis+ , axis-]
     axisInit: false,
     lastInputMs: 0,
+    lastRsMs: 0,
+    lastBtnMs: 0,
     menuExitLock: 0,
     prevInMenu: false,
     navRepeatT: 0,
@@ -302,10 +314,12 @@ export function createGamepad(hooks) {
       const s = slots[si];
       const gp = (list[si] && list[si].connected) ? list[si] : null;
       if (!gp) continue;
-      const ev = isEvdevLayout(gp);
+      const ev = isEvdevLayout(gp, s.axisInit ? s.axisRest : null);
       snapshotAxes(s, gp);
-      const ltRaw = ev ? ((gp.axes[2] ?? -1) + 1) * 0.5 : btnRaw(gp, 6).raw;
-      const rtRaw = ev ? ((gp.axes[5] ?? -1) + 1) * 0.5 : btnRaw(gp, 7).raw;
+      const evNow = isEvdevLayout(gp, s.axisRest);
+      s.evdev = evNow;
+      const ltRaw = evNow ? ((gp.axes[2] ?? -1) + 1) * 0.5 : btnRaw(gp, 6).raw;
+      const rtRaw = evNow ? ((gp.axes[5] ?? -1) + 1) * 0.5 : btnRaw(gp, 7).raw;
       calibrateTrigger(s, 0, ltRaw);
       calibrateTrigger(s, 1, rtRaw);
       s.prev.fill(0);
@@ -381,6 +395,8 @@ export function createGamepad(hooks) {
           s.axisInit = false;
           s.axisPrevAct.fill(0);
           s.lastInputMs = 0;
+          s.lastRsMs = 0;
+          s.lastBtnMs = 0;
           s.menuExitLock = 0;
           s.prevInMenu = false;
           s.navRepeatT = 0;
@@ -393,8 +409,9 @@ export function createGamepad(hooks) {
       }
 
       const nextStyle = detectStyle(gp.id, stylePref);
-      const ev = isEvdevLayout(gp);
       const justConnected = !s.connected;
+      if (justConnected || !s.axisInit) snapshotAxes(s, gp);
+      const ev = isEvdevLayout(gp, s.axisRest);
       if (!s.connected || gp.id !== s.padId || nextStyle !== s.style) {
         const wasConn = s.connected;
         const styleChanged = wasConn && nextStyle !== s.style;
@@ -409,8 +426,6 @@ export function createGamepad(hooks) {
           hooks.onStyleChange({ slot: si, id: gp.id, style: s.style, labels: padLabels(s.style, binds) });
         }
       }
-
-      if (justConnected || !s.axisInit) snapshotAxes(s, gp);
 
       // Normalize axes & buttons into logical W3C layout for both 'standard' and Linux raw 'evdev'
       const ls = radialStick(gp.axes[0], gp.axes[1]);
@@ -521,13 +536,21 @@ export function createGamepad(hooks) {
         if (s.swallow[i] && cur[i] === 0) s.swallow[i] = 0;
       }
 
-      let anyInput = Math.hypot(ls[0], ls[1]) > 0.08 || Math.hypot(rs[0], rs[1]) > 0.08;
+      const rsMoved = Math.hypot(rs[0], rs[1]) > 0.08;
+      let btnPressed = false;
       for (let i = 0; i < 18; i++) {
-        if (cur[i] && !s.swallow[i]) anyInput = true;
+        if (cur[i] && !s.swallow[i]) btnPressed = true;
       }
+      const anyInput = Math.hypot(ls[0], ls[1]) > 0.08 || rsMoved || btnPressed;
       if (anyInput) {
-        s.lastInputMs = performance.now();
-        if (!s.active) s.active = true;
+        const nowMs = performance.now();
+        s.lastInputMs = nowMs;
+        if (rsMoved) s.lastRsMs = nowMs;
+        if (btnPressed) s.lastBtnMs = nowMs;
+        if (!s.active) {
+          s.active = true;
+          if (hooks.onSlotActive) hooks.onSlotActive(si, true, s.style);
+        }
       }
 
       const just = (i) => cur[i] === 1 && s.prev[i] === 0 && !s.swallow[i];
@@ -731,12 +754,62 @@ export function createGamepad(hooks) {
   function setInactive(onlySlot) {
     const wasAny = anyActive();
     if (onlySlot !== undefined && onlySlot >= 0) {
-      if (slots[onlySlot]) { slots[onlySlot].active = false; slots[onlySlot].state.active = false; }
+      if (slots[onlySlot] && slots[onlySlot].active) {
+        slots[onlySlot].active = false;
+        slots[onlySlot].state.active = false;
+        if (hooks.onSlotActive) hooks.onSlotActive(onlySlot, false, slots[onlySlot].style);
+      }
     } else if (onlySlot === undefined) {
-      for (const s of slots) { s.active = false; s.state.active = false; }
+      for (const s of slots) {
+        const was = s.active;
+        s.active = false; s.state.active = false;
+        if (was && hooks.onSlotActive) hooks.onSlotActive(s.slot, false, s.style);
+      }
     }
     const nowAny = anyActive();
     if (wasAny && !nowAny && hooks.onActiveChange) hooks.onActiveChange(false, primaryStyle());
+  }
+
+  // Synchronously detect whether a DOM mouse move/click is actually SteamOS Desktop Mode
+  // emulating the mouse from ANY connected controller's right stick or triggers (slots 0..7).
+  function isSyntheticMouseEvent(kind = 'move') {
+    const nowMs = performance.now();
+    const list = rawPads();
+    for (let si = 0; si < MAX_RAW_PADS; si++) {
+      const s = slots[si];
+      if (s.connected) {
+        if (kind === 'move' && (nowMs - s.lastRsMs) < 380) return true;
+        if (kind === 'click' && ((nowMs - s.lastBtnMs) < 320 || (nowMs - s.lastRsMs) < 220)) return true;
+      }
+      const gp = (list[si] && list[si].connected) ? list[si] : null;
+      if (!gp) continue;
+      const ev = s.connected ? s.evdev : isEvdevLayout(gp);
+      const rsX = gp.axes[ev ? 3 : 2] || 0;
+      const rsY = gp.axes[ev ? 4 : 3] || 0;
+      if (Math.hypot(rsX, rsY) > 0.14) return true;
+      if (kind === 'click') {
+        // SteamOS desktop binds RT/LT (or R2/L2, A/B) to mouse0/mouse2 clicks
+        if (ev) {
+          const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;
+          const rt = ((gp.axes[5] ?? -1) + 1) * 0.5;
+          if (evalTrigger(s, 0, lt, lt > 0.5, false) || evalTrigger(s, 1, rt, rt > 0.5, false)) return true;
+          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
+        } else {
+          const lt = btnRaw(gp, 6), rt = btnRaw(gp, 7);
+          if (evalTrigger(s, 0, lt.raw, lt.pressed, false) || evalTrigger(s, 1, rt.raw, rt.pressed, false)) return true;
+          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function lastAnyInputTime() {
+    let best = 0;
+    for (let i = 0; i < MAX_RAW_PADS; i++) {
+      if (slots[i].connected && slots[i].lastInputMs > best) best = slots[i].lastInputMs;
+    }
+    return best;
   }
 
   function swallowPad(padSlot) {
@@ -785,6 +858,8 @@ export function createGamepad(hooks) {
     connectedCount: () => slots.filter((s) => s.connected).length,
     getSlot: (i) => (slots[i] ? slots[i].state : emptyPadState(i)),
     lastInputTime: (i) => (slots[i] ? slots[i].lastInputMs : 0),
+    lastAnyInputTime,
+    isSyntheticMouseEvent,
     getStyle: primaryStyle,
   };
 }
