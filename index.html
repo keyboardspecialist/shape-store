@@ -95,6 +95,8 @@
   .cr-legend b { color: var(--ra); font-weight: normal; }
   body.noui #help { display: none; }
   #status { position: fixed; left: 50%; top: 54px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; z-index: 45; background: rgba(6, 10, 18, 0.86); padding: 4px 12px; border: 1px solid #22344a; border-left: 2px solid var(--acc); }
+  #cityVer { position: fixed; left: 10px; top: 10px; z-index: 12; pointer-events: none; padding: 3px 8px; font-size: 10.5px; letter-spacing: 0.16em; color: var(--acc); background: rgba(6, 10, 18, 0.78); border: 1px solid #1d2a3a; border-left: 2px solid var(--hot); opacity: 0.85; }
+  body.embed #cityVer, body.poster #cityVer { display: none !important; }
   /* embed (player card) mode */
   #embedBadge { display: none; }
   body.embed #ui, body.embed #help { display: none; }
@@ -110,6 +112,7 @@
 </head>
 <body>
 <canvas id="gpu"></canvas>
+<div id="cityVer">SHAPE//CITY v0.9.30</div>
 <div id="padReticle"><i></i></div>
 <button id="padLockHint" class="hidden" type="button">Click here to lock mouse cursor for controller (stops fullscreen bar) · Esc unlocks</button>
 <div id="cityPadHud" class="hidden"></div>

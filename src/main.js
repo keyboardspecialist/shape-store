@@ -13,6 +13,8 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
+const BUILD_VERSION = 'v0.9.30';
+if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
 
@@ -2358,4 +2360,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, cityRadial, cityPadOpts, tryLockPointer, releasePointerLock, isPointerLocked, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { version: BUILD_VERSION, get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, cityRadial, cityPadOpts, tryLockPointer, releasePointerLock, isPointerLocked, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
