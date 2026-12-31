@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.30';
+const BUILD_VERSION = 'v0.9.31';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -2157,11 +2157,16 @@ function cycleMapMode(silent) {
   if (!silent) toast(`minimap: ${MAP_MODE_NAME[opts.mapMode]}`, '#05d9e8');
 }
 const isPointerLocked = () => document.pointerLockElement === canvas;
+let wasPointerLocked = false;
+let userUnlockedEsc = false; // true after user explicitly presses Esc to exit lock
 function padNum(slot) {
   return (gamepad && gamepad.displayNumber) ? gamepad.displayNumber(slot) : (slot + 1);
 }
 function isIgnoreMouseActive() {
   return opts.padIgnoreMouse === true && game.coopInputs[0] !== 'kbm' && !!(gamepad && gamepad.isConnected());
+}
+function shouldAutoLock() {
+  return opts.padLock !== false && !isPointerLocked() && !userUnlockedEsc && game.coopInputs[0] !== 'kbm' && !!(gamepad && gamepad.isConnected());
 }
 function isPadLockExemptTarget(el) {
   if (!el || !el.closest) return false;
@@ -2185,17 +2190,29 @@ function releasePointerLock() {
 }
 function syncPadLockHint() {
   if (!padLockHintEl) return;
-  const anyPadActive = !!(gamepad && gamepad.isActive());
-  const wantLock = anyPadActive || isIgnoreMouseActive();
-  const show = wantLock && game.coopInputs[0] !== 'kbm' && opts.padLock !== false && !isPointerLocked();
+  const anyPadConn = !!(gamepad && gamepad.isConnected());
+  const show = anyPadConn && game.coopInputs[0] !== 'kbm' && opts.padLock !== false && !isPointerLocked();
   if (show !== prevPadLockShow) {
     prevPadLockShow = show;
     padLockHintEl.classList.toggle('hidden', !show);
   }
+  if (show) {
+    padLockHintEl.textContent = userUnlockedEsc
+      ? 'Mouse unlocked · Click here to re-lock for controller (Esc unlocks)'
+      : 'Click anywhere to lock mouse for controller · Esc unlocks';
+  }
 }
 document.addEventListener('pointerlockchange', () => {
+  const locked = isPointerLocked();
+  if (!locked && wasPointerLocked) {
+    userUnlockedEsc = true;
+    toast('Mouse unlocked (click top banner to re-lock)', '#7a8aa0');
+  } else if (locked) {
+    userUnlockedEsc = false;
+    toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
+  }
+  wasPointerLocked = locked;
   syncPadLockHint();
-  if (isPointerLocked() && (padState.active || isIgnoreMouseActive())) toast('Mouse locked for controller (Esc to unlock)', '#05d9e8');
 });
 
 function diffLabel(v) {
@@ -2412,7 +2429,15 @@ function bindMenus() {
     };
   }
   $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
-  $('#padLockHint').addEventListener('click', (e) => { e.stopPropagation(); tryLockPointer(); });
+  $('#padLockHint').addEventListener('click', (e) => {
+    e.stopPropagation();
+    userUnlockedEsc = false;
+    if (gamepad && gamepad.isConnected()) {
+      const s = player.padSlot >= 0 ? player.padSlot : gamepad.connectedSlots()[0];
+      if (s !== undefined && s >= 0) gamepad.setActive(s);
+    }
+    tryLockPointer();
+  });
   const swBox = $('#optCurColors');
   swBox.innerHTML = '';
   for (const c of CURSOR_COLORS) {
@@ -3275,8 +3300,8 @@ function handleSyntheticSteamMouse(kind) {
 // or "ignore mouse" stays suppressed across the Title Screen & Menus (not just canvas gameplay!)
 window.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  if (isPointerLocked() || isIgnoreMouseActive()) {
-    if (!isPadLockExemptTarget(e.target)) {
+  if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock()) {
+    if (!isPadLockExemptTarget(e.target) && (isPointerLocked() || isIgnoreMouseActive() || gamepad.isActive())) {
       hover.x = -1; hover.y = -1;
       document.body.classList.add('pad-active');
     }
@@ -3299,15 +3324,15 @@ canvas.addEventListener('pointermove', (e) => {
     }
   }
   if (e.pointerType === 'mouse') {
-    // Check synthetic SteamOS mouse events FIRST (even when p1PreferKbm was set by a now-disconnected wireless mouse!)
-    if (handleSyntheticSteamMouse('move')) return;
+    // Check synthetic SteamOS mouse events FIRST (and don't flip controls while auto-lock is armed!)
+    if (shouldAutoLock() || handleSyntheticSteamMouse('move')) return;
     const p0Active = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
     if (p0Active) {
       const recentP0 = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 450;
       if (recentP0) return;
       if (lastRealMouse.x < 0) { lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY; return; }
       if (Math.hypot(e.clientX - lastRealMouse.x, e.clientY - lastRealMouse.y) < 18) return;
-      // Deliberate real mouse movement -> cleanly switch P1 to KB+M without interrupting P2-P4 controllers!
+      // Deliberate real mouse movement (after pressing Esc to unlock) -> cleanly switch P1 to KB+M!
       p1PreferKbm = true;
       gamepad.setInactive(player.padSlot);
       document.body.classList.remove('pad-active');
@@ -3320,11 +3345,17 @@ canvas.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
-  // Allow clicking the lock banner OR the "ignore mouse" checkbox itself (so user can always uncheck it after Esc)
+  // Allow clicking the lock banner OR the "ignore mouse" checkbox itself
   if (isPadLockExemptTarget(e.target)) return;
+  // Auto-lock on first click anywhere while a controller is connected (until user presses Esc)!
+  if (shouldAutoLock()) {
+    const s = player.padSlot >= 0 ? player.padSlot : gamepad.connectedSlots()[0];
+    if (s !== undefined && s >= 0) gamepad.setActive(s);
+    tryLockPointer();
+    e.preventDefault(); e.stopPropagation();
+    return;
+  }
   // Absorb synthetic SteamOS desktop-mode mouse clicks (and all OS mouse clicks when ignore-mouse is on)
-  // across Title Screen, Menus, AND Gameplay — and immediately engage Pointer Lock so the OS cursor
-  // can't trigger Chrome's fullscreen menu bar!
   if (handleSyntheticSteamMouse('click')) {
     e.preventDefault(); e.stopPropagation();
     return;
@@ -3332,7 +3363,7 @@ window.addEventListener('pointerdown', (e) => {
   lastKbmTime = performance.now();
   const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   if (p0Active) {
-    // Genuine human mouse click -> cleanly switch P1 to KB+M and let the click work immediately!
+    // Genuine human mouse click (after Esc unlock) -> cleanly switch P1 to KB+M and let the click work immediately!
     releasePointerLock();
     lastRealMouse.x = e.clientX; lastRealMouse.y = e.clientY;
     p1PreferKbm = true;
@@ -3344,12 +3375,12 @@ window.addEventListener('pointerdown', (e) => {
     refreshKeyHints();
   }
 }, true);
-// Block real/SteamOS OS mouse clicks on title/menu buttons when pointer-locked or ignore-mouse is active,
+// Block real/SteamOS OS mouse clicks on title/menu buttons when pointer-locked, auto-locking, or ignore-mouse is active,
 // while letting JS-synthesized controller clicks (e.isTrusted === false) pass through cleanly!
 window.addEventListener('click', (e) => {
   if (!e.isTrusted || !gamepad) return;
   if (isPadLockExemptTarget(e.target)) return;
-  if (isPointerLocked() || isIgnoreMouseActive()) {
+  if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock()) {
     if (opts.padLock !== false && !isPointerLocked()) tryLockPointer();
     e.preventDefault(); e.stopPropagation();
   }
@@ -4072,6 +4103,7 @@ const gamepad = createGamepad({
   onConnect: (info) => {
     p1PreferKbm = false;
     if (player.padSlot < 0 && game.coopInputs[0] !== 'kbm' && playerIdxForPad(info.slot) < 0) assignPadToPlayer(0, info.slot);
+    if (shouldAutoLock()) tryLockPointer();
     if (isIgnoreMouseActive()) document.body.classList.add('pad-active');
     syncPadLockHint();
     toast(`${info.labels.name} Pad #${padNum(info.slot)} connected`, '#05d9e8');

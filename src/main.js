@@ -13,7 +13,7 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.30';
+const BUILD_VERSION = 'v0.9.31';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -719,8 +719,13 @@ function saveCityPadOpts() {
   try { localStorage.setItem(CITY_PAD_OPT_KEY, JSON.stringify(cityPadOpts)); } catch (_) { /* ignore */ }
 }
 const isPointerLocked = () => document.pointerLockElement === canvas;
+let wasPointerLocked = false;
+let userUnlockedEsc = false; // true after user explicitly presses Esc to exit lock
 function isIgnoreMouseActive() {
   return cityPadOpts.ignoreMouse === true && cityPad.isConnected();
+}
+function shouldAutoLock() {
+  return !EMBED && cityPadOpts.padLock !== false && !isPointerLocked() && !userUnlockedEsc && cityPad.isConnected();
 }
 function tryLockPointer() {
   if (EMBED || cityPadOpts.padLock === false || isPointerLocked() || !canvas.requestPointerLock) return;
@@ -737,30 +742,47 @@ function releasePointerLock() {
 function syncPadLockHint() {
   const el = $('#padLockHint');
   if (!el) return;
-  const show = !EMBED && cityPadOpts.padLock !== false && !isPointerLocked() && (cityPad.isActive() || isIgnoreMouseActive());
+  // Keep visible whenever a controller is connected and pointer isn't locked (NEVER vanish on mouse move!)
+  const show = !EMBED && cityPadOpts.padLock !== false && !isPointerLocked() && cityPad.isConnected();
   el.classList.toggle('hidden', !show);
+  if (show) {
+    el.textContent = userUnlockedEsc
+      ? 'Mouse unlocked · Click here to re-lock for controller (Esc unlocks)'
+      : 'Click anywhere to lock mouse for controller · Esc unlocks';
+  }
 }
 function syncDesktopUiVis() {
   document.body.classList.toggle('pad-hide-ui', cityPad.isActive() && !cityPadOpts.showDesktopUi);
 }
 document.addEventListener('pointerlockchange', () => {
-  syncPadLockHint();
-  if (isPointerLocked() && (cityPad.isActive() || isIgnoreMouseActive())) {
+  const locked = isPointerLocked();
+  if (!locked && wasPointerLocked) {
+    userUnlockedEsc = true;
+    flash('Mouse unlocked (click top banner to re-lock for controller)');
+  } else if (locked) {
+    userUnlockedEsc = false;
+    cityPad.setActive();
     flash('Mouse locked for controller (Esc to unlock)');
   }
+  wasPointerLocked = locked;
+  syncPadLockHint();
+  updatePadHud();
 });
 if ($('#padLockHint')) {
   $('#padLockHint').addEventListener('click', (e) => {
     e.stopPropagation();
+    userUnlockedEsc = false;
+    cityPad.setActive();
     tryLockPointer();
   });
 }
 
-// Capture-phase SteamOS mouse & pointer-lock protection across the entire viewport (including radial & sidebar)
+// Capture-phase auto-lock & SteamOS mouse protection:
+// While a controller is connected and user hasn't pressed Esc, ANY click locks the mouse automatically until Esc!
 window.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse') return;
-  if (isPointerLocked() || isIgnoreMouseActive()) {
-    if (e.target !== $('#padLockHint')) {
+  if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock()) {
+    if (e.target !== $('#padLockHint') && cityPad.isActive()) {
       document.body.classList.add('pad-active');
       syncDesktopUiVis();
     }
@@ -774,27 +796,34 @@ window.addEventListener('pointermove', (e) => {
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse') return;
   if (e.target === $('#padLockHint')) return;
-  if (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('click')) {
-    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
-    if (!cityRadial || !cityRadial.isOpen() || isPointerLocked() || isIgnoreMouseActive()) {
-      e.preventDefault();
-      e.stopPropagation();
+  if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock() || cityPad.isSyntheticMouseEvent('click')) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) {
+      cityPad.setActive();
+      tryLockPointer();
     }
+    e.preventDefault();
+    e.stopPropagation();
   }
 }, true);
 window.addEventListener('click', (e) => {
   if (!e.isTrusted) return;
   if (e.target === $('#padLockHint')) return;
-  if (isPointerLocked() || isIgnoreMouseActive()) {
-    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
+  if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock()) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) {
+      cityPad.setActive();
+      tryLockPointer();
+    }
     e.preventDefault();
     e.stopPropagation();
   }
 }, true);
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' && (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('click'))) {
-    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
+  if (e.pointerType === 'mouse' && (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock() || cityPad.isSyntheticMouseEvent('click'))) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) {
+      cityPad.setActive();
+      tryLockPointer();
+    }
     e.preventDefault();
     return;
   }
@@ -819,7 +848,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'mouse') {
-    if (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('move')) return;
+    if (isPointerLocked() || isIgnoreMouseActive() || shouldAutoLock() || cityPad.isSyntheticMouseEvent('move')) return;
     if (cityPad.isActive()) {
       if ((performance.now() - cityPad.lastInputTime()) < 450) return;
       if (lastCityMouse.x < 0) { lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY; return; }
@@ -1543,6 +1572,7 @@ const cityPad = createCityGamepad({
   onConnect: (info) => {
     const n = cityPad.displayNumber ? cityPad.displayNumber(info.slot) : ((info.slot ?? 0) + 1);
     flash(`${info.labels.name} Pad #${n} connected — hold ${info.labels.prev} or press ${info.labels.radial} for Radial Wheel`);
+    if (shouldAutoLock()) tryLockPointer();
     if (isIgnoreMouseActive()) {
       document.body.classList.add('pad-active');
       syncDesktopUiVis();
