@@ -231,8 +231,42 @@ class StudioHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=ROOT, **kwargs)
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store, must-revalidate")
+        if not getattr(self, "_custom_cache", False):
+            if self.path.startswith("/api/"):
+                self.send_header("Cache-Control", "no-store, must-revalidate")
+            else:
+                self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def send_head(self):
+        self._custom_cache = False
+        path = self.translate_path(self.path)
+        if os.path.isfile(path):
+            try:
+                st = os.stat(path)
+                etag = f'W/"{st.st_size:x}-{st.st_mtime_ns:x}"'
+                inm = (self.headers.get("If-None-Match") or "").strip()
+                if inm == etag:
+                    self._custom_cache = True
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    return None
+                f = open(path, "rb")
+                ctype = self.guess_type(path)
+                self._custom_cache = True
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(st.st_size))
+                self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return f
+            except OSError:
+                pass
+        return super().send_head()
 
     def _send_json(self, code, obj):
         body = json.dumps(obj).encode("utf-8")

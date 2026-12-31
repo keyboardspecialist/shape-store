@@ -2,6 +2,7 @@
 // Plays trimmed, studio-normalized Stable Audio 3 sample pools from assets/sfx/
 // with organic pitch jitter, distance attenuation, stereo panning, procedural
 // space reverb/slapback, dynamic ducking, and instant procedural fallback.
+import { fetchIndex, cachedFetchArrayBuffer } from '../asset_cache.js';
 
 export const MUSIC_TRACKS = {
   hub:      'assets/music/Neon Hub.mp3',
@@ -21,8 +22,7 @@ export const MUSIC_TRACKS = {
 
 // Pick up any edited/regenerated music track filenames saved via SHAPE//STUDIO
 if (typeof fetch !== 'undefined') {
-  fetch('assets/manifest.json')
-    .then((r) => (r.ok ? r.json() : null))
+  fetchIndex('assets/manifest.json')
     .then((m) => {
       if (!m || !Array.isArray(m.items)) return;
       for (const it of m.items) {
@@ -259,8 +259,7 @@ export function createAudio() {
   function loadSample(id) {
     if (!ctx || sampleCache.has(id) || sampleLoading.has(id) || typeof fetch === 'undefined') return;
     sampleLoading.add(id);
-    fetch(`assets/sfx/${id}.wav`)
-      .then((r) => (r.ok ? r.arrayBuffer() : null))
+    cachedFetchArrayBuffer(`assets/sfx/${id}.wav`)
       .then((ab) => (ab && ctx ? ctx.decodeAudioData(ab) : null))
       .then((buf) => { if (buf) sampleCache.set(id, buf); })
       .catch(() => { /* fallback to procedural */ })

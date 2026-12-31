@@ -7,6 +7,7 @@ import {
   sampleClipPose, proceduralPose, blendPoses, packRigPrimitives,
 } from './rig.js';
 import { buildLootVisual } from './loot_sdf.js';
+import { fetchIndex, cachedFetchJson } from '../asset_cache.js';
 
 export function createRigRuntime() {
   const hdrF32 = new Float32Array(RIG_MAX_SLOTS * 8);  // 68 slots x 2 vec4f
@@ -27,17 +28,12 @@ export function createRigRuntime() {
 
   async function load(volumeAtlas = null, textureAtlas = null) {
     try {
-      if (volumeAtlas) {
-        await volumeAtlas.loadIndex();
-        volSlotMap = volumeAtlas.slotMap;
-      }
-      if (textureAtlas) {
-        await textureAtlas.loadIndex();
-        texSlotMap = textureAtlas.slotMap;
-      }
-      const r = await fetch('assets/rigs/index.json', { cache: 'no-store' });
-      if (!r.ok) return;
-      const data = await r.json();
+      const [_, __, data] = await Promise.all([
+        volumeAtlas ? volumeAtlas.loadIndex().then(() => { volSlotMap = volumeAtlas.slotMap; }).catch(() => {}) : null,
+        textureAtlas ? textureAtlas.loadIndex().then(() => { texSlotMap = textureAtlas.slotMap; }).catch(() => {}) : null,
+        fetchIndex('assets/rigs/index.json'),
+      ]);
+      if (!data) return;
       const entries = (data.rigs || []).filter((x) => x.overrideGame && x.file);
       classRigs.clear();
       weaponRigs.clear();
@@ -46,9 +42,7 @@ export function createRigRuntime() {
       propRigs.clear();
       await Promise.all(entries.map(async (e) => {
         try {
-          const rr = await fetch(e.file, { cache: 'no-store' });
-          if (!rr.ok) return;
-          const rig = await rr.json();
+          const rig = await cachedFetchJson(e.file, { hint: e.mtime || e.size || '' });
           if (!rig || !rig.overrideGame) return;
           const slot = rig.targetSlot | 0;
           if (rig.category === 'class' && slot >= 0 && slot <= 3) classRigs.set(slot, rig);

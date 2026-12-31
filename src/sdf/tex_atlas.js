@@ -1,6 +1,7 @@
 // Shared WebGPU Triplanar 2D Texture Array Atlas (rgba8unorm, 256x256 x N layers).
 // Used by BOTH SHAPE//FORGE (sdf_viewport.js) and SHAPE//DESCENT (renderer.js).
 // Loads seamless PNG/JPG/WebP textures from assets/textures/index.json or user uploads in Forge.
+import { fetchIndex, cachedFetch } from '../asset_cache.js';
 
 export const TEX_SIZE = 256;
 export const TEX_MAX_LAYERS = 31; // layers 0..30 (packed as 1..31 in flags, 0 = none)
@@ -93,9 +94,9 @@ export function createTextureAtlas(device) {
     return layer;
   }
 
-  async function loadTextureFile(texId, url) {
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) return -1;
+  async function loadTextureFile(texId, url, hint = '') {
+    const r = await cachedFetch(url, { hint });
+    if (!r || !r.ok) return -1;
     const blob = await r.blob();
     const rgba = await imageToRGBA(blob);
     return setTexturePixels(texId, rgba);
@@ -103,11 +104,11 @@ export function createTextureAtlas(device) {
 
   async function loadIndex(indexUrl = 'assets/textures/index.json') {
     try {
-      const r = await fetch(indexUrl, { cache: 'no-store' });
-      if (!r.ok) return [];
-      const data = await r.json();
+      const data = await fetchIndex(indexUrl);
+      if (!data) return [];
       const list = data.textures || [];
-      await Promise.all(list.map((t) => (t.id && t.file ? loadTextureFile(t.id, t.file).catch(() => {}) : null)));
+      if (list.length > 0) ensureCapacity(Math.min(TEX_MAX_LAYERS, list.length));
+      await Promise.all(list.map((t) => (t.id && t.file ? loadTextureFile(t.id, t.file, t.mtime || t.size || '').catch(() => {}) : null)));
       return list;
     } catch (_) {
       return [];

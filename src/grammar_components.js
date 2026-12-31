@@ -18,6 +18,7 @@
 // }
 
 import { S, Shape, PRIM, MATERIALS, METAL_PATTERNS, FLOOR_PATTERNS, WINDOW_SHAPES, hash32, hashMix, strHash, parseColor } from './grammar.js';
+import { fetchIndex, cachedFetchJson } from './asset_cache.js';
 
 export const NODE_TYPES = [
   // Terminals
@@ -558,30 +559,31 @@ export function installCustomComponent(G, comp, themes) {
   }
 }
 
-// Fetch assets/grammars/index.json and install all matching enabled components into G
+// Fetch assets/grammars/index.json and install all matching enabled components into G (parallel + cached!)
 export async function loadCustomGrammars(G, domainFilter, themes, indexUrl = 'assets/grammars/index.json') {
   try {
-    const r = await fetch(indexUrl + '?v=' + Date.now(), { cache: 'no-store' });
-    if (!r.ok) return [];
-    const idx = await r.json();
-    const list = idx.grammars || [];
-    const loaded = [];
-    for (const entry of list) {
-      if (!entry.file || entry.enabled === false) continue;
+    const idx = await fetchIndex(indexUrl);
+    if (!idx) return [];
+    const list = (idx.grammars || []).filter((entry) => {
+      if (!entry.file || entry.enabled === false) return false;
       const dom = entry.domain || 'city';
-      const match =
+      return (
         domainFilter === 'all' ||
         dom === 'subrule' ||
         (domainFilter === 'city' && dom === 'city') ||
-        (domainFilter === 'level' && (dom === 'level_prop' || dom === 'level_arch'));
-      if (!match) continue;
-      try {
-        const cr = await fetch(entry.file + '?v=' + Date.now(), { cache: 'no-store' });
-        if (!cr.ok) continue;
-        const comp = await cr.json();
-        installCustomComponent(G, comp, themes);
-        loaded.push(comp);
-      } catch (_) {}
+        (domainFilter === 'level' && (dom === 'level_prop' || dom === 'level_arch'))
+      );
+    });
+    const comps = await Promise.all(
+      list.map((entry) =>
+        cachedFetchJson(entry.file, { hint: entry.mtime || entry.size || '' }).catch(() => null)
+      )
+    );
+    const loaded = [];
+    for (const comp of comps) {
+      if (!comp) continue;
+      installCustomComponent(G, comp, themes);
+      loaded.push(comp);
     }
     return loaded;
   } catch (_) {

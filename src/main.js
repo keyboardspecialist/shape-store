@@ -1,5 +1,6 @@
 import { compileRules, MATERIALS, PRIM } from './grammar.js';
 import { loadCustomGrammars } from './grammar_components.js';
+import { cachedFetchText } from './asset_cache.js';
 import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from './renderer.js';
@@ -1836,12 +1837,29 @@ function frame(now) {
 
 // ------------------------------------------------------------------ boot
 async function main() {
+  const urlZone = new URLSearchParams(location.search).get('zone');
+  if (urlZone && ['mixed', 'industrial', 'downtown'].includes(urlZone)) {
+    state.city.zone = urlZone;
+  }
+  // Start WebGPU shader compilation IN PARALLEL with cached rules.js + custom city grammars!
+  let rulesReady = false;
   try {
-    renderer = await createRenderer(canvas);
+    const [r] = await Promise.all([
+      createRenderer(canvas),
+      (async () => {
+        defaultRules = (await cachedFetchText('src/rules.js')) || '';
+        if (defaultRules.indexOf("G.rule('PMass'") < 0) {
+          flash('src/rules.js looks stale (no painted-structure rules) — hard reload with ⌘⇧R');
+        }
+        $('#rules').value = defaultRules;
+        rulesReady = applyRules(defaultRules);
+        if (rulesReady) await loadCustomGrammars(scene.grammar, 'city');
+      })(),
+    ]);
+    renderer = r;
   } catch (e) {
     console.error(e);
     if (EMBED) {
-      // no WebGPU here (e.g. some in-app browsers): show the poster instead
       document.body.classList.add('nogpu');
       $('#fatal').style.display = 'block';
       $('#fatal').textContent = 'Live 3D needs WebGPU — open in Chrome, Edge or Safari to explore.';
@@ -1851,17 +1869,7 @@ async function main() {
     $('#fatal').textContent = e.message;
     return;
   }
-  defaultRules = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();
-  if (defaultRules.indexOf("G.rule('PMass'") < 0) {
-    flash('src/rules.js looks stale (no painted-structure rules) — hard reload with ⌘⇧R');
-  }
-  $('#rules').value = defaultRules;
-  if (!applyRules(defaultRules)) return;
-  await loadCustomGrammars(scene.grammar, 'city');
-  const urlZone = new URLSearchParams(location.search).get('zone');
-  if (urlZone && ['mixed', 'industrial', 'downtown'].includes(urlZone)) {
-    state.city.zone = urlZone;
-  }
+  if (!rulesReady) return;
   buildUI();
   regenerateCity();
   resize();

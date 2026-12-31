@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.22';
+const BUILD_VERSION = 'v0.9.23';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -2217,22 +2217,24 @@ const syncOptionsUi = syncOptions;
 function bindMenus() {
   const p0PadActive = () => player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   const act = {
-    continue: () => { if (!save) return; if (p0PadActive()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); },
+    continue: () => { if (!save) return; whenEngineReady(() => { if (p0PadActive()) tryLockPointer(); startGame(save.seed, save.deepest, save.where === 'level' ? save.level : null, null, save.levelPartySize); }); },
     new: () => { game.pickMode = 'descent'; if (save) pushMenu('confirm-menu'); else act['new-confirm'](); },
     'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
     arcade: () => { game.pickMode = 'arcade'; openClassSelect(); },
     royale: () => { game.pickMode = 'royale'; openClassSelect(); },
     'class-go': () => {
       const classes = game.coopClasses.slice(0, game.coopCount);
-      if (p0PadActive()) tryLockPointer();
-      if (game.pickMode === 'arcade') {
-        startArcade(classes);
-      } else if (game.pickMode === 'royale') {
-        startRoyale(classes);
-      } else {
-        save = null;
-        startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
-      }
+      whenEngineReady(() => {
+        if (p0PadActive()) tryLockPointer();
+        if (game.pickMode === 'arcade') {
+          startArcade(classes);
+        } else if (game.pickMode === 'royale') {
+          startRoyale(classes);
+        } else {
+          save = null;
+          startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
+        }
+      });
     },
     char: () => { if (game.sim) openInventory(game.charTab || 'gear', game.charIdx); },
     coop: () => openCoopMenu(),
@@ -4688,13 +4690,14 @@ function frame(now) {
     }
     fpsAcc = 0; fpsN = 0;
   }
-  if (!game.world) { requestAnimationFrame(frame); return; }
-  const playing = isGameplayMode() && !game.menu && !busy;
-  const splitNow = isSplitRendering();
-  setBodySplitState(splitNow);
+  // Always poll controllers even while WebGPU/world is booting so menus are immediately interactive!
   padStates = gamepad.pollAll(dt, (si) => isPadInMenu(si), opts.padStyle);
   padState = padStateForPlayer(0) || IDLE_PAD_STATE;
   if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
+  if (!renderer || !game.world) { requestAnimationFrame(frame); return; }
+  const playing = isGameplayMode() && !game.menu && !busy;
+  const splitNow = isSplitRendering();
+  setBodySplitState(splitNow);
   syncPadLockHint();
   const sim = game.sim;
   if (sim) sim.splitScreen = splitNow;
@@ -5137,15 +5140,24 @@ function packDescentVolBeams(tSec, isLevel, fy) {
   renderer.setVolBeams(vbeamBuf, n, 1.0);
 }
 
+let engineReady = false;
+let pendingLaunch = null;
+function setBootStatus(msg) {
+  const el = $('#bootStatus');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+function whenEngineReady(fn) {
+  if (engineReady) { fn(); return; }
+  pendingLaunch = fn;
+  setBootStatus('finishing GPU shader setup…');
+  toast('Finishing GPU shader setup…', '#05d9e8');
+}
+
 async function main() {
-  try { renderer = await createRenderer(canvas); } catch (e) {
-    $('#fatal').style.display = 'block'; $('#fatal').textContent = 'SHAPE//DESCENT needs WebGPU (Chrome, Edge or Safari).\n\n' + e.message; console.error(e); return;
-  }
-  rigRuntime.load(renderer.volumeAtlas, renderer.textureAtlas);
-  await Promise.all([
-    loadCityGrammar(),
-    loadCustomGrammars(grammar, 'level', THEMES),
-  ]);
+  // 1. Make Title Menu, Options, Controls, Co-op Setup, Class Select, and Controller Navigation
+  //    100% interactive IMMEDIATELY (t < 60ms) before WebGPU shaders or 3D world assets finish!
   bindMenus();
   bindTouchUI();
   if (matchMedia('(pointer: coarse)').matches) setTouch(true);
@@ -5154,8 +5166,36 @@ async function main() {
   game.seed = save ? save.seed : 1337;
   game.plan = planCampaign(game.seed, CAMPAIGN_LEN);
   const urlTheme = new URLSearchParams(location.search).get('theme');
-  if (urlTheme && THEME_BY_ID[urlTheme]) {
-    // Direct biome test launch from SHAPE//GRAMMAR ("Test in Descent ↗")
+  const directLaunch = !!(urlTheme && THEME_BY_ID[urlTheme]);
+  if (!directLaunch) openTitle();
+  setBootStatus('warming GPU shaders & cached assets…');
+  requestAnimationFrame(frame);
+
+  // 2. Compile WebGPU shaders + load city/level grammars IN PARALLEL in the background!
+  let rend;
+  try {
+    const [r] = await Promise.all([
+      createRenderer(canvas),
+      loadCityGrammar(),
+      loadCustomGrammars(grammar, 'level', THEMES),
+    ]);
+    rend = r;
+  } catch (e) {
+    setBootStatus('');
+    $('#fatal').style.display = 'block';
+    $('#fatal').textContent = 'SHAPE//DESCENT needs WebGPU (Chrome, Edge or Safari).\n\n' + e.message;
+    console.error(e);
+    return;
+  }
+  renderer = rend;
+  resize();
+  // Stream rigs, textures, and 3D SDF volumes asynchronously (cached across builds!)
+  rigRuntime.load(renderer.volumeAtlas, renderer.textureAtlas);
+  engineReady = true;
+  setBootStatus('');
+
+  // 3. If the player already started a run (or launched via ?theme=), jump straight in & skip hub backdrop!
+  if (directLaunch) {
     game.plan[0].theme = urlTheme;
     game.heroes = [newHero('ronin')];
     syncRuntimePlayers();
@@ -5163,11 +5203,19 @@ async function main() {
     game.menuStack = [];
     showMenu(null);
     enterLevel(0);
-  } else {
-    enterHubBackdrop();
-    openTitle();
+    return;
   }
-  requestAnimationFrame(frame);
+  if (pendingLaunch) {
+    const fn = pendingLaunch;
+    pendingLaunch = null;
+    fn();
+    return;
+  }
+  // Yield one frame so any menu click/hover paints cleanly before building the 3D title backdrop
+  await new Promise((r) => requestAnimationFrame(r));
+  if (game.mode === 'title' && !pendingLaunch && !game.world) {
+    enterHubBackdrop();
+  }
 }
 main();
 

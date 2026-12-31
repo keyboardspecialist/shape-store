@@ -3,6 +3,7 @@
 
 import { compileRules, Shape, posSeed } from '../grammar.js';
 import { loadCustomGrammars } from '../grammar_components.js';
+import { cachedFetchText } from '../asset_cache.js';
 import { Scene, layoutCity } from '../city.js';
 import { NavGrid } from './nav.js';
 import { THEME_BY_ID } from './themes.js';
@@ -13,7 +14,8 @@ let cityGrammar = null;
 export function getCityGrammar() { return cityGrammar; }
 export async function loadCityGrammar() {
   if (cityGrammar) return cityGrammar;
-  const src = await (await fetch('src/rules.js?v=' + Date.now(), { cache: 'no-store' })).text();
+  const src = await cachedFetchText('src/rules.js');
+  if (!src) throw new Error('Failed to load src/rules.js');
   cityGrammar = compileRules(src);
   await loadCustomGrammars(cityGrammar, 'city');
   return cityGrammar;

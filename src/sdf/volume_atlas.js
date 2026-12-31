@@ -2,6 +2,7 @@
 // Used by BOTH SHAPE//FORGE (sdf_viewport.js) and SHAPE//DESCENT (renderer.js).
 // Each slot stores one baked mesh: RGB = linear surface albedo, A = 16-bit signed distance in [-1, 1]^3.
 import { decodeSDF3D, packVolumeToRGBA16F, f32ToF16 } from './mesh_baker.js';
+import { fetchIndex, cachedFetchArrayBuffer } from '../asset_cache.js';
 
 export const ATLAS_RES = 64;
 export const ATLAS_MAX_SLOTS = 24; // 64 * 24 = 1536 <= 2048 WebGPU core maxTextureDimension3D
@@ -88,21 +89,20 @@ export function createVolumeAtlas(device) {
     return slot;
   }
 
-  async function loadVolumeFile(volId, url) {
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) return -1;
-    const ab = await r.arrayBuffer();
+  async function loadVolumeFile(volId, url, hint = '') {
+    const ab = await cachedFetchArrayBuffer(url, { hint });
+    if (!ab) return -1;
     const vol = decodeSDF3D(ab);
     return setVolume(volId, vol);
   }
 
   async function loadIndex(indexUrl = 'assets/sdf/index.json') {
     try {
-      const r = await fetch(indexUrl, { cache: 'no-store' });
-      if (!r.ok) return [];
-      const data = await r.json();
+      const data = await fetchIndex(indexUrl);
+      if (!data) return [];
       const list = data.volumes || [];
-      await Promise.all(list.map((v) => v.id && v.file ? loadVolumeFile(v.id, v.file).catch(() => {}) : null));
+      if (list.length > 0) ensureCapacity(Math.min(ATLAS_MAX_SLOTS, list.length));
+      await Promise.all(list.map((v) => v.id && v.file ? loadVolumeFile(v.id, v.file, v.mtime || v.size || '').catch(() => {}) : null));
       return list;
     } catch (_) {
       return [];

@@ -176,52 +176,31 @@ export async function createRenderer(canvas) {
 
   device.pushErrorScope('validation');
   const tri = { topology: 'triangle-list' };
-  const pPrepass = device.createRenderPipeline({
-    layout, vertex: { module: mPrepass, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mPrepass, entryPoint: 'fsPrepass', targets: [{ format: 'r32float' }] },
-  });
-  const pGeom = device.createRenderPipeline({
-    layout: geomLayout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mGeom, entryPoint: 'fsGeom', targets: [{ format: 'rg32float' }, { format: HDR }] },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
-  });
-  const pShade = device.createRenderPipeline({
-    layout: shadeLayout, vertex: { module: mShade, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mShade, entryPoint: 'fsShade', targets: GBUF.map((f) => ({ format: f })) },
-  });
-  const pickPipeline = device.createRenderPipeline({
-    layout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mGeom, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] },
-  });
-  const pShadow = device.createRenderPipeline({
-    layout: secLayout, vertex: { module: mShadow, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mShadow, entryPoint: 'fsShadow', targets: [{ format: HDR }] },
-  });
-  const pRefl = device.createRenderPipeline({
-    layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mSecondary, entryPoint: 'fsRefl', targets: [{ format: HDR }] },
-  });
-  const pGI = device.createRenderPipeline({
-    layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] },
-  });
-  const comp = (m, entry) => device.createComputePipeline({
-    layout: 'auto', compute: { module: m, entryPoint: entry },
-  });
-  const pTemporal = comp(mTemporal, 'csTemporal');
-  const pDenoiseH = comp(mDenoiseH, 'csH');
-  const pReflBlurH = comp(mReflBlur, 'csReflBlurH');
-  const pReflBlurV = comp(mReflBlur, 'csReflBlurV');
-  const pCompV = comp(mCompV, 'csV');
-  const pCompQ1 = comp(mCompQ1, 'csQ1');
-  const pCompFast = comp(mCompFast, 'csFast');
-  const pDownK = comp(mDown, 'csDownKaris');
-  const pDown = comp(mDown, 'csDown');
-  const pUp = comp(mUp, 'csUp');
-  const pFinal = device.createRenderPipeline({
-    layout: 'auto', vertex: { module: mFinal, entryPoint: 'vs' }, primitive: tri,
-    fragment: { module: mFinal, entryPoint: 'fs', targets: [{ format }] },
-  });
+  const rp = (desc) => device.createRenderPipelineAsync(desc);
+  const cp = (m, entry) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint: entry } });
+  const [
+    pPrepass, pGeom, pShade, pickPipeline, pShadow, pRefl, pGI,
+    pTemporal, pDenoiseH, pReflBlurH, pReflBlurV, pCompV, pCompQ1, pCompFast, pDownK, pDown, pUp, pFinal,
+  ] = await Promise.all([
+    rp({ layout, vertex: { module: mPrepass, entryPoint: 'vs' }, primitive: tri, fragment: { module: mPrepass, entryPoint: 'fsPrepass', targets: [{ format: 'r32float' }] } }),
+    rp({ layout: geomLayout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri, fragment: { module: mGeom, entryPoint: 'fsGeom', targets: [{ format: 'rg32float' }, { format: HDR }] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' } }),
+    rp({ layout: shadeLayout, vertex: { module: mShade, entryPoint: 'vs' }, primitive: tri, fragment: { module: mShade, entryPoint: 'fsShade', targets: GBUF.map((f) => ({ format: f })) } }),
+    rp({ layout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri, fragment: { module: mGeom, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] } }),
+    rp({ layout: secLayout, vertex: { module: mShadow, entryPoint: 'vs' }, primitive: tri, fragment: { module: mShadow, entryPoint: 'fsShadow', targets: [{ format: HDR }] } }),
+    rp({ layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri, fragment: { module: mSecondary, entryPoint: 'fsRefl', targets: [{ format: HDR }] } }),
+    rp({ layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri, fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] } }),
+    cp(mTemporal, 'csTemporal'),
+    cp(mDenoiseH, 'csH'),
+    cp(mReflBlur, 'csReflBlurH'),
+    cp(mReflBlur, 'csReflBlurV'),
+    cp(mCompV, 'csV'),
+    cp(mCompQ1, 'csQ1'),
+    cp(mCompFast, 'csFast'),
+    cp(mDown, 'csDownKaris'),
+    cp(mDown, 'csDown'),
+    cp(mUp, 'csUp'),
+    rp({ layout: 'auto', vertex: { module: mFinal, entryPoint: 'vs' }, primitive: tri, fragment: { module: mFinal, entryPoint: 'fs', targets: [{ format }] } }),
+  ]);
   const perr = await device.popErrorScope();
   if (perr) throw new Error('Pipeline error: ' + perr.message);
 
