@@ -378,8 +378,8 @@
   .lslot button { padding: 3px 6px; font-size: calc(10.5px * var(--ts)); border-color: #25364c; background: #0c1422; color: #a8b8c8; }
   .lslot button.on { border-color: #05d9e8; color: #fff; background: #10243a; }
   /* class select */
-  .menu .box.classes { max-width: 1220px; width: 96vw; max-height: 94vh; overflow-y: auto; box-sizing: border-box; }
-  #classList, #joinClassList { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .menu .box.classes { max-width: 1240px; width: 96vw; max-height: 96vh; overflow-y: auto; box-sizing: border-box; padding: 14px 18px; }
+  #classList, #joinClassList { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .join-tabs { display: flex; gap: 6px; margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
   .join-tabs button.on { border-color: var(--acc); background: #12223a; color: #fff; }
   .join-name { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
@@ -394,13 +394,48 @@
   .rcard .rmeta { color: var(--dim); font-size: calc(11px * var(--ts)); margin-top: 4px; }
   .rcard .rdel { position: absolute; right: 6px; top: 6px; padding: 1px 6px; font-size: 11px; border-color: #3a202c; color: #ff7090; background: #140810; }
   .rcard .rdel:hover { border-color: var(--hot); color: #fff; }
-  .ccard { --cc: #fff; border: 1px solid #1d2a3a; background: #080c14; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: 106px 1fr; gap: 10px; font-size: calc(11.5px * var(--ts)); }
+  .ccard { --cc: #fff; position: relative; border: 1px solid #1d2a3a; background: #080c14; padding: 7px 9px; cursor: pointer; display: grid; grid-template-columns: 82px 1fr; gap: 9px; font-size: calc(10.8px * var(--ts)); transition: border-color 0.12s, box-shadow 0.12s; }
   .ccard:hover { border-color: var(--cc); } .ccard.sel { border-color: var(--cc); box-shadow: 0 0 0 1px var(--cc), 0 0 22px color-mix(in srgb, var(--cc) 35%, transparent); }
-  .ccard .cdoll .dollsvg { width: 106px; height: 170px; }
-  .ccard .cname { font-size: calc(16px * var(--ts)); letter-spacing: 0.22em; }
-  .ccard p { margin: 4px 0; color: #b8c8d8; } .ccard .cbase { color: #39ff8a; margin-bottom: 4px; }
-  .ccard .cab div { margin-bottom: 2px; color: var(--dim); line-height: 1.3; } .ccard .cab b { color: #fff; font-weight: normal; }
-  .ccard .ctrees { margin: 5px 0 3px; display: flex; gap: 6px; } .ccard .ctrees span { border: 1px solid #2a3a50; padding: 1px 6px; color: var(--cc); }
+  .ccard.locked { background: #0c1422; }
+  .ccard-cursors { position: absolute; right: 7px; top: 6px; display: flex; gap: 5px; z-index: 3; pointer-events: none; }
+  .pcur { --pc: #05d9e8; font-size: calc(11px * var(--ts)); font-weight: bold; letter-spacing: 0.1em; padding: 1px 7px; border-radius: 3px; border: 1.5px solid var(--pc); color: var(--pc); background: rgba(6, 10, 18, 0.92); box-shadow: 0 0 10px color-mix(in srgb, var(--pc) 45%, transparent); }
+  .pcur.ready { background: var(--pc); color: #050810; box-shadow: 0 0 14px color-mix(in srgb, var(--pc) 75%, transparent); }
+  #classLobbyBar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .podium { --pc: #05d9e8; position: relative; border: 1px solid #1e2d40; border-top: 3px solid var(--pc); background: rgba(8, 12, 22, 0.92); padding: 6px 9px; border-radius: 4px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; min-height: 62px; transition: border-color 0.12s, box-shadow 0.12s, background 0.12s; }
+  .podium.joined { border-color: color-mix(in srgb, var(--pc) 55%, #1e2d40); }
+  .podium.editing { box-shadow: 0 0 0 1px var(--pc), 0 0 16px color-mix(in srgb, var(--pc) 32%, transparent); }
+  .podium.ready { background: color-mix(in srgb, var(--pc) 13%, #080c14); border-color: var(--pc); box-shadow: 0 0 18px color-mix(in srgb, var(--pc) 38%, transparent); }
+  .podium.open { border-style: dashed; border-top-style: solid; border-top-color: color-mix(in srgb, var(--pc) 45%, #1e2d40); opacity: 0.72; justify-content: center; align-items: center; text-align: center; }
+  .podium.open:hover { opacity: 1; border-color: var(--pc); background: rgba(12, 20, 34, 0.85); }
+  .podium .phead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .podium.has-leave .phead { padding-right: 22px; }
+  .podium .ptag { font-weight: bold; font-size: calc(12.5px * var(--ts)); letter-spacing: 0.12em; color: var(--pc); }
+  .podium .pinp { font-size: calc(10px * var(--ts)); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .podium .pcls { font-size: calc(13.5px * var(--ts)); font-weight: bold; letter-spacing: 0.12em; color: #fff; }
+  .podium .pstat { font-size: calc(10px * var(--ts)); letter-spacing: 0.1em; padding: 1px 6px; border-radius: 3px; width: fit-content; border: 1px solid #26384e; color: var(--dim); }
+  .podium.ready .pstat { background: var(--pc); color: #050810; border-color: var(--pc); font-weight: bold; }
+  .podium .pleave { position: absolute; right: 5px; top: 5px; padding: 0 5px; font-size: 11px; line-height: 1.35; border-color: #362230; color: #ff8aa4; background: #140812; }
+  .podium .pleave:hover { border-color: var(--hot); color: #fff; }
+  .podium .popen-lbl { color: var(--pc); font-weight: bold; font-size: calc(11.5px * var(--ts)); letter-spacing: 0.14em; }
+  .podium .popen-sub { color: var(--dim); font-size: calc(10px * var(--ts)); }
+  #btnClassGo.all-ready { border-color: #39ff8a; background: linear-gradient(90deg, rgba(57, 255, 138, 0.22), rgba(5, 217, 232, 0.18)); color: #fff; box-shadow: 0 0 20px rgba(57, 255, 138, 0.35); }
+  .class-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; color: var(--dim); font-size: calc(11.5px * var(--ts)); }
+  .class-meta-row b { color: var(--acc); font-weight: normal; }
+  @media (max-width: 780px) { #classLobbyBar { grid-template-columns: repeat(2, 1fr); } }
+  #classList .ccard { padding: 6px 8px; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: calc(10px * var(--ts)); }
+  #classList .ccard .cinfo { min-width: 0; }
+  #classList .ccard .cdoll .dollsvg { width: 72px; height: 112px; }
+  #classList .ccard .cname { font-size: calc(13.5px * var(--ts)); }
+  #classList .ccard p { margin: 1px 0 2px; line-height: 1.2; }
+  #classList .ccard .cbase { margin-bottom: 2px; line-height: 1.15; }
+  #classList .ccard .cab div { margin-bottom: 1px; line-height: 1.18; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #classList .ccard .ctrees { margin: 2px 0 0; }
+  #classList .ccard .cstarts { display: none; }
+  .ccard .cdoll .dollsvg { width: 82px; height: 130px; }
+  .ccard .cname { font-size: calc(14.5px * var(--ts)); letter-spacing: 0.2em; }
+  .ccard p { margin: 2px 0; color: #b8c8d8; line-height: 1.25; } .ccard .cbase { color: #39ff8a; margin-bottom: 2px; line-height: 1.2; }
+  .ccard .cab div { margin-bottom: 1px; color: var(--dim); line-height: 1.22; } .ccard .cab b { color: #fff; font-weight: normal; }
+  .ccard .ctrees { margin: 3px 0 2px; display: flex; gap: 5px; } .ccard .ctrees span { border: 1px solid #2a3a50; padding: 0 5px; color: var(--cc); }
   .menu .items.row { flex-direction: row; }
   #vendInv { display: block; } #vendInv .grid { display: grid; grid-template-columns: repeat(6, 64px); gap: 5px; }
   @media (max-width: 900px) {
@@ -993,7 +1028,7 @@
     </div>
     <div class="note" id="saveNote"></div>
     <div class="note" id="bootStatus" style="color:var(--acc);opacity:0.85;">warming GPU shaders…</div>
-    <div class="ver" id="buildVer">BUILD v0.9.26</div>
+    <div class="ver" id="buildVer">BUILD v0.9.27</div>
   </div>
 </div>
 
@@ -1152,15 +1187,16 @@
 <div id="class-menu" class="menu hidden">
   <div class="box wide classes">
     <div class="class-head">
-      <h2>CHOOSE YOUR EDGE</h2>
+      <h2 id="classMenuTitle">CHOOSE YOUR HERO</h2>
       <button type="button" id="classScreenToggleBtn" class="screen-toggle-pill" data-act="toggle-split-screen">Screen: Single</button>
     </div>
-    <div class="sub">Play solo or up to 4-player local co-op. Enemy strength, pack counts, and loot drops scale with your party size.</div>
-    <div id="coopSetup"></div>
-    <div id="classInputs" class="coop-inputs" style="margin:0 0 10px"></div>
-    <div id="classActiveBanner" class="hidden"></div>
+    <div class="class-meta-row">
+      <span id="classMenuSub">Every controller chooses simultaneously — press <b>A / Start</b> on any extra pad to join!</span>
+      <span id="classScaleInfo"></span>
+    </div>
+    <div id="classLobbyBar"></div>
     <div id="classList"></div>
-    <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="back">Back</button></div>
+    <div class="items row" style="margin-top:14px"><button data-act="class-go" id="btnClassGo">Begin the descent</button><button data-act="back" id="btnClassBack">Back</button></div>
   </div>
 </div>
 

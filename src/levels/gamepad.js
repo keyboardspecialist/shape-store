@@ -637,9 +637,12 @@ export function createGamepad(hooks) {
           if (just(confirmBtn)) {
             s.swallow[confirmBtn] = 1;
             hooks.onMenuNav && hooks.onMenuNav('confirm', si);
-          } else if (just(cancelBtn) || act('pause').just) {
-            s.swallow[cancelBtn] = 1;
+          } else if (act('pause').just) {
             swallowActionTokens('pause', binds, s);
+            s.menuExitLock = 0.22;
+            hooks.onMenuNav && hooks.onMenuNav('start', si);
+          } else if (just(cancelBtn)) {
+            s.swallow[cancelBtn] = 1;
             s.menuExitLock = 0.22;
             hooks.onMenuNav && hooks.onMenuNav('cancel', si);
           } else if (just(2)) hooks.onMenuNav && hooks.onMenuNav('secondary', si);

@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.26';
+const BUILD_VERSION = 'v0.9.27';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -1224,7 +1224,7 @@ function handleSplitPaneAction(pIdx, btn) {
 function handlePersonalPaneNav(pIdx, dir) {
   const pm = personalMenus[pIdx];
   if (!pm) return;
-  if (dir === 'cancel') {
+  if (dir === 'cancel' || dir === 'start') {
     audio.play('ui_click');
     closePersonalMenu(pIdx);
     return;
@@ -1323,7 +1323,7 @@ function showMenu(id, ownerPad) {
   $('#hud').classList.toggle('hidden', !!id || game.mode === 'title' || game.mode === 'boot');
   if (!same) {
     clearPadFocus();
-    if (id && id !== 'inventory-menu' && id !== 'vendor-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
+    if (id && id !== 'inventory-menu' && id !== 'vendor-menu' && id !== 'class-menu' && gamepad && gamepad.isActive()) setTimeout(() => focusDefaultMenuEl(), 0);
   }
   actorsDirty = true;
   syncPadLockHint();
@@ -2240,20 +2240,7 @@ function bindMenus() {
     'new-confirm': () => { game.pickMode = 'descent'; openClassSelect(); },
     arcade: () => { game.pickMode = 'arcade'; openClassSelect(); },
     royale: () => { game.pickMode = 'royale'; openClassSelect(); },
-    'class-go': () => {
-      const classes = game.coopClasses.slice(0, game.coopCount);
-      whenEngineReady(() => {
-        if (p0PadActive() || isIgnoreMouseActive()) tryLockPointer();
-        if (game.pickMode === 'arcade') {
-          startArcade(classes);
-        } else if (game.pickMode === 'royale') {
-          startRoyale(classes);
-        } else {
-          save = null;
-          startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
-        }
-      });
-    },
+    'class-go': () => launchFromClassLobby(),
     char: () => { if (game.sim) openInventory(game.charTab || 'gear', game.charIdx); },
     coop: () => openCoopMenu(),
     'coop-add': () => openJoinSelect(-1, null, 'coop-menu'),
@@ -2579,65 +2566,357 @@ function refreshKeyHints() {
   }
   $('#sk-attack .k').textContent = binds.attack[0] ? L('attack') : L('click');
 }
-function openClassSelect() {
-  game.coopCount = Math.max(1, Math.min(4, game.coopCount || 1));
-  game.coopEditSlot = Math.min(game.coopEditSlot || 0, game.coopCount - 1);
-  game.menuOwnerPad = -1; // Always controlled cleanly by Player 1 so co-op pads never fight over class cards
-  const draw = () => {
-    const slot = game.coopEditSlot;
-    const sel = game.coopClasses[slot] || 'ronin';
-    renderCoopSetup($('#coopSetup'), {
-      count: game.coopCount,
-      classes: game.coopClasses,
-      activeSlot: slot,
-      inputLabels: Array.from({ length: game.coopCount }, (_, i) => inputLabelForPlayer(i, game.coopCount)),
-      midRun: false,
-    }, {
-      setCount: (n) => { game.coopCount = n; if (game.coopEditSlot >= n) game.coopEditSlot = n - 1; draw(); syncPadMenuLegend(); },
-      selectSlot: (i) => { game.coopEditSlot = i; draw(); },
-    });
-    const ciEl = $('#classInputs');
-    if (game.coopCount > 1) {
-      ciEl.classList.remove('hidden');
-      renderPlayerInputRows(ciEl, game.coopCount, game.coopClasses, false, draw);
+const classLobby = {
+  slots: Array.from({ length: 4 }, (_, i) => ({
+    joined: i === 0,
+    clsIdx: i % CLASS_IDS.length,
+    ready: false,
+    padSlot: -1,
+  })),
+  mouseSlot: 0,
+};
+
+function classLobbyJoinedSlots() {
+  return classLobby.slots.filter((s) => s.joined);
+}
+
+function classLobbyAllReady() {
+  const joined = classLobbyJoinedSlots();
+  return joined.length > 0 && joined.every((s) => s.ready);
+}
+
+function syncGameFromClassLobby() {
+  const joined = classLobbyJoinedSlots();
+  if (!joined.length) {
+    classLobby.slots[0].joined = true;
+    joined.push(classLobby.slots[0]);
+  }
+  game.coopCount = joined.length;
+  for (let i = 0; i < 4; i++) {
+    if (i < joined.length) {
+      game.coopClasses[i] = CLASS_IDS[joined[i].clsIdx] || 'ronin';
+      game.coopInputs[i] = joined[i].padSlot >= 0 ? `pad:${joined[i].padSlot}` : (i === 0 && game.coopInputs[0] === 'kbm' ? 'kbm' : 'auto');
     } else {
-      ciEl.classList.add('hidden');
-      ciEl.innerHTML = '';
+      game.coopInputs[i] = 'auto';
     }
-    const ban = $('#classActiveBanner');
-    if (ban) {
-      if (game.coopCount > 1) {
-        const col = PLAYER_COLORS[slot] || '#05d9e8';
-        ban.classList.remove('hidden');
-        ban.style.borderLeftColor = col;
-        ban.innerHTML = `<b style="color:${col}">PICKING CLASS FOR P${slot + 1}</b> · P1 controls menu (LB / RB switches P1–P${game.coopCount})`;
+  }
+  game.pickCls = game.coopClasses[0];
+}
+
+function launchFromClassLobby() {
+  syncGameFromClassLobby();
+  const classes = game.coopClasses.slice(0, game.coopCount);
+  const p0PadOn = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
+  whenEngineReady(() => {
+    if (p0PadOn || isIgnoreMouseActive() || (gamepad && gamepad.isActive())) tryLockPointer();
+    if (game.pickMode === 'arcade') {
+      startArcade(classes);
+    } else if (game.pickMode === 'royale') {
+      startRoyale(classes);
+    } else {
+      save = null;
+      startGame((Math.random() * 1e9) >>> 0, 0, null, classes);
+    }
+  });
+}
+
+function redrawClassLobby() {
+  if (game.menu !== 'class-menu') return;
+  syncGameFromClassLobby();
+  const joined = classLobbyJoinedSlots();
+  const joinedCount = joined.length;
+  const readyCount = joined.filter((s) => s.ready).length;
+  const allReady = joinedCount > 0 && readyCount === joinedCount;
+
+  const isRoy = game.pickMode === 'royale';
+  const isArc = game.pickMode === 'arcade';
+  const titleEl = $('#classMenuTitle');
+  if (titleEl) {
+    titleEl.textContent = isArc ? 'GAUNTLET ARCADE · CHOOSE YOUR HERO'
+      : isRoy ? 'STREET ROYALE · CHOOSE YOUR HERO'
+        : 'DESCENT · CHOOSE YOUR HERO';
+  }
+  const sc = partyScale(joinedCount);
+  const scaleEl = $('#classScaleInfo');
+  if (scaleEl) {
+    scaleEl.textContent = joinedCount === 1
+      ? '1P Solo · standard scaling'
+      : `${joinedCount}P Co-op · ${sc.hpMult.toFixed(2)}× enemy HP · ${sc.countMult.toFixed(2)}× packs · ${sc.lootMult.toFixed(2)}× loot`;
+  }
+
+  // Ensure mouseSlot points at a joined slot
+  if (!classLobby.slots[classLobby.mouseSlot] || !classLobby.slots[classLobby.mouseSlot].joined) {
+    const firstJ = classLobby.slots.findIndex((s) => s.joined);
+    classLobby.mouseSlot = firstJ >= 0 ? firstJ : 0;
+  }
+
+  // Render 4 arcade podium cards across the top
+  const bar = $('#classLobbyBar');
+  if (bar) {
+    bar.innerHTML = '';
+    classLobby.slots.forEach((s, i) => {
+      const col = PLAYER_COLORS[i] || '#05d9e8';
+      const pod = document.createElement('div');
+      pod.className = 'podium ' + (s.joined ? 'joined' : 'open') + (s.joined && i > 0 ? ' has-leave' : '') + (s.ready ? ' ready' : '') + (s.joined && i === classLobby.mouseSlot && !gamepad.isActive() ? ' editing' : '');
+      pod.style.setProperty('--pc', col);
+      if (s.joined) {
+        const clsId = CLASS_IDS[s.clsIdx] || 'ronin';
+        const C = CLASSES[clsId];
+        let inpText = 'KB+M';
+        if (s.padSlot >= 0) {
+          const st = gamepad ? gamepad.getSlot(s.padSlot) : null;
+          const styleNm = st && st.connected ? padLabels(st.style).name : 'Pad';
+          inpText = `Pad #${padNum(s.padSlot)} · ${styleNm}`;
+        } else if (i > 0) {
+          inpText = 'Mouse / Free Pad';
+        }
+        pod.innerHTML = `<div class="phead"><span class="ptag">P${i + 1}</span><span class="pinp">${inpText}</span></div>
+          <div class="pcls" style="color:${C.color}">${C.name.toUpperCase()}</div>
+          <div class="pstat">${s.ready ? '✓ READY' : '◄ PICK CLASS ►'}</div>`;
+        if (i > 0) {
+          const lv = document.createElement('button');
+          lv.type = 'button';
+          lv.className = 'pleave';
+          lv.title = `Remove P${i + 1}`;
+          lv.textContent = '×';
+          lv.onclick = (e) => {
+            e.stopPropagation();
+            s.joined = false; s.ready = false; s.padSlot = -1;
+            audio.play('ui_click');
+            redrawClassLobby();
+          };
+          pod.appendChild(lv);
+        }
+        pod.onclick = () => {
+          classLobby.mouseSlot = i;
+          if (s.ready) s.ready = false;
+          audio.play('ui_click');
+          redrawClassLobby();
+        };
       } else {
-        ban.classList.add('hidden');
+        pod.innerHTML = `<div class="popen-lbl">P${i + 1} · OPEN</div><div class="popen-sub">Press A / Start on pad · or click +</div>`;
+        pod.onclick = () => {
+          const taken = new Set(classLobby.slots.filter((x) => x.joined).map((x) => x.clsIdx));
+          let pick = i % CLASS_IDS.length;
+          for (let k = 0; k < CLASS_IDS.length; k++) {
+            const cand = (i + k) % CLASS_IDS.length;
+            if (!taken.has(cand)) { pick = cand; break; }
+          }
+          s.joined = true; s.ready = false; s.padSlot = -1; s.clsIdx = pick;
+          classLobby.mouseSlot = i;
+          audio.play('revive');
+          redrawClassLobby();
+        };
       }
-    }
-    renderClassSelect($('#classList'), sel, (id) => {
-      game.coopClasses[slot] = id;
-      game.pickCls = game.coopClasses[0];
-      audio.setMusic(classTrack(id));
-      draw();
-    }, (id) => {
-      audio.setMusic(classTrack(id));
+      bar.appendChild(pod);
     });
-    const isRoy = game.pickMode === 'royale';
-    const isArc = game.pickMode === 'arcade';
-    $('#btnClassGo').textContent = game.coopCount === 1
-      ? (isArc ? `Start Gauntlet Arcade as a ${CLASSES[game.coopClasses[0]].name}`
-        : isRoy ? `Drop into Street Royale as a ${CLASSES[game.coopClasses[0]].name}`
-          : `Begin the descent as a ${CLASSES[game.coopClasses[0]].name}`)
-      : (isArc ? `Start ${game.coopCount}P Gauntlet Arcade (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
-        : isRoy ? `Drop ${game.coopCount}P co-op into Street Royale (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`
-          : `Begin ${game.coopCount}P co-op descent (${game.coopClasses.slice(0, game.coopCount).map((c) => CLASSES[c].name).join(' · ')})`);
-    syncSplitUi();
-  };
-  game._redrawClassSelect = draw;
-  draw();
+  }
+
+  // Render the 2x2 class grid with simultaneous color-coded player cursors!
+  renderClassSelect(
+    $('#classList'),
+    CLASS_IDS[classLobby.slots[classLobby.mouseSlot].clsIdx],
+    (id, ci) => {
+      const s = classLobby.slots[classLobby.mouseSlot];
+      if (!s || !s.joined) return;
+      if (s.clsIdx === ci) {
+        s.ready = !s.ready;
+        audio.play(s.ready ? 'ui_equip' : 'ui_click');
+      } else {
+        s.clsIdx = ci;
+        s.ready = false;
+        audio.play('ui_click');
+      }
+      audio.setMusic(classTrack(id));
+      redrawClassLobby();
+    },
+    (id) => {
+      audio.setMusic(classTrack(id));
+    },
+    {
+      slots: classLobby.slots.map((s, pi) => ({
+        joined: s.joined,
+        clsIdx: s.clsIdx,
+        ready: s.ready,
+        color: PLAYER_COLORS[pi] || '#05d9e8',
+      })),
+      mouseSlot: classLobby.mouseSlot,
+    },
+  );
+
+  // Update launch button
+  const goBtn = $('#btnClassGo');
+  if (goBtn) {
+    goBtn.classList.toggle('all-ready', allReady);
+    const modeName = isArc ? 'Gauntlet Arcade' : isRoy ? 'Street Royale' : 'Descent';
+    if (joinedCount === 1) {
+      const cName = CLASSES[CLASS_IDS[joined[0].clsIdx]].name;
+      goBtn.textContent = allReady
+        ? `READY! Launch ${modeName} as ${cName}  [A / Start]`
+        : `Start ${modeName} as ${cName}  (A locks in · Start launches)`;
+    } else if (allReady) {
+      goBtn.textContent = `ALL ${joinedCount}P READY! Launch ${modeName}  [A / Start]`;
+    } else {
+      goBtn.textContent = `${readyCount}/${joinedCount} Ready · Launch ${modeName} (${joined.map((s) => CLASSES[CLASS_IDS[s.clsIdx]].name).join(' · ')})`;
+    }
+  }
+  syncSplitUi();
+  syncPadMenuLegend();
+}
+
+function handleClassLobbyPad(padSlot, dir) {
+  let slotIdx = classLobby.slots.findIndex((s) => s.joined && s.padSlot === padSlot);
+  // If this controller isn't assigned to a slot yet:
+  if (slotIdx < 0) {
+    if (dir === 'cancel') return; // unjoined pad pressing B does nothing
+    // If P1 is currently unbound (e.g. opened via mouse/KB), claim P1 first!
+    if (classLobby.slots[0].joined && classLobby.slots[0].padSlot < 0 && game.coopInputs[0] !== 'kbm') {
+      classLobby.slots[0].padSlot = padSlot;
+      slotIdx = 0;
+    } else {
+      // Otherwise, INSTANT DROP-IN into the next open P2-P4 slot!
+      const openIdx = classLobby.slots.findIndex((s) => !s.joined);
+      if (openIdx < 0) return;
+      const taken = new Set(classLobby.slots.filter((x) => x.joined).map((x) => x.clsIdx));
+      let pick = openIdx % CLASS_IDS.length;
+      for (let k = 0; k < CLASS_IDS.length; k++) {
+        const cand = (openIdx + k) % CLASS_IDS.length;
+        if (!taken.has(cand)) { pick = cand; break; }
+      }
+      const ns = classLobby.slots[openIdx];
+      ns.joined = true;
+      ns.ready = false;
+      ns.padSlot = padSlot;
+      ns.clsIdx = pick;
+      audio.play('revive');
+      toast(`P${openIdx + 1} joined (Pad #${padNum(padSlot)})`, PLAYER_COLORS[openIdx]);
+      redrawClassLobby();
+      return; // swallow join press so they can pick their hero before locking in
+    }
+  }
+
+  const s = classLobby.slots[slotIdx];
+  if (dir === 'left' || dir === 'right') {
+    if (s.ready) { audio.play('ui_err'); return; }
+    s.clsIdx ^= 1; // 2x2 grid: 0<->1, 2<->3
+    audio.play('ui_click');
+    audio.setMusic(classTrack(CLASS_IDS[s.clsIdx]));
+    redrawClassLobby();
+    return;
+  }
+  if (dir === 'up' || dir === 'down') {
+    if (s.ready) { audio.play('ui_err'); return; }
+    s.clsIdx ^= 2; // 2x2 grid: 0<->2, 1<->3
+    audio.play('ui_click');
+    audio.setMusic(classTrack(CLASS_IDS[s.clsIdx]));
+    redrawClassLobby();
+    return;
+  }
+  if (dir === 'tabPrev' || dir === 'tabNext') {
+    if (s.ready) { audio.play('ui_err'); return; }
+    s.clsIdx = (s.clsIdx + (dir === 'tabNext' ? 1 : 3)) % CLASS_IDS.length;
+    audio.play('ui_click');
+    audio.setMusic(classTrack(CLASS_IDS[s.clsIdx]));
+    redrawClassLobby();
+    return;
+  }
+  if (dir === 'secondary') {
+    toggleSplitScreen();
+    redrawClassLobby();
+    return;
+  }
+  if (dir === 'confirm') {
+    if (!s.ready) {
+      s.ready = true;
+      audio.play('ui_equip');
+      redrawClassLobby();
+    } else if (classLobbyAllReady()) {
+      audio.play('ui_equip');
+      launchFromClassLobby();
+    } else {
+      const waitNames = classLobby.slots.map((x, idx) => (x.joined && !x.ready ? `P${idx + 1}` : null)).filter(Boolean).join(', ');
+      audio.play('ui_click');
+      toast(`Waiting for ${waitNames} to lock in!`, '#ffd02a');
+    }
+    return;
+  }
+  if (dir === 'start') {
+    s.ready = true;
+    if (classLobbyAllReady()) {
+      audio.play('ui_equip');
+      launchFromClassLobby();
+    } else {
+      audio.play('ui_equip');
+      redrawClassLobby();
+      const waitNames = classLobby.slots.map((x, idx) => (x.joined && !x.ready ? `P${idx + 1}` : null)).filter(Boolean).join(', ');
+      toast(`P${slotIdx + 1} Ready · waiting for ${waitNames}`, '#ffd02a');
+    }
+    return;
+  }
+  if (dir === 'cancel') {
+    if (s.ready) {
+      s.ready = false;
+      audio.play('ui_click');
+      redrawClassLobby();
+    } else if (slotIdx > 0) {
+      s.joined = false;
+      s.ready = false;
+      s.padSlot = -1;
+      audio.play('ui_click');
+      toast(`P${slotIdx + 1} left lobby`, '#7a8aa0');
+      redrawClassLobby();
+    } else {
+      clearPadFocus();
+      popMenu();
+    }
+  }
+}
+
+function openClassSelect() {
+  const prevCount = Math.max(1, Math.min(4, game.coopCount || 1));
+  const usedPads = new Set();
+  const connPads = gamepad ? gamepad.connectedSlots() : [];
+
+  // Choose P1's initial pad (prefer active pad or already-bound P1 pad, unless P1 is explicitly KB+M only)
+  let p1Pad = -1;
+  if (game.coopInputs[0] !== 'kbm') {
+    const activePad = connPads.find((sl) => gamepad.getSlot(sl).active);
+    if (activePad !== undefined) p1Pad = activePad;
+    else if (player.padSlot >= 0 && connPads.includes(player.padSlot)) p1Pad = player.padSlot;
+    else if (connPads.length && !p1PreferKbm) p1Pad = connPads[0];
+  }
+  if (p1Pad >= 0) usedPads.add(p1Pad);
+
+  for (let i = 0; i < 4; i++) {
+    const s = classLobby.slots[i];
+    const clsId = game.coopClasses[i] || CLASS_IDS[i % CLASS_IDS.length];
+    s.clsIdx = Math.max(0, CLASS_IDS.indexOf(clsId));
+    s.ready = false;
+    if (i === 0) {
+      s.joined = true;
+      s.padSlot = p1Pad;
+    } else if (i < prevCount) {
+      s.joined = true;
+      // Preserve an already-bound distinct connected pad if any
+      let pSlot = -1;
+      if (players[i] && players[i].padSlot >= 0 && connPads.includes(players[i].padSlot) && !usedPads.has(players[i].padSlot)) {
+        pSlot = players[i].padSlot;
+      } else if (game.coopInputs[i] && game.coopInputs[i].startsWith('pad:')) {
+        const pref = +game.coopInputs[i].slice(4);
+        if (connPads.includes(pref) && !usedPads.has(pref)) pSlot = pref;
+      }
+      if (pSlot >= 0) usedPads.add(pSlot);
+      s.padSlot = pSlot;
+    } else {
+      s.joined = false;
+      s.padSlot = -1;
+    }
+  }
+  classLobby.mouseSlot = 0;
+  game._redrawClassSelect = redrawClassLobby;
   pushMenu('class-menu');
-  audio.setMusic(classTrack(game.coopClasses[game.coopEditSlot] || 'ronin'));
+  redrawClassLobby();
+  audio.setMusic(classTrack(CLASS_IDS[classLobby.slots[0].clsIdx]));
 }
 function startGame(seed, deepest, levelIndex, clsOrClasses, savedLevelPartySize) {
   game.seed = seed; game.deepest = deepest;
@@ -2704,6 +2983,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (k === 'escape') {
     if (game.menu === 'death-menu') return;
+    if (game.menu === 'class-menu') {
+      const ms = classLobby.slots[classLobby.mouseSlot];
+      if (ms && ms.joined && ms.ready) { ms.ready = false; audio.play('ui_click'); redrawClassLobby(); return; }
+    }
     if (game.menu && game.menu !== 'title-menu') { if (game.menuStack.length) popMenu(); else showMenu(null); }
     else if (!game.menu) {
       if (isSplitRendering()) {
@@ -2711,6 +2994,22 @@ window.addEventListener('keydown', (e) => {
         else openPersonalMenu(0, 'pause');
       } else {
         openPause();
+      }
+    }
+    return;
+  }
+  if (game.menu === 'class-menu') {
+    const ms = classLobby.slots[classLobby.mouseSlot];
+    if (ms && ms.joined) {
+      if (k === 'arrowleft' || k === 'a') { e.preventDefault(); if (!ms.ready) { ms.clsIdx ^= 1; audio.play('ui_click'); audio.setMusic(classTrack(CLASS_IDS[ms.clsIdx])); redrawClassLobby(); } return; }
+      if (k === 'arrowright' || k === 'd') { e.preventDefault(); if (!ms.ready) { ms.clsIdx ^= 1; audio.play('ui_click'); audio.setMusic(classTrack(CLASS_IDS[ms.clsIdx])); redrawClassLobby(); } return; }
+      if (k === 'arrowup' || k === 'w') { e.preventDefault(); if (!ms.ready) { ms.clsIdx ^= 2; audio.play('ui_click'); audio.setMusic(classTrack(CLASS_IDS[ms.clsIdx])); redrawClassLobby(); } return; }
+      if (k === 'arrowdown' || k === 's') { e.preventDefault(); if (!ms.ready) { ms.clsIdx ^= 2; audio.play('ui_click'); audio.setMusic(classTrack(CLASS_IDS[ms.clsIdx])); redrawClassLobby(); } return; }
+      if (k === 'enter' || k === ' ') {
+        e.preventDefault();
+        if (!ms.ready) { ms.ready = true; audio.play('ui_equip'); redrawClassLobby(); }
+        else if (classLobbyAllReady()) { audio.play('ui_equip'); launchFromClassLobby(); }
+        return;
       }
     }
     return;
@@ -3018,20 +3317,23 @@ function syncPadMenuLegend() {
   const ownerIdx = ownerPi >= 0 ? ownerPi : 0;
   const ownerCol = PLAYER_COLORS[ownerIdx] || '#05d9e8';
   const multiPad = gamepad.connectedCount() > 1;
-  const ownerBadge = (multiPad && game.menu !== 'inventory-menu' && game.menu !== 'vendor-menu')
+  const ownerBadge = (multiPad && game.menu !== 'inventory-menu' && game.menu !== 'vendor-menu' && game.menu !== 'class-menu')
     ? `<b style="color:${ownerCol}">[P${ownerIdx + 1} controls]</b> · `
     : '';
   const style = opts.padStyle === 'auto' ? ((ownerSlot >= 0 && gamepad.getSlot(ownerSlot).style) || gamepad.getStyle()) : opts.padStyle;
   const p = padLabels(style, padBinds);
+  if (game.menu === 'class-menu') {
+    el.innerHTML = `<b style="color:#05d9e8">[ALL PADS SIMULTANEOUS]</b> · <b>D-Pad / LS</b> pick hero · <b>${p.confirm}</b> join / ready / launch · <b>${p.pause}</b> launch · <b>${p.secondary}</b> split screen · <b>${p.cancel}</b> unready / leave`;
+    el.classList.remove('hidden');
+    return;
+  }
   const extra = game.menu === 'inventory-menu'
     ? ` · <b>${p.secondary}</b> drop · <b>${p.tabL}/${p.tabR}</b> tabs${players.length > 1 ? ` · <b>${p.inv}</b> open/close own sheet` : ''}`
     : game.menu === 'vendor-menu'
       ? ` · <b>${p.secondary}</b> equip${players.length > 1 ? ` · <b>${p.confirm}/${p.inv}</b> join shop · <b>${p.cancel}</b> leave` : ''}`
-      : game.menu === 'class-menu' && game.coopCount > 1
-        ? ` · <b>${p.tabL}/${p.tabR}</b> switch P1–P${game.coopCount}`
-        : game.menu === 'keys-menu'
-          ? ` · <b>${p.tabL}/${p.tabR}</b> KB / Controller tab`
-          : '';
+      : game.menu === 'keys-menu'
+        ? ` · <b>${p.tabL}/${p.tabR}</b> KB / Controller tab`
+        : '';
   el.innerHTML = `${ownerBadge}<b>D-Pad / LS</b> move · <b>RS</b> scroll · <b>${p.confirm}</b> select${extra} · <b>${p.cancel}</b> back`;
   el.classList.remove('hidden');
 }
@@ -3066,6 +3368,7 @@ function setPadFocus(el) {
   }
 }
 function focusDefaultMenuEl() {
+  if (game.menu === 'class-menu') { clearPadFocus(); return; }
   const items = menuFocusables();
   if (!items.length) return;
   // In Gear / Vendor, prefer the first occupied bag/stock item cell so its comparison tooltip appears immediately
@@ -3221,7 +3524,7 @@ function handleCharWinNav(pi, dir) {
     return;
   }
   const st = openChars.get(pi);
-  if (dir === 'cancel' || dir === 'toggleInv') {
+  if (dir === 'cancel' || dir === 'start' || dir === 'toggleInv') {
     closeCharWindow(pi);
     return;
   }
@@ -3260,7 +3563,7 @@ function handleVendWinNav(pi, dir) {
     return;
   }
   const st = openVends.get(pi);
-  if (dir === 'cancel') {
+  if (dir === 'cancel' || dir === 'start') {
     closeVendWindow(pi);
     return;
   }
@@ -3319,27 +3622,22 @@ function handlePadMenuNav(dir, padSlot = 0) {
     if (pi >= 0) handleVendWinNav(pi, dir);
     return;
   }
+  // Simultaneous traditional arcade multi-player character select: EVERY controller moves its own cursor!
+  if (game.menu === 'class-menu') {
+    handleClassLobbyPad(padSlot, dir);
+    return;
+  }
   // Pressing Select/View/- from Pause menu opens that player's personal inventory directly!
   if (dir === 'toggleInv' && game.menu === 'pause-menu' && game.sim) {
     const pi = playerIdxForPad(padSlot);
     openInventory('gear', pi >= 0 ? pi : 0);
     return;
   }
-  if (dir === 'cancel') {
+  if (dir === 'cancel' || dir === 'start') {
     clearPadFocus();
     if (game.menu === 'join-menu') { cancelHotJoin(); return; }
     if (game.menu === 'pause-menu' || game.menu === 'terminal') showMenu(null);
     else if (game.menu && game.menu !== 'title-menu' && game.menu !== 'death-menu') popMenu();
-    return;
-  }
-  if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'class-menu' && game.coopCount > 1) {
-    const step = dir === 'tabNext' ? 1 : -1;
-    game.coopEditSlot = (game.coopEditSlot + step + game.coopCount) % game.coopCount;
-    if (game._redrawClassSelect) game._redrawClassSelect();
-    setTimeout(() => {
-      const selCard = $('#classList .ccard.sel') || $('#classList .ccard');
-      if (selCard) setPadFocus(selCard);
-    }, 0);
     return;
   }
   if ((dir === 'tabPrev' || dir === 'tabNext') && game.menu === 'keys-menu') {
@@ -3517,8 +3815,8 @@ const gamepad = createGamepad({
       const pi = playerIdxForPad(padSlot);
       return pi >= 0 && !!personalMenus[pi];
     }
-    // Independent per-player side-by-side windows allow every player to control their own window simultaneously
-    if (game.menu === 'inventory-menu' || game.menu === 'vendor-menu') return true;
+    // Independent per-player side-by-side windows & simultaneous arcade class select allow EVERY pad at once!
+    if (game.menu === 'inventory-menu' || game.menu === 'vendor-menu' || game.menu === 'class-menu') return true;
     // Shared menus: allow active menu owner, OR seamlessly hand ownership to any connected pad
     // if the current owner has been idle (>1.2s) — essential on SteamOS when slot 0 is the idle Deck!
     const owner = resolveMenuOwnerPad();
@@ -3648,7 +3946,7 @@ const gamepad = createGamepad({
     toast(`${info.labels.name} Pad #${padNum(info.slot)} connected`, '#05d9e8');
     refreshKeyHints();
     if (game.menu === 'coop-menu') openCoopMenu();
-    if (game.menu === 'class-menu') openClassSelect();
+    if (game.menu === 'class-menu') redrawClassLobby();
   },
   onStyleChange: () => {
     syncPadMenuLegend();
@@ -3659,6 +3957,15 @@ const gamepad = createGamepad({
     if (pi >= 0) {
       players[pi].padSlot = -1;
       if (game.coopInputs[pi] === `pad:${slot}`) game.coopInputs[pi] = 'auto';
+    }
+    if (game.menu === 'class-menu') {
+      for (let i = 0; i < classLobby.slots.length; i++) {
+        if (classLobby.slots[i].padSlot === slot) {
+          classLobby.slots[i].padSlot = -1;
+          if (i > 0) { classLobby.slots[i].joined = false; classLobby.slots[i].ready = false; }
+        }
+      }
+      redrawClassLobby();
     }
     if (player.padSlot < 0) {
       clearPadFocus();

@@ -1388,29 +1388,39 @@ function skillTrees(hero, on) {
 }
 
 // ---------------------------------------------------------------- class select (4 distinct classes!)
-export function renderClassSelect(root, sel, onPick, onPreview) {
+// Optional `lobby` = { slots: [{ joined, clsIdx, ready, color, label }], mouseSlot } for simultaneous multi-player char select!
+export function renderClassSelect(root, sel, onPick, onPreview, lobby = null) {
   root.innerHTML = '';
-  for (const id of CLASS_IDS) {
+  CLASS_IDS.forEach((id, ci) => {
     const C = CLASSES[id];
     const h = newHero(id);
     const card = document.createElement('div');
-    card.className = 'ccard' + (sel === id ? ' sel' : '');
-    card.style.setProperty('--cc', C.color);
+    const cursors = lobby
+      ? lobby.slots.map((s, pi) => (s.joined && s.clsIdx === ci ? { pi, ready: !!s.ready, color: s.color || PLAYER_COLORS[pi] || '#05d9e8' } : null)).filter(Boolean)
+      : [];
+    const isSel = lobby ? cursors.length > 0 : (sel === id);
+    card.className = 'ccard' + (isSel ? ' sel' : '') + (cursors.some((c) => c.ready) ? ' locked' : '');
+    card.dataset.clsId = id;
+    card.dataset.clsIdx = String(ci);
+    card.style.setProperty('--cc', cursors.length ? cursors[0].color : C.color);
     const base = Object.entries(C.base).map(([k, v]) => statText(k, v)).join(' · ');
     const abil = SKILL_SLOTS.map((s) => [s, ABILITIES[C.skills[s]]]);
-    card.innerHTML = `<div class="cdoll">${paperDoll(h, C.color)}</div>
+    const cursorHtml = cursors.length
+      ? `<div class="ccard-cursors">${cursors.map((c) => `<span class="pcur${c.ready ? ' ready' : ''}" style="--pc:${c.color}">P${c.pi + 1}${c.ready ? ' ✓' : ''}</span>`).join('')}</div>`
+      : '';
+    card.innerHTML = `${cursorHtml}<div class="cdoll">${paperDoll(h, C.color)}</div>
       <div class="cinfo"><div class="cname" style="color:${C.color}">${C.name.toUpperCase()}</div><div class="dim">${C.title}</div>
       <p>${C.blurb}</p><div class="cbase">${base}</div>
       <div class="cab">${abil.map(([s, a]) => `<div><b>${s === 'lan' ? '[LAN] ' : ''}${a.name}</b> — ${a.desc}</div>`).join('')}</div>
       <div class="ctrees">${C.trees.map((t) => `<span>${TREES[t].name}</span>`).join('')}</div>
-      <div class="dim">starts with: ${Object.values(h.eq).filter(Boolean).map((it) => it.kind).join(', ')}</div></div>`;
-    card.onclick = () => onPick(id);
+      <div class="dim cstarts">starts with: ${Object.values(h.eq).filter(Boolean).map((it) => it.kind).join(', ')}</div></div>`;
+    card.onclick = () => onPick(id, ci);
     if (onPreview) {
       card.addEventListener('mouseenter', () => onPreview(id));
       card.addEventListener('focus', () => onPreview(id));
     }
     root.appendChild(card);
-  }
+  });
 }
 
 // vendor: compact equipped strip (compare against it) + the bag
