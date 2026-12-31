@@ -8,7 +8,17 @@
 const DEAD = 0.17;
 const MAX_RAW_PADS = 8;
 const NINTENDO_RE = /nintendo|switch|pro controller|joy-?con|057e/i;
+const BOGUS_PAD_RE = /\b(mouse|keyboard|touchpad|trackpad|motion sensors?|imu|gyro|accelerometer|consumer control|system control|headset|audio)\b/i;
 const PAD_BIND_STORE = 'shape.descent.padbinds.v1';
+
+export function isRealGamepad(gp) {
+  if (!gp || !gp.connected) return false;
+  const nA = (gp.axes && gp.axes.length) || 0;
+  const nB = (gp.buttons && gp.buttons.length) || 0;
+  if (nA < 2 || nB < 6) return false;
+  if (BOGUS_PAD_RE.test(gp.id || '')) return false;
+  return true;
+}
 
 export function detectStyle(id, pref = 'auto') {
   if (pref === 'xbox' || pref === 'nintendo') return pref;
@@ -312,7 +322,7 @@ export function createGamepad(hooks) {
     const list = rawPads();
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
-      const gp = (list[si] && list[si].connected) ? list[si] : null;
+      const gp = isRealGamepad(list[si]) ? list[si] : null;
       if (!gp) continue;
       const ev = isEvdevLayout(gp, s.axisInit ? s.axisRest : null);
       snapshotAxes(s, gp);
@@ -379,7 +389,7 @@ export function createGamepad(hooks) {
 
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
-      const gp = (list[si] && list[si].connected) ? list[si] : null;
+      const gp = isRealGamepad(list[si]) ? list[si] : null;
       if (!gp) {
         if (s.connected) {
           s.connected = false;
@@ -784,12 +794,19 @@ export function createGamepad(hooks) {
         if (kind === 'move' && (nowMs - s.lastRsMs) < 420) return si;
         if (kind === 'click' && ((nowMs - s.lastBtnMs) < 360 || (nowMs - s.lastRsMs) < 260)) return si;
       }
-      const gp = (list[si] && list[si].connected) ? list[si] : null;
+      const gp = isRealGamepad(list[si]) ? list[si] : null;
       if (!gp) continue;
       const ev = s.connected ? s.evdev : isEvdevLayout(gp);
       const rsX = gp.axes[ev ? 3 : 2] || 0;
       const rsY = gp.axes[ev ? 4 : 3] || 0;
       if (Math.hypot(rsX, rsY) > 0.13) return si;
+      // Also check ANY non-left-stick axis deflected from calibrated rest (catches unusual Linux/SteamOS evdev mappings!)
+      if (s.connected && s.axisInit && gp.axes) {
+        const nA = Math.min(8, gp.axes.length);
+        for (let ai = 2; ai < nA; ai++) {
+          if (Math.abs((gp.axes[ai] || 0) - (s.axisRest[ai] || 0)) > 0.16) return si;
+        }
+      }
       if (kind === 'click') {
         if (ev) {
           const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;

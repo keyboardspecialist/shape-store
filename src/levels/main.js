@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.24';
+const BUILD_VERSION = 'v0.9.25';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -2198,6 +2198,7 @@ function syncOptions() {
   for (const b of $$('#optCurPlayer button')) b.classList.toggle('on', +b.dataset.p === curOptPlayer);
   $('#optPadStyle').value = opts.padStyle || 'auto';
   $('#optPadLock').checked = opts.padLock !== false;
+  if ($('#optPadIgnoreMouse')) $('#optPadIgnoreMouse').checked = opts.padIgnoreMouse === true;
   $('#optRumble').checked = opts.rumble !== false;
   $('#optSfx').value = String(opts.sfxVol ?? 0.75);
   $('#optAmb').value = String(opts.ambVol ?? 0.35);
@@ -2338,6 +2339,17 @@ function bindMenus() {
   $('#optCurViz').onchange = (e) => { cursorForPlayer(curOptPlayer).viz = e.target.value; store(OPT_KEY, opts); };
   $('#optPadStyle').onchange = (e) => { opts.padStyle = e.target.value; store(OPT_KEY, opts); refreshKeyHints(); };
   $('#optPadLock').onchange = (e) => { opts.padLock = e.target.checked; store(OPT_KEY, opts); if (!opts.padLock) releasePointerLock(); syncPadLockHint(); };
+  if ($('#optPadIgnoreMouse')) {
+    $('#optPadIgnoreMouse').onchange = (e) => {
+      opts.padIgnoreMouse = e.target.checked;
+      store(OPT_KEY, opts);
+      if (opts.padIgnoreMouse) {
+        p1PreferKbm = false; mouse = null; hover.x = -1; hover.y = -1;
+        if (gamepad && gamepad.isConnected()) document.body.classList.add('pad-active');
+      }
+      refreshKeyHints();
+    };
+  }
   $('#optRumble').onchange = (e) => { opts.rumble = e.target.checked; store(OPT_KEY, opts); };
   $('#padLockHint').addEventListener('click', (e) => { e.stopPropagation(); tryLockPointer(); });
   const swBox = $('#optCurColors');
@@ -2402,7 +2414,8 @@ function renderPadDiag() {
     return `<div><b>Pad #${d.slot + 1}</b> ${d.id.slice(0, 42)} · <b>${d.mode}</b> (mapping: ${d.mapping}, ${d.nButtons}b/${d.nAxes}a · trig: ${d.trigMode.join('/')})</div>`
       + `<div>Active: <span class="live">${btns}</span> · Raw: ${rawB}</div>`
       + `<div>Axes: ${axStr}</div>`;
-  }).join('');
+  }).join('')
+  + `<div style="margin-top:6px;color:var(--dim);font-size:11px;">SteamOS tip: if moving a controller's right stick moves the OS mouse cursor while Axes above stay 0.00, Steam Input is mapping that controller to "Web Browser/Desktop" before the browser sees it. Set the browser's Steam Controller Layout to <b>Gamepad</b> (or disable Steam Input for the browser).</div>`;
 }
 function beginPadCapture(id, slot) {
   game.capture = { kind: 'pad', id, slot };
@@ -2766,17 +2779,20 @@ function runActions(acts, o) {
 function handleSyntheticSteamMouse(kind) {
   if (!gamepad) return false;
   if (isPointerLocked()) return true;
+  // Explicit "Ignore mouse in gameplay (SteamOS / co-op)" option: never let OS mouse interrupt gameplay!
+  if (opts.padIgnoreMouse === true && !game.menu && !personalMenus[0] && gamepad.isConnected()) {
+    p1PreferKbm = false;
+    mouse = null; hover.x = -1; hover.y = -1;
+    document.body.classList.add('pad-active');
+    return true;
+  }
   // Respect explicit "KB+M only" lock on P1
   if (game.coopInputs[0] === 'kbm') return false;
-  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
-  // Solo: check ALL connected pads even if p1PreferKbm was set by a recently disconnected mouse!
-  // Multi-player with P1 on KB+M: only check P1's bound pad or unbound pads (never block P1's mouse for P2-P4).
-  const allowSlot = (players.length === 1 || p0Active || !p1PreferKbm)
-    ? null
-    : (si) => (si === player.padSlot || playerIdxForPad(si) < 0);
-  const slot = gamepad.detectSyntheticMouseSlot(kind, allowSlot);
+  // Check ALL connected pads (0..7, including secondary controllers P2-P4!) so a secondary controller's
+  // SteamOS right-stick mouse emulation NEVER moves hover/mouse even after unplugging a wireless mouse!
+  const slot = gamepad.detectSyntheticMouseSlot(kind, null);
   if (slot < 0) return false;
-  // Immediately hand P1 back to this controller (even before the next rAF poll!) so it can NEVER get stuck in mouse mode.
+  // Immediately hand control back to pad mode (even before the next rAF poll!) so it can NEVER get stuck in mouse mode.
   if (players.length === 1 && !personalMenus[0]) {
     if (player.padSlot !== slot) {
       const p1Idle = player.padSlot < 0 || gamepad.lastInputTime(player.padSlot) === 0 || (performance.now() - gamepad.lastInputTime(player.padSlot)) > 2500;
@@ -2790,13 +2806,16 @@ function handleSyntheticSteamMouse(kind) {
       gamepad.setActive(slot);
       document.body.classList.add('pad-active');
     }
-  } else if (slot === player.padSlot && !personalMenus[0]) {
-    p1PreferKbm = false;
-    mouse = null; player.target = null; attackHeld.on = false;
+  } else {
+    // In co-op, re-activate the matched pad slot and keep cursor hidden when mouse isn't actively locked to P1 KB+M
+    gamepad.setActive(slot);
+    if (slot === player.padSlot && !personalMenus[0]) {
+      p1PreferKbm = false;
+      mouse = null; player.target = null; attackHeld.on = false;
+    }
     hover.x = -1; hover.y = -1;
     lastRealMouse.x = -1; lastRealMouse.y = -1;
-    gamepad.setActive(slot);
-    document.body.classList.add('pad-active');
+    if (!personalMenus[0]) document.body.classList.add('pad-active');
   }
   return true;
 }
@@ -3468,8 +3487,11 @@ const gamepad = createGamepad({
         lastRealMouse.x = -1; lastRealMouse.y = -1;
         document.body.classList.add('pad-active');
         if (game.menu) focusDefaultMenuEl();
+      } else if (!personalMenus[0] && game.coopInputs[0] !== 'kbm' && (performance.now() - lastKbmTime) > 1500) {
+        // Hide cursor cleanly when a secondary controller is active and no real mouse is in use
+        document.body.classList.add('pad-active');
       }
-    } else if (isP0) {
+    } else if (isP0 && !opts.padIgnoreMouse) {
       document.body.classList.remove('pad-active');
     }
     syncPadLockHint();

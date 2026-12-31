@@ -4,7 +4,7 @@
 // styles, both W3C 'standard' and raw Linux 'evdev' layouts, inverted/midpoint trigger
 // calibration, and synchronous SteamOS desktop-mode mouse-emulation filtering.
 
-import { detectStyle } from './levels/gamepad.js';
+import { detectStyle, isRealGamepad } from './levels/gamepad.js';
 
 const DEAD = 0.16;
 const MAX_RAW_PADS = 8;
@@ -159,7 +159,7 @@ export function createCityGamepad(hooks = {}) {
         if (kind === 'click' && ((nowMs - s.lastBtnMs) < 360 || (nowMs - s.lastRsMs) < 260)) matched = true;
       }
       if (!matched) {
-        const gp = (list[si] && list[si].connected) ? list[si] : null;
+        const gp = isRealGamepad(list[si]) ? list[si] : null;
         if (!gp) continue;
         const ev = s.connected ? s.evdev : isEvdev(gp);
         const rsX = gp.axes[ev ? 3 : 2] || 0;
@@ -201,7 +201,7 @@ export function createCityGamepad(hooks = {}) {
 
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
-      const gp = (list[si] && list[si].connected) ? list[si] : null;
+      const gp = isRealGamepad(list[si]) ? list[si] : null;
       if (!gp) {
         if (s.connected) {
           s.connected = false;
