@@ -771,37 +771,57 @@ export function createGamepad(hooks) {
   }
 
   // Synchronously detect whether a DOM mouse move/click is actually SteamOS Desktop Mode
-  // emulating the mouse from ANY connected controller's right stick or triggers (slots 0..7).
-  function isSyntheticMouseEvent(kind = 'move') {
+  // emulating the mouse from a connected controller's right stick or triggers (slots 0..7).
+  // Returns the matching pad slot index (>= 0), or -1 if this looks like a genuine mouse event.
+  // Optional `allowedSlotFn(slot)` lets multi-player KB+M P1 ignore P2-P4 pads while still catching P1's pad.
+  function detectSyntheticMouseSlot(kind = 'move', allowedSlotFn = null) {
     const nowMs = performance.now();
     const list = rawPads();
     for (let si = 0; si < MAX_RAW_PADS; si++) {
+      if (allowedSlotFn && !allowedSlotFn(si)) continue;
       const s = slots[si];
       if (s.connected) {
-        if (kind === 'move' && (nowMs - s.lastRsMs) < 380) return true;
-        if (kind === 'click' && ((nowMs - s.lastBtnMs) < 320 || (nowMs - s.lastRsMs) < 220)) return true;
+        if (kind === 'move' && (nowMs - s.lastRsMs) < 420) return si;
+        if (kind === 'click' && ((nowMs - s.lastBtnMs) < 360 || (nowMs - s.lastRsMs) < 260)) return si;
       }
       const gp = (list[si] && list[si].connected) ? list[si] : null;
       if (!gp) continue;
       const ev = s.connected ? s.evdev : isEvdevLayout(gp);
       const rsX = gp.axes[ev ? 3 : 2] || 0;
       const rsY = gp.axes[ev ? 4 : 3] || 0;
-      if (Math.hypot(rsX, rsY) > 0.14) return true;
+      if (Math.hypot(rsX, rsY) > 0.13) return si;
       if (kind === 'click') {
-        // SteamOS desktop binds RT/LT (or R2/L2, A/B) to mouse0/mouse2 clicks
         if (ev) {
           const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;
           const rt = ((gp.axes[5] ?? -1) + 1) * 0.5;
-          if (evalTrigger(s, 0, lt, lt > 0.5, false) || evalTrigger(s, 1, rt, rt > 0.5, false)) return true;
-          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
+          if (evalTrigger(s, 0, lt, lt > 0.5, false) || evalTrigger(s, 1, rt, rt > 0.5, false)) return si;
+          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return si;
         } else {
           const lt = btnRaw(gp, 6), rt = btnRaw(gp, 7);
-          if (evalTrigger(s, 0, lt.raw, lt.pressed, false) || evalTrigger(s, 1, rt.raw, rt.pressed, false)) return true;
-          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
+          if (evalTrigger(s, 0, lt.raw, lt.pressed, false) || evalTrigger(s, 1, rt.raw, rt.pressed, false)) return si;
+          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return si;
         }
       }
     }
-    return false;
+    return -1;
+  }
+
+  function isSyntheticMouseEvent(kind = 'move', allowedSlotFn = null) {
+    return detectSyntheticMouseSlot(kind, allowedSlotFn) >= 0;
+  }
+
+  function setActive(slot) {
+    const s = slots[slot];
+    if (!s || !s.connected) return;
+    const wasAny = anyActive();
+    const nowMs = performance.now();
+    s.lastInputMs = nowMs;
+    if (!s.active) {
+      s.active = true;
+      s.state.active = true;
+      if (hooks.onSlotActive) hooks.onSlotActive(slot, true, s.style);
+      if (!wasAny && hooks.onActiveChange) hooks.onActiveChange(true, primaryStyle());
+    }
   }
 
   function lastAnyInputTime() {
@@ -844,6 +864,7 @@ export function createGamepad(hooks) {
     poll,
     pollAll,
     rumble,
+    setActive,
     setInactive,
     swallowPad,
     swallowSlot,
@@ -859,6 +880,7 @@ export function createGamepad(hooks) {
     getSlot: (i) => (slots[i] ? slots[i].state : emptyPadState(i)),
     lastInputTime: (i) => (slots[i] ? slots[i].lastInputMs : 0),
     lastAnyInputTime,
+    detectSyntheticMouseSlot,
     isSyntheticMouseEvent,
     getStyle: primaryStyle,
   };

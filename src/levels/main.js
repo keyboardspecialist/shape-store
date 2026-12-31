@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.23';
+const BUILD_VERSION = 'v0.9.24';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -2721,9 +2721,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (game.menu || personalMenus[0]) return;
-  const p0ActiveClick = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active;
-  const guardSteamMouse = !p1PreferKbm && game.coopInputs[0] !== 'kbm';
-  if (e.pointerType === 'mouse' && gamepad && (isPointerLocked() || ((p0ActiveClick || guardSteamMouse) && gamepad.isSyntheticMouseEvent('click')))) {
+  if (e.pointerType === 'mouse' && handleSyntheticSteamMouse('click')) {
     e.preventDefault();
     return;
   }
@@ -2763,6 +2761,46 @@ function runActions(acts, o) {
     else if (a === 'skills') toggleChar('skills');
   }
 }
+// Detect SteamOS Desktop Mode synthetic mouse events from controllers and immediately
+// transition P1 back to controller mode (fixes unplugging a wireless mouse and getting stuck!).
+function handleSyntheticSteamMouse(kind) {
+  if (!gamepad) return false;
+  if (isPointerLocked()) return true;
+  // Respect explicit "KB+M only" lock on P1
+  if (game.coopInputs[0] === 'kbm') return false;
+  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
+  // Solo: check ALL connected pads even if p1PreferKbm was set by a recently disconnected mouse!
+  // Multi-player with P1 on KB+M: only check P1's bound pad or unbound pads (never block P1's mouse for P2-P4).
+  const allowSlot = (players.length === 1 || p0Active || !p1PreferKbm)
+    ? null
+    : (si) => (si === player.padSlot || playerIdxForPad(si) < 0);
+  const slot = gamepad.detectSyntheticMouseSlot(kind, allowSlot);
+  if (slot < 0) return false;
+  // Immediately hand P1 back to this controller (even before the next rAF poll!) so it can NEVER get stuck in mouse mode.
+  if (players.length === 1 && !personalMenus[0]) {
+    if (player.padSlot !== slot) {
+      const p1Idle = player.padSlot < 0 || gamepad.lastInputTime(player.padSlot) === 0 || (performance.now() - gamepad.lastInputTime(player.padSlot)) > 2500;
+      if (p1Idle) assignPadToPlayer(0, slot);
+    }
+    if (player.padSlot === slot) {
+      p1PreferKbm = false;
+      mouse = null; player.target = null; attackHeld.on = false;
+      hover.x = -1; hover.y = -1;
+      lastRealMouse.x = -1; lastRealMouse.y = -1;
+      gamepad.setActive(slot);
+      document.body.classList.add('pad-active');
+    }
+  } else if (slot === player.padSlot && !personalMenus[0]) {
+    p1PreferKbm = false;
+    mouse = null; player.target = null; attackHeld.on = false;
+    hover.x = -1; hover.y = -1;
+    lastRealMouse.x = -1; lastRealMouse.y = -1;
+    gamepad.setActive(slot);
+    document.body.classList.add('pad-active');
+  }
+  return true;
+}
+
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
     touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -2774,11 +2812,9 @@ canvas.addEventListener('pointermove', (e) => {
     }
   }
   if (e.pointerType === 'mouse') {
+    // Check synthetic SteamOS mouse events FIRST (even when p1PreferKbm was set by a now-disconnected wireless mouse!)
+    if (handleSyntheticSteamMouse('move')) return;
     const p0Active = player.padSlot >= 0 && gamepad && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
-    const guardSteamMouse = p0Active || (!p1PreferKbm && game.coopInputs[0] !== 'kbm');
-    // Absorb SteamOS Desktop Mode right-stick mouse emulation from ANY connected controller (P1 or P2-P4!)
-    // BEFORE updating lastKbmTime or hover, while still allowing simultaneous P1-KB+M + P2-Pad co-op when P1 chose KB+M.
-    if (isPointerLocked() || (guardSteamMouse && gamepad && gamepad.isSyntheticMouseEvent('move'))) return;
     if (p0Active) {
       const recentP0 = (performance.now() - gamepad.lastInputTime(player.padSlot)) < 450;
       if (recentP0) return;
@@ -2799,14 +2835,14 @@ window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse' || !gamepad) return;
   // Explicit click on the SteamOS pointer-lock pill
   if (e.target === $('#padLockHint')) return;
-  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
-  const guardSteamMouse = p0Active || (!p1PreferKbm && game.coopInputs[0] !== 'kbm');
-  // Absorb synthetic SteamOS desktop-mode mouse clicks from ANY connected controller (P1 or P2-P4!)
-  if (!game.menu && (isPointerLocked() || (guardSteamMouse && gamepad.isSyntheticMouseEvent('click')))) {
+  // Absorb synthetic SteamOS desktop-mode mouse clicks in BOTH gameplay and menus
+  // (even right after unplugging a wireless mouse!) so triggers/A never double-click or trap pad in mouse mode.
+  if (handleSyntheticSteamMouse('click')) {
     e.preventDefault(); e.stopPropagation();
     return;
   }
   lastKbmTime = performance.now();
+  const p0Active = player.padSlot >= 0 && gamepad.getSlot(player.padSlot).active && !personalMenus[0];
   if (p0Active) {
     // Genuine human mouse click -> cleanly switch P1 to KB+M and let the click work immediately!
     releasePointerLock();

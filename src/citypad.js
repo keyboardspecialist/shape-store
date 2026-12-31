@@ -147,32 +147,48 @@ export function createCityGamepad(hooks = {}) {
   }
 
   // Synchronously detect SteamOS desktop-mode right-stick / trigger mouse emulation across ALL slots (0..7)
+  // and immediately re-activate that controller so unplugging a wireless mouse never leaves it stuck in mouse mode!
   function isSyntheticMouseEvent(kind = 'move') {
     const nowMs = performance.now();
     const list = rawPads();
     for (let si = 0; si < MAX_RAW_PADS; si++) {
       const s = slots[si];
+      let matched = false;
       if (s.connected) {
-        if (kind === 'move' && (nowMs - s.lastRsMs) < 380) return true;
-        if (kind === 'click' && ((nowMs - s.lastBtnMs) < 320 || (nowMs - s.lastRsMs) < 220)) return true;
+        if (kind === 'move' && (nowMs - s.lastRsMs) < 420) matched = true;
+        if (kind === 'click' && ((nowMs - s.lastBtnMs) < 360 || (nowMs - s.lastRsMs) < 260)) matched = true;
       }
-      const gp = (list[si] && list[si].connected) ? list[si] : null;
-      if (!gp) continue;
-      const ev = s.connected ? s.evdev : isEvdev(gp);
-      const rsX = gp.axes[ev ? 3 : 2] || 0;
-      const rsY = gp.axes[ev ? 4 : 3] || 0;
-      if (Math.hypot(rsX, rsY) > 0.14) return true;
-      if (kind === 'click') {
-        if (ev) {
-          const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;
-          const rt = ((gp.axes[5] ?? -1) + 1) * 0.5;
-          if (evalTrig(s, 0, lt, lt > 0.5, false) || evalTrig(s, 1, rt, rt > 0.5, false)) return true;
-          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
-        } else {
-          const lt = btnRaw(gp, 6), rt = btnRaw(gp, 7);
-          if (evalTrig(s, 0, lt.raw, lt.pressed, false) || evalTrig(s, 1, rt.raw, rt.pressed, false)) return true;
-          if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) return true;
+      if (!matched) {
+        const gp = (list[si] && list[si].connected) ? list[si] : null;
+        if (!gp) continue;
+        const ev = s.connected ? s.evdev : isEvdev(gp);
+        const rsX = gp.axes[ev ? 3 : 2] || 0;
+        const rsY = gp.axes[ev ? 4 : 3] || 0;
+        if (Math.hypot(rsX, rsY) > 0.13) matched = true;
+        else if (kind === 'click') {
+          if (ev) {
+            const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;
+            const rt = ((gp.axes[5] ?? -1) + 1) * 0.5;
+            if (evalTrig(s, 0, lt, lt > 0.5, false) || evalTrig(s, 1, rt, rt > 0.5, false)) matched = true;
+            else if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) matched = true;
+          } else {
+            const lt = btnRaw(gp, 6), rt = btnRaw(gp, 7);
+            if (evalTrig(s, 0, lt.raw, lt.pressed, false) || evalTrig(s, 1, rt.raw, rt.pressed, false)) matched = true;
+            else if (btnRaw(gp, 0).pressed || btnRaw(gp, 1).pressed) matched = true;
+          }
         }
+      }
+      if (matched) {
+        lastInputMs = nowMs;
+        if (s.connected) {
+          s.lastInputMs = nowMs;
+          if (activeSlot !== si) activeSlot = si;
+          if (!active) {
+            active = true;
+            if (hooks.onActiveChange) hooks.onActiveChange(true, s.style);
+          }
+        }
+        return true;
       }
     }
     return false;
