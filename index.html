@@ -57,13 +57,44 @@
   #help { position: fixed; left: 10px; bottom: 10px; color: var(--dim); background: var(--bg); padding: 6px 10px; border-left: 2px solid var(--hot); }
   #padReticle { position: fixed; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none; z-index: 8; display: none; }
   body.pad-active #padReticle { display: block; }
-  body.pad-active canvas#gpu { cursor: none; }
+  body.pad-active, body.pad-active * { cursor: none !important; }
+  body.pad-active #padLockHint { cursor: pointer !important; }
+  body.pad-active.pad-hide-ui #ui { display: none; }
+  body.pad-active #help { display: none; }
   #padReticle::before, #padReticle::after { content: ''; position: absolute; background: var(--rc, var(--acc)); box-shadow: 0 0 8px var(--rc, var(--acc)); }
   #padReticle::before { left: 12px; top: 0; width: 2px; height: 26px; }
   #padReticle::after { top: 12px; left: 0; height: 2px; width: 26px; }
   #padReticle i { position: absolute; inset: 5px; border: 1.5px solid var(--rc, var(--acc)); border-radius: 50%; box-shadow: 0 0 10px var(--rc, var(--acc)); background: rgba(0, 0, 0, 0.2); }
+  .hidden { display: none !important; }
+  #padLockHint { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); pointer-events: auto; padding: 6px 14px; font-size: 12px; background: rgba(8, 12, 22, 0.94); border: 1px solid var(--acc); color: var(--acc); z-index: 51; box-shadow: 0 0 14px rgba(5, 217, 232, 0.35); white-space: nowrap; }
+  #padLockHint:hover { background: #102034; color: #fff; }
+  body.embed #padLockHint, body.embed #cityPadHud, body.embed #cityRadial { display: none !important; }
+  #cityPadHud { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 15; display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; max-width: 94vw; }
+  .cph-main { display: flex; align-items: center; gap: 10px; padding: 6px 14px; background: rgba(6, 10, 18, 0.92); border: 1px solid #22344a; border-left: 3px solid var(--ha, var(--acc)); box-shadow: 0 4px 20px rgba(0,0,0,0.7); white-space: nowrap; }
+  .cph-cat { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ha, var(--acc)); font-weight: bold; }
+  .cph-tool { font-size: 14px; letter-spacing: 0.1em; color: #fff; font-weight: bold; text-transform: uppercase; }
+  .cph-meta { font-size: 11px; color: #9fc4dc; padding-left: 8px; border-left: 1px solid #24344a; }
+  .cph-hints { padding: 4px 12px; background: rgba(6, 10, 18, 0.86); border: 1px solid #1a2838; color: var(--dim); font-size: 11px; letter-spacing: 0.04em; white-space: nowrap; }
+  .cph-hints b { color: var(--acc); font-weight: normal; }
+  /* Neon SVG Radial Wheel */
+  #cityRadial { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; --ra: var(--acc); }
+  .cr-backdrop { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(4, 8, 16, 0.45), rgba(2, 4, 10, 0.78)); backdrop-filter: blur(3px); }
+  .cr-shell { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+  .cr-tabs { display: flex; gap: 8px; pointer-events: auto; }
+  .cr-tab { --tc: var(--acc); padding: 5px 14px; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; background: rgba(8, 12, 22, 0.92); border: 1px solid #22344a; border-top: 2px solid color-mix(in srgb, var(--tc) 45%, #22344a); color: var(--dim); cursor: pointer; border-radius: 3px; }
+  .cr-tab.on { border-color: var(--tc); color: #fff; background: color-mix(in srgb, var(--tc) 18%, #080c14); box-shadow: 0 0 14px color-mix(in srgb, var(--tc) 42%, transparent); }
+  .cr-wheel-wrap { position: relative; width: min(480px, 84vmin); height: min(480px, 84vmin); pointer-events: auto; }
+  .cr-svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 18px rgba(0, 0, 0, 0.85)); }
+  .cr-slice { cursor: pointer; transition: opacity 0.1s; }
+  .cr-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 156px; text-align: center; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .cr-cat { font-size: 9.5px; letter-spacing: 0.2em; font-weight: bold; }
+  .cr-icon { font-size: 24px; line-height: 1.1; margin: 1px 0; }
+  .cr-title { font-size: 13px; font-weight: bold; letter-spacing: 0.08em; color: #fff; text-transform: uppercase; }
+  .cr-sub { font-size: 10px; color: var(--dim); line-height: 1.25; max-width: 134px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .cr-legend { padding: 5px 14px; background: rgba(6, 10, 18, 0.92); border: 1px solid #22344a; border-left: 2px solid var(--ra); color: var(--fg); font-size: 11.5px; letter-spacing: 0.04em; white-space: nowrap; }
+  .cr-legend b { color: var(--ra); font-weight: normal; }
   body.noui #help { display: none; }
-  #status { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+  #status { position: fixed; left: 50%; top: 54px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; z-index: 45; background: rgba(6, 10, 18, 0.86); padding: 4px 12px; border: 1px solid #22344a; border-left: 2px solid var(--acc); }
   /* embed (player card) mode */
   #embedBadge { display: none; }
   body.embed #ui, body.embed #help { display: none; }
@@ -80,12 +111,15 @@
 <body>
 <canvas id="gpu"></canvas>
 <div id="padReticle"><i></i></div>
+<button id="padLockHint" class="hidden" type="button">Click here to lock mouse cursor for controller (stops fullscreen bar) · Esc unlocks</button>
+<div id="cityPadHud" class="hidden"></div>
+<div id="cityRadial" class="hidden"></div>
 <div id="status"></div>
 <div id="fatal"></div>
 <a id="embedBadge" href="./" target="_blank" rel="noopener"><b>SHAPE//CITY</b> <span>· drag to look · WASD to fly ·</span> open the editor ↗</a>
 
 <div id="ui">
-  <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="dayToggle" title="toggle day / night" style="padding:2px 6px">☾</button><a href="levels.html" style="color:var(--dim);text-decoration:none" title="the game: hub city and generated levels">descent ↗</a><button id="toggleUI" title="toggle UI">◐</button></div>
+  <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="radialToggle" title="radial tool wheel (Tab)" style="padding:2px 6px">◎</button><button id="dayToggle" title="toggle day / night" style="padding:2px 6px">☾</button><a href="levels.html" style="color:var(--dim);text-decoration:none" title="the game: hub city and generated levels">descent ↗</a><button id="toggleUI" title="toggle UI">◐</button></div>
 
   <div class="panel">
     <h3>Tools</h3>

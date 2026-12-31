@@ -10,6 +10,7 @@ import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
 import { fractureLotPrims } from './fracture.js';
 import { LIFE_TOOLS, LIFE_TOOL_IDS, PROP_KINDS, CityLifeSim } from './props.js';
 import { createCityGamepad, cityPadLabels } from './citypad.js';
+import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gpu');
@@ -706,13 +707,98 @@ function endStroke() {
 }
 
 let lastCityMouse = { x: -1, y: -1 };
+const CITY_PAD_OPT_KEY = 'shape-city-padopts';
+const cityPadOpts = (() => {
+  const def = { padLock: true, ignoreMouse: false, showDesktopUi: false };
+  try { return Object.assign(def, JSON.parse(localStorage.getItem(CITY_PAD_OPT_KEY) || 'null') || {}); }
+  catch (_) { return def; }
+})();
+function saveCityPadOpts() {
+  try { localStorage.setItem(CITY_PAD_OPT_KEY, JSON.stringify(cityPadOpts)); } catch (_) { /* ignore */ }
+}
+const isPointerLocked = () => document.pointerLockElement === canvas;
+function isIgnoreMouseActive() {
+  return cityPadOpts.ignoreMouse === true && cityPad.isConnected();
+}
+function tryLockPointer() {
+  if (EMBED || cityPadOpts.padLock === false || isPointerLocked() || !canvas.requestPointerLock) return;
+  try {
+    const p = canvas.requestPointerLock();
+    if (p && p.catch) p.catch(() => {});
+  } catch (_) { /* requires user gesture */ }
+}
+function releasePointerLock() {
+  if (isPointerLocked() && document.exitPointerLock) {
+    try { document.exitPointerLock(); } catch (_) { /* ignore */ }
+  }
+}
+function syncPadLockHint() {
+  const el = $('#padLockHint');
+  if (!el) return;
+  const show = !EMBED && cityPadOpts.padLock !== false && !isPointerLocked() && (cityPad.isActive() || isIgnoreMouseActive());
+  el.classList.toggle('hidden', !show);
+}
+function syncDesktopUiVis() {
+  document.body.classList.toggle('pad-hide-ui', cityPad.isActive() && !cityPadOpts.showDesktopUi);
+}
+document.addEventListener('pointerlockchange', () => {
+  syncPadLockHint();
+  if (isPointerLocked() && (cityPad.isActive() || isIgnoreMouseActive())) {
+    flash('Mouse locked for controller (Esc to unlock)');
+  }
+});
+if ($('#padLockHint')) {
+  $('#padLockHint').addEventListener('click', (e) => {
+    e.stopPropagation();
+    tryLockPointer();
+  });
+}
+
+// Capture-phase SteamOS mouse & pointer-lock protection across the entire viewport (including radial & sidebar)
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  if (isPointerLocked() || isIgnoreMouseActive()) {
+    if (e.target !== $('#padLockHint')) {
+      document.body.classList.add('pad-active');
+      syncDesktopUiVis();
+    }
+    return;
+  }
+  if (cityPad.isSyntheticMouseEvent('move')) {
+    document.body.classList.add('pad-active');
+    syncDesktopUiVis();
+  }
+}, true);
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.target === $('#padLockHint')) return;
+  if (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('click')) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
+    if (!cityRadial || !cityRadial.isOpen() || isPointerLocked() || isIgnoreMouseActive()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+}, true);
+window.addEventListener('click', (e) => {
+  if (!e.isTrusted) return;
+  if (e.target === $('#padLockHint')) return;
+  if (isPointerLocked() || isIgnoreMouseActive()) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' && cityPad.isSyntheticMouseEvent('click')) {
+  if (e.pointerType === 'mouse' && (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('click'))) {
+    if (cityPadOpts.padLock !== false && !isPointerLocked()) tryLockPointer();
     e.preventDefault();
     return;
   }
   if (e.pointerType === 'mouse' && cityPad.isActive()) {
     lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY;
+    releasePointerLock();
     cityPad.setInactive();
   }
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
@@ -731,11 +817,12 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'mouse') {
-    if (cityPad.isSyntheticMouseEvent('move')) return;
+    if (isPointerLocked() || isIgnoreMouseActive() || cityPad.isSyntheticMouseEvent('move')) return;
     if (cityPad.isActive()) {
       if ((performance.now() - cityPad.lastInputTime()) < 450) return;
       if (lastCityMouse.x < 0) { lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY; return; }
       if (Math.hypot(e.clientX - lastCityMouse.x, e.clientY - lastCityMouse.y) < 18) return;
+      releasePointerLock();
       cityPad.setInactive();
     }
     lastCityMouse.x = e.clientX; lastCityMouse.y = e.clientY;
@@ -840,6 +927,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   switch (e.code) {
+    case 'Tab': e.preventDefault(); if (cityRadial) { if (cityRadial.isOpen()) cityRadial.close(false); else cityRadial.open(-1, false); } break;
     case 'Digit1': setMode('select'); break;
     case 'Digit2': setMode('place'); break;
     case 'KeyG': if (lot) startGrab(lot); break;
@@ -849,7 +937,7 @@ window.addEventListener('keydown', (e) => {
     case 'BracketRight': if (lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
     case 'BracketLeft': if (lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
     case 'Delete': case 'Backspace': if (lot) deleteLot(lot); break;
-    case 'Escape': if (state.mode === 'grab') endGrab(false); else select(-1); break;
+    case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else if (state.mode === 'grab') endGrab(false); else select(-1); break;
     default: break;
   }
 });
@@ -1037,6 +1125,7 @@ function updateModeUI() {
           place: 'click the ground to emplace a new lot',
           grab: 'move the mouse to drag · click to drop · Esc cancel',
         }[state.mode];
+  if (typeof updatePadHud === 'function') updatePadHud();
 }
 
 // ------------------------------------------------------------------ UI builders
@@ -1163,20 +1252,21 @@ function buildUI() {
   slider(v, 'max steps', 48, 400, 8, () => state.view.steps, (x) => (state.view.steps = x));
   slider(v, 'fov', 30, 100, 1, () => state.view.fov, (x) => (state.view.fov = x));
   const LIGHT = ['classic', 'shadows', 'full GI', 'analytical GI'];
-  selectBox(v, 'lighting', LIGHT, () => LIGHT[renderer ? renderer.quality : 2], (x) => renderer && renderer.setQuality(LIGHT.indexOf(x)));
+  const lightCtrl = selectBox(v, 'lighting', LIGHT, () => LIGHT[renderer ? renderer.quality : 2], (x) => renderer && renderer.setQuality(LIGHT.indexOf(x)));
   slider(v, 'bloom', 0, 0.2, 0.005, () => state.view.bloom, (x) => { state.view.bloom = x; if (renderer) renderer.setBloom(x); });
   checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
-  checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
+  const rainCtrl = checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
   selectBox(v, 'debug', ['off', 'steps', 'cell load', 'prim evals'], () => ['off', 'steps', 'cell load', 'prim evals'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load', 'prim evals'].indexOf(x)));
 
   const c = $('#cityPanel');
-  selectBox(c, 'layout', ['grid', 'radial', 'organic'], () => state.city.layout || 'grid', (x) => { state.city.layout = x; regenerateCity(); });
+  const layoutCtrl = selectBox(c, 'layout', ['grid', 'radial', 'organic'], () => state.city.layout || 'grid', (x) => { state.city.layout = x; regenerateCity(); });
   const ZONE_OPTS = ['mixed districts', 'heavy industrial', 'neon downtown'];
   const ZONE_IDS = ['mixed', 'industrial', 'downtown'];
-  selectBox(c, 'zone', ZONE_OPTS, () => ZONE_OPTS[Math.max(0, ZONE_IDS.indexOf(state.city.zone || 'mixed'))], (x) => {
+  const zoneCtrl = selectBox(c, 'zone', ZONE_OPTS, () => ZONE_OPTS[Math.max(0, ZONE_IDS.indexOf(state.city.zone || 'mixed'))], (x) => {
     state.city.zone = ZONE_IDS[Math.max(0, ZONE_OPTS.indexOf(x))];
     regenerateCity();
   });
+  window._citySyncCtrls = { dayCtrl, lightCtrl, rainCtrl, layoutCtrl, zoneCtrl, LIGHT, ZONE_IDS, ZONE_OPTS };
   slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));
   slider(c, 'radius (blocks)', 0, 6, 1, () => state.city.radius, (x) => (state.city.radius = x));
   slider(c, 'block size', 24, 80, 1, () => state.city.block, (x) => (state.city.block = x));
@@ -1295,6 +1385,9 @@ function buildUI() {
   });
   document.querySelectorAll('.panel h3').forEach((h) => h.addEventListener('click', () => h.parentElement.classList.toggle('collapsed')));
   $('#toggleUI').addEventListener('click', () => document.body.classList.toggle('noui'));
+  if ($('#radialToggle')) $('#radialToggle').addEventListener('click', () => {
+    if (cityRadial) { if (cityRadial.isOpen()) cityRadial.close(false); else cityRadial.open(-1, false); }
+  });
   updateModeUI();
   syncSelectionUI();
 }
@@ -1436,50 +1529,385 @@ function packCityVolBeams(tSec) {
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
 
-const KBM_HELP = 'drag / right-drag: look · WASD: move · Q/E: down/up · shift: fast · wheel: dolly';
-const ALL_MODES = () => ['select', 'place', ...WEAPON_IDS, ...LIFE_TOOL_IDS, ...TOOLS.map((t) => t.id)];
+const KBM_HELP = 'drag / right-drag: look · WASD: move · Q/E: down/up · shift: fast · wheel: dolly · Tab: radial menu';
 const MODE_CATS = () => [
-  { name: 'Tools', ids: ['select', 'place'] },
-  { name: 'Weapons', ids: WEAPON_IDS },
-  { name: 'Living city', ids: LIFE_TOOL_IDS },
-  { name: 'Brushes', ids: TOOLS.map((t) => t.id) },
+  { name: 'Weapons', color: '#ff2a6d', ids: WEAPON_IDS },
+  { name: 'Build', color: '#05d9e8', ids: ['select', 'place', 'raise', 'mass', 'add', 'erase', 'bridge', 'roof', 'sign', 'hue'] },
+  { name: 'Living City', color: '#39ff14', ids: LIFE_TOOL_IDS },
 ];
 let skyTrafficCtrl = null;
 let padLifeLast = null;
 const cityPad = createCityGamepad({
   onConnect: (info) => {
-    flash(`${info.labels.name} Pad #${(info.slot ?? 0) + 1} connected`);
+    const n = cityPad.displayNumber ? cityPad.displayNumber(info.slot) : ((info.slot ?? 0) + 1);
+    flash(`${info.labels.name} Pad #${n} connected — hold ${info.labels.prev} or press ${info.labels.radial} for Radial Wheel`);
+    if (isIgnoreMouseActive()) {
+      document.body.classList.add('pad-active');
+      syncDesktopUiVis();
+    }
+    syncPadLockHint();
     updatePadHelp();
+    updatePadHud();
   },
   onSwitch: (info) => {
-    flash(`Switched to ${info.labels.name} Pad #${(info.slot ?? 0) + 1}`);
+    const n = cityPad.displayNumber ? cityPad.displayNumber(info.slot) : ((info.slot ?? 0) + 1);
+    flash(`Switched to ${info.labels.name} Pad #${n}`);
     updatePadHelp();
+    updatePadHud();
   },
   onDisconnect: () => {
-    document.body.classList.remove('pad-active');
+    if (cityRadial && cityRadial.isOpen()) cityRadial.close(false);
+    document.body.classList.remove('pad-active', 'pad-hide-ui');
+    releasePointerLock();
+    syncPadLockHint();
     updatePadHelp();
+    updatePadHud();
   },
   onActiveChange: (on) => {
-    document.body.classList.toggle('pad-active', on);
+    document.body.classList.toggle('pad-active', on || isIgnoreMouseActive());
+    syncDesktopUiVis();
     if (on) { lastCityMouse.x = -1; lastCityMouse.y = -1; drag = null; }
+    else if (!isIgnoreMouseActive()) releasePointerLock();
+    syncPadLockHint();
     updatePadHelp();
+    updatePadHud();
   },
 });
+
+const WEAPON_ICONS = {
+  orbital: '⚡', railgun: '━', missiles: '☄', singularity: '◉', thermite: '✹', nuke: '☢',
+};
+const BUILD_META = {
+  select: { icon: '⊹', short: 'Select', label: 'Select / Grab', sub: 'RT pick lot · LT grab · X reseed' },
+  place:  { icon: '▣', short: 'Emplace', label: 'Emplace Lot', sub: 'RT place building · D-pad type/height' },
+  raise:  { icon: '▲', short: 'Raise', label: 'Raise Floors', sub: 'RT raise floors · LT lower' },
+  mass:   { icon: '■', short: 'Mass', label: 'Mass Block', sub: 'RT paint block · LT clear' },
+  add:    { icon: '＋', short: 'Add', label: 'Add Voxels', sub: 'RT extrude face · LT erase' },
+  erase:  { icon: '−', short: 'Carve', label: 'Carve / Erase', sub: 'RT carve arches & gaps' },
+  bridge: { icon: '═', short: 'Bridge', label: 'Skybridge', sub: 'RT span skybridge · LT remove' },
+  roof:   { icon: '⌂', short: 'Roof', label: 'Roof Props', sub: 'RT paint roof · D-pad ▲▼ prop' },
+  sign:   { icon: '◈', short: 'Signs', label: 'Neon Signs', sub: 'RT paint sign · D-pad ▲▼ sign' },
+  hue:    { icon: '◐', short: 'Hue', label: 'Neon Hue', sub: 'RT repaint neon · D-pad ▲▼ hue' },
+};
+const LIFE_META = {
+  people: { icon: '●', short: 'People', label: 'Crowd', sub: 'RT spawn walking pedestrians' },
+  cars:   { icon: '▤', short: 'Cars', label: 'Street Cars', sub: 'RT spawn driving neon cars' },
+  flyers: { icon: '▲', short: 'Flyers', label: 'Sky Flyers', sub: 'RT launch aerial spinners' },
+  props:  { icon: '⬡', short: 'Props', label: 'Street Props', sub: 'RT drop props · D-pad ◄► type' },
+};
+const HUE_NAMES = ['Cyan', 'Magenta', 'Lime', 'Amber', 'Violet', 'Coral', 'Mint', 'Ice'];
+
+function buildRadialRings() {
+  const ctrls = window._citySyncCtrls || {};
+  const LIGHT = ctrls.LIGHT || ['classic', 'shadows', 'full GI', 'analytical GI'];
+  const ZONE_IDS = ctrls.ZONE_IDS || ['mixed', 'industrial', 'downtown'];
+  const ZONE_SHORT = { mixed: 'Mixed', industrial: 'Industrial', downtown: 'Downtown' };
+  const LAYOUTS = ['grid', 'radial', 'organic'];
+  const curZone = state.city.zone || 'mixed';
+  const curLayout = state.city.layout || 'grid';
+  const curLightIdx = renderer ? renderer.quality : 2;
+  const isDay = (state.view.daytime || 0) > 0.5;
+
+  const weaponsRing = {
+    name: 'Weapons',
+    color: '#ff2a6d',
+    items: [
+      ...WEAPONS.map((w) => ({
+        id: w.id,
+        icon: WEAPON_ICONS[w.id] || '✹',
+        short: w.name.replace('hyper-', '').replace('micro-', '').replace('tactical ', ''),
+        label: w.name,
+        sub: w.hint,
+        active: state.mode === w.id,
+        act: () => { setMode(w.id); flash(`weapon: ${w.name}`); },
+      })),
+      {
+        id: 'clear-wreck',
+        icon: '✕',
+        short: 'Clear',
+        label: 'Clear Wreckage',
+        sub: 'Remove craters, debris & collapsed chunks',
+        keepOpen: true,
+        act: () => { weapons.clear(); flash('wreckage & craters cleared'); },
+      },
+    ],
+  };
+
+  const buildIds = ['select', 'place', 'raise', 'mass', 'add', 'erase', 'bridge', 'roof', 'sign', 'hue'];
+  const buildRing = {
+    name: 'Build',
+    color: '#05d9e8',
+    items: buildIds.map((id) => {
+      const m = BUILD_META[id] || { icon: '◆', short: id, label: id, sub: '' };
+      return {
+        id,
+        icon: m.icon,
+        short: m.short,
+        label: m.label,
+        sub: m.sub,
+        active: state.mode === id || (id === 'select' && state.mode === 'grab'),
+        act: () => { setMode(id); flash(modeDisplayName(id)); },
+      };
+    }),
+  };
+
+  const livingRing = {
+    name: 'Living',
+    color: '#39ff14',
+    items: [
+      ...LIFE_TOOLS.map((t) => {
+        const m = LIFE_META[t.id] || { icon: '●', short: t.label, label: t.label, sub: t.hint };
+        return {
+          id: t.id,
+          icon: m.icon,
+          short: m.short,
+          label: m.label,
+          sub: m.sub,
+          active: state.mode === t.id,
+          act: () => { setMode(t.id); flash(`living city: ${t.label}`); },
+        };
+      }),
+      {
+        id: 'populate',
+        icon: '✦',
+        short: 'Populate',
+        label: 'Populate Streets',
+        sub: 'Fill streets & skies with cars, flyers & crowd',
+        keepOpen: true,
+        act: () => {
+          cityLife.populateStreets(state.city, cam.pos);
+          if (cityLife.skyTraffic === 0) {
+            cityLife.setSkyTraffic(36, state.city);
+            if (skyTrafficCtrl) skyTrafficCtrl.sync();
+          }
+          const c = cityLife.countSummary();
+          flash(`populated: ${c.flyers} flyers · ${c.cars} cars · ${c.people} people`);
+        },
+      },
+      {
+        id: 'clear-life',
+        icon: '✕',
+        short: 'Clear',
+        label: 'Clear Crowd',
+        sub: 'Remove street props, traffic & pedestrians',
+        keepOpen: true,
+        act: () => {
+          cityLife.clear(false);
+          if (skyTrafficCtrl) skyTrafficCtrl.sync();
+          flash('cleared props, traffic & crowd');
+        },
+      },
+    ],
+  };
+
+  const worldRing = {
+    name: 'World',
+    color: '#ffe600',
+    items: [
+      {
+        id: 'day',
+        icon: isDay ? '☀' : '☾',
+        short: 'Time',
+        badge: isDay ? 'Day' : 'Night',
+        label: isDay ? 'Time: Daytime' : 'Time: Night',
+        sub: 'Toggle neon night / sunlit daytime',
+        active: isDay,
+        keepOpen: true,
+        act: () => { if (window._toggleDaytime) window._toggleDaytime(); updatePadHud(); },
+      },
+      {
+        id: 'rain',
+        icon: '☂',
+        short: 'Rain',
+        badge: state.view.rain ? 'ON' : 'OFF',
+        label: `Rain (${state.view.rain ? 'On' : 'Off'})`,
+        sub: 'Toggle cyberpunk rainfall',
+        active: !!state.view.rain,
+        keepOpen: true,
+        act: () => {
+          state.view.rain = !state.view.rain;
+          if (ctrls.rainCtrl) ctrls.rainCtrl.sync();
+          flash(state.view.rain ? 'rain: on' : 'rain: off');
+          updatePadHud();
+        },
+      },
+      {
+        id: 'zone',
+        icon: '▣',
+        short: 'District',
+        badge: ZONE_SHORT[curZone] || curZone,
+        label: `District: ${ZONE_SHORT[curZone] || curZone}`,
+        sub: 'Cycle Mixed / Heavy Industrial / Downtown',
+        keepOpen: true,
+        act: () => {
+          const next = ZONE_IDS[(ZONE_IDS.indexOf(curZone) + 1) % ZONE_IDS.length];
+          state.city.zone = next;
+          if (ctrls.zoneCtrl) ctrls.zoneCtrl.sync();
+          regenerateCity();
+          flash(`district: ${ZONE_SHORT[next] || next}`);
+          updatePadHud();
+        },
+      },
+      {
+        id: 'layout',
+        icon: '◎',
+        short: 'Layout',
+        badge: curLayout,
+        label: `Layout: ${curLayout}`,
+        sub: 'Cycle Grid / Radial / Organic street plan',
+        keepOpen: true,
+        act: () => {
+          const next = LAYOUTS[(LAYOUTS.indexOf(curLayout) + 1) % LAYOUTS.length];
+          state.city.layout = next;
+          if (ctrls.layoutCtrl) ctrls.layoutCtrl.sync();
+          regenerateCity();
+          flash(`layout: ${next}`);
+          updatePadHud();
+        },
+      },
+      {
+        id: 'regen',
+        icon: '↻',
+        short: 'New City',
+        label: 'Regenerate City',
+        sub: 'Generate a fresh city with a new seed',
+        keepOpen: false,
+        act: () => {
+          state.city.seed = 1 + Math.floor(Math.random() * 9998);
+          regenerateCity();
+          flash(`new city · seed #${state.city.seed}`);
+        },
+      },
+      {
+        id: 'lighting',
+        icon: '✦',
+        short: 'Lighting',
+        badge: LIGHT[curLightIdx] || 'GI',
+        label: `Lighting: ${LIGHT[curLightIdx] || 'GI'}`,
+        sub: 'Cycle Classic / Shadows / Full GI / Analytical GI',
+        keepOpen: true,
+        act: () => {
+          const next = (curLightIdx + 1) % LIGHT.length;
+          if (renderer) renderer.setQuality(next);
+          if (ctrls.lightCtrl) ctrls.lightCtrl.sync();
+          flash(`lighting: ${LIGHT[next]}`);
+        },
+      },
+      {
+        id: 'ignore-mouse',
+        icon: '⌖',
+        short: 'Lock Mouse',
+        badge: cityPadOpts.ignoreMouse ? 'ON' : 'OFF',
+        label: `Ignore Mouse (${cityPadOpts.ignoreMouse ? 'On' : 'Off'})`,
+        sub: 'SteamOS: block OS mouse & lock cursor',
+        active: !!cityPadOpts.ignoreMouse,
+        keepOpen: true,
+        act: () => {
+          cityPadOpts.ignoreMouse = !cityPadOpts.ignoreMouse;
+          saveCityPadOpts();
+          if (cityPadOpts.ignoreMouse) tryLockPointer();
+          syncPadLockHint();
+          flash(cityPadOpts.ignoreMouse ? 'ignore mouse: ON (SteamOS)' : 'ignore mouse: OFF');
+        },
+      },
+      {
+        id: 'sidebar',
+        icon: '◧',
+        short: 'Sidebar',
+        badge: cityPadOpts.showDesktopUi ? 'ON' : 'OFF',
+        label: `Desktop UI (${cityPadOpts.showDesktopUi ? 'Shown' : 'Hidden'})`,
+        sub: 'Show or hide the full right-hand inspector',
+        active: !!cityPadOpts.showDesktopUi,
+        keepOpen: true,
+        act: () => {
+          cityPadOpts.showDesktopUi = !cityPadOpts.showDesktopUi;
+          saveCityPadOpts();
+          syncDesktopUiVis();
+          flash(cityPadOpts.showDesktopUi ? 'desktop inspector: shown' : 'desktop inspector: hidden');
+        },
+      },
+      {
+        id: 'descent',
+        icon: '↗',
+        short: 'Descent',
+        label: 'Play SHAPE//DESCENT ↗',
+        sub: 'Jump into the Descent / Gauntlet Arcade game',
+        keepOpen: false,
+        act: () => { location.href = 'levels.html'; },
+      },
+    ],
+  };
+
+  return [weaponsRing, buildRing, livingRing, worldRing];
+}
+
+const cityRadial = createCityRadial($('#cityRadial'), buildRadialRings, {
+  getLabels: () => cityPadLabels(cityPad.getStyle()),
+  onSelect: () => {
+    cityPad.rumble(0.18, 0.28, 55);
+    updatePadHud();
+  },
+  onOpenChange: (isOpen) => {
+    if (!isOpen) cityPad.swallowButtons();
+    updatePadHud();
+  },
+});
+
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
-  if (['Escape', 'Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'OS', 'Unidentified'].includes(e.key) || /^F\d+$/.test(e.key)) return;
+  if (['Escape', 'Meta', 'Alt', 'Control', 'Shift', 'CapsLock', 'OS', 'Unidentified', 'Tab'].includes(e.key) || /^F\d+$/.test(e.key)) return;
+  if (isIgnoreMouseActive()) return;
   if (cityPad.isActive()) cityPad.setInactive();
 }, true);
+
 function updatePadHelp() {
   const el = $('#help');
   if (!el) return;
   if (cityPad.isActive() || cityPad.isConnected()) {
     const p = cityPadLabels(cityPad.getStyle());
-    el.textContent = `LS: fly · RS: look · ${p.up}/${p.down}: up/down · ${p.boost}: boost · ${p.fire}: use/fire · ${p.alt}: erase/grab · ${p.prev}/${p.next}: tool · ${p.cat}: category · ${p.undo}: undo · D-pad: size/type · ${p.day}: day/night · ${p.ui}: UI`;
+    el.textContent = `LS: fly · RS: look · ${p.up}/${p.down}: up/down · Hold ${p.prev} / ${p.radial}: Radial Menu · ${p.next}: next tool · ${p.world}: World Menu · ${p.fire}: use · ${p.alt}: erase/grab · ${p.undo}: undo`;
   } else {
     el.textContent = KBM_HELP;
   }
 }
+
+function updatePadHud() {
+  const el = $('#cityPadHud');
+  if (!el) return;
+  const show = !EMBED && cityPad.isActive() && (!cityRadial || !cityRadial.isOpen());
+  el.classList.toggle('hidden', !show);
+  if (!show) return;
+  const p = cityPadLabels(cityPad.getStyle());
+  let cat = 'BUILD', accent = '#05d9e8', name = state.mode, meta = '';
+  const wp = WEAPONS.find((w) => w.id === state.mode);
+  const lt = LIFE_TOOLS.find((t) => t.id === state.mode);
+  const bt = TOOLS.find((t) => t.id === state.mode);
+  if (wp) {
+    cat = 'WEAPON'; accent = '#ff2a6d'; name = wp.name;
+    meta = `Power ${weapons.power.toFixed(1)}× (D-pad ◄►)`;
+  } else if (lt) {
+    cat = 'LIVING'; accent = '#39ff14'; name = lt.label;
+    meta = state.mode === 'flyers' ? `Sky traffic ${cityLife.skyTraffic} (D-pad ◄►)` : `Prop: ${cityLife.propKind} (D-pad ◄►)`;
+  } else if (bt) {
+    cat = 'BRUSH'; accent = '#05d9e8'; name = bt.label;
+    const extra = state.mode === 'sign' ? `Sign: ${state.brush.sign}`
+      : state.mode === 'roof' ? `Roof: ${state.brush.roof}`
+        : `Hue: ${HUE_NAMES[state.brush.hue % HUE_NAMES.length]}`;
+    meta = `Size ${state.brush.radius} (◄►) · ${extra} (▲▼)`;
+  } else if (state.mode === 'place') {
+    cat = 'EMPLACE'; accent = '#05d9e8'; name = state.place.type;
+    meta = `Height ${state.place.height}m (▲▼) · Type (◄►)`;
+  } else {
+    cat = state.mode === 'grab' ? 'GRAB' : 'SELECT'; accent = '#ffe600';
+    const lot = lotById(state.selected);
+    name = lot ? `${lot.type} #${lot.id}` : 'Aim at building';
+    meta = lot ? `H ${lot.height}m (▲▼) · Rot ${lot.rot}° (◄►) · ${p.undo} reseed` : `${p.fire} select · ${p.alt} grab`;
+  }
+  el.style.setProperty('--ha', accent);
+  el.innerHTML = `<div class="cph-main"><span class="cph-cat">${cat}</span><span class="cph-tool">${name}</span><span class="cph-meta">${meta}</span></div>`
+    + `<div class="cph-hints"><b>Hold ${p.prev} / ${p.radial}</b> Radial · <b>${p.next}</b> Next · <b>${p.world}</b> World · <b>${p.fire}</b> Use · <b>${p.alt}</b> Erase/Grab · <b>${p.undo}</b> Undo · <b>${p.boost}</b> Boost</div>`;
+}
+
 function modeDisplayName(id) {
   const wp = WEAPONS.find((w) => w.id === id);
   if (wp) return `weapon: ${wp.name}`;
@@ -1489,9 +1917,47 @@ function modeDisplayName(id) {
   if (bt) return `brush: ${bt.label}`;
   return id === 'place' ? 'emplace lot' : id;
 }
+
 function updateCityGamepad(dt, now) {
   const pad = cityPad.poll();
   if (!pad || !pad.active) return;
+
+  // 0) Radial Wheel Mode (Hold LB/L, or latched via Y/X or Menu/+)
+  if (cityRadial.isOpen()) {
+    // Stop any active fire/stroke while radial is open
+    if (state.firing) { state.firing = false; if (scene.paint.stroke && !state.stroke) scene.paint.end(); }
+    if (state.stroke) endStroke();
+    const rsLen = Math.hypot(pad.rs[0], pad.rs[1]);
+    const lsLen = Math.hypot(pad.ls[0], pad.ls[1]);
+    if (rsLen >= lsLen && rsLen > 0.25) cityRadial.updateStick(pad.rs[0], pad.rs[1]);
+    else if (lsLen > 0.25) cityRadial.updateStick(pad.ls[0], pad.ls[1]);
+
+    if (pad.nextTool || pad.dRight) { cityRadial.cycleRing(1); cityPad.rumble(0.1, 0.16, 35); }
+    else if (pad.dLeft || (!cityRadial.isHoldMode() && pad.lbJust)) { cityRadial.cycleRing(-1); cityPad.rumble(0.1, 0.16, 35); }
+
+    if (cityRadial.isHoldMode() && pad.lbRel) {
+      cityRadial.close(true); // release LB confirms highlighted slice!
+    } else if (pad.confirmJust) {
+      cityRadial.confirm(false);
+    } else if (pad.cancelJust || pad.worldMenu || (!cityRadial.isHoldMode() && pad.radialToggle)) {
+      cityRadial.close(false);
+    }
+    return;
+  }
+
+  // Open Radial Wheel immediately on LB hold, Y toggle, or Menu (World ring)
+  if (pad.lbJust) {
+    cityRadial.open(-1, true);
+    return;
+  }
+  if (pad.radialToggle) {
+    cityRadial.open(-1, false);
+    return;
+  }
+  if (pad.worldMenu) {
+    cityRadial.open(3, false); // Jump straight to World & City ring!
+    return;
+  }
 
   // 1) Twin-stick flight + elevation
   const lookSpeed = 2.25 * dt;
@@ -1528,22 +1994,15 @@ function updateCityGamepad(dt, now) {
     }
   }
 
-  // 3) Tool & category cycling + toggles
-  if (pad.toggleUI) document.body.classList.toggle('noui');
+  // 3) Quick tool cycle (RB) + day/night + undo
   if (pad.toggleDay && window._toggleDaytime) window._toggleDaytime();
-  if (pad.prevTool || pad.nextTool) {
-    const all = ALL_MODES();
-    const idx = Math.max(0, all.indexOf(state.mode));
-    const next = all[(idx + (pad.nextTool ? 1 : -1) + all.length) % all.length];
+  if (pad.nextTool) {
+    const cats = MODE_CATS();
+    const curCat = cats.find((c) => c.ids.includes(state.mode)) || cats[0];
+    const idx = Math.max(0, curCat.ids.indexOf(state.mode));
+    const next = curCat.ids[(idx + 1) % curCat.ids.length];
     setMode(next);
     flash(modeDisplayName(next));
-  }
-  if (pad.nextCat) {
-    const cats = MODE_CATS();
-    let ci = cats.findIndex((c) => c.ids.includes(state.mode));
-    const nxt = cats[(ci + 1) % cats.length];
-    setMode(nxt.ids[0]);
-    flash(`${nxt.name} · ${modeDisplayName(nxt.ids[0])}`);
   }
   if (pad.undo) {
     const lot = lotById(state.selected);
@@ -1563,24 +2022,29 @@ function updateCityGamepad(dt, now) {
     if (isBrush()) {
       state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + step));
       syncBrushUI();
+      updatePadHud();
       flash(`brush size: ${state.brush.radius}`);
     } else if (isWeapon()) {
       weapons.power = Math.max(0.5, Math.min(2.0, +(weapons.power + step * 0.2).toFixed(1)));
+      updatePadHud();
       flash(`blast power: ${weapons.power.toFixed(1)}×`);
     } else if (state.mode === 'place') {
       const types = scene.grammar.types || ['Tower'];
       const ti = (types.indexOf(state.place.type) + step + types.length) % types.length;
       state.place.type = types[ti];
       for (const s of typeSelects) s.sync();
+      updatePadHud();
       flash(`emplace: ${state.place.type}`);
     } else if (isLife()) {
       if (state.mode === 'flyers') {
         cityLife.setSkyTraffic(cityLife.skyTraffic + step * 4, state.city);
         if (skyTrafficCtrl) skyTrafficCtrl.sync();
+        updatePadHud();
         flash(`sky traffic: ${cityLife.skyTraffic}`);
       } else {
         const ki = (PROP_KINDS.indexOf(cityLife.propKind) + step + PROP_KINDS.length) % PROP_KINDS.length;
         cityLife.propKind = PROP_KINDS[ki];
+        updatePadHud();
         flash(`prop: ${cityLife.propKind}`);
       }
     } else if (state.selected >= 0) {
@@ -1589,6 +2053,7 @@ function updateCityGamepad(dt, now) {
         lot.rot = ((lot.rot + step * 15 + 540) % 360) - 180;
         dirty = true;
         syncSelectionUI();
+        updatePadHud();
         flash(`rot: ${lot.rot}°`);
       }
     }
@@ -1600,18 +2065,22 @@ function updateCityGamepad(dt, now) {
       if (state.mode === 'sign' && G.signs && G.signs.length) {
         state.brush.sign = G.signs[(G.signs.indexOf(state.brush.sign) + step + G.signs.length) % G.signs.length];
         syncBrushUI();
+        updatePadHud();
         flash(`sign: ${state.brush.sign}`);
       } else if (state.mode === 'roof' && G.roofs && G.roofs.length) {
         state.brush.roof = G.roofs[(G.roofs.indexOf(state.brush.roof) + step + G.roofs.length) % G.roofs.length];
         syncBrushUI();
+        updatePadHud();
         flash(`roof: ${state.brush.roof}`);
       } else {
         state.brush.hue = (state.brush.hue + step + 8) % 8;
         syncBrushUI();
-        flash(`neon hue: ${state.brush.hue}`);
+        updatePadHud();
+        flash(`neon hue: ${HUE_NAMES[state.brush.hue % HUE_NAMES.length]}`);
       }
     } else if (state.mode === 'place') {
       state.place.height = Math.max(4, Math.min(250, state.place.height + step * 10));
+      updatePadHud();
       flash(`height: ${state.place.height} m`);
     } else if (state.selected >= 0) {
       const lot = lotById(state.selected);
@@ -1619,6 +2088,7 @@ function updateCityGamepad(dt, now) {
         lot.height = Math.max(4, Math.min(300, lot.height + step * 8));
         dirty = true;
         syncSelectionUI();
+        updatePadHud();
         flash(`height: ${lot.height} m`);
       }
     }
@@ -1888,4 +2358,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, cityRadial, cityPadOpts, tryLockPointer, releasePointerLock, isPointerLocked, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

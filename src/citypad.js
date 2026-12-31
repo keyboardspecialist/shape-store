@@ -46,15 +46,17 @@ export function cityPadLabels(style) {
     return {
       name: 'Nintendo Pro',
       fire: 'ZR', alt: 'ZL', prev: 'L', next: 'R',
-      cat: 'X', undo: 'Y', up: 'B', down: 'A',
-      boost: 'L3', day: '−', ui: '+',
+      radial: 'X', undo: 'Y', up: 'B', down: 'A',
+      confirm: 'A', cancel: 'B',
+      boost: 'L3', day: '−', world: '+',
     };
   }
   return {
     name: 'Xbox',
     fire: 'RT', alt: 'LT', prev: 'LB', next: 'RB',
-    cat: 'Y', undo: 'X', up: 'A', down: 'B',
-    boost: 'L3', day: 'View', ui: 'Menu',
+    radial: 'Y', undo: 'X', up: 'A', down: 'B',
+    confirm: 'A', cancel: 'B',
+    boost: 'L3', day: 'View', world: 'Menu',
   };
 }
 
@@ -66,6 +68,7 @@ export function createCityGamepad(hooks = {}) {
     style: 'xbox',
     evdev: false,
     prev: new Uint8Array(20),
+    swallow: new Uint8Array(20),
     trigMode: ['zero', 'zero'],
     trigBase: [0, 0],
     trigPrevRaw: [0, 0],
@@ -75,6 +78,8 @@ export function createCityGamepad(hooks = {}) {
     lastInputMs: 0,
     lastRsMs: 0,
     lastBtnMs: 0,
+    lastRumbleMs: 0,
+    lastRumbleMag: 0,
   }));
 
   let activeSlot = -1;
@@ -128,6 +133,12 @@ export function createCityGamepad(hooks = {}) {
 
   function rumble(strong = 0.45, weak = 0.3, duration = 120) {
     if (!active || activeSlot < 0 || !slots[activeSlot].connected) return;
+    const s = slots[activeSlot];
+    const nowMs = performance.now();
+    const mag = Math.max(strong, weak);
+    if ((nowMs - s.lastRumbleMs) < 110 && mag <= s.lastRumbleMag + 0.15) return;
+    s.lastRumbleMs = nowMs;
+    s.lastRumbleMag = mag;
     const gp = rawPads()[activeSlot];
     const act = gp && gp.vibrationActuator;
     if (!act || !act.playEffect) return;
@@ -138,6 +149,27 @@ export function createCityGamepad(hooks = {}) {
         strongMagnitude: Math.max(0, Math.min(1, strong)),
       }).catch(() => {});
     } catch (_) { /* unsupported */ }
+  }
+
+  function setActive(slot) {
+    const idx = (typeof slot === 'number' && slot >= 0 && slots[slot] && slots[slot].connected)
+      ? slot
+      : (activeSlot >= 0 && slots[activeSlot].connected ? activeSlot : slots.findIndex((x) => x.connected));
+    if (idx < 0) return;
+    activeSlot = idx;
+    const nowMs = performance.now();
+    lastInputMs = nowMs;
+    slots[idx].lastInputMs = nowMs;
+    if (!active) {
+      active = true;
+      if (hooks.onActiveChange) hooks.onActiveChange(true, slots[idx].style);
+    }
+  }
+
+  function swallowButtons() {
+    if (activeSlot < 0 || !slots[activeSlot]) return;
+    const s = slots[activeSlot];
+    for (let i = 0; i < 20; i++) if (s.prev[i]) s.swallow[i] = 1;
   }
 
   function setInactive() {
@@ -165,7 +197,13 @@ export function createCityGamepad(hooks = {}) {
         const rsX = gp.axes[ev ? 3 : 2] || 0;
         const rsY = gp.axes[ev ? 4 : 3] || 0;
         if (Math.hypot(rsX, rsY) > 0.13) matched = true;
-        else if (kind === 'click') {
+        else if (s.connected && s.axisInit && gp.axes) {
+          const nA = Math.min(8, gp.axes.length);
+          for (let ai = 2; ai < nA; ai++) {
+            if (Math.abs((gp.axes[ai] || 0) - (s.axisRest[ai] || 0)) > 0.16) { matched = true; break; }
+          }
+        }
+        if (!matched && kind === 'click') {
           if (ev) {
             const lt = ((gp.axes[2] ?? -1) + 1) * 0.5;
             const rt = ((gp.axes[5] ?? -1) + 1) * 0.5;
@@ -306,9 +344,15 @@ export function createCityGamepad(hooks = {}) {
       if (!rd) continue;
       const { s, ls, rs, cur } = rd;
       if (si === activeSlot) {
-        const just = (i) => cur[i] === 1 && s.prev[i] === 0;
+        for (let i = 0; i < 20; i++) {
+          if (s.swallow[i] && cur[i] === 0) s.swallow[i] = 0;
+        }
+        const held = (i) => cur[i] === 1 && !s.swallow[i];
+        const just = (i) => cur[i] === 1 && s.prev[i] === 0 && !s.swallow[i];
         const rel = (i) => cur[i] === 0 && s.prev[i] === 1;
         if (just(10)) boostToggle = !boostToggle;
+        const confirmBtn = s.style === 'nintendo' ? 1 : 0;
+        const cancelBtn = s.style === 'nintendo' ? 0 : 1;
         out = {
           slot: si,
           connected: true,
@@ -316,25 +360,30 @@ export function createCityGamepad(hooks = {}) {
           style: s.style,
           ls,
           rs,
-          up: cur[0] === 1,
-          down: cur[1] === 1,
-          boost: boostToggle || cur[10] === 1,
-          fire: cur[7] === 1,
+          up: held(0),
+          down: held(1),
+          confirmJust: just(confirmBtn),
+          cancelJust: just(cancelBtn),
+          boost: boostToggle || held(10),
+          fire: held(7),
           fireJust: just(7),
           fireRel: rel(7),
-          alt: cur[6] === 1,
+          alt: held(6),
           altJust: just(6),
           altRel: rel(6),
+          lbHeld: held(4),
+          lbJust: just(4),
+          lbRel: rel(4),
           prevTool: just(4),
           nextTool: just(5),
-          nextCat: just(3),
+          radialToggle: just(3),
           undo: just(2),
           dUp: just(12),
           dDown: just(13),
           dLeft: just(14),
           dRight: just(15),
           toggleDay: just(8) || just(11),
-          toggleUI: just(9),
+          worldMenu: just(9),
         };
       }
       for (let i = 0; i < 20; i++) s.prev[i] = cur[i];
@@ -345,12 +394,19 @@ export function createCityGamepad(hooks = {}) {
   return {
     poll,
     rumble,
+    setActive,
     setInactive,
+    swallowButtons,
     isSyntheticMouseEvent,
     isActive: () => active,
     isConnected: anyConnected,
     getStyle: currentStyle,
     getActiveSlot: () => activeSlot,
+    displayNumber: (slot) => {
+      const conn = slots.filter((x) => x.connected).map((x) => x.slot);
+      const idx = conn.indexOf(slot);
+      return idx >= 0 ? idx + 1 : (slot + 1);
+    },
     lastInputTime: () => lastInputMs,
   };
 }
