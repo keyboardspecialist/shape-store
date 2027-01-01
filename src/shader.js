@@ -9,7 +9,7 @@
 const F16_PREAMBLE_ON = `enable f16;\nalias hf = f16;\nalias hv2 = vec2<f16>;\nalias hv3 = vec3<f16>;\nalias hv4 = vec4<f16>;\n`;
 const F16_PREAMBLE_OFF = `alias hf = f32;\nalias hv2 = vec2f;\nalias hv3 = vec3f;\nalias hv4 = vec4f;\n`;
 
-const COMMON_SDF = /* wgsl */ `
+export const U_STRUCT_WGSL = /* wgsl */ `
 struct U {
   camPos: vec4f,   // xyz, time
   camFwd: vec4f,   // xyz, tan(fov/2)
@@ -55,7 +55,9 @@ struct U {
   jumpInv: vec4f,    // invSpanX, invSpanY, invSpanZ, active (>0.5 when baked)
   fogMin: vec4f,     // minX, minY, minZ, isCity (0=descent, 1=city)
   fogInv: vec4f,     // invSpanX, invSpanY, invSpanZ, active (>0.5 when baked)
-};
+};`;
+
+const COMMON_SDF = U_STRUCT_WGSL + /* wgsl */ `
 
 struct SplitView { vp: i32, isActive: bool, ro: vec3f, prevRo: vec3f, ndc: vec2f, asp: f32, uvMin: vec2f, uvMax: vec2f };
 
@@ -359,6 +361,25 @@ fn fowBitAt(base: u32, ix: i32, iz: i32, w: i32, h: i32) -> f32 {
   return select(0.0, 1.0, (word & (1u << (bit & 31u))) != 0u);
 }
 
+// Lean explored-only Fog of War query (ONLY reads FOW_BITS, skips FOW_VIS & co-op player sqrt loop)
+fn fowExploredAt(xz: vec2f) -> f32 {
+  let fm = dynBuf[FOW_META_V4];
+  if (fm.w < 0.5) { return 1.0; }
+  let fw = i32(fm.x + 0.5);
+  let fh = i32(fm.y + 0.5);
+  let gx = xz.x * fm.z - 0.5;
+  let gz = xz.y * fm.z - 0.5;
+  let ix = i32(floor(gx));
+  let iz = i32(floor(gz));
+  let fx = fract(gx);
+  let fz = fract(gz);
+  let e00 = fowBitAt(FOW_BITS_V4, ix, iz, fw, fh);
+  let e10 = fowBitAt(FOW_BITS_V4, ix + 1, iz, fw, fh);
+  let e01 = fowBitAt(FOW_BITS_V4, ix, iz + 1, fw, fh);
+  let e11 = fowBitAt(FOW_BITS_V4, ix + 1, iz + 1, fw, fh);
+  return mix(mix(e00, e10, fx), mix(e01, e11, fx), fz);
+}
+
 // Wall-aware 3-state Fog of War for Descent dungeons:
 //   .x = liveVision (1.0 ONLY inside tiles with current wall-aware LOS + sight range, 0.0 behind walls)
 //   .y = exploredMemory (1.0 inside explored tiles, smoothly fading to 0.0 shroud on unexplored rooms)
@@ -627,6 +648,8 @@ struct PRig {
   bulk: f32, cls: i32,
 };
 var<private> pRayMask: u32 = 0u;
+var<private> pRigs: array<PRig, 4>;
+var<private> pRigMask: u32 = 0u;
 
 fn playerLocal(p: vec3f, D: PlayerData) -> vec3f {
   let q = p - D.p.xyz;
@@ -636,7 +659,13 @@ fn playerLocal(p: vec3f, D: PlayerData) -> vec3f {
 fn playerDistOne(p: vec3f, D: PlayerData, pi: i32) -> f32 {
   let bound = length(p - (D.p.xyz + vec3f(0.0, 1.0, 0.0))) - 1.95;
   if (bound > 0.3) { return bound; }
-  return playerParts(playerLocal(p, D), D, pi, buildPlayerRig(D)).x;
+  var R: PRig;
+  if (pi >= 0 && pi < 4 && (pRigMask & (1u << u32(pi))) != 0u) {
+    R = pRigs[u32(pi)];
+  } else {
+    R = buildPlayerRig(D);
+  }
+  return playerParts(playerLocal(p, D), D, pi, R).x;
 }
 fn buildPlayerRig(D: PlayerData) -> PRig {
   let sp = clamp(D.p2.z, 0.0, 1.2);
@@ -827,46 +856,50 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
   r = vec2f(min(smin(smin(rib, waist, 0.048), hips, 0.042), collar), 0.0);
   r = pmin(r, sdCyl(q - (pelvPos + vec3f(0.0, 0.055, 0.0)), 0.132 * b, 0.028), 10.0);
 
-  // ---- 2) Stylized Human Head, Tapered Jaw, Subtle Ears & Neck (clean, handsome stylized silhouette — zero uncanny blob!) ----
-  let cran = (length((hq - vec3f(0.0, 0.036, -0.006)) / vec3f(0.102, 0.122, 0.112)) - 1.0) * 0.102;
-  let jaw = sdTapSeg(hq, vec3f(0.0, 0.004, 0.012), vec3f(0.0, -0.072, 0.034), 0.072, 0.040);
-  let ears = sdBox(ahq - vec3f(0.098, 0.006, -0.014), vec3f(0.008, 0.018, 0.012), 0.008);
-  let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.060 * b, 0.048);
-  r = pmin(r, min(smin(smin(cran, jaw, 0.032), ears, 0.010), neck), 8.0);
+  // ---- 2) Stylized Human Head, Tapered Jaw, Subtle Ears & Neck + 3) Cyberpunk Hairstyles (skip when q.y < 1.25) ----
+  if (q.y >= 1.25) {
+    let cran = (length((hq - vec3f(0.0, 0.036, -0.006)) / vec3f(0.102, 0.122, 0.112)) - 1.0) * 0.102;
+    let jaw = sdTapSeg(hq, vec3f(0.0, 0.004, 0.012), vec3f(0.0, -0.072, 0.034), 0.072, 0.040);
+    let ears = sdBox(ahq - vec3f(0.098, 0.006, -0.014), vec3f(0.008, 0.018, 0.012), 0.008);
+    let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.060 * b, 0.048);
+    r = pmin(r, min(smin(smin(cran, jaw, 0.032), ears, 0.010), neck), 8.0);
 
-  // ---- 3) Expressive Cyberpunk Hairstyles per Class (part 9 = hair, bold isometric silhouette!) ----
-  if (gh != 2 && gh != 5) {
-    var hairD = max((length((hq - vec3f(0.0, 0.060, -0.016)) / vec3f(0.118, 0.128, 0.126)) - 1.0) * 0.110, hq.z - (0.026 + hq.y * 0.58));
-    if (cls == 0) {
-      // Ronin: thick swept dark hair + dynamic flowing samurai ponytail whipping with sprint & slash!
-      let sway = clamp(D.p2.z, 0.0, 1.0) * 0.22;
-      let whipX = -R.torsoYaw * 0.16 - R.sideBank * 0.14;
-      hairD = min(hairD, sdTapSeg(hq, vec3f(0.0, 0.122, -0.088), vec3f(whipX, 0.050 - sway * 0.35, -0.34 - sway), 0.050, 0.018));
-    } else if (cls == 1) {
-      // Netrunner: lush asymmetric electric plum-violet cyber-bob framing cheeks & sweeping front bangs!
-      hairD = min(hairD, min(sdTapSeg(ahq, vec3f(0.104, 0.064, -0.008), vec3f(0.098, -0.078, 0.032), 0.046, 0.026),
-                             sdTapSeg(hq, vec3f(-0.078, 0.124, 0.052), vec3f(0.086, 0.072, 0.094), 0.042, 0.024)));
-    } else if (cls == 2) {
-      // Gunslinger: tousled locks curling beneath the dark leather outlaw hat brim
-      hairD = min(hairD, sdTapSeg(ahq, vec3f(0.090, 0.028, -0.04), vec3f(0.082, -0.075, -0.078), 0.044, 0.026));
-    } else {
-      // NetSec: crisp athletic high-top fade
-      hairD = min(hairD, sdBox(hq - vec3f(0.0, 0.138, -0.005), vec3f(0.086, 0.038, 0.098), 0.032));
+    // ---- 3) Expressive Cyberpunk Hairstyles per Class (part 9 = hair, bold isometric silhouette!) ----
+    if (gh != 2 && gh != 5) {
+      var hairD = max((length((hq - vec3f(0.0, 0.060, -0.016)) / vec3f(0.118, 0.128, 0.126)) - 1.0) * 0.110, hq.z - (0.026 + hq.y * 0.58));
+      if (cls == 0) {
+        // Ronin: thick swept dark hair + dynamic flowing samurai ponytail whipping with sprint & slash!
+        let sway = clamp(D.p2.z, 0.0, 1.0) * 0.22;
+        let whipX = -R.torsoYaw * 0.16 - R.sideBank * 0.14;
+        hairD = min(hairD, sdTapSeg(hq, vec3f(0.0, 0.122, -0.088), vec3f(whipX, 0.050 - sway * 0.35, -0.34 - sway), 0.050, 0.018));
+      } else if (cls == 1) {
+        // Netrunner: lush asymmetric electric plum-violet cyber-bob framing cheeks & sweeping front bangs!
+        hairD = min(hairD, min(sdTapSeg(ahq, vec3f(0.104, 0.064, -0.008), vec3f(0.098, -0.078, 0.032), 0.046, 0.026),
+                               sdTapSeg(hq, vec3f(-0.078, 0.124, 0.052), vec3f(0.086, 0.072, 0.094), 0.042, 0.024)));
+      } else if (cls == 2) {
+        // Gunslinger: tousled locks curling beneath the dark leather outlaw hat brim
+        hairD = min(hairD, sdTapSeg(ahq, vec3f(0.090, 0.028, -0.04), vec3f(0.082, -0.075, -0.078), 0.044, 0.026));
+      } else {
+        // NetSec: crisp athletic high-top fade
+        hairD = min(hairD, sdBox(hq - vec3f(0.0, 0.138, -0.005), vec3f(0.086, 0.038, 0.098), 0.032));
+      }
+      r = pmin(r, hairD, 9.0);
     }
-    r = pmin(r, hairD, 9.0);
   }
 
-  // ---- 4) Athletic Human Legs (sculpted thighs & calves) + Substantial Streetwear Combat Boots ----
-  let legGear = gl == 1 || gl == 3;
-  let thR0 = select(0.094, select(0.102, 0.110, gl == 3), legGear) * b;
-  let thR1 = select(0.068, select(0.074, 0.082, gl == 3), legGear) * b;
-  let shR1 = select(0.050, select(0.056, 0.062, gl == 3), legGear) * b;
-  let legId = select(0.0, 4.0, legGear);
-  r = pmin(r, min(min(sdTapSeg(q, R.hipL, R.knL, thR0, thR1), sdTapSeg(q, R.knL, R.ftL, thR1, shR1)),
-                  min(sdTapSeg(q, R.hipR, R.knR, thR0, thR1), sdTapSeg(q, R.knR, R.ftR, thR1, shR1))), legId);
-  let bootId = select(10.0, 4.0, gl == 3 || gl == 4);
-  r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, -0.012, -0.030), R.ftL + vec3f(0.0, -0.022, 0.125), 0.060, 0.050),
-                  sdTapSeg(q, R.ftR + vec3f(0.0, -0.012, -0.030), R.ftR + vec3f(0.0, -0.022, 0.125), 0.060, 0.050)), bootId);
+  // ---- 4) Athletic Human Legs (sculpted thighs & calves) + Substantial Streetwear Combat Boots (skip when q.y > 1.15) ----
+  if (q.y <= 1.15) {
+    let legGear = gl == 1 || gl == 3;
+    let thR0 = select(0.094, select(0.102, 0.110, gl == 3), legGear) * b;
+    let thR1 = select(0.068, select(0.074, 0.082, gl == 3), legGear) * b;
+    let shR1 = select(0.050, select(0.056, 0.062, gl == 3), legGear) * b;
+    let legId = select(0.0, 4.0, legGear);
+    r = pmin(r, min(min(sdTapSeg(q, R.hipL, R.knL, thR0, thR1), sdTapSeg(q, R.knL, R.ftL, thR1, shR1)),
+                    min(sdTapSeg(q, R.hipR, R.knR, thR0, thR1), sdTapSeg(q, R.knR, R.ftR, thR1, shR1))), legId);
+    let bootId = select(10.0, 4.0, gl == 3 || gl == 4);
+    r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, -0.012, -0.030), R.ftL + vec3f(0.0, -0.022, 0.125), 0.060, 0.050),
+                    sdTapSeg(q, R.ftR + vec3f(0.0, -0.012, -0.030), R.ftR + vec3f(0.0, -0.022, 0.125), 0.060, 0.050)), bootId);
+  }
 
   // ---- 5) Muscular Tapered Human Arms (deltoid -> elbow -> forearm) + Hands ----
   let ar0 = select(0.070, 0.080, ga == 4) * b;
@@ -891,13 +924,17 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
   } else if (cls == 1) {
     // Netrunner: sleek popped tech-collar, delicate thin halo ring behind head & tailored curved tech-coat
     r = pmin(r, max(sdCyl(tq - vec3f(0.0, 0.215, -0.02), 0.155, 0.075), -(sdCyl(tq - vec3f(0.0, 0.215, 0.025), 0.124, 0.10))), 7.0);
-    r = pmin(r, length(vec2f(length(hq.xy - vec2f(0.0, 0.078)) - 0.21, hq.z + 0.138)) - 0.010, 7.0);
+    if (q.y >= 1.25) {
+      r = pmin(r, length(vec2f(length(hq.xy - vec2f(0.0, 0.078)) - 0.21, hq.z + 0.138)) - 0.010, 7.0);
+    }
     r = pmin(r, max(coatShell, abs(tq.y + 0.39) - 0.21), 7.0);
   } else if (cls == 2) {
     // Gunslinger: stylish dark leather wide-brim outlaw fedora (face clearly visible underneath!), poncho shoulder, twin holsters & curved duster
-    let hatQ = hq - vec3f(0.0, 0.136, 0.012);
-    r = pmin(r, sdCyl(hatQ, 0.236, 0.010), 7.0);
-    r = pmin(r, sdBox(hatQ - vec3f(0.0, 0.054, -0.004), vec3f(0.104, 0.050, 0.118), 0.028), 7.0);
+    if (q.y >= 1.25) {
+      let hatQ = hq - vec3f(0.0, 0.136, 0.012);
+      r = pmin(r, sdCyl(hatQ, 0.236, 0.010), 7.0);
+      r = pmin(r, sdBox(hatQ - vec3f(0.0, 0.054, -0.004), vec3f(0.104, 0.050, 0.118), 0.028), 7.0);
+    }
     r = pmin(r, sdBox(tq - vec3f(0.24 * b, 0.115, 0.0), vec3f(0.074, 0.040, 0.092), 0.022), 7.0);
     r = pmin(r, sdBox(vec3f(abs(q.x - pelvPos.x) - 0.180 * b, q.y - (pelvPos.y - 0.06), q.z - pelvPos.z - 0.02), vec3f(0.038, 0.090, 0.054), 0.015), 10.0);
     r = pmin(r, max(coatShell, abs(tq.y + 0.40) - 0.22), 7.0);
@@ -910,110 +947,137 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
   }
 
   // ---- Equipped Gear Slots (Human-fitting cyberpunk accessories — procedural boxy loot head/body/offhand overrides disabled so human faces & jackets shine!) ----
-  let ghSlot = 18u + u32(max(0, gh - 1));
-  if (gh >= 1 && gh <= 5 && dynBuf[RIG_HDR_V4 + ghSlot * 2u].y > 0.5) {
-    let gr = evalRigDist(hq + vec3f(0.0, 1.66, 0.01), ghSlot);
-    if (gr.x < r.x) { r = vec2f(gr.x, select(1.0, 100.0 + gr.y, gr.y >= 0.0)); }
-  } else if (gh == 1) {
-    // Sleek curved wrap-around cyber shades (leaves nose, cheeks, chin & hair visible!)
-    r = pmin(r, sdTapSeg(hq, vec3f(-0.074, 0.024, 0.096), vec3f(0.074, 0.024, 0.096), 0.020, 0.020), 1.0);
-  } else if (gh == 2) {
-    // Sleek open-face ballistic half-helmet + ear comms (keeps human face & jaw visible!)
-    let cap = max((length((hq - vec3f(0.0, 0.064, -0.014)) / vec3f(0.120, 0.118, 0.128)) - 1.0) * 0.108, -(hq.y - 0.026 + hq.z * 0.38));
-    r = pmin(r, min(cap, length(ahq - vec3f(0.112, 0.012, -0.008)) - 0.024), 1.0);
-  } else if (gh == 3) {
-    // Slim cyberpunk jaw rebreather mask (eyes, brow & hair stay human!)
-    r = pmin(r, sdTapSeg(hq, vec3f(0.0, -0.032, 0.092), vec3f(0.0, -0.066, 0.080), 0.044, 0.030), 1.0);
-    r = pmin(r, length(ahq - vec3f(0.058, -0.048, 0.076)) - 0.020, 1.0);
-  } else if (gh == 4) {
-    // Thin neural crown ring above hair
-    r = pmin(r, length(vec2f(length(hq.xz) - 0.140, hq.y - 0.120)) - 0.011, 1.0);
-  } else if (gh == 5) {
-    // Open-face streetwear hood (human face visible inside hood!)
-    r = pmin(r, max((length((hq - vec3f(0.0, 0.046, -0.024)) / vec3f(0.132, 0.138, 0.138)) - 1.0) * 0.112, hq.z - 0.046), 1.0);
+  if (q.y >= 1.25 && gh >= 1 && gh <= 5) {
+    let ghSlot = 18u + u32(gh - 1);
+    if (dynBuf[RIG_HDR_V4 + ghSlot * 2u].y > 0.5) {
+      let gr = evalRigDist(hq + vec3f(0.0, 1.66, 0.01), ghSlot);
+      if (gr.x < r.x) { r = vec2f(gr.x, select(1.0, 100.0 + gr.y, gr.y >= 0.0)); }
+    } else if (gh == 1) {
+      // Sleek curved wrap-around cyber shades (leaves nose, cheeks, chin & hair visible!)
+      r = pmin(r, sdTapSeg(hq, vec3f(-0.074, 0.024, 0.096), vec3f(0.074, 0.024, 0.096), 0.020, 0.020), 1.0);
+    } else if (gh == 2) {
+      // Sleek open-face ballistic half-helmet + ear comms (keeps human face & jaw visible!)
+      let cap = max((length((hq - vec3f(0.0, 0.064, -0.014)) / vec3f(0.120, 0.118, 0.128)) - 1.0) * 0.108, -(hq.y - 0.026 + hq.z * 0.38));
+      r = pmin(r, min(cap, length(ahq - vec3f(0.112, 0.012, -0.008)) - 0.024), 1.0);
+    } else if (gh == 3) {
+      // Slim cyberpunk jaw rebreather mask (eyes, brow & hair stay human!)
+      r = pmin(r, sdTapSeg(hq, vec3f(0.0, -0.032, 0.092), vec3f(0.0, -0.066, 0.080), 0.044, 0.030), 1.0);
+      r = pmin(r, length(ahq - vec3f(0.058, -0.048, 0.076)) - 0.020, 1.0);
+    } else if (gh == 4) {
+      // Thin neural crown ring above hair
+      r = pmin(r, length(vec2f(length(hq.xz) - 0.140, hq.y - 0.120)) - 0.011, 1.0);
+    } else {
+      // Open-face streetwear hood (human face visible inside hood!)
+      r = pmin(r, max((length((hq - vec3f(0.0, 0.046, -0.024)) / vec3f(0.132, 0.138, 0.138)) - 1.0) * 0.112, hq.z - 0.046), 1.0);
+    }
   }
-  let gbSlot = 23u + u32(max(0, gb - 1));
-  if (gb >= 1 && gb <= 5 && dynBuf[RIG_HDR_V4 + gbSlot * 2u].y > 0.5) {
-    let gr = evalRigDist(tq + vec3f(0.0, 1.28, 0.01), gbSlot);
-    if (gr.x < r.x) { r = vec2f(gr.x, select(2.0, 100.0 + gr.y, gr.y >= 0.0)); }
-  } else if (gb == 1) {
-    // Fitted street chest-rig hugging human ribcage (smooth athletic contour!)
-    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.212 * b, 0.162, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
-  } else if (gb == 2) {
-    // Fitted jacket + tailored curved coat-tail (no boxy slab!)
-    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.214 * b, 0.165, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
-    r = pmin(r, max(coatShell, abs(tq.y + 0.37) - 0.18), 2.0);
-  } else if (gb == 3) {
-    // Sleek contoured tactical chest-plate hugging upper ribcage
-    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.210 * b, 0.158, 0.116 * b)) - 1.0) * 0.112 * b, 2.0);
-  } else if (gb == 4) {
-    // Armored street-jacket chest + contoured shoulder pads
-    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.222 * b, 0.172, 0.122 * b)) - 1.0) * 0.116 * b, 2.0);
-    r = pmin(r, sdBox(atq - vec3f(0.255 * b, 0.115, 0.0), vec3f(0.072, 0.044, 0.088), 0.026), 2.0);
-  } else if (gb == 5) {
-    // Slim stealth harness across upper chest
-    r = pmin(r, (length((tq - vec3f(0.0, 0.055, 0.006)) / vec3f(0.200 * b, 0.135, 0.108 * b)) - 1.0) * 0.106 * b, 2.0);
+  if (gb >= 1 && gb <= 5) {
+    let gbSlot = 23u + u32(gb - 1);
+    if (dynBuf[RIG_HDR_V4 + gbSlot * 2u].y > 0.5) {
+      let gr = evalRigDist(tq + vec3f(0.0, 1.28, 0.01), gbSlot);
+      if (gr.x < r.x) { r = vec2f(gr.x, select(2.0, 100.0 + gr.y, gr.y >= 0.0)); }
+    } else if (gb == 1) {
+      // Fitted street chest-rig hugging human ribcage (smooth athletic contour!)
+      r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.212 * b, 0.162, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
+    } else if (gb == 2) {
+      // Fitted jacket + tailored curved coat-tail (no boxy slab!)
+      r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.214 * b, 0.165, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
+      r = pmin(r, max(coatShell, abs(tq.y + 0.37) - 0.18), 2.0);
+    } else if (gb == 3) {
+      // Sleek contoured tactical chest-plate hugging upper ribcage
+      r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.210 * b, 0.158, 0.116 * b)) - 1.0) * 0.112 * b, 2.0);
+    } else if (gb == 4) {
+      // Armored street-jacket chest + contoured shoulder pads
+      r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.222 * b, 0.172, 0.122 * b)) - 1.0) * 0.116 * b, 2.0);
+      r = pmin(r, sdBox(atq - vec3f(0.255 * b, 0.115, 0.0), vec3f(0.072, 0.044, 0.088), 0.026), 2.0);
+    } else {
+      // Slim stealth harness across upper chest
+      r = pmin(r, (length((tq - vec3f(0.0, 0.055, 0.006)) / vec3f(0.200 * b, 0.135, 0.108 * b)) - 1.0) * 0.106 * b, 2.0);
+    }
   }
   if (ga == 1) { r = pmin(r, min(length(q - R.hR), length(q - R.hL)) - 0.052, 3.0); }
   else if (ga == 2) { r = pmin(r, min(sdTapSeg(q, R.eR, R.hR, 0.060, 0.052), sdTapSeg(q, R.eL, R.hL, 0.060, 0.052)), 3.0); }
   else if (ga == 3) { r = pmin(r, min(sdTapSeg(q, R.eR, R.hR, 0.052, 0.044), sdTapSeg(q, R.eL, R.hL, 0.052, 0.044)), 3.0); }
-  if (gl == 2) { r = pmin(r, min(sdTapSeg(q, R.knL, R.ftL + vec3f(0.0, 0.08, 0.02), 0.068, 0.052), sdTapSeg(q, R.knR, R.ftR + vec3f(0.0, 0.08, 0.02), 0.068, 0.052)), 4.0); }
-  else if (gl == 3) { r = pmin(r, min(length(q - R.knL), length(q - R.knR)) - 0.076, 4.0); }
-  if (gl == 4 || gl == 3) {
-    r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, 0.0, -0.02), R.ftL + vec3f(0.0, -0.015, 0.12), 0.056, 0.046),
-                    sdTapSeg(q, R.ftR + vec3f(0.0, 0.0, -0.02), R.ftR + vec3f(0.0, -0.015, 0.12), 0.056, 0.046)), 4.0);
+  if (q.y <= 1.15 && gl >= 2) {
+    if (gl == 2) { r = pmin(r, min(sdTapSeg(q, R.knL, R.ftL + vec3f(0.0, 0.08, 0.02), 0.068, 0.052), sdTapSeg(q, R.knR, R.ftR + vec3f(0.0, 0.08, 0.02), 0.068, 0.052)), 4.0); }
+    else if (gl == 3) { r = pmin(r, min(length(q - R.knL), length(q - R.knR)) - 0.076, 4.0); }
+    if (gl == 4 || gl == 3) {
+      r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, 0.0, -0.02), R.ftL + vec3f(0.0, -0.015, 0.12), 0.056, 0.046),
+                      sdTapSeg(q, R.ftR + vec3f(0.0, 0.0, -0.02), R.ftR + vec3f(0.0, -0.015, 0.12), 0.056, 0.046)), 4.0);
+    }
   }
   } // end built-in body + armor
-  let H = R.hR; let w = R.w; let sd = R.side;
-  let wSlot = 4u + u32(max(0, gw - 1));
-  let pLootWep = 49u + u32(clamp(pi, 0, 3)) * 4u;
-  let hasForgeWep = gw >= 1 && gw <= 10 && dynBuf[RIG_HDR_V4 + wSlot * 2u].y > 0.5;
-  let hasLootWep = gw >= 1 && pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + pLootWep * 2u].y > 0.5;
-  if (hasForgeWep || hasLootWep) {
-    let upW = normalize(cross(sd, w));
-    let dq = q - H;
-    let wq = vec3f(dot(dq, sd), dot(dq, upW), dot(dq, w));
-    let wr = evalRigDist(wq, select(pLootWep, wSlot, hasForgeWep));
-    if (wr.x < r.x) { r = vec2f(wr.x, select(5.0, 100.0 + wr.y, wr.y >= 0.0)); }
-  } else if (gw == 1) {
-    r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.05, 0.017), 5.0);
-    r = pmin(r, min(sdSeg(q, H + w * 0.08 - sd * 0.055, H + w * 0.08 + sd * 0.055, 0.018), sdSeg(q, H - w * 0.17, H + w * 0.07, 0.022)), 5.0);
-  } else if (gw == 2) {
-    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.7, 0.034), 5.0);
-    r = pmin(r, sdSeg(q, H - w * 0.13, H + w * 0.07, 0.024), 5.0);
-  } else if (gw == 3) {
-    r = pmin(r, sdSeg(q, H - w * 0.1, H + w * 0.64, 0.032), 5.0);
-  } else if (gw == 4) {
-    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.74, 0.024), 5.0);
-    r = pmin(r, sdSeg(q, H + w * 0.66 - sd * 0.02, H + w * 0.6 + sd * 0.17, 0.075), 5.0);
-  } else if (gw == 5) {
-    r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.92, 0.04), 5.0);
-    r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.07, 0.026), 5.0);
-  } else if (gw == 6) {
-    r = pmin(r, sdSeg(q, H + w * 0.02, H + w * 0.28, 0.042), 5.0);
-  } else if (gw == 7) {
-    r = pmin(r, sdSeg(q, H - w * 0.05, H + w * 0.42, 0.05), 5.0);
-    r = pmin(r, sdSeg(q, H + w * 0.12, H + w * 0.12 - vec3f(0.0, 0.14, 0.0), 0.026), 5.0);
-  } else if (gw == 8) {
-    r = pmin(r, sdSeg(q, H - w * 0.32, H + w * 0.80, 0.045), 5.0);
-    r = pmin(r, sdSeg(q, H + w * 0.05 + vec3f(0.0, 0.07, 0.0), H + w * 0.3 + vec3f(0.0, 0.07, 0.0), 0.025), 5.0);
-  } else if (gw == 9) {
-    r = pmin(r, sdBox(q - mix(R.eR, R.hR, 0.65) - vec3f(0.04, 0.0, 0.0), vec3f(0.045, 0.10, 0.075), 0.012), 5.0);
-  } else if (gw == 10) {
-    let tw = time() * 3.0;
-    r = pmin(r, sdSeg(q, H, H + vec3f(0.06 * sin(tw), -0.72, 0.3 + 0.08 * sin(tw * 1.3)), 0.013), 5.0);
+  if (gw >= 1) {
+    let H = R.hR;
+    let wBnd = length(q - H) - 1.35;
+    if (wBnd < r.x) {
+      if (wBnd > 0.2) {
+        r = pmin(r, wBnd, 5.0);
+      } else {
+        let w = R.w; let sd = R.side;
+        let wSlot = 4u + u32(max(0, gw - 1));
+        let pLootWep = 49u + u32(clamp(pi, 0, 3)) * 4u;
+        let hasForgeWep = gw <= 10 && dynBuf[RIG_HDR_V4 + wSlot * 2u].y > 0.5;
+        let hasLootWep = pi >= 0 && pi < 4 && dynBuf[RIG_HDR_V4 + pLootWep * 2u].y > 0.5;
+        if (hasForgeWep || hasLootWep) {
+          let upW = normalize(cross(sd, w));
+          let dq = q - H;
+          let wq = vec3f(dot(dq, sd), dot(dq, upW), dot(dq, w));
+          let wr = evalRigDist(wq, select(pLootWep, wSlot, hasForgeWep));
+          if (wr.x < r.x) { r = vec2f(wr.x, select(5.0, 100.0 + wr.y, wr.y >= 0.0)); }
+        } else if (gw == 1) {
+          r = pmin(r, sdSeg(q, H + w * 0.1, H + w * 1.05, 0.017), 5.0);
+          r = pmin(r, min(sdSeg(q, H + w * 0.08 - sd * 0.055, H + w * 0.08 + sd * 0.055, 0.018), sdSeg(q, H - w * 0.17, H + w * 0.07, 0.022)), 5.0);
+        } else if (gw == 2) {
+          r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.7, 0.034), 5.0);
+          r = pmin(r, sdSeg(q, H - w * 0.13, H + w * 0.07, 0.024), 5.0);
+        } else if (gw == 3) {
+          r = pmin(r, sdSeg(q, H - w * 0.1, H + w * 0.64, 0.032), 5.0);
+        } else if (gw == 4) {
+          r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.74, 0.024), 5.0);
+          r = pmin(r, sdSeg(q, H + w * 0.66 - sd * 0.02, H + w * 0.6 + sd * 0.17, 0.075), 5.0);
+        } else if (gw == 5) {
+          r = pmin(r, sdSeg(q, H + w * 0.08, H + w * 0.92, 0.04), 5.0);
+          r = pmin(r, sdSeg(q, H - w * 0.15, H + w * 0.07, 0.026), 5.0);
+        } else if (gw == 6) {
+          r = pmin(r, sdSeg(q, H + w * 0.02, H + w * 0.28, 0.042), 5.0);
+        } else if (gw == 7) {
+          r = pmin(r, sdSeg(q, H - w * 0.05, H + w * 0.42, 0.05), 5.0);
+          r = pmin(r, sdSeg(q, H + w * 0.12, H + w * 0.12 - vec3f(0.0, 0.14, 0.0), 0.026), 5.0);
+        } else if (gw == 8) {
+          r = pmin(r, sdSeg(q, H - w * 0.32, H + w * 0.80, 0.045), 5.0);
+          r = pmin(r, sdSeg(q, H + w * 0.05 + vec3f(0.0, 0.07, 0.0), H + w * 0.3 + vec3f(0.0, 0.07, 0.0), 0.025), 5.0);
+        } else if (gw == 9) {
+          r = pmin(r, sdBox(q - mix(R.eR, R.hR, 0.65) - vec3f(0.04, 0.0, 0.0), vec3f(0.045, 0.10, 0.075), 0.012), 5.0);
+        } else if (gw == 10) {
+          let tw = time() * 3.0;
+          r = pmin(r, sdSeg(q, H, H + vec3f(0.06 * sin(tw), -0.72, 0.3 + 0.08 * sin(tw * 1.3)), 0.013), 5.0);
+        }
+      }
+    }
   }
-  let L = R.hL;
-  let goSlot = 28u + u32(max(0, go - 1));
-  if (go >= 1 && go <= 6 && dynBuf[RIG_HDR_V4 + goSlot * 2u].y > 0.5) {
-    let gr = evalRigDist(q, goSlot);
-    if (gr.x < r.x) { r = vec2f(gr.x, select(6.0, 100.0 + gr.y, gr.y >= 0.0)); }
-  } else if (go == 1) { r = pmin(r, sdBox(q - L - vec3f(-0.07, 0.14, 0.10), vec3f(0.022, 0.32, 0.18), 0.018), 6.0); }
-  else if (go == 2) { let c = q - L - vec3f(-0.07, 0.12, 0.04); r = pmin(r, sdCyl(c.yxz, 0.18, 0.016) - 0.006, 6.0); }
-  else if (go == 3) { r = pmin(r, sdBox(q - L - vec3f(0.0, 0.08, 0.0), vec3f(0.036, 0.024, 0.045), 0.01), 6.0); }
-  else if (go == 4) { r = pmin(r, sdBox(tq - vec3f(0.0, -0.02, -0.175), vec3f(0.14, 0.18, 0.065), 0.026), 6.0); }
-  else if (go == 5) { r = pmin(r, sdSeg(tq, vec3f(-0.18, 0.16, 0.13), vec3f(0.17, -0.22, 0.13), 0.028), 6.0); }
-  else if (go == 6) { r = pmin(r, length(q - vec3f(-0.42, 1.82 + 0.04 * sin(time() * 2.0), -0.06)) - 0.065, 6.0); }
+  if (go >= 1 && go <= 6) {
+    let goSlot = 28u + u32(go - 1);
+    if (dynBuf[RIG_HDR_V4 + goSlot * 2u].y > 0.5) {
+      let gr = evalRigDist(q, goSlot);
+      if (gr.x < r.x) { r = vec2f(gr.x, select(6.0, 100.0 + gr.y, gr.y >= 0.0)); }
+    } else if (go <= 3) {
+      let L = R.hL;
+      let oBnd = length(q - L) - 0.65;
+      if (oBnd < r.x) {
+        if (oBnd > 0.2) { r = pmin(r, oBnd, 6.0); }
+        else if (go == 1) { r = pmin(r, sdBox(q - L - vec3f(-0.07, 0.14, 0.10), vec3f(0.022, 0.32, 0.18), 0.018), 6.0); }
+        else if (go == 2) { let c = q - L - vec3f(-0.07, 0.12, 0.04); r = pmin(r, sdCyl(c.yxz, 0.18, 0.016) - 0.006, 6.0); }
+        else { r = pmin(r, sdBox(q - L - vec3f(0.0, 0.08, 0.0), vec3f(0.036, 0.024, 0.045), 0.01), 6.0); }
+      }
+    } else if (go == 4) {
+      if (length(dt) - 0.45 < r.x) { r = pmin(r, sdBox(tq - vec3f(0.0, -0.02, -0.175), vec3f(0.14, 0.18, 0.065), 0.026), 6.0); }
+    } else if (go == 5) {
+      if (length(dt) - 0.45 < r.x) { r = pmin(r, sdSeg(tq, vec3f(-0.18, 0.16, 0.13), vec3f(0.17, -0.22, 0.13), 0.028), 6.0); }
+    } else {
+      r = pmin(r, length(q - vec3f(-0.42, 1.82 + 0.04 * sin(time() * 2.0), -0.06)) - 0.065, 6.0);
+    }
+  }
   return r;
 }
 
@@ -1206,15 +1270,19 @@ fn flameShape(q: vec3f, A: Actor) -> f32 {
 }
 fn burstShape(q: vec3f, A: Actor, sparks: bool) -> f32 {
   var d = 1e9;
-  let n = i32(A.d.x + 0.5);
+  let n = min(i32(A.d.x + 0.5), 8);
   let t = A.b.y; let sd = A.b.x; let oy = A.e.x; let sz = A.e.y;
+  let spd = A.d.y;
+  let g196 = 19.6 * oy;
+  let floorY = -oy + sz * 0.6;
   for (var k = 0; k < n; k++) {
     let fk = f32(k);
-    let h1 = hash11(sd + fk * 7.13); let h2 = hash11(sd * 1.7 + fk * 3.71); let h3 = hash11(sd * 2.3 + fk * 1.97);
-    let az = h1 * 6.2832; let el = 0.15 + h2 * 1.15;
-    let ce = cos(el);
-    let v0 = vec3f(cos(az) * ce, sin(el), sin(az) * ce) * A.d.y * (0.45 + 0.55 * h3);
-    let tl = (v0.y + sqrt(v0.y * v0.y + 19.6 * oy)) / 9.8;
+    var hv = fract(vec3f(sd + fk * 7.13, sd * 1.7 + fk * 3.71, sd * 2.3 + fk * 1.97) * 0.1031);
+    hv *= hv + vec3f(33.33);
+    hv = fract(hv * (hv + hv));
+    let dir = normalize(vec3f(hv.x * 2.0 - 1.0, 0.20 + hv.y * 1.15, fract(hv.x * 3.7 + hv.z) * 2.0 - 1.0));
+    let v0 = dir * (spd * (0.45 + 0.55 * hv.z));
+    let tl = (v0.y + sqrt(v0.y * v0.y + g196)) * 0.10204082;
     let tt = min(t, tl);
     var pos = v0 * tt + vec3f(0.0, -4.9 * tt * tt, 0.0);
     if (sparks) {
@@ -1222,15 +1290,14 @@ fn burstShape(q: vec3f, A: Actor, sparks: bool) -> f32 {
       let vel = v0 + vec3f(0.0, -9.8 * tt, 0.0);
       d = min(d, sdSeg(q, pos, pos - vel * 0.03, sz));
     } else {
-      pos.y = max(pos.y, -oy + sz * 0.6);
+      pos.y = max(pos.y, floorY);
       var c = q - pos;
       let thr = d + sz * 1.7;
       if (thr > 0.0 && dot(c, c) > thr * thr) { continue; }
-      let sp = (tt * 9.0 + h1 * 6.0) * (0.5 + h3);
+      let sp = (tt * 9.0 + hv.x * 6.0) * (0.5 + hv.z);
       let cs = cos(sp); let sn = sin(sp);
       c = vec3f(c.x * cs - c.y * sn, c.x * sn + c.y * cs, c.z);
-      c = vec3f(c.x, c.y * cs - c.z * sn, c.y * sn + c.z * cs);
-      let s3 = sz * vec3f(0.6 + h2, 0.35 + 0.4 * h3, 0.5 + h1 * 0.8);
+      let s3 = sz * vec3f(0.6 + hv.y, 0.35 + 0.4 * hv.z, 0.5 + hv.x * 0.8);
       d = min(d, sdBox(c, s3, 0.0));
     }
   }
@@ -1454,6 +1521,7 @@ fn carve(p: vec3f, d: f32) -> f32 {
 fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32, shadowOnly: bool) {
   candN = 0u;
   pRayMask = 0u;
+  pRigMask = 0u;
   dynTMin = 1e9;
   dynTMax = -1.0;
   let np = coopPlayerCount();
@@ -1583,7 +1651,20 @@ fn gatherActors(ro: vec3f, rd: vec3f, tmax: f32, shadowOnly: bool) {
   }
 }
 
-// Fast shadow / AO / reflection / GI proxy for dynamic actors & players (clean silhouette & exact hit ID at 5x faster compile & runtime!)
+// Hoist buildPlayerRig() ONCE per pixel for primary march (kept separate from gatherActors so prepass/shadow/secondary never allocate pRigs[4]!)
+fn cachePlayerRigs() {
+  if (pRayMask == 0u) { return; }
+  let np = coopPlayerCount();
+  for (var pi = 0; pi < np; pi++) {
+    let pBit = 1u << u32(pi);
+    if ((pRayMask & pBit) != 0u) {
+      pRigs[u32(pi)] = buildPlayerRig(loadPlayer(pi));
+      pRigMask |= pBit;
+    }
+  }
+}
+
+// Fast shadow / AO / reflection / GI proxy for dynamic actors & players (slim dynBuf loads, zero 96B struct copy!)
 fn dynDistFastId(p: vec3f) -> vec2f {
   var best = vec2f(1e9, -3.0);
   if (pRayMask != 0u) {
@@ -1601,23 +1682,90 @@ fn dynDistFastId(p: vec3f) -> vec2f {
     let rad = abs(bnd.w);
     let lb = length(p - bnd.xyz) - rad;
     if (lb >= best.x) { continue; }
-    let A = loadActor(i);
-    let ty = i32(A.a.w + 0.5);
+    let ab = i * 6u;
+    let Aa = dynBuf[ab];
+    let ty = i32(Aa.w + 0.5);
     var d: f32;
     if (ty == 0 || ty == 3 || ty == 15 || ty == 16 || ty == 17) {
-      let q = (p - A.a.xyz) / max(A.b.z, 0.1);
-      d = sdTapSeg(q, vec3f(0.0, 0.20, 0.0), vec3f(0.0, 1.55, 0.0), 0.22, 0.26) * A.b.z;
+      let sc = dynBuf[ab + 1u].z;
+      let q = (p - Aa.xyz) / max(sc, 0.1);
+      d = sdTapSeg(q, vec3f(0.0, 0.20, 0.0), vec3f(0.0, 1.55, 0.0), 0.22, 0.26) * sc;
     } else if (ty == 8) {
-      let q = actorLocal(p, A);
-      d = sdBox(q, A.f.xyz, 0.04) * A.b.z;
+      let sc = dynBuf[ab + 1u].z;
+      let Ae = dynBuf[ab + 4u];
+      let Af = dynBuf[ab + 5u];
+      let q = qrot(vec4f(-Ae.xyz, Ae.w), p - Aa.xyz) / max(sc, 0.1);
+      d = sdBox(q, Af.xyz, 0.04) * sc;
     } else {
-      d = length(p - bnd.xyz) - rad * 0.62;
+      d = lb + rad * 0.38;
     }
     if (d < best.x) { best = vec2f(d, -100.0 - f32(i)); }
   }
   return best;
 }
 fn dynDistFast(p: vec3f) -> f32 { return dynDistFastId(p).x; }
+
+// O(1) single-cell dynamic actor + player AO distance at point p0 (zero DDA, zero cand[16] in fsShade!)
+fn dynPointAO(p0: vec3f) -> f32 {
+  var dBest = 1e9;
+  let np = coopPlayerCount();
+  for (var pi = 0; pi < np; pi++) {
+    let pp = loadPlayerPos(pi);
+    if (pp.w > 0.5) {
+      let d = sdTapSeg(p0 - pp.xyz, vec3f(0.0, 0.20, 0.0), vec3f(0.0, 1.58, 0.0), 0.22, 0.25);
+      dBest = min(dBest, d);
+    }
+  }
+  let invCX = u.acGrid.z;
+  if (invCX <= 0.0 || p0.y < u.acBoundsY.x - 0.5 || p0.y > u.acBoundsY.y + 0.5) { return dBest; }
+  let fx = (p0.x - u.acGrid.x) * invCX;
+  let fz = (p0.z - u.acGrid.y) * u.acGrid.w;
+  if (fx < 0.0 || fz < 0.0 || fx >= 8.0 || fz >= 8.0) { return dBest; }
+  let cell = u32(fz) * 8u + u32(fx);
+  let occWord = select(bitcast<u32>(u.acBoundsY.z), bitcast<u32>(u.acBoundsY.w), cell >= 32u);
+  if ((occWord & (1u << (cell & 31u))) == 0u) { return dBest; }
+  let b = ACGRID_V4 + cell * 2u;
+  let hasHi = actorCount() > 128u;
+  let m0 = bitcast<vec4u>(dynBuf[b]) & bitcast<vec4u>(dynBuf[SHMASK_V4]);
+  var m1 = vec4u(0u);
+  if (hasHi) { m1 = bitcast<vec4u>(dynBuf[b + 1u]) & bitcast<vec4u>(dynBuf[SHMASK_V4 + 1u]); }
+  let nBlk = select(1u, 2u, hasHi);
+  for (var blk = 0u; blk < nBlk; blk++) {
+    let mv = select(m0, m1, blk == 1u);
+    if ((mv.x | mv.y | mv.z | mv.w) == 0u) { continue; }
+    for (var w = 0u; w < 4u; w++) {
+      var bits = mv[w];
+      let base = (blk * 4u + w) * 32u;
+      while (bits != 0u) {
+        let i = base + countTrailingZeros(bits);
+        bits &= bits - 1u;
+        let bnd = actorBound(i);
+        if (bnd.w <= 0.0) { continue; }
+        let lb = length(p0 - bnd.xyz) - bnd.w;
+        if (lb >= min(dBest, 0.35)) { continue; }
+        let ab = i * 6u;
+        let Aa = dynBuf[ab];
+        let ty = i32(Aa.w + 0.5);
+        var d: f32;
+        if (ty == 0 || ty == 3 || ty == 15 || ty == 16 || ty == 17) {
+          let sc = dynBuf[ab + 1u].z;
+          let q = (p0 - Aa.xyz) / max(sc, 0.1);
+          d = sdTapSeg(q, vec3f(0.0, 0.20, 0.0), vec3f(0.0, 1.55, 0.0), 0.22, 0.26) * sc;
+        } else if (ty == 8) {
+          let sc = dynBuf[ab + 1u].z;
+          let Ae = dynBuf[ab + 4u];
+          let Af = dynBuf[ab + 5u];
+          let q = qrot(vec4f(-Ae.xyz, Ae.w), p0 - Aa.xyz) / max(sc, 0.1);
+          d = sdBox(q, Af.xyz, 0.04) * sc;
+        } else {
+          d = lb + bnd.w * 0.38;
+        }
+        dBest = min(dBest, d);
+      }
+    }
+  }
+  return dBest;
+}
 
 fn dynDist(p: vec3f) -> vec2f {
   var best = vec2f(1e9, -3.0);
@@ -2159,6 +2307,40 @@ fn craterShade(p: vec3f, s: ptr<function, Surf>) {
   }
 }
 
+fn chunkSurf(pTex: vec3f, nLoc: vec3f, pr: Prim, mt: Mat) -> Surf {
+  let mid = i32(primMat(pr));
+  let col = mt.d.rgb;
+  let em = mt.d.w;
+  let g = noise2(pTex.xz * 1.35 + vec2f(pTex.y * 0.9, pTex.z * 0.4));
+  if (mid == 8 && em > 0.2) {
+    let cr = smoothstep(0.54, 0.88, g);
+    return Surf(vec3f(0.032, 0.028, 0.032) * (0.55 + 0.85 * g), col * em * cr, 0.0, 0.25, 0.94, 0.15 * cr);
+  }
+  if (mid == 7) {
+    let scan = 0.65 + 0.35 * sin(pTex.y * 12.0 - time() * 8.0);
+    return Surf(vec3f(0.0), col * em * 0.75 * scan, 0.0, 0.25, 0.6, 0.0);
+  }
+  if (mid == 3 || mid == 5 || mid == 6) {
+    return Surf(col * 0.12, col * em, 0.0, 0.25, 0.55, 0.0);
+  }
+  if (mid == 2 || mid == 4) {
+    if (abs(nLoc.y) < 0.5) {
+      let wuv = vec2f(select(pTex.x, pTex.z, abs(nLoc.x) > abs(nLoc.z)), pTex.y) * vec2f(0.45, 0.33);
+      let wf = fract(wuv);
+      let pane = step(0.14, wf.x) * step(wf.x, 0.86) * step(0.18, wf.y) * step(wf.y, 0.84);
+      let lit = step(0.42, hash21(floor(wuv))) * pane;
+      let winCol = mix(col * (0.7 + 0.3 * g), vec3f(0.04, 0.06, 0.09), pane);
+      return Surf(winCol, col * em * lit * select(0.95, 0.55, mid == 4), 0.22 * pane, mix(0.35, 0.9, pane), mix(0.75, 0.14, pane), 0.15 * (1.0 - pane));
+    }
+    return Surf(col * (0.75 + 0.3 * g), vec3f(0.0), 0.0, 0.3, 0.78, 0.0);
+  }
+  if (mid == 1) {
+    let seam = smoothstep(0.02, 0.06, min(fract(pTex.y * 0.5), 1.0 - fract(pTex.y * 0.5)));
+    return Surf(col * (0.78 + 0.3 * g) * (0.65 + 0.35 * seam), vec3f(0.0), 0.06, 0.72, 0.34 + 0.16 * g, 0.52 * seam);
+  }
+  return Surf(col * (0.76 + 0.36 * g), vec3f(0.0), 0.0, 0.32, clamp(0.78 - 0.12 * g, 0.45, 0.92), 0.0);
+}
+
 fn propSurf(q: vec3f, nWorld: vec3f, A: Actor) -> Surf {
   let h = A.f.xyz; let col = A.c.rgb; let em = A.c.w; let dmg = A.d.y;
   let mat = i32(A.f.w + 0.5); let sh = i32(A.d.x + 0.5);
@@ -2172,7 +2354,7 @@ fn propSurf(q: vec3f, nWorld: vec3f, A: Actor) -> Surf {
       let mt = Mat(dynBuf[b + 2u], dynBuf[b + 3u]);
       let origCom = dynBuf[RIG_HDR_V4 + slot * 2u + 1u].xyz;
       let nLoc = normalize(qrot(vec4f(-A.e.xyz, A.e.w), nWorld) + vec3f(1e-5, 0.0, 0.0));
-      var cs = primSurfCore(q, nLoc, q + origCom, pr, mt, i32(absIdx), true);
+      var cs = chunkSurf(q + origCom, nLoc, pr, mt);
       let pMid = primMat(pr);
       if (pMid != 8u) {
         // Subtle power flicker / dimming as the detached structure breaks apart
@@ -4384,6 +4566,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   var t = select(t0, min(t0, max(tG - 0.25, 0.0)), gCrater);
   if (reGather) {
     gatherActors(ro, rd, tEnd, false);
+    cachePlayerRigs();
     if ((pRayMask != 0u || candN > 0u) && t > dynTMin - 0.25) {
       t = max(min(t, dynTMin - 0.25), 0.0);
     }
@@ -4536,7 +4719,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
     if (stepGlow && dynId < -99.0) {
       let ab = u32(-100.0 - dynId) * 6u;
       let ty = dynBuf[ab].w;
-      if (ty > 13.5) {
+      if (ty > 13.5 && ty < 14.5) {
         let col = dynBuf[ab + 2u];
         let bd = max(sdSeg(p, dynBuf[ab].xyz, dynBuf[ab + 4u].xyz, dynBuf[ab + 3u].x), 0.0);
         h.glow += col.rgb * col.w * exp(-bd * 0.95) * min(dt, 2.5) * 0.42;
@@ -4596,11 +4779,17 @@ struct GeomOut {
     tStart = max(tStart, tPre);
   }
 
-  // Optional rasterized proxy shell depth/primId early termination (disabled during dynamic craters)
-  let sh = textureLoad(shellTex, min(px, vec2i(textureDimensions(shellTex)) - vec2i(1)), 0);
-  let hasShell = u.deform.x < 0.5 && sh.x < 1199.0 && sh.y >= 0.0;
-  let tShell = select(1200.0, sh.x, hasShell);
-  let shellId = select(-2, i32(round(sh.y)), hasShell);
+  // Optional rasterized proxy shell depth/primId early termination (disabled during dynamic craters or when shellTex is 1x1 dummy)
+  var tShell = 1200.0;
+  var shellId = -2;
+  let shDim = vec2i(textureDimensions(shellTex));
+  if (u.deform.x < 0.5 && shDim.x > 1) {
+    let sh = textureLoad(shellTex, min(px, shDim - vec2i(1)), 0);
+    if (sh.x < 1199.0 && sh.y >= 0.0) {
+      tShell = sh.x;
+      shellId = i32(round(sh.y));
+    }
+  }
 
   let primaryMaxSteps = select(min(i32(u.misc.y), 400), min(i32(u.misc.y), 116), u.city.x < 0.0);
   var hit = march(ro, rd, tStart, 1200.0, primaryMaxSteps, true, true, tShell, shellId);
@@ -4630,7 +4819,7 @@ struct GeomOut {
   // skip normal, AO, lights, shadows, reflections & GI completely!
   if (u.city.x < 0.0 && hitUse.id == -1) { hitUse.id = -2; }
   if (u.city.x < 0.0 && hitUse.id != -2) {
-    if (fowAt((ro + rd * hitUse.t).xz).y < 0.015) {
+    if (fowExploredAt((ro + rd * hitUse.t).xz) < 0.015) {
       hitUse.id = -2;
       hit.glow = vec3f(0.0);
     }
@@ -4672,7 +4861,7 @@ fn calcAO(p: vec3f, n: vec3f, t: f32, doDyn: bool) -> f32 {
   if (t >= 65.0) { return 1.0; }
   let p0 = p + n * 0.16;
   var d0 = mapStaticGround(p0);
-  if (doDyn) { d0 = min(d0, dynDistFast(p0)); }
+  if (doDyn) { d0 = min(d0, dynPointAO(p0)); }
   var occ = (0.16 - d0) * 1.15;
   occ += (0.85 - mapStaticGround(p + n * 0.85)) * 0.62;
   let ao = clamp(1.0 - 0.56 * occ, 0.0, 1.0);
@@ -4995,7 +5184,8 @@ fn integrateFogVol(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
       let t = t0 + f32(i) * dt;
       let p = ro + rd * t;
       let fv = sampleFogVol(p);
-      let vis = select(1.0, smoothstep(0.02, 0.45, fowAt(p.xz).y), isLvl);
+      var vis = 1.0;
+      if (isLvl) { vis = smoothstep(0.02, 0.45, fowExploredAt(p.xz)); }
       acc += fv.rgb * (fv.a * vis * exp(-t * fd) * wts[i]);
     }
     acc *= (3.0 * dt * 0.125);
@@ -5007,7 +5197,8 @@ fn integrateFogVol(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
       let t = t0 + f32(i) * dt;
       let p = ro + rd * t;
       let fv = sampleFogVol(p);
-      let vis = select(1.0, smoothstep(0.02, 0.45, fowAt(p.xz).y), isLvl);
+      var vis = 1.0;
+      if (isLvl) { vis = smoothstep(0.02, 0.45, fowExploredAt(p.xz)); }
       acc += fv.rgb * (fv.a * vis * exp(-t * fd) * wts[i]);
     }
     acc *= (3.0 * dt * 0.125);
@@ -5134,7 +5325,8 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
       }
       let pMid = ro + rd * tClose;
       let fogTrans = exp(-tClose * fd);
-      let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pMid.xz).y), isLvl);
+      var fowVis = 1.0;
+      if (isLvl) { fowVis = smoothstep(0.02, 0.45, fowExploredAt(pMid.xz)); }
       total += b2.rgb * ((core + scatter * b2.w * 0.14) * fogTrans * fowVis);
     } else {
       // 2b. Strictly positive-definite bounding cylinder (qa = dot(dp, dp) >= 0 ALWAYS:
@@ -5192,7 +5384,8 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
           let endFade = 1.0 - uFrac;
           let axial = smoothstep(0.0, 0.025, uFrac) * (endFade * endFade) / (0.35 + 1.8 * uFrac * uFrac);
           let pSample = ro + rd * t;
-          let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pSample.xz).y), isLvl);
+          var fowVis = 1.0;
+          if (isLvl) { fowVis = smoothstep(0.02, 0.45, fowExploredAt(pSample.xz)); }
           coneSum += (gCore + gHalo) * axial * exp(-t * fd) * fowVis * wts[si];
         }
         coneSum *= (3.0 * dt * 0.125);
@@ -5212,7 +5405,8 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
           let endFade = 1.0 - uFrac;
           let axial = smoothstep(0.0, 0.025, uFrac) * (endFade * endFade) / (0.35 + 1.8 * uFrac * uFrac);
           let pSample = ro + rd * t;
-          let fowVis = select(1.0, smoothstep(0.02, 0.45, fowAt(pSample.xz).y), isLvl);
+          var fowVis = 1.0;
+          if (isLvl) { fowVis = smoothstep(0.02, 0.45, fowExploredAt(pSample.xz)); }
           coneSum += (gCore + gHalo) * axial * exp(-t * fd) * fowVis * wts[si];
         }
         coneSum *= (3.0 * dt * 0.125);
@@ -5296,11 +5490,6 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
   } else {
     let p = ro + rd * hitT;
     let isDynHit = hitId == -3 || hitId <= -5;
-    var actorsGathered = false;
-    if (isDynHit) {
-      gatherActors(ro, rd, hitT + 0.5, false);
-      actorsGathered = true;
-    }
     var n = vec3f(0.0, 1.0, 0.0);
     let s = surfaceAt(p, rd, hitId, hitT, pureBand, &n);
     let isRayGI = q > 1.5 && q < 2.5;
@@ -5308,15 +5497,11 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     var ao = 1.0;
     let aoMaxT = select(65.0, 90.0, isRayGI);
     if (hitT < aoMaxT) {
-      if (!actorsGathered && rayHadDyn && n.y > 0.4) {
-        gatherActors(ro, rd, hitT + 0.5, false);
-        actorsGathered = true;
-      }
-      let doDynAO = (pRayMask != 0u || candN > 0u) && n.y > 0.4;
+      let doDynAO = (rayHadDyn || isDynHit) && n.y > 0.4;
       if (isRayGI) {
         let p0 = p + n * 0.25;
         var d0 = mapStaticGround(p0);
-        if (doDynAO) { d0 = min(d0, dynDistFast(p0)); }
+        if (doDynAO) { d0 = min(d0, dynPointAO(p0)); }
         ao = clamp(0.5 + 2.2 * d0, 0.0, 1.0) * clamp(0.6 + 0.4 * mapStaticGround(p + n * 1.0), 0.0, 1.0);
         if (hitT > 65.0) { ao = mix(ao, 1.0, smoothstep(65.0, 90.0, hitT)); }
       } else {
@@ -5359,7 +5544,7 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     let fd = u.res.z * (0.55 + 0.45 * exp(-max(p.y, 0.0) * 0.02));
     var fogT = exp(-hitT * fd);
     var streamVis = 1.0;
-    if (u.city.x >= 0.0 && u.deform.w > 1.0 && hitId >= 0) {
+    if (u.city.x >= 0.0 && u.player.w < 0.5 && u.deform.w > 1.0 && hitId >= 0) {
       let gmin = u.grid.xy;
       let gmax = gmin + u.gridDim.xy * u.grid.z;
       let edgeD = min(min(p.x - gmin.x, gmax.x - p.x), min(p.z - gmin.y, gmax.y - p.z));
@@ -5395,7 +5580,7 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     if (holoLayer.a > 0.001) {
       let hfd = u.res.z * (0.55 + 0.45 * exp(-max(hp.y, 0.0) * 0.02));
       var holoFog = exp(-holoT * hfd);
-      if (u.city.x >= 0.0 && u.deform.w > 1.0) {
+      if (u.city.x >= 0.0 && u.player.w < 0.5 && u.deform.w > 1.0) {
         let gmin = u.grid.xy;
         let gmax = gmin + u.gridDim.xy * u.grid.z;
         let edgeD = min(min(hp.x - gmin.x, gmax.x - hp.x), min(hp.z - gmin.y, gmax.y - hp.z));
@@ -5405,7 +5590,7 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     }
   }
   var glowEdgeVis = 1.0;
-  if (u.city.x >= 0.0 && u.deform.w > 1.0 && hitId >= 0) {
+  if (u.city.x >= 0.0 && u.player.w < 0.5 && u.deform.w > 1.0 && hitId >= 0) {
     let gp = ro + rd * hitT;
     let gmin = u.grid.xy;
     let gmax = gmin + u.gridDim.xy * u.grid.z;
@@ -5584,31 +5769,31 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, checkActors: bool
       }
     }
     var stp: f32;
-    let jSafe = sampleJumpSafe(p);
-    if (jSafe > max(0.25, eps)) {
-      stp = jSafe;
-    } else {
-      let g = (p.xz - gmin) * invCs;
-      if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
-        let ix = i32(g.x); let iz = i32(g.y);
-        let mx = ix / MACRO; let mz = iz / MACRO;
-        let mY = cellMaxY[nCells + mz * mnx + mx];
-        if (p.y > mY + 0.05) {
-          let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
-          let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
-          let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
-          stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+    let g = (p.xz - gmin) * invCs;
+    if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
+      let ix = i32(g.x); let iz = i32(g.y);
+      let mx = ix / MACRO; let mz = iz / MACRO;
+      let mY = cellMaxY[nCells + mz * mnx + mx];
+      if (p.y > mY + 0.05) {
+        let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
+        let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
+        let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
+        stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+      } else {
+        let ci = u32(iz * nx + ix);
+        let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
+        let cmax = cmin + vec2f(cs);
+        let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
+        var tExit = max(min(tx, tz), 0.0) + 0.01;
+        let cY = cellMaxY[ci];
+        if (p.y > cY + 0.05) {
+          stp = min(tExit, max((p.y - cY) * descend, 0.02));
         } else {
-          let ci = u32(iz * nx + ix);
-          let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
-          let cmax = cmin + vec2f(cs);
-          let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
-          var tExit = max(min(tx, tz), 0.0) + 0.01;
-          let cY = cellMaxY[ci];
-          if (p.y > cY + 0.05) {
-            stp = min(tExit, max((p.y - cY) * descend, 0.02));
+          let jSafe = sampleJumpSafe(p);
+          if (jSafe > max(0.25, eps)) {
+            stp = jSafe;
           } else {
             let bnd = max(floor(p.y * INV_BAND), 0.0);
             if (rd.y > 1e-5) { tExit = min(tExit, ((bnd + 1.0) * BAND - p.y) * invY + 0.01); }
@@ -5623,11 +5808,11 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, checkActors: bool
             }
           }
         }
-      } else {
-        if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
-        let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
-        stp = length(q) + 0.05;
       }
+    } else {
+      if (!hasDyn && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
+      stp = length(q) + 0.05;
     }
     t += min(stp, dp);
   }
@@ -5667,7 +5852,7 @@ fn marchShadow(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, checkActors: bool
   let ci = cellOf(p);
   if (ci >= 0) {
     let lr = lightRange(u32(ci), p.y);
-    let end = lr.x + lr.y;
+    let end = lr.x + min(lr.y, 8u);
     for (var j = lr.x; j < end; j++) {
       let L = lights[lightIdx[j]];
       let lv = L.p.xyz - p;
@@ -5820,31 +6005,31 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlo
       if (gd < eps) { return vec2f(t, select(-1.0, -4.0, p.y < -0.02)); }
     }
     var stp: f32;
-    let jSafe = sampleJumpSafe(p);
-    if (jSafe > max(0.25, eps)) {
-      stp = jSafe;
-    } else {
-      let g = (p.xz - gmin) * invCs;
-      if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
-        let ix = i32(g.x); let iz = i32(g.y);
-        let mx = ix / MACRO; let mz = iz / MACRO;
-        let mY = cellMaxY[nCells + mz * mnx + mx];
-        if (p.y > mY + 0.05) {
-          let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
-          let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
-          let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
-          stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+    let g = (p.xz - gmin) * invCs;
+    if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
+      let ix = i32(g.x); let iz = i32(g.y);
+      let mx = ix / MACRO; let mz = iz / MACRO;
+      let mY = cellMaxY[nCells + mz * mnx + mx];
+      if (p.y > mY + 0.05) {
+        let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
+        let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
+        let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
+        stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+      } else {
+        let ci = u32(iz * nx + ix);
+        let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
+        let cmax = cmin + vec2f(cs);
+        let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
+        var tExit = max(min(tx, tz), 0.0) + 0.01;
+        let cY = cellMaxY[ci];
+        if (p.y > cY + 0.05) {
+          stp = min(tExit, max((p.y - cY) * descend, 0.02));
         } else {
-          let ci = u32(iz * nx + ix);
-          let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
-          let cmax = cmin + vec2f(cs);
-          let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
-          var tExit = max(min(tx, tz), 0.0) + 0.01;
-          let cY = cellMaxY[ci];
-          if (p.y > cY + 0.05) {
-            stp = min(tExit, max((p.y - cY) * descend, 0.02));
+          let jSafe = sampleJumpSafe(p);
+          if (jSafe > max(0.25, eps)) {
+            stp = jSafe;
           } else {
             let bnd = max(floor(p.y * INV_BAND), 0.0);
             if (rd.y > 1e-5) { tExit = min(tExit, ((bnd + 1.0) * BAND - p.y) * invY + 0.01); }
@@ -5859,11 +6044,11 @@ fn marchHit(ro: vec3f, rd: vec3f, tmax: f32, maxSteps: i32, epsBase: f32, epsSlo
             }
           }
         }
-      } else {
-        if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
-        let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
-        stp = length(q) + 0.05;
       }
+    } else {
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
+      stp = length(q) + 0.05;
     }
     t += min(min(stp, dp), gd);
   }
@@ -5972,8 +6157,8 @@ fn traceRadiance(ro: vec3f, rd: vec3f, tmax: f32, steps: i32, tAcc: f32, isRefl:
   }
   let dir = reflect(rd, nRefl);
   let range = select(240.0, 68.0, isLvl);
-  let rSteps = select(select(24, 34, rgh < 0.25), select(22, 30, rgh < 0.25), isLvl);
-  let rCheckAct = select(true, rgh < 0.28, isLvl);
+  let rSteps = select(select(24, 34, rgh < 0.25), 16, isLvl);
+  let rCheckAct = select(true, rgh < 0.16, isLvl);
   var Lr = traceRadiance(p + nRefl * 0.04, dir, range, rSteps, t, true, rCheckAct, rgh);
   // Smooth rough-bounce ambient fallback from baked 3D radiance volume (zero noise, softens far rough reflections)
   if (u.fogInv.w > 0.5 && rgh > 0.18) {
@@ -6025,11 +6210,3 @@ export function buildShaders(useF16 = false) {
     prepass: pre + COMMON_SDF + PREPASS_WGSL,
   };
 }
-
-const _defaultShaders = buildShaders(false);
-export const SHADER_GEOM = _defaultShaders.geom;
-export const SHADER_SHADE = _defaultShaders.shade;
-export const SHADER_SHADOW = _defaultShaders.shadow;
-export const SHADER_SECONDARY = _defaultShaders.secondary;
-export const SHADER_PREPASS = _defaultShaders.prepass;
-export const SHADER = SHADER_GEOM;
