@@ -1,6 +1,8 @@
 // Shared WebGPU 3D SDF Volume Texture Atlas (rgba16float, 64x64x(64*N)).
 // Used by BOTH SHAPE//FORGE (sdf_viewport.js) and SHAPE//DESCENT (renderer.js).
 // Each slot stores one baked mesh: RGB = linear surface albedo, A = 16-bit signed distance in [-1, 1]^3.
+// Starts with a tiny 1x1x1 dummy texture (+1.0 empty distance) until first actual volume load,
+// avoiding a 2 MB VRAM allocation & 1M-iteration zero-fill loop at City Builder boot!
 import { decodeSDF3D, packVolumeToRGBA16F, f32ToF16 } from './mesh_baker.js';
 import { fetchIndex, cachedFetchArrayBuffer } from '../asset_cache.js';
 
@@ -19,7 +21,7 @@ export function createVolumeAtlas(device) {
   const slotMap = new Map();   // volId -> slotIndex (0..N-1)
   const packedData = [];       // Array of Uint16Array (64*64*64*4)
   const metaMap = new Map();   // volId -> { id, res, halfExtents }
-  let capacity = 1;
+  let capacity = 0;            // 0 = 1x1x1 dummy texture until first volume load
   let version = 1;
 
   function makeTexture(cap) {
@@ -31,21 +33,20 @@ export function createVolumeAtlas(device) {
     });
   }
 
-  let texture = makeTexture(capacity);
+  // Tiny 1x1x1 dummy texture initialized to (+1.0) empty signed distance
+  let texture = device.createTexture({
+    dimension: '3d',
+    size: [1, 1, 1],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
   let view = texture.createView({ dimension: '3d' });
-
-  // Fill slot 0 initially with empty positive distance (+1.0) so unpopulated lookups never hit phantom geometry
-  {
-    const empty = new Uint16Array(ATLAS_RES * ATLAS_RES * ATLAS_RES * 4);
-    const one = f32ToF16(1.0);
-    for (let i = 3; i < empty.length; i += 4) empty[i] = one;
-    device.queue.writeTexture(
-      { texture, origin: [0, 0, 0] },
-      empty,
-      { bytesPerRow: ATLAS_RES * 8, rowsPerImage: ATLAS_RES },
-      [ATLAS_RES, ATLAS_RES, ATLAS_RES]
-    );
-  }
+  device.queue.writeTexture(
+    { texture, origin: [0, 0, 0] },
+    new Uint16Array([0, 0, 0, f32ToF16(1.0)]),
+    { bytesPerRow: 8, rowsPerImage: 1 },
+    [1, 1, 1]
+  );
 
   function uploadSlot(slotIdx, u16) {
     device.queue.writeTexture(
@@ -59,7 +60,7 @@ export function createVolumeAtlas(device) {
   function ensureCapacity(needed) {
     const cap = Math.min(ATLAS_MAX_SLOTS, Math.max(1, needed));
     if (cap <= capacity) return false;
-    const nextCap = Math.min(ATLAS_MAX_SLOTS, Math.max(cap, capacity * 2));
+    const nextCap = Math.min(ATLAS_MAX_SLOTS, Math.max(cap, capacity > 0 ? capacity * 2 : cap));
     const oldTex = texture;
     texture = makeTexture(nextCap);
     view = texture.createView({ dimension: '3d' });

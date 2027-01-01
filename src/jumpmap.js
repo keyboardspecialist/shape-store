@@ -265,10 +265,17 @@ export function createJumpMapBaker(device) {
       { binding: 6, visibility: C, buffer: { type: 'storage' } },
     ],
   });
-  const pipeline = device.createComputePipeline({
+  let pipeline = null;
+  const ready = device.createComputePipelineAsync({
     label: 'jumpmap-bake-pipe',
     layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
     compute: { module, entryPoint: 'csBakeJump' },
+  }).then((p) => {
+    pipeline = p;
+    return p;
+  }).catch((err) => {
+    console.error('JumpMap pipeline creation failed:', err);
+    return null;
   });
 
   const paramBuf = device.createBuffer({
@@ -330,7 +337,7 @@ export function createJumpMapBaker(device) {
   function bake(encoder, sceneBufs, gridMeta) {
     const bufs = resolveBuffers(sceneBufs);
     const gm = gridMeta && gridMeta.grid ? gridMeta.grid : gridMeta;
-    if (!encoder || !bufs || !bufs.prims || !bufs.cells || !bufs.primIdx || !bufs.cellMaxY || !bufs.mats || !gm || !(gm.nx > 0) || !(gm.nz > 0) || !(gm.cs > 0)) {
+    if (!pipeline || !encoder || !bufs || !bufs.prims || !bufs.cells || !bufs.primIdx || !bufs.cellMaxY || !bufs.mats || !gm || !(gm.nx > 0) || !(gm.nz > 0) || !(gm.cs > 0)) {
       if (curActive) version++;
       curMin = [0, 0, 0, 0];
       curInv = [0, 0, 0, 0];
@@ -480,6 +487,8 @@ export function createJumpMapBaker(device) {
   return {
     bake,
     destroy,
+    ready,
+    isReady: () => !!pipeline,
     get view() { return curActive && bakedView ? bakedView : dummyView; },
     get texture() { return curActive && bakedTex ? bakedTex : dummyTex; },
     get dummyView() { return dummyView; },
