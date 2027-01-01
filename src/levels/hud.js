@@ -159,6 +159,35 @@ function drawVirtualReticle(g, x, y, style, col, size) {
   g.restore();
 }
 
+// Bounded caches for 2D canvas measureText widths & truncated player names
+const _textWidthCache = new Map();
+const _truncNameCache = new Map();
+function measureTextCached(g, font, text) {
+  const key = font + '\0' + text;
+  let w = _textWidthCache.get(key);
+  if (w !== undefined) return w;
+  g.font = font;
+  w = g.measureText(text).width;
+  if (_textWidthCache.size > 256) _textWidthCache.clear();
+  _textWidthCache.set(key, w);
+  return w;
+}
+function truncateTextCached(g, font, text, maxW) {
+  const mw = Math.round(maxW);
+  const key = font + '\0' + mw + '\0' + text;
+  let out = _truncNameCache.get(key);
+  if (out !== undefined) return out;
+  g.font = font;
+  let disp = text;
+  if (g.measureText(disp).width > mw) {
+    while (disp.length > 4 && g.measureText(disp).width > mw) disp = disp.slice(0, -1);
+    disp = disp.slice(0, -1) + '…';
+  }
+  if (_truncNameCache.size > 96) _truncNameCache.clear();
+  _truncNameCache.set(key, disp);
+  return disp;
+}
+
 // ---------------------------------------------------------------- world overlay
 // project(x, y, z) -> [sx, sy] in CSS pixels or null
 export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, ui) {
@@ -262,10 +291,10 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
     if (pViz === 'ring' || pViz === 'full') {
       const hr = pSize * 0.68;
       g.save();
-      const grad = g.createRadialGradient(ax, ay, hr * 0.15, ax, ay, hr * 1.4);
-      grad.addColorStop(0, rCol + '40'); grad.addColorStop(1, rCol + '00');
-      g.fillStyle = grad;
+      g.fillStyle = rCol + '14';
       g.beginPath(); g.arc(ax, ay, hr * 1.4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = rCol + '24';
+      g.beginPath(); g.arc(ax, ay, hr * 0.78, 0, Math.PI * 2); g.fill();
       g.restore();
     }
     drawVirtualReticle(g, ax, ay, pStyle, rCol, pSize);
@@ -329,10 +358,11 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
             ? (p.reviveProg > 0.01 ? `P${p.idx + 1} REVIVING ${Math.round(p.reviveProg * 100)}%` : `P${p.idx + 1} DOWN · REVIVE`)
             : `P${p.idx + 1}`;
           const px = Math.round(10.5 * ts);
+          const tagFont = `bold ${px}px ui-monospace, Menlo, monospace`;
           g.save();
-          g.font = `bold ${px}px ui-monospace, Menlo, monospace`;
+          g.font = tagFont;
           g.textAlign = 'center';
-          const tw = g.measureText(tag).width + 10;
+          const tw = measureTextCached(g, tagFont, tag) + 10;
           const th = Math.round(15 * ts);
           g.fillStyle = p.downed ? 'rgba(42,6,16,0.9)' : 'rgba(6,10,18,0.82)';
           g.fillRect(hp[0] - tw / 2, hp[1] - th, tw, th);
@@ -451,15 +481,16 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
         const pulse = 1 + 0.06 * Math.sin(now * 14);
         const hw = (w * 0.5) * pulse, hh = (h * 0.5) * pulse, br = Math.min(10, hw * 0.45);
         g.save();
-        g.strokeStyle = '#ff2a6d';
-        g.lineWidth = 2.4;
-        g.shadowColor = '#ff2a6d';
-        g.shadowBlur = 10;
         g.beginPath();
         g.moveTo(cx - hw, cy - hh + br); g.lineTo(cx - hw, cy - hh); g.lineTo(cx - hw + br, cy - hh);
         g.moveTo(cx + hw - br, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy - hh + br);
         g.moveTo(cx - hw, cy + hh - br); g.lineTo(cx - hw, cy + hh); g.lineTo(cx - hw + br, cy + hh);
         g.moveTo(cx + hw - br, cy + hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx + hw, cy + hh - br);
+        g.strokeStyle = 'rgba(255, 42, 109, 0.30)';
+        g.lineWidth = 6.5;
+        g.stroke();
+        g.strokeStyle = '#ff2a6d';
+        g.lineWidth = 2.4;
         g.stroke();
         g.restore();
       }
@@ -474,13 +505,13 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
     if (viz === 'ring' || viz === 'full') {
       const hr = ((ui && ui.cursorSize) || 32) * 0.72 + (ui.clicking ? 4 : 0);
       g.save();
-      const grad = g.createRadialGradient(hv.x, hv.y, hr * 0.15, hv.x, hv.y, hr * 1.45);
-      grad.addColorStop(0, activeCol + '44');
-      grad.addColorStop(0.65, activeCol + '18');
-      grad.addColorStop(1, activeCol + '00');
-      g.fillStyle = grad;
+      g.fillStyle = activeCol + '16';
       g.beginPath();
       g.arc(hv.x, hv.y, hr * 1.45, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = activeCol + '28';
+      g.beginPath();
+      g.arc(hv.x, hv.y, hr * 0.82, 0, Math.PI * 2);
       g.fill();
       g.strokeStyle = activeCol;
       g.globalAlpha = 0.65;
@@ -561,7 +592,8 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   // loot labels (items always, credits / stims / arcade pickups when Alt is held)
   const lblPx = Math.round(11 * ts);
   const lblH = Math.round(16 * ts);
-  g.font = `${lblPx}px ui-monospace, Menlo, monospace`;
+  const lblFont = `${lblPx}px ui-monospace, Menlo, monospace`;
+  g.font = lblFont;
   for (const l of sim.loot) {
     if (l.kind !== 'item' && !showLabels) continue;
     const p = project(l.x, fy + 0.8, l.z);
@@ -574,7 +606,7 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
     else if (l.kind === 'bomb') { text = 'SMART BOMB'; col = '#ff2a6d'; }
     else if (l.kind === 'score') { text = `+${l.amount} PTS`; col = '#ffd02a'; }
     else { text = `${l.amount} ¢`; col = '#ffd02a'; }
-    const w = g.measureText(text).width + Math.round(10 * ts);
+    const w = measureTextCached(g, lblFont, text) + Math.round(10 * ts);
     labels.push({ x: p[0] - w / 2, y: p[1] - lblH, w, h: lblH, loot: l, text, col });
   }
   // stack overlapping labels upward, nearest to the bottom first
@@ -599,12 +631,13 @@ export function drawOverlay(g, sim, project, hoverLoot, hoverEnemy, showLabels, 
   // Per-viewport interact prompt pill in split-screen
   if (vp && !vp.menuOpen && vp.interactLabel) {
     const pFontPx = Math.round((vp.splitCount >= 4 ? 11 : 12) * ts);
+    const pFont = `bold ${pFontPx}px ui-monospace, Menlo, monospace`;
     const keyTag = isPad ? 'A' : 'E';
     const txt = `[${keyTag}] ${vp.interactLabel}`;
     g.save();
-    g.font = `bold ${pFontPx}px ui-monospace, Menlo, monospace`;
+    g.font = pFont;
     g.textAlign = 'center';
-    const tw = Math.min(vp.w - 20, g.measureText(txt).width + 20);
+    const tw = Math.min(vp.w - 20, measureTextCached(g, pFont, txt) + 20);
     const th = Math.round(pFontPx * 1.85);
     const px = Math.round(vp.x + vp.w * 0.5 - tw * 0.5);
     const py = Math.round(vp.y + vp.h - th - (vp.splitCount >= 4 ? 10 : 16));
@@ -924,22 +957,49 @@ export function updateHud(sim, hero, extra) {
     const free = sim.arcade ? 0 : pointsFree(hero);
     setText(refs.lvl, _prev, 'lvl', free ? `LV ${hero.lvl} · +${free} pt` : `LV ${hero.lvl}`);
   }
-  // Active LAN Packet Auras banner (shared across the entire squad!)
+  // Active LAN Packet Auras banner (shared across the entire squad! In-place countdown updates)
   if (refs.lanBanner) {
-    if (sim.lanAuras && sim.lanAuras.length) {
+    const auras = sim.lanAuras;
+    if (auras && auras.length) {
       setHidden(refs.lanBanner, 'lanHidden', false);
-      let lanHtml = '';
-      for (let i = 0; i < sim.lanAuras.length; i++) {
-        const a = sim.lanAuras[i];
+      let sig = '';
+      for (let i = 0; i < auras.length; i++) {
+        const a = auras[i];
         const colArr = a.col || [0.02, 0.85, 0.91];
-        const col = '#'
-          + Math.round(Math.min(1, Math.max(0, colArr[0])) * 255).toString(16).padStart(2, '0')
-          + Math.round(Math.min(1, Math.max(0, colArr[1])) * 255).toString(16).padStart(2, '0')
-          + Math.round(Math.min(1, Math.max(0, colArr[2])) * 255).toString(16).padStart(2, '0');
-        const tag = a.reserved ? `RES ${Math.round((a.reservePct || 0.3) * 100)}%` : `${a.left.toFixed(1)}s`;
-        lanHtml += `<div class="lan-pill" style="--lc:${col}">LAN: ${esc(a.name.toUpperCase())}<b>${tag}</b></div>`;
+        sig += `${a.name}|${Math.round(colArr[0] * 255)},${Math.round(colArr[1] * 255)},${Math.round(colArr[2] * 255)};`;
       }
-      setHtml(refs.lanBanner, _prev, 'lanHtml', lanHtml);
+      if (_prev.lanSig !== sig) {
+        _prev.lanSig = sig;
+        const pills = _prev.lanPills || (_prev.lanPills = []);
+        pills.length = 0;
+        refs.lanBanner.textContent = '';
+        for (let i = 0; i < auras.length; i++) {
+          const a = auras[i];
+          const colArr = a.col || [0.02, 0.85, 0.91];
+          const col = '#'
+            + Math.round(Math.min(1, Math.max(0, colArr[0])) * 255).toString(16).padStart(2, '0')
+            + Math.round(Math.min(1, Math.max(0, colArr[1])) * 255).toString(16).padStart(2, '0')
+            + Math.round(Math.min(1, Math.max(0, colArr[2])) * 255).toString(16).padStart(2, '0');
+          const div = document.createElement('div');
+          div.className = 'lan-pill';
+          div.style.setProperty('--lc', col);
+          div.appendChild(document.createTextNode(`LAN: ${a.name.toUpperCase()}`));
+          const bEl = document.createElement('b');
+          div.appendChild(bEl);
+          refs.lanBanner.appendChild(div);
+          pills.push({ bEl, lastTag: '' });
+        }
+      }
+      const pills = _prev.lanPills;
+      for (let i = 0; i < auras.length; i++) {
+        const a = auras[i];
+        const tag = a.reserved ? `RES ${Math.round((a.reservePct || 0.3) * 100)}%` : `${a.left.toFixed(1)}s`;
+        const pRef = pills && pills[i];
+        if (pRef && pRef.lastTag !== tag) {
+          pRef.lastTag = tag;
+          pRef.bEl.textContent = tag;
+        }
+      }
     } else {
       setHidden(refs.lanBanner, 'lanHidden', true);
     }
@@ -1619,23 +1679,24 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
     }
   }
 
-  // 2. Crisp glowing cyberpunk divider lines (single source of neon glow in CSS pixels)
+  // 2. Crisp glowing cyberpunk divider lines (dual-width translucent glow strokes, zero shadowBlur)
   const vx = Math.round(cw * 0.5) + 0.5;
   const hy = Math.round(ch * 0.5) + 0.5;
   const drawBeamLine = (x0, y0, x1, y1) => {
     g.save();
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1);
+    g.strokeStyle = 'rgba(5, 217, 232, 0.16)';
+    g.lineWidth = 8.0;
+    g.stroke();
     g.strokeStyle = 'rgba(3, 6, 14, 0.94)';
     g.lineWidth = 4.5;
-    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-    g.shadowColor = '#05d9e8';
-    g.shadowBlur = 10;
+    g.stroke();
     g.strokeStyle = 'rgba(5, 217, 232, 0.48)';
     g.lineWidth = 2.4;
-    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-    g.shadowBlur = 0;
+    g.stroke();
     g.strokeStyle = 'rgba(135, 248, 255, 0.9)';
     g.lineWidth = 1.1;
-    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.stroke();
     g.restore();
   };
   drawBeamLine(vx, 0, vx, ch);
@@ -1647,10 +1708,11 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
     g.rotate(Math.PI * 0.25);
     g.fillStyle = '#07101d';
     g.fillRect(-5, -5, 10, 10);
+    g.strokeStyle = 'rgba(5, 217, 232, 0.30)';
+    g.lineWidth = 5.5;
+    g.strokeRect(-5, -5, 10, 10);
     g.strokeStyle = '#6cf6ff';
     g.lineWidth = 1.5;
-    g.shadowColor = '#05d9e8';
-    g.shadowBlur = 10;
     g.strokeRect(-5, -5, 10, 10);
     g.restore();
   }
@@ -1703,23 +1765,23 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
     g.fillText(`P${i + 1}`, bx + bw * 0.5, by + bh * 0.5 + 0.5);
 
     const lvlTxt = h && h.lvl ? `LV ${h.lvl}` : '';
-    g.font = `bold ${isQuad ? 9.5 : 10.5}px ui-monospace, Menlo, monospace`;
+    const lvlFont = `bold ${isQuad ? 9.5 : 10.5}px ui-monospace, Menlo, monospace`;
+    g.font = lvlFont;
     g.textAlign = 'right';
     g.fillStyle = '#05d9e8';
-    const lvlW = lvlTxt ? g.measureText(lvlTxt).width + 6 : 0;
+    const lvlW = lvlTxt ? measureTextCached(g, lvlFont, lvlTxt) + 6 : 0;
     if (lvlTxt) g.fillText(lvlTxt, x + cardW - 7, by + bh * 0.5 + 0.5);
 
     const rawName = (h && h.name) ? `${h.name} · ${C.name}` : C.name;
     const maxNameW = Math.max(40, cardW - (bw + 22) - lvlW);
-    g.font = `bold ${isQuad ? 10 : 11}px ui-monospace, Menlo, monospace`;
+    const nameFont = `bold ${isQuad ? 10 : 11}px ui-monospace, Menlo, monospace`;
+    g.font = nameFont;
     g.textAlign = 'left';
     g.fillStyle = '#e4f8ff';
-    let dispName = rawName;
-    while (dispName.length > 4 && g.measureText(dispName).width > maxNameW) dispName = dispName.slice(0, -1);
-    if (dispName !== rawName) dispName = dispName.slice(0, -1) + '…';
+    const dispName = truncateTextCached(g, nameFont, rawName, maxNameW);
     g.fillText(dispName, bx + bw + 6, by + bh * 0.5 + 0.5);
 
-    // HP bar
+    // HP bar (flat styled fill + crisp top highlight, zero per-frame gradient allocs)
     const barX = x + 7;
     const barW = cardW - 14;
     const hpY = y + (isQuad ? 21 : 23);
@@ -1727,11 +1789,13 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
     g.fillStyle = 'rgba(4, 6, 11, 0.94)';
     g.fillRect(barX, hpY, barW, hpH);
     const hpFrac = downed ? Math.max(0, Math.min(1, revProg)) : Math.max(0, Math.min(1, hp / maxHp));
-    const hpGrad = g.createLinearGradient(barX, hpY, barX, hpY + hpH);
-    if (downed) { hpGrad.addColorStop(0, '#39ff8a'); hpGrad.addColorStop(1, '#0e8a4a'); }
-    else { hpGrad.addColorStop(0, '#ff4a6a'); hpGrad.addColorStop(1, '#b0103a'); }
-    g.fillStyle = hpGrad;
-    g.fillRect(barX, hpY, Math.round(barW * hpFrac), hpH);
+    const hpFillW = Math.round(barW * hpFrac);
+    if (hpFillW > 0) {
+      g.fillStyle = downed ? '#20c464' : '#d82850';
+      g.fillRect(barX, hpY, hpFillW, hpH);
+      g.fillStyle = downed ? 'rgba(130, 255, 180, 0.28)' : 'rgba(255, 145, 175, 0.26)';
+      g.fillRect(barX, hpY, hpFillW, Math.max(2, Math.floor(hpH * 0.35)));
+    }
     if (!downed && shield > 1) {
       const shW = Math.min(barW, Math.round(barW * (shield / maxHp)));
       g.fillStyle = 'rgba(64, 232, 255, 0.72)';
@@ -1750,25 +1814,28 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
     g.fillStyle = '#ffffff';
     g.fillText(hpLabel, barX + barW * 0.5, hpY + hpH * 0.5 + 0.5);
 
-    // Energy bar
+    // Energy bar (flat styled fill + crisp top highlight)
     const enY = hpY + hpH + 3;
     const enH = isQuad ? 6 : 7;
     g.fillStyle = 'rgba(4, 6, 11, 0.94)';
     g.fillRect(barX, enY, barW, enH);
     const enFrac = Math.max(0, Math.min(1, en / maxEn));
-    const enGrad = g.createLinearGradient(barX, enY, barX, enY + enH);
-    enGrad.addColorStop(0, '#3af0ff');
-    enGrad.addColorStop(1, '#0a7ab0');
-    g.fillStyle = enGrad;
-    g.fillRect(barX, enY, Math.round(barW * enFrac), enH);
+    const enFillW = Math.round(barW * enFrac);
+    if (enFillW > 0) {
+      g.fillStyle = '#14b2dd';
+      g.fillRect(barX, enY, enFillW, enH);
+      g.fillStyle = 'rgba(130, 246, 255, 0.32)';
+      g.fillRect(barX, enY, enFillW, 2);
+    }
     g.strokeStyle = 'rgba(29, 44, 62, 0.95)';
     g.strokeRect(barX + 0.5, enY + 0.5, barW - 1, enH - 1);
 
     // Bright "MENU OPEN · LIVE" pill when personalMenus[i] is open
     if (hasMenu) {
       const pillTxt = 'MENU OPEN · LIVE';
-      g.font = `bold ${isQuad ? 9 : 10}px ui-monospace, Menlo, monospace`;
-      const pillW = Math.ceil(g.measureText(pillTxt).width) + 22;
+      const pillFont = `bold ${isQuad ? 9 : 10}px ui-monospace, Menlo, monospace`;
+      g.font = pillFont;
+      const pillW = Math.ceil(measureTextCached(g, pillFont, pillTxt)) + 22;
       const pillH = isQuad ? 18 : 20;
       const fitsRight = (x + cardW + 8 + pillW) <= (vp.x + vp.w - 8);
       const px = fitsRight ? (x + cardW + 8) : x;
@@ -1776,12 +1843,12 @@ export function drawSplitChrome(g, W, H, splitCount, players, personalMenus) {
       const pulse = 0.65 + 0.35 * Math.sin(now * 6);
       g.fillStyle = 'rgba(6, 28, 22, 0.92)';
       g.fillRect(px, py, pillW, pillH);
+      g.strokeStyle = `rgba(57, 255, 138, ${(0.28 * pulse).toFixed(2)})`;
+      g.lineWidth = 4.6;
+      g.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
       g.strokeStyle = `rgba(57, 255, 138, ${pulse.toFixed(2)})`;
       g.lineWidth = 1.4;
-      g.shadowColor = '#39ff8a';
-      g.shadowBlur = 8 * pulse;
       g.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
-      g.shadowBlur = 0;
       g.fillStyle = '#39ff8a';
       g.beginPath();
       g.arc(px + 9, py + pillH * 0.5, 3, 0, Math.PI * 2);

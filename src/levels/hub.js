@@ -2,7 +2,7 @@
 // around the descent elevator. The player returns here between descents.
 
 import { compileRules, Shape, posSeed } from '../grammar.js';
-import { loadCustomGrammars } from '../grammar_components.js';
+import { loadCustomGrammars, installCustomComponent } from '../grammar_components.js';
 import { cachedFetchText } from '../asset_cache.js';
 import { Scene, layoutCity } from '../city.js';
 import { NavGrid } from './nav.js';
@@ -14,10 +14,16 @@ let cityGrammar = null;
 export function getCityGrammar() { return cityGrammar; }
 export async function loadCityGrammar() {
   if (cityGrammar) return cityGrammar;
-  const src = await cachedFetchText('src/rules.js');
+  const [src, customComps] = await Promise.all([
+    cachedFetchText('src/rules.js'),
+    loadCustomGrammars(null, 'city'),
+  ]);
   if (!src) throw new Error('Failed to load src/rules.js');
-  cityGrammar = compileRules(src);
-  await loadCustomGrammars(cityGrammar, 'city');
+  const g = compileRules(src);
+  if (Array.isArray(customComps)) {
+    for (const comp of customComps) installCustomComponent(g, comp);
+  }
+  cityGrammar = g;
   return cityGrammar;
 }
 

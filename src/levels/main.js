@@ -1,9 +1,9 @@
 // SHAPE//DESCENT: the hub city, a campaign of generated levels, a player, menus.
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
-import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from '../renderer.js?v=0.9.43';
+import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from '../renderer.js?v=0.9.44';
 import { createRigRuntime } from '../sdf/runtime.js';
-import { Sim, PLAYER_COLORS, partyScale } from './combat.js?v=0.9.43';
+import { Sim, PLAYER_COLORS, partyScale } from './combat.js?v=0.9.44';
 import { newHero, newArcadeHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
 import { drawOverlay, drawSplitChrome, renderSplitPane, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
 import { CLASSES, CLASS_IDS, SKILL_SLOTS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor, abilityId, equipAbility } from './classes.js';
@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.43';
+const BUILD_VERSION = 'v0.9.44';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -151,13 +151,27 @@ function saveArcadeBest(sc) {
 const fxCanvas = $('#fx'), fxg = fxCanvas.getContext('2d');
 const minimapEl = $('#minimap'), minimapG = minimapEl ? minimapEl.getContext('2d') : null;
 const royaleHudEl = $('#royaleHud'), promptEl = $('#prompt'), locEl = $('#loc'), hintEl = $('#hint'), fpsEl = $('#fps'), padLockHintEl = $('#padLockHint');
+const splitMenusLayerEl = $('#splitMenusLayer');
+const splitPaneEls = [null, null, null, null];
+const prevPaneUnderAtk = [false, false, false, false];
 let actorsDirty = true, lastPackedActors = 0, fxWasEmpty = true;
 let prevSplitClass = null, prevSplitCount = null, prevCanvasCursor = '';
 let prevRoyaleHtml = '', prevRoyaleHidden = true;
 let prevPromptHtml = '', prevPromptHidden = true;
-let prevLocHintHidden = null, prevPadLockShow = null;
+let prevLocHintHidden = null, prevPadLockShow = null, prevPadLockText = '';
+let lastPadDiagAt = 0;
 let minimapCssW = 220, minimapCssH = 220;
 let canvasCssW = 1280, canvasCssH = 720;
+const canvasRect = { left: 0, top: 0, width: 1280, height: 720 };
+const _playerStepOut = [0, 0];
+function updateCanvasRect() {
+  const r = canvas.getBoundingClientRect();
+  canvasRect.left = r.left;
+  canvasRect.top = r.top;
+  canvasRect.width = r.width || canvasCssW || 1;
+  canvasRect.height = r.height || canvasCssH || 1;
+}
+window.addEventListener('scroll', updateCanvasRect, { passive: true });
 
 function setBodySplitState(splitNow) {
   const sc = splitNow ? String(players.length === 2 ? 2 : 4) : '0';
@@ -295,7 +309,6 @@ function enterLevel(i, savedPartySize) {
       st.hero.en = Math.round(st.stats.maxEn * 0.65);
     }
   }
-  game.sim.populate();
   const L = game.layout, T = LV.T;
   const en = L.entrance.tile, ex = L.exit.tile;
   // spawn on the lift, facing into the room
@@ -785,7 +798,7 @@ function isSplitActive() {
 function isSplitRendering() {
   return isSplitActive() && isGameplayMode();
 }
-function getViewportRect(pIdx = 0, count = players.length, W = canvas.clientWidth || window.innerWidth || 1, H = canvas.clientHeight || window.innerHeight || 1) {
+function getViewportRect(pIdx = 0, count = players.length, W = canvasCssW || window.innerWidth || 1, H = canvasCssH || window.innerHeight || 1) {
   const c = Math.max(1, count | 0);
   if (!isSplitActive() || c <= 1) {
     return { x: 0, y: 0, w: W, h: H, aspect: W / Math.max(1, H), splitCount: 0, vp: 0 };
@@ -842,6 +855,7 @@ function setSplitScreen(mode) {
   }
   syncOptions();
   syncSplitUi();
+  if (game.world) updateFrameCameraCache(isSplitRendering());
   if (changed) {
     toast(next === 'split'
       ? 'Co-op screen: Split Screen (independent cameras & live menus)'
@@ -871,18 +885,21 @@ function canUseVendor(pIdx) {
   return !!nearestVendorInteract(players[pIdx]);
 }
 function layoutPersonalMenuPanes() {
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (!layer) return;
-  const W = canvas.clientWidth || window.innerWidth || 1280;
-  const H = canvas.clientHeight || window.innerHeight || 720;
+  const W = canvasCssW || window.innerWidth || 1280;
+  const H = canvasCssH || window.innerHeight || 720;
   const pad = 8;
   for (let i = 0; i < 4; i++) {
-    const pane = layer.querySelector(`.split-menu-pane[data-pidx="${i}"]`);
-    if (!pane) continue;
+    const pane = splitPaneEls[i] || layer.querySelector(`.split-menu-pane[data-pidx="${i}"]`);
+    if (!pane) { splitPaneEls[i] = null; continue; }
     if (!personalMenus[i] || i >= players.length || !isSplitActive()) {
       pane.remove();
+      splitPaneEls[i] = null;
+      prevPaneUnderAtk[i] = false;
       continue;
     }
+    splitPaneEls[i] = pane;
     const vp = getViewportRect(i, players.length, W, H);
     pane.style.left = `${Math.round(vp.x + pad)}px`;
     pane.style.top = `${Math.round(vp.y + pad)}px`;
@@ -892,9 +909,9 @@ function layoutPersonalMenuPanes() {
   }
 }
 function getPersonalPaneFocusables(pIdx) {
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (!layer) return [];
-  const pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  const pane = splitPaneEls[pIdx] || layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
   if (!pane) return [];
   return Array.from(pane.querySelectorAll('[data-pane-act]:not(:disabled), button:not(:disabled)'))
     .filter((el) => {
@@ -905,9 +922,9 @@ function getPersonalPaneFocusables(pIdx) {
 }
 function applyPersonalPaneFocus(pIdx) {
   const pm = personalMenus[pIdx];
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (!pm || !layer) return;
-  const pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  const pane = splitPaneEls[pIdx] || layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
   if (!pane) return;
   for (const old of pane.querySelectorAll('.pad-focus')) old.classList.remove('pad-focus');
   const items = getPersonalPaneFocusables(pIdx);
@@ -922,27 +939,31 @@ function applyPersonalPaneFocus(pIdx) {
 }
 function renderPersonalMenuPane(pIdx) {
   const pm = personalMenus[pIdx];
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (!pm || !layer || !players[pIdx] || !game.sim || !isSplitActive()) {
     if (layer) {
-      const old = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+      const old = splitPaneEls[pIdx] || layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
       if (old) old.remove();
     }
+    splitPaneEls[pIdx] = null;
+    prevPaneUnderAtk[pIdx] = false;
     return;
   }
   const pl = players[pIdx];
-  const W = canvas.clientWidth || window.innerWidth || 1280;
-  const H = canvas.clientHeight || window.innerHeight || 720;
+  const W = canvasCssW || window.innerWidth || 1280;
+  const H = canvasCssH || window.innerHeight || 720;
   const vp = getViewportRect(pIdx, players.length, W, H);
   const pad = 8;
 
-  let pane = layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
+  let pane = splitPaneEls[pIdx] || layer.querySelector(`.split-menu-pane[data-pidx="${pIdx}"]`);
   if (!pane) {
     pane = document.createElement('div');
     pane.className = 'split-menu-pane';
     pane.dataset.pidx = String(pIdx);
     layer.appendChild(pane);
+    prevPaneUnderAtk[pIdx] = false;
   }
+  splitPaneEls[pIdx] = pane;
   const prevBody = pane.querySelector('.split-pane-body');
   if (prevBody) pm.scrollTop = prevBody.scrollTop;
 
@@ -1039,11 +1060,13 @@ function closePersonalMenu(pIdx) {
     players[idx].menuOpen = false;
     players[idx].input = null;
   }
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (layer) {
-    const pane = layer.querySelector(`.split-menu-pane[data-pidx="${idx}"]`);
+    const pane = splitPaneEls[idx] || layer.querySelector(`.split-menu-pane[data-pidx="${idx}"]`);
     if (pane) pane.remove();
   }
+  splitPaneEls[idx] = null;
+  prevPaneUnderAtk[idx] = false;
   swallowSlotCompat(padSlotForPlayer(idx));
   syncPadLockHint();
   actorsDirty = true;
@@ -1051,8 +1074,10 @@ function closePersonalMenu(pIdx) {
 function closeAllPersonalMenus() {
   for (let i = 0; i < 4; i++) {
     if (personalMenus[i]) closePersonalMenu(i);
+    splitPaneEls[i] = null;
+    prevPaneUnderAtk[i] = false;
   }
-  const layer = $('#splitMenusLayer');
+  const layer = splitMenusLayerEl || $('#splitMenusLayer');
   if (layer) layer.innerHTML = '';
 }
 function cyclePersonalMenuTab(pIdx, step = 1) {
@@ -2198,9 +2223,13 @@ function syncPadLockHint() {
     padLockHintEl.classList.toggle('hidden', !show);
   }
   if (show) {
-    padLockHintEl.textContent = userUnlockedEsc
+    const txt = userUnlockedEsc
       ? 'Mouse unlocked · Click here to re-lock for controller (Esc unlocks)'
       : 'Click anywhere to lock mouse for controller · Esc unlocks';
+    if (txt !== prevPadLockText) {
+      prevPadLockText = txt;
+      padLockHintEl.textContent = txt;
+    }
   }
 }
 document.addEventListener('pointerlockchange', () => {
@@ -2525,6 +2554,7 @@ function activePadStyle(pi = 0) {
 function renderPadDiag() {
   const el = $('#padDiag');
   if (!el || ctrlTab !== 'pad' || game.menu !== 'keys-menu') return;
+  lastPadDiagAt = performance.now();
   const diags = gamepad ? gamepad.diagnostics() : [];
   const ignored = (gamepad && gamepad.ignoredSlots) ? gamepad.ignoredSlots() : [];
   if (!diags.length && !ignored.length) {
@@ -4283,10 +4313,9 @@ function updatePadAimFor(pl, ps, dt) {
     aim.z = pl.z + aim.dirZ * aim.dist;
   }
 
-  const sp = projectFor(pl.idx, aim.x, game.world.floorY + (aim.enemy ? 0.9 : 0.05), aim.z);
+  const sp = projectInto(pl.idx, aim.x, game.world.floorY + (aim.enemy ? 0.9 : 0.05), aim.z, _projTmp0);
   if (sp) {
-    const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
-    const vp = isSplitRendering() ? getViewportRect(pl.idx, players.length, W, H) : { x: 0, y: 0, w: W, h: H };
+    const vp = _frameVps[_frameSplitNow ? (pl.idx & 3) : 0];
     const padX = vp.w * 0.06, padY = vp.h * 0.06;
     aim.sx = Math.max(vp.x + padX, Math.min(vp.x + vp.w - padX, sp[0]));
     aim.sy = Math.max(vp.y + padY, Math.min(vp.y + vp.h - padY, sp[1]));
@@ -4381,46 +4410,124 @@ function walkTo(x, z) {
   const path = game.world.nav.path(player.x, player.z, x, z, PLAYER_R);
   if (path && path.length) player.path = path;
 }
+// Per-frame cached camera basis, tan(fov/2), and per-viewport projection params (zero reflows/allocs per call)
+const _camFwd = [0, 0, 0], _camRight = [0, 0, 0], _camUp = [0, 0, 0];
+const _sharedCamPos = [0, 10, 0];
+let _frameTanHalfFov = Math.tan((38 * Math.PI) / 360);
+let _frameSplitNow = false;
+let _frameCamReady = false;
+const _projTmp0 = [0, 0], _projTmp1 = [0, 0];
+const _frameVps = [0, 1, 2, 3].map((i) => ({
+  x: 0, y: 0, w: 1280, h: 720, aspect: 1280 / 720, splitCount: 0, vp: i,
+  roX: 0, roY: 10, roZ: 0, invDenX: 1, invDenY: 1, halfW: 640, halfH: 360, cx: 640, cy: 360,
+}));
+const _projectForVp = [0, 1, 2, 3].map((vi) => (x, y, z) => projectFor(vi, x, y, z));
+
+function updateFrameCameraCache(splitNow) {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  const fx = sy * cp, fy0 = sp, fz = cy * cp;
+  const rx = -cy, ry = 0, rz = sy;
+  const ux = ry * fz - rz * fy0, uy = rz * fx - rx * fz, uz = rx * fy0 - ry * fx;
+  _camFwd[0] = fx; _camFwd[1] = fy0; _camFwd[2] = fz;
+  _camRight[0] = rx; _camRight[1] = ry; _camRight[2] = rz;
+  _camUp[0] = ux; _camUp[1] = uy; _camUp[2] = uz;
+  const tf = Math.tan((cam.fov * Math.PI) / 360);
+  _frameTanHalfFov = tf;
+  _frameSplitNow = !!splitNow;
+
+  const floorY = game.world ? game.world.floorY : 0;
+  _sharedCamPos[0] = cam.target[0] - fx * cam.dist;
+  _sharedCamPos[1] = floorY + 1 - fy0 * cam.dist;
+  _sharedCamPos[2] = cam.target[1] - fz * cam.dist;
+
+  const W = canvasCssW || 1, H = canvasCssH || 1;
+  const nVp = splitNow ? Math.max(1, Math.min(4, players.length)) : 1;
+  const splitCount = !splitNow ? 0 : (players.length === 2 ? 2 : 4);
+  for (let i = 0; i < nVp; i++) {
+    const vp = _frameVps[i];
+    if (!splitNow) {
+      vp.x = 0; vp.y = 0; vp.w = W; vp.h = H;
+    } else if (splitCount === 2) {
+      const hw = W * 0.5;
+      vp.x = i * hw; vp.y = 0; vp.w = hw; vp.h = H;
+    } else {
+      const hw = W * 0.5, hh = H * 0.5;
+      vp.x = (i % 2) * hw; vp.y = (i >> 1) * hh; vp.w = hw; vp.h = hh;
+    }
+    vp.aspect = vp.w / Math.max(1, vp.h);
+    vp.splitCount = splitCount;
+    vp.invDenX = 1 / (tf * vp.aspect);
+    vp.invDenY = 1 / tf;
+    vp.halfW = vp.w * 0.5;
+    vp.halfH = vp.h * 0.5;
+    vp.cx = vp.x + vp.halfW;
+    vp.cy = vp.y + vp.halfH;
+    const pl = players[i] || player;
+    const ro = (splitNow && pl && pl._camPos) ? pl._camPos : _sharedCamPos;
+    vp.roX = ro[0]; vp.roY = ro[1]; vp.roZ = ro[2];
+  }
+  _frameCamReady = true;
+}
+
+// project a world point into out[0..1] for player pIdx's viewport (zero allocations)
+function projectInto(pIdx, x, y, z, out) {
+  if (!_frameCamReady) updateFrameCameraCache(isSplitRendering());
+  const vp = _frameVps[_frameSplitNow ? (pIdx & 3) : 0];
+  const vx = x - vp.roX, vy = y - vp.roY, vz = z - vp.roZ;
+  const d = vx * _camFwd[0] + vy * _camFwd[1] + vz * _camFwd[2];
+  if (d < 0.1) return null;
+  const invD = 1 / d;
+  const sx = (vx * _camRight[0] + vy * _camRight[1] + vz * _camRight[2]) * invD * vp.invDenX;
+  const sy = (vx * _camUp[0] + vy * _camUp[1] + vz * _camUp[2]) * invD * vp.invDenY;
+  out[0] = vp.cx + sx * vp.halfW;
+  out[1] = vp.cy - sy * vp.halfH;
+  return out;
+}
 // project a world point to CSS pixels for player pIdx's viewport (or shared screen)
 function projectFor(pIdx, x, y, z) {
-  const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1;
-  const splitNow = isSplitRendering();
-  const vp = splitNow ? getViewportRect(pIdx, players.length, W, H) : { x: 0, y: 0, w: W, h: H, aspect: W / Math.max(1, H) };
-  const pl = players[pIdx] || player;
-  const ro = (splitNow && pl && pl._camPos) ? pl._camPos : camPos();
-  const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const v = [x - ro[0], y - ro[1], z - ro[2]];
-  const d = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
-  if (d < 0.1) return null;
-  const tf = Math.tan((cam.fov * Math.PI) / 360);
-  const sx = (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / (d * tf * vp.aspect);
-  const sy = (v[0] * up[0] + v[1] * up[1] + v[2] * up[2]) / (d * tf);
-  return [vp.x + ((sx + 1) / 2) * vp.w, vp.y + ((1 - sy) / 2) * vp.h];
+  return projectInto(pIdx, x, y, z, [0, 0]);
 }
 function project(x, y, z) {
-  return projectFor(0, x, y, z);
+  return projectInto(0, x, y, z, [0, 0]);
 }
 // what is under the cursor: a loot label, else the nearest enemy body (within P1's viewport when split)
 function pickHover() {
   hover.loot = null; hover.enemy = null;
   const sim = game.sim;
   if (!sim || hover.x < 0 || personalMenus[0]) return;
-  if (isSplitRendering()) {
-    const vp0 = getViewportRect(0, players.length, canvas.clientWidth || 1, canvas.clientHeight || 1);
+  if (!_frameCamReady) updateFrameCameraCache(isSplitRendering());
+  const vp0 = _frameVps[0];
+  if (_frameSplitNow) {
     if (hover.x < vp0.x || hover.x > vp0.x + vp0.w || hover.y < vp0.y || hover.y > vp0.y + vp0.h) return;
   }
-  for (const b of labels) if (hover.x >= b.x && hover.x <= b.x + b.w && hover.y >= b.y && hover.y <= b.y + b.h) { hover.loot = b.loot; return; }
+  for (let i = 0; i < labels.length; i++) {
+    const b = labels[i];
+    if (hover.x >= b.x && hover.x <= b.x + b.w && hover.y >= b.y && hover.y <= b.y + b.h) { hover.loot = b.loot; return; }
+  }
   let best = 1e9;
   const fy = game.world.floorY;
-  for (const e of sim.enemies) {
+  const focusX = (_frameSplitNow && player._camTarget) ? player._camTarget.x : cam.target[0];
+  const focusZ = (_frameSplitNow && player._camTarget) ? player._camTarget.z : cam.target[1];
+  const maxR = Math.max(30, (_frameSplitNow ? cam.baseDist : cam.dist) * 1.15);
+  const maxD2 = maxR * maxR;
+  const minX = vp0.x - 100, maxX = vp0.x + vp0.w + 100;
+  const minY = vp0.y - 120, maxY = vp0.y + vp0.h + 120;
+  const enemies = sim.enemies;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
     if (e.dying) continue;
-    const top = projectFor(0, e.x, fy + e.A.by * e.scale * 1.6, e.z), bot = projectFor(0, e.x, fy + 0.1, e.z);
-    if (!top || !bot) continue;
+    const edx = e.x - focusX, edz = e.z - focusZ;
+    if (edx * edx + edz * edz > maxD2) continue;
+    const top = projectInto(0, e.x, fy + e.A.by * e.scale * 1.6, e.z, _projTmp0);
+    if (!top || top[0] < minX || top[0] > maxX || top[1] < minY || top[1] > maxY) continue;
+    const bot = projectInto(0, e.x, fy + 0.1, e.z, _projTmp1);
+    if (!bot) continue;
     const h = Math.max(20, bot[1] - top[1]);
     const w = Math.max(18, h * (e.A.type === 0 ? 0.45 : 0.8));
-    const cx = (top[0] + bot[0]) / 2, cy = (top[1] + bot[1]) / 2;
-    const dx = Math.abs(hover.x - cx) / (w / 2 + 6), dy = Math.abs(hover.y - cy) / (h / 2 + 6);
-    const d = Math.max(dx, dy);
+    const cx = (top[0] + bot[0]) * 0.5, cy = (top[1] + bot[1]) * 0.5;
+    const dx = Math.abs(hover.x - cx) / (w * 0.5 + 6), dy = Math.abs(hover.y - cy) / (h * 0.5 + 6);
+    const d = dx > dy ? dx : dy;
     if (d < 1 && d < best) { best = d; hover.enemy = e; }
   }
 }
@@ -4438,21 +4545,20 @@ function camBasis(yaw, pitch) {
   return { fwd, right, up };
 }
 function camPosForTarget(tx, tz, dist = cam.baseDist) {
-  const { fwd } = camBasis(cam.yaw, cam.pitch);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   const fy = game.world ? game.world.floorY : 0;
-  return [tx - fwd[0] * dist, fy + 1 - fwd[1] * dist, tz - fwd[2] * dist];
+  return [tx - Math.sin(cam.yaw) * cp * dist, fy + 1 - sp * dist, tz - Math.cos(cam.yaw) * cp * dist];
 }
 function camPos() {
   return camPosForTarget(cam.target[0], cam.target[1], cam.dist);
 }
-// where the cursor ray meets the floor (inside P1's viewport when split-screen is active)
+// where the cursor ray meets the floor (inside P1's viewport when split-screen is active, zero reflows)
 function cursorFloor(mx, my, clampToVp = false) {
-  const r = canvas.getBoundingClientRect();
-  const splitNow = isSplitRendering();
-  const vp = splitNow ? getViewportRect(0, players.length, r.width, r.height) : { x: 0, y: 0, w: r.width, h: r.height, aspect: r.width / Math.max(1, r.height) };
-  let lx = mx - r.left - vp.x;
-  let ly = my - r.top - vp.y;
-  if (splitNow) {
+  if (!_frameCamReady) updateFrameCameraCache(isSplitRendering());
+  const vp = _frameVps[0];
+  let lx = mx - canvasRect.left - vp.x;
+  let ly = my - canvasRect.top - vp.y;
+  if (_frameSplitNow) {
     if (clampToVp) {
       lx = Math.max(0, Math.min(vp.w, lx));
       ly = Math.max(0, Math.min(vp.h, ly));
@@ -4462,14 +4568,15 @@ function cursorFloor(mx, my, clampToVp = false) {
   }
   const nx = (lx / Math.max(1, vp.w)) * 2 - 1;
   const ny = -((ly / Math.max(1, vp.h)) * 2 - 1);
-  const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const tf = Math.tan((cam.fov * Math.PI) / 360);
-  const rd = [0, 1, 2].map((i) => fwd[i] + right[i] * nx * tf * vp.aspect + up[i] * ny * tf);
-  const ro = (splitNow && player._camPos) ? player._camPos : camPos();
+  const tf = _frameTanHalfFov;
+  const sx = nx * tf * vp.aspect, sy = ny * tf;
+  const rd0 = _camFwd[0] + _camRight[0] * sx + _camUp[0] * sy;
+  const rd1 = _camFwd[1] + _camRight[1] * sx + _camUp[1] * sy;
+  const rd2 = _camFwd[2] + _camRight[2] * sx + _camUp[2] * sy;
+  if (rd1 >= -1e-4) return null;
   const fy = game.world.floorY;
-  if (rd[1] >= -1e-4) return null;
-  const t = (fy - ro[1]) / rd[1];
-  return [ro[0] + rd[0] * t, ro[2] + rd[2] * t];
+  const t = (fy - vp.roY) / rd1;
+  return [vp.roX + rd0 * t, vp.roZ + rd2 * t];
 }
 function moveToCursor(force) {
   if (!mouse || !game.world || !isGameplayMode() || personalMenus[0]) return;
@@ -4556,7 +4663,8 @@ function stepHumanLocomotion(pl, nav, wantVx, wantVz, run, dt, isDashing = false
   pl.vz = nvz;
   const spdNow = Math.hypot(nvx, nvz);
   if (spdNow > 0.04) {
-    [pl.x, pl.z] = nav.step(pl.x, pl.z, nvx * dt, nvz * dt, PLAYER_R);
+    const so = nav.stepInto(_playerStepOut, pl.x, pl.z, nvx * dt, nvz * dt, PLAYER_R);
+    pl.x = so[0]; pl.z = so[1];
   }
   if (wantSpd > 0.25) {
     pl.yaw = turn(pl.yaw, Math.atan2(wantVx, wantVz), dt);
@@ -4876,9 +4984,10 @@ function updateCamera(dt, now) {
   if (game.mode === 'title') {
     cam.orbit += dt * 0.05;
     yt = cam.orbit;
-    cam.target = [0, 4];
+    cam.target[0] = 0; cam.target[1] = 4;
     cam.dist += (95 - cam.dist) * (1 - Math.exp(-dt));
     cam.yaw = yt;
+    updateFrameCameraCache(false);
     return;
   }
   let d = yt - cam.yaw;
@@ -4896,13 +5005,21 @@ function updateCamera(dt, now) {
   }
   const splitDist = Math.max(18, Math.min(110, cam.baseDist));
   const pk = 1 - Math.exp(-dt * 7.5);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const fx = Math.sin(cam.yaw) * cp, fz = Math.cos(cam.yaw) * cp;
+  const fy = game.world ? game.world.floorY : 0;
+  const cyPos = fy + 1 - sp * splitDist;
   for (let i = 0; i < players.length; i++) {
     const pl = players[i];
     if (!pl._camTarget) pl._camTarget = { x: pl.x, z: pl.z };
     pl._camTarget.x += (pl.x - pl._camTarget.x) * pk;
     pl._camTarget.z += (pl.z - pl._camTarget.z) * pk;
-    pl._camPos = camPosForTarget(pl._camTarget.x, pl._camTarget.z, splitDist);
+    const cpOut = pl._camPos || (pl._camPos = [0, 0, 0]);
+    cpOut[0] = pl._camTarget.x - fx * splitDist;
+    cpOut[1] = cyPos;
+    cpOut[2] = pl._camTarget.z - fz * splitDist;
   }
+  updateFrameCameraCache(isSplitRendering());
   void now;
 }
 
@@ -5269,164 +5386,159 @@ function playerFootY(pl, fy, isLevel, downed) {
 //   mode 0 = one-hand slash / overhand throw, 1 = two-hand overhead cleave, 2 = firearm aim+recoil,
 //   3 = one-hand cyber-cast (wrist-deck brace + palm thrust), 4 = 360-deg whirlwind spin,
 //   5 = radial AoE ground-slam / shockwave spread, 6 = skyward two-hand LAN broadcast beacon, 7 = dash crouch!
+const _atkPose = { ang: 0, pitch: 0, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 };
+function setAtkPose(ang, pitch, wgt, twist, lean, dip, mode) {
+  _atkPose.ang = ang; _atkPose.pitch = pitch; _atkPose.wgt = wgt;
+  _atkPose.twist = twist; _atkPose.lean = lean; _atkPose.dip = dip; _atkPose.mode = mode;
+  return _atkPose;
+}
+function smoothStep01(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-4, b - a)));
+  return t * t * (3 - 2 * t);
+}
 function evalAttackPose(st, wl) {
   const active = st && st.swing > 0.001;
   if (!active) {
-    if (wl >= 6 && wl <= 8) return { ang: -0.04, pitch: -0.18, wgt: 0.48, twist: 0.16, lean: 0, dip: 0, mode: 2 };
-    return { ang: 0, pitch: -0.2, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 };
+    if (wl >= 6 && wl <= 8) return setAtkPose(-0.04, -0.18, 0.48, 0.16, 0, 0, 2);
+    return setAtkPose(0, -0.2, 0, 0, 0, 0, 0);
   }
   const u = Math.max(0, Math.min(1, 1 - st.swing));
   const kind = st.swingKind | 0;
-  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-4, b - a))); return t * t * (3 - 2 * t); };
   if (kind === 8) {
-    // LAN BROADCAST / SQUAD UPLINK / HEAL PULSE (mode 6):
-    // Grounded gather (0..0.18) -> heroic skyward double-arm V-beacon raise (0.18..0.46) -> radiant pulse hold -> graceful lower!
-    const gather = smooth(0, 0.18, u) * (1 - smooth(0.18, 0.34, u));
+    const gather = smoothStep01(0, 0.18, u) * (1 - smoothStep01(0.18, 0.34, u));
     const tRaise = Math.max(0, Math.min(1, (u - 0.14) / 0.28));
     const raise = 1 - Math.pow(1 - tRaise, 3);
-    const pulse = Math.sin(Math.max(0, u - 0.38) * 18) * 0.08 * (1 - smooth(0.72, 1.0, u));
-    const rec = 1 - smooth(0.74, 1.0, u);
-    return {
-      ang: (0.25 + 0.75 * raise + pulse) * rec, // controls arm outward V-spread in mode 6
-      pitch: (-0.25 * gather + (1.28 + pulse) * raise) * rec, // skyward elevation height!
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: 0,
-      lean: (0.12 * gather - 0.28 * raise) * rec, // chest lifts proud & slightly back as arms rise skyward!
-      dip: (0.10 * gather - 0.05 * raise) * rec,
-      mode: 6,
-    };
+    const pulse = Math.sin(Math.max(0, u - 0.38) * 18) * 0.08 * (1 - smoothStep01(0.72, 1.0, u));
+    const rec = 1 - smoothStep01(0.74, 1.0, u);
+    return setAtkPose(
+      (0.25 + 0.75 * raise + pulse) * rec,
+      (-0.25 * gather + (1.28 + pulse) * raise) * rec,
+      smoothStep01(0, 0.08, u) * rec,
+      0,
+      (0.12 * gather - 0.28 * raise) * rec,
+      (0.10 * gather - 0.05 * raise) * rec,
+      6
+    );
   }
   if (kind === 7) {
-    // RADIAL SHOCKWAVE / SYSTEM CRASH / SEISMIC SLAM (mode 5):
-    // Deep coiled crouch with arms crossed tight at chest (0..0.28) -> violent quartic outward arm-fling explosion -> impact hold!
     const coil = Math.pow(Math.min(1, u / 0.28), 1.7);
     const tBurst = Math.max(0, Math.min(1, (u - 0.28) / 0.20));
     const burst = 1 - Math.pow(1 - tBurst, 4);
-    const rec = 1 - smooth(0.72, 1.0, u);
-    return {
-      ang: (-0.95 * coil * (1 - burst) + 1.65 * burst) * rec, // <0 = crossed inward, >0 = flung violently wide!
-      pitch: (0.35 * coil * (1 - burst) - 0.45 * burst) * rec,
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: 0,
-      lean: (0.34 * coil * (1 - burst) - 0.14 * burst) * rec,
-      dip: (0.22 * coil * (1 - burst) + 0.06 * burst) * rec,
-      mode: 5,
-    };
+    const rec = 1 - smoothStep01(0.72, 1.0, u);
+    return setAtkPose(
+      (-0.95 * coil * (1 - burst) + 1.65 * burst) * rec,
+      (0.35 * coil * (1 - burst) - 0.45 * burst) * rec,
+      smoothStep01(0, 0.08, u) * rec,
+      0,
+      (0.34 * coil * (1 - burst) - 0.14 * burst) * rec,
+      (0.22 * coil * (1 - burst) + 0.06 * burst) * rec,
+      5
+    );
   }
   if (kind === 6) {
-    // OVERHAND THROW (Frag, Napalm, Turret, Shuriken — mode 0 with dramatic pitching wind-up!):
-    // Cock right hand high behind ear while left arm points at target (0..0.26) -> explosive quartic pitching whip forward-down!
     const wUp = Math.pow(Math.min(1, u / 0.26), 1.6);
     const tThrow = Math.max(0, Math.min(1, (u - 0.26) / 0.20));
     const whip = 1 - Math.pow(1 - tThrow, 4);
-    const rec = 1 - smooth(0.68, 1.0, u);
-    return {
-      ang: (0.85 * wUp * (1 - whip) - 0.35 * whip),
-      pitch: (1.28 * wUp * (1 - whip) - 0.58 * whip),
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: (0.68 * wUp - 0.88 * whip) * rec,
-      lean: (-0.26 * wUp + 0.58 * whip) * rec,
-      dip: (0.04 * wUp + 0.10 * whip) * rec,
-      mode: 0,
-    };
+    const rec = 1 - smoothStep01(0.68, 1.0, u);
+    return setAtkPose(
+      (0.85 * wUp * (1 - whip) - 0.35 * whip),
+      (1.28 * wUp * (1 - whip) - 0.58 * whip),
+      smoothStep01(0, 0.08, u) * rec,
+      (0.68 * wUp - 0.88 * whip) * rec,
+      (-0.26 * wUp + 0.58 * whip) * rec,
+      (0.04 * wUp + 0.10 * whip) * rec,
+      0
+    );
   }
   if (kind === 5) {
-    // 360-DEG WHIRLWIND / TEMPEST BLADE SPIN (mode 4):
-    // Quick wind-up coil (0..0.14) -> rapid full-360 cubic-ease spin -> crisp decelerating landing!
     const tSpin = Math.max(0, Math.min(1, (u - 0.12) / 0.66));
     const spinProg = 1 - Math.pow(1 - tSpin, 2.4);
-    const rec = 1 - smooth(0.76, 1.0, u);
-    const spinAng = -1.9 + spinProg * 3.8; // maps to full ~360 deg sweep in shader!
-    return {
-      ang: spinAng,
-      pitch: -0.08 + 0.18 * Math.sin(spinProg * Math.PI),
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: Math.sin(spinProg * Math.PI * 2) * 0.95 * rec,
-      lean: 0.32 * rec,
-      dip: 0.16 * rec,
-      mode: 4,
-    };
+    const rec = 1 - smoothStep01(0.76, 1.0, u);
+    const spinAng = -1.9 + spinProg * 3.8;
+    return setAtkPose(
+      spinAng,
+      -0.08 + 0.18 * Math.sin(spinProg * Math.PI),
+      smoothStep01(0, 0.08, u) * rec,
+      Math.sin(spinProg * Math.PI * 2) * 0.95 * rec,
+      0.32 * rec,
+      0.16 * rec,
+      4
+    );
   }
   if (kind === 4 || (wl >= 6 && wl <= 8 && kind !== 3)) {
-    // FIREARM RECOIL (mode 2): instant exponential muzzle pop -> crisp shoulder kick & controlled aim recovery!
-    const kick = Math.exp(-u * 9.5) * smooth(0, 0.06, u);
-    const rec = smooth(1.0, 0.58, u);
-    return {
-      ang: -0.05,
-      pitch: 0.04 + kick * 0.54,
-      wgt: Math.max(0.60, rec),
-      twist: 0.28 * rec + kick * 0.14,
-      lean: -kick * 0.28,
-      dip: kick * 0.05,
-      mode: 2,
-    };
+    const kick = Math.exp(-u * 9.5) * smoothStep01(0, 0.06, u);
+    const rec = smoothStep01(1.0, 0.58, u);
+    return setAtkPose(
+      -0.05,
+      0.04 + kick * 0.54,
+      Math.max(0.60, rec),
+      0.28 * rec + kick * 0.14,
+      -kick * 0.28,
+      kick * 0.05,
+      2
+    );
   }
   if (kind === 3) {
-    // ONE-HAND QUICKHACK / CYBER-SPELL / BEAM CAST (mode 3):
-    // Left hand braced on wrist-deck near chest; right arm draws back (0..0.20) -> explosive cubic pointed palm/deck thrust forward-high!
-    const wUp = smooth(0, 0.20, u);
+    const wUp = smoothStep01(0, 0.20, u);
     const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.24));
     const snap = 1 - Math.pow(1 - tS, 3);
-    const rec = 1 - smooth(0.68, 1.0, u);
+    const rec = 1 - smoothStep01(0.68, 1.0, u);
     const thrust = (-0.45 * wUp + (1.20 + 0.45 * wUp) * snap) * rec;
-    return {
-      ang: (-0.28 * wUp + 0.14 * snap) * rec,
-      pitch: (0.10 + thrust * 0.42),
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: (0.42 * wUp - 0.58 * snap) * rec,
-      lean: (-0.18 * wUp + 0.44 * snap) * rec,
-      dip: (0.06 * wUp - 0.02 * snap) * rec,
-      mode: 3,
-    };
+    return setAtkPose(
+      (-0.28 * wUp + 0.14 * snap) * rec,
+      (0.10 + thrust * 0.42),
+      smoothStep01(0, 0.08, u) * rec,
+      (0.42 * wUp - 0.58 * snap) * rec,
+      (-0.18 * wUp + 0.44 * snap) * rec,
+      (0.06 * wUp - 0.02 * snap) * rec,
+      3
+    );
   }
   if (kind === 2) {
-    // HEAVY OVERHEAD CLEAVE / BLUNT SLAM (mode 1): dramatic high two-hand raise -> violent quartic gravity slam -> impact hold!
     const wUp = Math.pow(Math.min(1, u / 0.30), 1.6);
     const tS = Math.max(0, Math.min(1, (u - 0.30) / 0.24));
     const slam = 1 - Math.pow(1 - tS, 4);
-    const rec = 1 - smooth(0.70, 1.0, u);
-    return {
-      ang: 0.36 * wUp * (1 - slam) - 0.28 * slam,
-      pitch: u <= 0.30 ? (0.14 + 1.24 * wUp) : (1.38 - 2.42 * slam),
-      wgt: smooth(0, 0.09, u) * rec,
-      twist: (0.36 * wUp - 0.72 * slam) * rec,
-      lean: (-0.30 * wUp + 0.84 * slam) * rec,
-      dip: (-0.06 * wUp + 0.24 * slam) * rec,
-      mode: 1,
-    };
+    const rec = 1 - smoothStep01(0.70, 1.0, u);
+    return setAtkPose(
+      0.36 * wUp * (1 - slam) - 0.28 * slam,
+      u <= 0.30 ? (0.14 + 1.24 * wUp) : (1.38 - 2.42 * slam),
+      smoothStep01(0, 0.09, u) * rec,
+      (0.36 * wUp - 0.72 * slam) * rec,
+      (-0.30 * wUp + 0.84 * slam) * rec,
+      (-0.06 * wUp + 0.24 * slam) * rec,
+      1
+    );
   }
   if (kind === 1) {
-    // BACKHAND RISING CROSS (Combo 1, mode 0): tight left coil -> explosive 200-deg quartic rip left-to-right -> hold follow-through!
     const wUp = Math.pow(Math.min(1, u / 0.20), 1.8);
     const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.26));
     const snap = 1 - Math.pow(1 - tS, 4);
     const over = Math.sin(Math.max(0, Math.min(1, (u - 0.46) / 0.54)) * Math.PI) * 0.16;
-    const rec = 1 - smooth(0.68, 1.0, u);
-    return {
-      ang: (-1.48 * wUp) * (1 - snap) + (1.72 + over) * snap,
-      pitch: -0.44 + 0.84 * snap,
-      wgt: smooth(0, 0.08, u) * rec,
-      twist: (-0.54 * wUp + 1.00 * snap) * rec,
-      lean: (-0.14 * wUp + 0.46 * snap) * rec,
-      dip: (0.08 * wUp + 0.06 * Math.sin(tS * Math.PI)) * rec,
-      mode: 0,
-    };
+    const rec = 1 - smoothStep01(0.68, 1.0, u);
+    return setAtkPose(
+      (-1.48 * wUp) * (1 - snap) + (1.72 + over) * snap,
+      -0.44 + 0.84 * snap,
+      smoothStep01(0, 0.08, u) * rec,
+      (-0.54 * wUp + 1.00 * snap) * rec,
+      (-0.14 * wUp + 0.46 * snap) * rec,
+      (0.08 * wUp + 0.06 * Math.sin(tS * Math.PI)) * rec,
+      0
+    );
   }
-  // FOREHAND WHIP SLASH (Combo 0, mode 0): coiled anticipation -> explosive 205-deg quartic whip lunge -> hold follow-through!
   const wUp = Math.pow(Math.min(1, u / 0.20), 1.8);
   const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.26));
   const snap = 1 - Math.pow(1 - tS, 4);
   const over = Math.sin(Math.max(0, Math.min(1, (u - 0.46) / 0.54)) * Math.PI) * 0.18;
-  const rec = 1 - smooth(0.68, 1.0, u);
-  return {
-    ang: (1.56 * wUp) * (1 - snap) + (-1.78 - over) * snap,
-    pitch: 0.36 - 0.72 * snap,
-    wgt: smooth(0, 0.08, u) * rec,
-    twist: (0.58 * wUp - 1.00 * snap) * rec,
-    lean: (-0.16 * wUp + 0.52 * snap) * rec,
-    dip: (0.08 * wUp + 0.06 * Math.sin(tS * Math.PI)) * rec,
-    mode: 0,
-  };
+  const rec = 1 - smoothStep01(0.68, 1.0, u);
+  return setAtkPose(
+    (1.56 * wUp) * (1 - snap) + (-1.78 - over) * snap,
+    0.36 - 0.72 * snap,
+    smoothStep01(0, 0.08, u) * rec,
+    (0.58 * wUp - 1.00 * snap) * rec,
+    (-0.16 * wUp + 0.52 * snap) * rec,
+    (0.08 * wUp + 0.06 * Math.sin(tS * Math.PI)) * rec,
+    0
+  );
 }
 function pack3Bytes(a, b, c) {
   const A = Math.max(0, Math.min(255, Math.round((Math.max(-1, Math.min(1, a || 0)) * 0.5 + 0.5) * 255)));
@@ -5450,7 +5562,7 @@ function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {
   const py = playerFootY(pl, fy, isLevel, downed);
   const wl = (h && h.eq && h.eq.weapon) ? (h.eq.weapon.look || 1) : 0;
   const dashAmt = st ? (st.dashProg || 0) : 0;
-  const atk = downed ? { ang: 0, pitch: 0, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 } : evalAttackPose(st, wl);
+  const atk = downed ? setAtkPose(0, 0, 0, 0, 0, 0, 0) : evalAttackPose(st, wl);
   const fwdLean = Math.max(-1, Math.min(1, (pl.lean || 0) * 0.65 + dashAmt * 0.85 + atk.lean));
   const sideBank = Math.max(-1, Math.min(1, (pl.bank || 0) * 0.82));
   const twist = Math.max(-1, Math.min(1, atk.twist));
@@ -5464,20 +5576,23 @@ let curCanvasDpr = 1;
 let ewmaDt = 1 / 60;
 let lastDynAdj = 0;
 function resize() {
-  // Always render the final upscaled canvas + 2D HUD at full native Retina DPR (up to 2x)
-  // while raymarching strictly at CSS * effScale (zero extra raymarch pixels, much sharper on M1 Retina!)
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  // Smart DPR cap: 1.5x at lower render scales and 2x above, while 2D fxCanvas caps at 1.5x
+  const rawDpr = window.devicePixelRatio || 1;
+  const effScale = opts.autoRes === true ? Math.min(opts.resScale, dynResScale) : opts.resScale;
+  const dpr = effScale <= 0.72 ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
+  const fxDpr = Math.min(1.5, rawDpr);
   curCanvasDpr = dpr;
   canvasCssW = canvas.clientWidth || window.innerWidth || 1;
   canvasCssH = canvas.clientHeight || window.innerHeight || 1;
   canvas.width = Math.max(64, Math.floor(canvasCssW * dpr));
   canvas.height = Math.max(64, Math.floor(canvasCssH * dpr));
-  const effScale = opts.autoRes === true ? Math.min(opts.resScale, dynResScale) : opts.resScale;
   if (renderer) { renderer.setRenderScale(effScale / dpr); renderer.setQuality(opts.lighting); }
-  fxCanvas.width = Math.floor((fxCanvas.clientWidth || canvasCssW) * dpr);
-  fxCanvas.height = Math.floor((fxCanvas.clientHeight || canvasCssH) * dpr);
-  fxCanvas._dpr = dpr;
+  fxCanvas.width = Math.floor((fxCanvas.clientWidth || canvasCssW) * fxDpr);
+  fxCanvas.height = Math.floor((fxCanvas.clientHeight || canvasCssH) * fxDpr);
+  fxCanvas._dpr = fxDpr;
   fxWasEmpty = true;
+  updateCanvasRect();
+  updateFrameCameraCache(isSplitRendering());
   updateMinimapSize();
   layoutPersonalMenuPanes();
 }
@@ -5523,7 +5638,10 @@ function frame(now) {
   // Always poll controllers even while WebGPU/world is booting so menus are immediately interactive!
   padStates = gamepad.pollAll(dt, (si) => isPadInMenu(si), (si) => padStylePrefForSlot(si));
   padState = padStateForPlayer(0) || IDLE_PAD_STATE;
-  if (game.menu === 'keys-menu' && ctrlTab === 'pad') renderPadDiag();
+  if (game.menu === 'keys-menu' && ctrlTab === 'pad' && now - lastPadDiagAt >= 100) {
+    lastPadDiagAt = now;
+    renderPadDiag();
+  }
   if (!renderer || !game.world) { requestAnimationFrame(frame); return; }
   const playing = isGameplayMode() && !game.menu && !busy;
   const splitNow = isSplitRendering();
@@ -5552,8 +5670,12 @@ function frame(now) {
         // Live-menu under-attack border pulse & vendor knockback auto-close
         const pm = personalMenus[i];
         if (pm) {
-          const pane = $('#splitMenusLayer') && $('#splitMenusLayer').querySelector(`.split-menu-pane[data-pidx="${i}"]`);
-          if (pane) pane.classList.toggle('under-attack', (st.hurtFlash || 0) > 0.25);
+          const pane = splitPaneEls[i];
+          const underAtk = (st.hurtFlash || 0) > 0.25;
+          if (pane && underAtk !== prevPaneUnderAtk[i]) {
+            prevPaneUnderAtk[i] = underAtk;
+            pane.classList.toggle('under-attack', underAtk);
+          }
           if (pm.kind === 'vendor' && pm._vendorRef) {
             const vd = Math.hypot(players[i].x - pm._vendorRef.x, players[i].z - pm._vendorRef.z);
             if (vd > pm._vendorRef.r + 2.5) {
@@ -5639,7 +5761,7 @@ function frame(now) {
         const pLabels = drawOverlay(
           fxg,
           game.menu ? null : sim,
-          projectFor.bind(null, vi),
+          _projectForVp[vi],
           (vi === 0 && !pUsePad && !personalMenus[0]) ? hover.loot : null,
           pEnemy,
           anyLabelsHeld,
@@ -5779,19 +5901,25 @@ function frame(now) {
     }
   }
 
-  const { fwd, right, up } = camBasis(cam.yaw, cam.pitch);
-  const pos = (splitNow && player._camPos) ? player._camPos.slice() : camPos();
+  const fwd = _camFwd, right = _camRight, up = _camUp;
+  const posBase = (splitNow && player._camPos) ? player._camPos : _sharedCamPos;
+  let posX = posBase[0], posY = posBase[1], posZ = posBase[2];
   // explosions shake the camera
   const shk = sim && playing ? sim.shake : 0;
-  const shakeOff = shk > 0.01
-    ? [Math.sin((now / 1000) * 53) * shk * 0.35, Math.sin((now / 1000) * 61 + 1) * shk * 0.3, Math.cos((now / 1000) * 47) * shk * 0.35]
-    : null;
-  if (shakeOff) { pos[0] += shakeOff[0]; pos[1] += shakeOff[1]; pos[2] += shakeOff[2]; }
+  let shkX = 0, shkY = 0, shkZ = 0;
+  const hasShake = shk > 0.01;
+  if (hasShake) {
+    const tShk = now * 0.001;
+    shkX = Math.sin(tShk * 53) * shk * 0.35;
+    shkY = Math.sin(tShk * 61 + 1) * shk * 0.3;
+    shkZ = Math.cos(tShk * 47) * shk * 0.35;
+    posX += shkX; posY += shkY; posZ += shkZ;
+  }
   if (splitNow) {
     const splitCount = players.length === 2 ? 2 : 4;
     const camPositions = players.map((pl) => {
       const base = pl._camPos || camPosForTarget(pl.x, pl.z, cam.baseDist);
-      return shakeOff ? [base[0] + shakeOff[0], base[1] + shakeOff[1], base[2] + shakeOff[2]] : [base[0], base[1], base[2]];
+      return hasShake ? [base[0] + shkX, base[1] + shkY, base[2] + shkZ] : [base[0], base[1], base[2]];
     });
     renderer.setSplitCameras?.(splitCount, camPositions, players.length);
   } else {
@@ -5808,8 +5936,8 @@ function frame(now) {
   // stand on the entrance lift's platform
   let py = fy;
   if (isLevel) { const en = game.layout.entrance.tile; if (Math.hypot(player.x - (en[0] + 0.5) * LV.T, player.z - (en[1] + 0.5) * LV.T) < 2.3) py += 0.22; }
-  U[0] = pos[0]; U[1] = pos[1]; U[2] = pos[2]; U[3] = (now - t0) / 1000;
-  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = Math.tan((cam.fov * Math.PI) / 360);
+  U[0] = posX; U[1] = posY; U[2] = posZ; U[3] = (now - t0) / 1000;
+  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = _frameTanHalfFov;
   U[8] = right[0]; U[9] = right[1]; U[10] = right[2]; U[11] = canvas.width / canvas.height;
   U[12] = up[0]; U[13] = up[1]; U[14] = up[2]; U[15] = 0;
   U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
@@ -5859,6 +5987,11 @@ function frame(now) {
 const rigRuntime = createRigRuntime();
 const rigPlayers = [];
 const vbeamBuf = new Float32Array(MAX_VBEAMS * VBEAM_FLOATS);
+const _nearShafts = [];
+const cmpShaftD2 = (a, b) => a._d2 - b._d2;
+const HUB_BEAM_COLS = [[0.06, 0.85, 1.0], [1.0, 0.18, 0.55], [1.0, 0.65, 0.16], [0.22, 0.95, 0.72]];
+const HUB_BEAM_ANCHORS = [[-26, 36, -24], [26, 40, -24], [-26, 38, 24], [26, 42, 24]];
+let prevVolBeamN = -1;
 let cachedShaftLayout = null;
 let cachedRoomShafts = [];
 
@@ -5934,21 +6067,22 @@ function packDescentVolBeams(tSec, isLevel, fy) {
         bm.col[0] * pwr, bm.col[1] * pwr, bm.col[2] * pwr, 0.78);
     }
   }
-  // 2. Nearest biome atmospheric room light shafts (capped at 12 total beams on screen for M1 speed)
+  // 2. Nearest biome atmospheric room light shafts (capped at 14 total beams on screen, zero allocs)
   if (isLevel && game.layout) {
     if (game.layout !== cachedShaftLayout) {
       rebuildRoomShafts(game.layout, game.level.theme, fy);
     }
     const px = player.x, pz = player.z;
-    const near = [];
+    _nearShafts.length = 0;
     for (let i = 0; i < cachedRoomShafts.length; i++) {
       const s = cachedRoomShafts[i];
-      const d2 = (s.cx - px) ** 2 + (s.cz - pz) ** 2;
-      if (d2 < 34 * 34) near.push([d2, s]);
+      const dx = s.cx - px, dz = s.cz - pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < 34 * 34) { s._d2 = d2; _nearShafts.push(s); }
     }
-    near.sort((a, b) => a[0] - b[0]);
-    for (let i = 0; i < near.length && n < 14; i++) {
-      const s = near[i][1];
+    if (_nearShafts.length > 1) _nearShafts.sort(cmpShaftD2);
+    for (let i = 0; i < _nearShafts.length && n < 14; i++) {
+      const s = _nearShafts[i];
       const pulse = 1.0 - s.flicker * (0.5 + 0.5 * Math.sin(tSec * 7.3 + s.phase) * Math.sin(tSec * 19.1 + s.phase * 2.1));
       const k = s.pwr * pulse;
       push(s.ax, s.ay, s.az, s.w0, s.bx, s.by, s.bz, s.w1,
@@ -5956,17 +6090,17 @@ function packDescentVolBeams(tSec, isLevel, fy) {
     }
   } else if (!isLevel) {
     // Hub / Street Royale sweeping skyline searchlights
-    const cols = [[0.06, 0.85, 1.0], [1.0, 0.18, 0.55], [1.0, 0.65, 0.16], [0.22, 0.95, 0.72]];
-    const anchors = [[-26, 36, -24], [26, 40, -24], [-26, 38, 24], [26, 42, 24]];
     for (let i = 0; i < 4 && n < MAX_VBEAMS; i++) {
-      const a = anchors[i];
+      const a = HUB_BEAM_ANCHORS[i];
       const az = tSec * (0.28 + i * 0.07) + i * 1.6;
       const dx = Math.sin(az) * 32, dz = Math.cos(az) * 32;
-      const c = cols[i];
+      const c = HUB_BEAM_COLS[i];
       push(a[0], a[1], a[2], 0.45, a[0] + dx, a[1] + 58, a[2] + dz, 3.8,
         c[0] * 0.48, c[1] * 0.48, c[2] * 0.48, 0.75);
     }
   }
+  if (n === 0 && prevVolBeamN === 0) return;
+  prevVolBeamN = n;
   renderer.setVolBeams(vbeamBuf, n, 1.0);
 }
 

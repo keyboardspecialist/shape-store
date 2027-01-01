@@ -267,6 +267,14 @@ export class Sim {
     this._alivePlayers = [];
     this._activeLeaders = [];
     this._singlePlayer = [null];
+    this._flowQ = null;
+    this._flowSeeds = [];
+    this._flowOut = [0, 0, 0];
+    this._stepOut = [0, 0];
+    this._sepHead = new Int32Array(1024);
+    this._sepNext = new Int32Array(128);
+    this._sepCX = new Int32Array(128);
+    this._sepCZ = new Int32Array(128);
     this._packPlayers = null;
     this._packN = 0;
     this._packNLights = 0;
@@ -721,52 +729,93 @@ export class Sim {
   updateFlow(alivePlayers) {
     const nav = this.nav;
     if (!alivePlayers.length) return;
-    const seeds = [];
+    const seeds = this._flowSeeds;
+    seeds.length = 0;
+    const ox = nav.ox, oz = nav.oz, cell = nav.cell, W = nav.w, H = nav.h;
     let key = '';
-    for (const p of alivePlayers) {
-      const [cx, cz] = nav.toCell(p.x, p.z);
-      if (!nav.ok(cx, cz)) continue;
-      const ci = cz * nav.w + cx;
+    for (let i = 0; i < alivePlayers.length; i++) {
+      const p = alivePlayers[i];
+      const cx = Math.floor((p.x - ox) / cell);
+      const cz = Math.floor((p.z - oz) / cell);
+      if (cx < 0 || cz < 0 || cx >= W || cz >= H || nav.walk[cz * W + cx] !== 1) continue;
+      const ci = cz * W + cx;
       seeds.push(ci);
       key += ci + ',';
     }
     this.flowT -= 1;
     if (key === this.flowKey && this.flowT > 0) return;
     this.flowKey = key; this.flowT = 12;
-    const N = nav.w * nav.h;
+    const N = W * H;
     if (!this.flow || this.flow.length !== N) this.flow = new Float32Array(N);
     const f = this.flow;
     f.fill(1e9);
     if (!seeds.length) return;
-    const q = [];
-    for (const ci of seeds) { if (f[ci] > 0) { f[ci] = 0; q.push(ci); } }
-    for (let h = 0; h < q.length; h++) {
-      const k = q[h], x = k % nav.w, z = (k / nav.w) | 0, g = f[k];
+    let q = this._flowQ;
+    if (!q || q.length < N * 2) {
+      q = this._flowQ = new Int32Array(Math.max(1024, N * 2));
+    }
+    let tail = 0;
+    for (let i = 0; i < seeds.length; i++) {
+      const ci = seeds[i];
+      if (f[ci] > 0) { f[ci] = 0; q[tail++] = ci; }
+    }
+    const walk = nav.walk;
+    for (let h = 0; h < tail; h++) {
+      const k = q[h], x = k % W, z = (k / W) | 0, g = f[k];
       if (g > 70) continue;
-      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-        if (!dx && !dz) continue;
-        const nx = x + dx, nz = z + dz;
-        if (!nav.ok(nx, nz) || (dx && dz && (!nav.ok(x + dx, z) || !nav.ok(x, z + dz)))) continue;
-        const nk = nz * nav.w + nx, ng = g + (dx && dz ? 1.414 : 1);
-        if (ng < f[nk] - 1e-3) { f[nk] = ng; q.push(nk); }
+      for (let dz = -1; dz <= 1; dz++) {
+        const nz = z + dz;
+        if (nz < 0 || nz >= H) continue;
+        const rowN = nz * W, rowZ = z * W;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dz) continue;
+          const nx = x + dx;
+          if (nx < 0 || nx >= W) continue;
+          const nk = rowN + nx;
+          if (walk[nk] !== 1) continue;
+          if (dx && dz && (walk[rowZ + nx] !== 1 || walk[rowN + x] !== 1)) continue;
+          const ng = g + (dx && dz ? 1.414 : 1);
+          if (ng < f[nk] - 1e-3) {
+            f[nk] = ng;
+            if (tail >= q.length) {
+              const nq = new Int32Array(q.length * 2);
+              nq.set(q);
+              q = this._flowQ = nq;
+            }
+            q[tail++] = nk;
+          }
+        }
       }
     }
   }
   flowDir(x, z) {
     const nav = this.nav, f = this.flow;
     if (!f) return null;
-    const [cx, cz] = nav.toCell(x, z);
-    let best = null, bv = nav.ok(cx, cz) ? f[cz * nav.w + cx] : 1e9;
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dz) continue;
-      const nx = cx + dx, nz = cz + dz;
-      if (!nav.ok(nx, nz) || (dx && dz && (!nav.ok(cx + dx, cz) || !nav.ok(cx, cz + dz)))) continue;
-      const v = f[nz * nav.w + nx];
-      if (v < bv) { bv = v; best = nav.center(nx, nz); }
+    const ox = nav.ox, oz = nav.oz, cell = nav.cell, W = nav.w, H = nav.h, walk = nav.walk;
+    const cx = Math.floor((x - ox) / cell), cz = Math.floor((z - oz) / cell);
+    let bnx = -1, bnz = -1;
+    let bv = (cx >= 0 && cz >= 0 && cx < W && cz < H && walk[cz * W + cx] === 1) ? f[cz * W + cx] : 1e9;
+    for (let dz = -1; dz <= 1; dz++) {
+      const nz = cz + dz;
+      if (nz < 0 || nz >= H) continue;
+      const rowN = nz * W, rowZ = cz * W;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue;
+        const nx = cx + dx;
+        if (nx < 0 || nx >= W) continue;
+        const nk = rowN + nx;
+        if (walk[nk] !== 1) continue;
+        if (dx && dz && (walk[rowZ + nx] !== 1 || walk[rowN + cx] !== 1)) continue;
+        const v = f[nk];
+        if (v < bv) { bv = v; bnx = nx; bnz = nz; }
+      }
     }
-    if (!best) return null;
-    const dx = best[0] - x, dz = best[1] - z, l = Math.hypot(dx, dz) || 1;
-    return [dx / l, dz / l, bv];
+    if (bnx < 0) return null;
+    const dx = (ox + (bnx + 0.5) * cell) - x, dz = (oz + (bnz + 0.5) * cell) - z;
+    const l = Math.hypot(dx, dz) || 1;
+    const out = this._flowOut;
+    out[0] = dx / l; out[1] = dz / l; out[2] = bv;
+    return out;
   }
 
   // ------------------------------------------------------------ damage / status helpers
@@ -1932,7 +1981,8 @@ export class Sim {
         const prog = 1 - Math.max(0, Math.min(1, D.left / Math.max(0.1, D.total || D.left)));
         const curveMult = 1.62 - 1.04 * prog * prog;
         const s = Math.min(D.left, V * curveMult * dt);
-        const [nx, nz] = this.nav.step(p.x, p.z, (D.vx / V) * s, (D.vz / V) * s, 0.35);
+        const so = this.nav.stepInto(this._stepOut, p.x, p.z, (D.vx / V) * s, (D.vz / V) * s, 0.35);
+        const nx = so[0], nz = so[1];
         const moved = Math.hypot(nx - p.x, nz - p.z);
         p.x = nx; p.z = nz;
         D.left -= s;
@@ -2006,7 +2056,8 @@ export class Sim {
           if (e.dying || e.boss) continue;
           const dx = z.x - e.x, dz = z.z - e.z, d = Math.hypot(dx, dz);
           if (d < z.r + e.r && d > 0.4) {
-            [e.x, e.z] = this.nav.step(e.x, e.z, (dx / d) * 3.8 * dt, (dz / d) * 3.8 * dt, e.r);
+            const so = this.nav.stepInto(this._stepOut, e.x, e.z, (dx / d) * 3.8 * dt, (dz / d) * 3.8 * dt, e.r);
+            e.x = so[0]; e.z = so[1];
           }
         }
       }
@@ -2114,6 +2165,32 @@ export class Sim {
       }
     }
 
+    // Rebuild 4m spatial hash for O(E) enemy separation (zero allocations)
+    const sepN = this.enemies.length;
+    if (this._sepNext.length < sepN) {
+      let cap = this._sepNext.length;
+      while (cap < sepN) cap *= 2;
+      this._sepNext = new Int32Array(cap);
+      this._sepCX = new Int32Array(cap);
+      this._sepCZ = new Int32Array(cap);
+    }
+    const sepHead = this._sepHead;
+    const sepNext = this._sepNext;
+    const sepCX = this._sepCX;
+    const sepCZ = this._sepCZ;
+    sepHead.fill(-1);
+    for (let i = 0; i < sepN; i++) {
+      const e = this.enemies[i];
+      if (e.dying) continue;
+      const cx = Math.floor(e.x * 0.25);
+      const cz = Math.floor(e.z * 0.25);
+      sepCX[i] = cx;
+      sepCZ[i] = cz;
+      const h = ((cx * 73856093) ^ (cz * 19349663)) & 1023;
+      sepNext[i] = sepHead[h];
+      sepHead[h] = i;
+    }
+
     // Enemies
     for (let ei = 0; ei < this.enemies.length; ei++) {
       const e = this.enemies[ei];
@@ -2167,7 +2244,8 @@ export class Sim {
       const targetP = e.state === 'idle' ? nearP : this.targetPlayerFor(e, alivePlayers, nav, dt);
       const dx = targetP.x - e.x, dz = targetP.z - e.z, dist = Math.hypot(dx, dz);
       if (Math.abs(e.kx) + Math.abs(e.kz) > 0.01) {
-        [e.x, e.z] = nav.step(e.x, e.z, e.kx * dt, e.kz * dt, e.r);
+        const so = nav.stepInto(this._stepOut, e.x, e.z, e.kx * dt, e.kz * dt, e.r);
+        e.x = so[0]; e.z = so[1];
         const k = Math.exp(-dt * 9); e.kx *= k; e.kz *= k;
       }
       if (e.state === 'idle') {
@@ -2369,17 +2447,35 @@ export class Sim {
         if (mx || mz) e.yaw += angDiff(Math.atan2(mx, mz), e.yaw) * (1 - Math.exp(-dt * 8));
         else e.yaw += angDiff(face, e.yaw) * (1 - Math.exp(-dt * 8));
       }
-      for (const o of this.enemies) {
-        if (o === e || o.dying) continue;
-        const ox = e.x - o.x, oz = e.z - o.z, od = Math.hypot(ox, oz), min = e.r + o.r + 0.1;
-        if (od < min && od > 1e-4) { mx += (ox / od) * (min - od) * 2.5; mz += (oz / od) * (min - od) * 2.5; }
+      const ecx = ei < sepN ? sepCX[ei] : Math.floor(e.x * 0.25);
+      const ecz = ei < sepN ? sepCZ[ei] : Math.floor(e.z * 0.25);
+      for (let dcz = -1; dcz <= 1; dcz++) {
+        const ncz = ecz + dcz;
+        for (let dcx = -1; dcx <= 1; dcx++) {
+          const ncx = ecx + dcx;
+          const bucket = ((ncx * 73856093) ^ (ncz * 19349663)) & 1023;
+          for (let oi = sepHead[bucket]; oi !== -1; oi = sepNext[oi]) {
+            if (oi === ei || sepCX[oi] !== ncx || sepCZ[oi] !== ncz) continue;
+            const o = this.enemies[oi];
+            if (o.dying) continue;
+            const ox = e.x - o.x, oz = e.z - o.z;
+            const min = e.r + o.r + 0.1;
+            const d2 = ox * ox + oz * oz;
+            if (d2 < min * min && d2 > 1e-8) {
+              const od = Math.sqrt(d2);
+              const f = ((min - od) / od) * 2.5;
+              mx += ox * f; mz += oz * f;
+            }
+          }
+        }
       }
       if (dist < e.r + 0.45 && dist > 1e-4) { mx -= (dx / dist) * 2; mz -= (dz / dist) * 2; }
       const ml = Math.hypot(mx, mz);
       if (ml > 1e-4 && spd > 0) {
         const s = Math.min(1, ml) * spd * dt;
         const ox = e.x, oz = e.z;
-        [e.x, e.z] = nav.step(e.x, e.z, (mx / ml) * s, (mz / ml) * s, e.r);
+        const so = nav.stepInto(this._stepOut, e.x, e.z, (mx / ml) * s, (mz / ml) * s, e.r);
+        e.x = so[0]; e.z = so[1];
         const moved = Math.hypot(e.x - ox, e.z - oz);
         e.phase += moved * (A.type === A_CRAWLER ? 4 : 2.6);
         e.speed01 += (Math.min(1, moved / dt / A.speed) - e.speed01) * (1 - Math.exp(-dt * 10));
