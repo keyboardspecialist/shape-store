@@ -12,6 +12,9 @@
 // separation between bodies, sleeping when at rest.
 
 const G = 9.8;
+const PHYS_INV_CELL = 0.25; // 4m spatial hash cells for body queries
+const PHYS_BUCKETS = 512;
+const PHYS_MASK = PHYS_BUCKETS - 1;
 
 // kind: shape (shader), material (shader), hit points, mass (kg), how it breaks, loot odds, ...
 export const KINDS = {
@@ -122,12 +125,19 @@ class Body {
     } else for (let k = 0; k < 8; k++) this.pts.push([(k & 1 ? 1 : -1) * h[0], (k & 2 ? 1 : -1) * h[1], (k & 4 ? 1 : -1) * h[2]]);
     this._wpts = new Float32Array(this.pts.length * 3);
     this._ext = [0, 0, 0];
+    this._extDirty = true;
     this._d2 = 0;
+    this._idx = -1;
+    this._gcx = 0;
+    this._gcz = 0;
+    this._visit = 0;
+    this._awakeTick = 0;
     this.hasGood = false;
     this.goodX = c[0];
     this.goodZ = c[2];
+    this.ext();
   }
-  wake() { this.asleep = false; this.still = 0; }
+  wake() { this.asleep = false; this.still = 0; this._extDirty = true; }
   // world-space inverse inertia times (vx, vy, vz), written into out
   iwInto(vx, vy, vz, out) {
     const q = this.q, invI = this.invI;
@@ -151,8 +161,9 @@ class Body {
     if (r) this.impulseXYZ(J[0], J[1], J[2], r[0], r[1], r[2], true);
     else this.impulseXYZ(J[0], J[1], J[2], 0, 0, 0, false);
   }
-  // world AABB half extents (zero-allocation, reuses this._ext)
+  // world AABB half extents (zero-allocation, cached while asleep)
   ext() {
+    if (this.asleep && !this._extDirty) return this._ext;
     const q = this.q, h = this.h, e = this._ext;
     const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
     const xx = qx * qx, yy = qy * qy, zz = qz * qz;
@@ -162,6 +173,7 @@ class Body {
     e[0] = Math.abs(1 - 2 * (yy + zz)) * hx + Math.abs(2 * (xy - zw)) * hy + Math.abs(2 * (xz + yw)) * hz;
     e[1] = Math.abs(2 * (xy + zw)) * hx + Math.abs(1 - 2 * (xx + zz)) * hy + Math.abs(2 * (yz - xw)) * hz;
     e[2] = Math.abs(2 * (xz - yw)) * hx + Math.abs(2 * (yz + xw)) * hy + Math.abs(1 - 2 * (xx + yy)) * hz;
+    if (this.asleep) this._extDirty = false;
     return e;
   }
   // world point -> inside the box (with margin)?
@@ -180,6 +192,12 @@ export class Physics {
     this._live = [];
     this._nearBodies = [];
     this._singlePlayer = [null];
+    this._gridHead = new Int32Array(PHYS_BUCKETS);
+    this._gridNext = new Int32Array(128);
+    this._gridDirty = true;
+    this._visitStamp = 0;
+    this._stepTick = 0;
+    this._stepOut = [0, 0];
     this.shake = 0;
     this.time = 0;
     for (const s of ctx.specs || []) {
@@ -190,6 +208,32 @@ export class Physics {
     }
   }
   get R() { return this.sim.R; }
+
+  rebuildGrid() {
+    const bodies = this.bodies;
+    const n = bodies.length;
+    if (this._gridNext.length < n) {
+      let cap = this._gridNext.length;
+      while (cap < n) cap *= 2;
+      this._gridNext = new Int32Array(cap);
+    }
+    const head = this._gridHead;
+    const next = this._gridNext;
+    head.fill(-1);
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      b._idx = i;
+      if (b.dead) { next[i] = -1; continue; }
+      const cx = Math.floor(b.x * PHYS_INV_CELL);
+      const cz = Math.floor(b.z * PHYS_INV_CELL);
+      b._gcx = cx;
+      b._gcz = cz;
+      const h = ((cx * 73856093) ^ (cz * 19349663)) & PHYS_MASK;
+      next[i] = head[h];
+      head[h] = i;
+    }
+    this._gridDirty = false;
+  }
 
   // ------------------------------------------------------------ damage / interaction
   // hit a body: damage, an impulse at a world point, a source tag
@@ -231,15 +275,30 @@ export class Physics {
     }
     return n;
   }
-  // a projectile at (x, y, z) world: the body it hits, if any
+  // a projectile at (x, y, z) world: the body it hits, if any (spatial grid query)
   shotHit(x, y, z) {
-    for (const b of this.bodies) {
-      if (b.dead || b.K.debris) continue;
-      if (Math.abs(b.x - x) > b.bound + 0.2 || Math.abs(b.z - z) > b.bound + 0.2) continue;
-      // props are short: a shot aimed at one (at chest height) still hits it
-      const top = b.y + b.ext()[1];
-      if (top - this.fy < 0.45) continue;
-      if (b.contains(x, Math.min(y, top - 0.15), z, 0.18)) return b;
+    const bodies = this.bodies;
+    if (!bodies.length) return null;
+    if (this._gridDirty) this.rebuildGrid();
+    const head = this._gridHead, next = this._gridNext;
+    const ccx = Math.floor(x * PHYS_INV_CELL), ccz = Math.floor(z * PHYS_INV_CELL);
+    const stamp = ++this._visitStamp;
+    for (let dcz = -1; dcz <= 1; dcz++) {
+      const ncz = ccz + dcz;
+      for (let dcx = -1; dcx <= 1; dcx++) {
+        const ncx = ccx + dcx;
+        const bucket = ((ncx * 73856093) ^ (ncz * 19349663)) & PHYS_MASK;
+        for (let bi = head[bucket]; bi !== -1; bi = next[bi]) {
+          const b = bodies[bi];
+          if (b.dead || b.K.debris || b._visit === stamp) continue;
+          b._visit = stamp;
+          if (Math.abs(b.x - x) > b.bound + 0.2 || Math.abs(b.z - z) > b.bound + 0.2) continue;
+          // props are short: a shot aimed at one (at chest height) still hits it
+          const top = b.y + b.ext()[1];
+          if (top - this.fy < 0.45) continue;
+          if (b.contains(x, Math.min(y, top - 0.15), z, 0.18)) return b;
+        }
+      }
     }
     return null;
   }
@@ -256,54 +315,75 @@ export class Physics {
       && nav.walkableAt(x - ex, z)
       && nav.walkableAt(x + ex, z);
   }
-  // push a walking character (player / enemy) out of bodies, shoving the bodies
+  // push a walking character (player / enemy) out of bodies, shoving the bodies (spatial grid query)
   pushCharacter(c, r, mass, dt) {
+    const bodies = this.bodies;
+    if (!bodies.length) { c._px = c.x; c._pz = c.z; return; }
+    if (this._gridDirty) this.rebuildGrid();
     const fy = this.fy;
     const invDt = 1 / Math.max(dt, 1e-3);
     const pvx = c._px === undefined ? 0 : (c.x - c._px) * invDt;
     const pvz = c._pz === undefined ? 0 : (c.z - c._pz) * invDt;
     let ox = 0, oz = 0;
-    const bodies = this.bodies;
-    for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i];
-      if (b.dead) continue;
-      if (Math.abs(b.x - c.x) > b.bound + r || Math.abs(b.z - c.z) > b.bound + r) continue;
-      const e = b.ext();
-      if (b.y - e[1] > fy + 1.7 || b.y + e[1] < fy + 0.12) continue;
-      const cy = Math.max(fy + 0.15, Math.min(fy + 1.6, b.y));
-      qrotInvInto(b.q, c.x - b.x, cy - b.y, c.z - b.z, _v0);
-      const bh = b.h;
-      const clx = Math.max(-bh[0], Math.min(bh[0], _v0[0]));
-      const cly = Math.max(-bh[1], Math.min(bh[1], _v0[1]));
-      const clz = Math.max(-bh[2], Math.min(bh[2], _v0[2]));
-      qrotInto(b.q, clx, cly, clz, _v1);
-      let dx = c.x - (b.x + _v1[0]), dz = c.z - (b.z + _v1[2]);
-      let d = Math.hypot(dx, dz);
-      if (d < 1e-4) { dx = c.x - b.x; dz = c.z - b.z; d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d; d = 0; }
-      else { dx /= d; dz /= d; }
-      if (d >= r) continue;
-      const pen = r - d;
-      if (b.K.debris) { // debris gets kicked around, never blocks
-        b.impulseXYZ(-dx * b.m * 2.5, b.m * 0.8, -dz * b.m * 2.5, 0, 0.05, 0, true);
-        continue;
+    const head = this._gridHead, next = this._gridNext;
+    const ccx = Math.floor(c.x * PHYS_INV_CELL), ccz = Math.floor(c.z * PHYS_INV_CELL);
+    const stamp = ++this._visitStamp;
+    for (let dcz = -1; dcz <= 1; dcz++) {
+      const ncz = ccz + dcz;
+      for (let dcx = -1; dcx <= 1; dcx++) {
+        const ncx = ccx + dcx;
+        const bucket = ((ncx * 73856093) ^ (ncz * 19349663)) & PHYS_MASK;
+        for (let bi = head[bucket]; bi !== -1; bi = next[bi]) {
+          const b = bodies[bi];
+          if (b.dead || b._visit === stamp) continue;
+          b._visit = stamp;
+          if (Math.abs(b.x - c.x) > b.bound + r || Math.abs(b.z - c.z) > b.bound + r) continue;
+          const e = b.ext();
+          if (b.y - e[1] > fy + 1.7 || b.y + e[1] < fy + 0.12) continue;
+          const cy = Math.max(fy + 0.15, Math.min(fy + 1.6, b.y));
+          qrotInvInto(b.q, c.x - b.x, cy - b.y, c.z - b.z, _v0);
+          const bh = b.h;
+          const clx = Math.max(-bh[0], Math.min(bh[0], _v0[0]));
+          const cly = Math.max(-bh[1], Math.min(bh[1], _v0[1]));
+          const clz = Math.max(-bh[2], Math.min(bh[2], _v0[2]));
+          qrotInto(b.q, clx, cly, clz, _v1);
+          let dx = c.x - (b.x + _v1[0]), dz = c.z - (b.z + _v1[2]);
+          let d = Math.hypot(dx, dz);
+          if (d < 1e-4) { dx = c.x - b.x; dz = c.z - b.z; d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d; d = 0; }
+          else { dx /= d; dz /= d; }
+          if (d >= r) continue;
+          const pen = r - d;
+          if (b.K.debris) { // debris gets kicked around, never blocks
+            b.impulseXYZ(-dx * b.m * 2.5, b.m * 0.8, -dz * b.m * 2.5, 0, 0.05, 0, true);
+            continue;
+          }
+          // the lighter thing gives way; a body pinned against a wall doesn't
+          let share = b.pinned > 0 ? 0 : mass / (mass + b.m);
+          if (share > 0 && !this.fits(e, b.x - dx * pen * share, b.z - dz * pen * share)) { share = 0; b.pinned = 0.25; }
+          if (share > 0) {
+            b.x -= dx * pen * share; b.z -= dz * pen * share;
+            if (Math.floor(b.x * PHYS_INV_CELL) !== b._gcx || Math.floor(b.z * PHYS_INV_CELL) !== b._gcz) {
+              this._gridDirty = true;
+            }
+          }
+          const push = Math.max(0, -(pvx * dx + pvz * dz));
+          // bring the body up to the pusher's speed (not beyond); shove a little above the
+          // center so tall light things tip over
+          const want = Math.min(6, push * 1.1 + pen * share * invDt * 0.3);
+          const vn = -(b.vx * dx + b.vz * dz);
+          if (share > 0 && vn < want) {
+            const dv = (want - vn) * b.m * 0.7;
+            const ry = bh[1] > 1.4 * Math.max(bh[0], bh[2]) ? Math.min(bh[1] * 0.5, 0.45) : 0;
+            b.impulseXYZ(-dx * dv, 0, -dz * dv, dx * bh[0], ry, dz * bh[2], true);
+          }
+          ox += dx * pen * (1 - share); oz += dz * pen * (1 - share);
+        }
       }
-      // the lighter thing gives way; a body pinned against a wall doesn't
-      let share = b.pinned > 0 ? 0 : mass / (mass + b.m);
-      if (share > 0 && !this.fits(e, b.x - dx * pen * share, b.z - dz * pen * share)) { share = 0; b.pinned = 0.25; }
-      b.x -= dx * pen * share; b.z -= dz * pen * share;
-      const push = Math.max(0, -(pvx * dx + pvz * dz));
-      // bring the body up to the pusher's speed (not beyond); shove a little above the
-      // center so tall light things tip over
-      const want = Math.min(6, push * 1.1 + pen * share * invDt * 0.3);
-      const vn = -(b.vx * dx + b.vz * dz);
-      if (share > 0 && vn < want) {
-        const dv = (want - vn) * b.m * 0.7;
-        const ry = bh[1] > 1.4 * Math.max(bh[0], bh[2]) ? Math.min(bh[1] * 0.5, 0.45) : 0;
-        b.impulseXYZ(-dx * dv, 0, -dz * dv, dx * bh[0], ry, dz * bh[2], true);
-      }
-      ox += dx * pen * (1 - share); oz += dz * pen * (1 - share);
     }
-    if (ox || oz) [c.x, c.z] = this.nav.step(c.x, c.z, ox, oz, r * 0.8);
+    if (ox || oz) {
+      const so = this.nav.stepInto(this._stepOut, c.x, c.z, ox, oz, r * 0.8);
+      c.x = so[0]; c.z = so[1];
+    }
     c._px = c.x; c._pz = c.z;
   }
 
@@ -314,6 +394,7 @@ export class Physics {
     if (brk === 'explode') { if (b.fuse === undefined) { b.fuse = src === 'blast' ? 0.15 + R() * 0.15 : 0.85; b.hp = 1; } return; }
     if (brk === 'short') { this.short(b); return; }
     b.dead = true;
+    this._gridDirty = true;
     const c = [b.x, b.y, b.z];
     const top = b.y + b.ext()[1];
     const col = b.col;
@@ -365,6 +446,7 @@ export class Physics {
   explode(b) {
     const S = this.sim, R = this.R, fy = this.fy;
     b.dead = true;
+    this._gridDirty = true;
     const x = b.x, y = b.y, z = b.z;
     const RAD = 4.6;
     this.shake = Math.min(1.5, this.shake + 1);
@@ -452,6 +534,7 @@ export class Physics {
       o.impulse([Math.cos(a) * speed * o.m * (0.4 + R() * 0.6), speed * o.m * (0.3 + R() * 0.5), Math.sin(a) * speed * o.m * (0.4 + R() * 0.6)], [(R() - 0.5) * 0.1, 0.05, (R() - 0.5) * 0.1]);
       this.bodies.push(o);
     }
+    this._gridDirty = true;
   }
 
   // ------------------------------------------------------------ simulation
@@ -548,22 +631,30 @@ export class Physics {
     // rigid bodies
     const n = Math.min(4, Math.ceil(dt / (1 / 120)));
     const h = dt / n;
-    for (let s = 0; s < n; s++) this.step(h);
+    for (let s = 0; s < n; s++) if (!this.step(h)) break;
     w = 0;
     for (let i = 0; i < this.bodies.length; i++) {
       if (!this.bodies[i].dead) this.bodies[w++] = this.bodies[i];
     }
-    this.bodies.length = w;
+    if (w !== this.bodies.length) {
+      this.bodies.length = w;
+      this._gridDirty = true;
+    }
   }
   step(h) {
     const fy = this.fy;
     const bodies = this.bodies;
     const awake = this._awake;
     awake.length = 0;
+    const tick = ++this._stepTick;
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
-      if (!b.dead && !b.asleep) awake.push(b);
+      if (!b.dead && !b.asleep) {
+        b._awakeTick = tick;
+        awake.push(b);
+      }
     }
+    if (awake.length === 0) return false;
     for (let ai = 0; ai < awake.length; ai++) {
       const b = awake[ai];
       b.vy -= G * h;
@@ -641,59 +732,74 @@ export class Physics {
       }
       if (this.fits(e, b.x, b.z)) { b.hasGood = true; b.goodX = b.x; b.goodZ = b.z; }
       if (b.hitQueue) { const v = b.hitQueue; b.hitQueue = 0; this.hit(b, v, null, null, 'impact'); }
-      // sleep
+      // sleep (caches resting _ext on sleep)
       const en = b.vx * b.vx + b.vz * b.vz + (touching || b.supported ? 0 : b.vy * b.vy) + (bw[0] * bw[0] + bw[1] * bw[1] + bw[2] * bw[2]) * 0.3;
-      if (en < 0.03 && (touching || b.supported)) { b.still += h; if (b.still > 0.5 && !b.burning && b.fuse === undefined) { b.asleep = true; b.vx = b.vy = b.vz = 0; bw[0] = bw[1] = bw[2] = 0; } }
-      else b.still = 0;
+      if (en < 0.03 && (touching || b.supported)) {
+        b.still += h;
+        if (b.still > 0.5 && !b.burning && b.fuse === undefined) {
+          b.asleep = true; b._extDirty = false;
+          b.vx = b.vy = b.vz = 0; bw[0] = bw[1] = bw[2] = 0;
+        }
+      } else b.still = 0;
       b.supported = false;
     }
-    // body vs body: AABB separation (debris only collides with the floor and walls)
-    const live = this._live;
-    live.length = 0;
-    for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i];
-      if (!b.dead && !b.K.debris) live.push(b);
-    }
-    const nLive = live.length;
-    for (let i = 0; i < nLive; i++) {
-      const a = live[i];
+    // body vs body: spatial-grid AABB separation for awake bodies only (debris only collides with floor/walls)
+    this.rebuildGrid();
+    const head = this._gridHead, next = this._gridNext;
+    for (let ai = 0; ai < awake.length; ai++) {
+      const a = awake[ai];
+      if (a.dead || a.K.debris) continue;
       const ea = a.ext();
-      for (let k = i + 1; k < nLive; k++) {
-        const b = live[k];
-        if (a.asleep && b.asleep) continue;
-        const eb = b.ext();
-        const ox = ea[0] + eb[0] - Math.abs(a.x - b.x), oy = ea[1] + eb[1] - Math.abs(a.y - b.y), oz = ea[2] + eb[2] - Math.abs(a.z - b.z);
-        if (ox <= -0.03 || oy <= -0.03 || oz <= -0.03) continue;
-        // a moving body wakes what it touches, and whatever rests on it (so a stacked crate
-        // falls when the one below goes); a sleeper otherwise stays put like a wall
-        const mover = a.asleep ? b : a, other = a.asleep ? a : b;
-        if (other.asleep) {
-          const sp = Math.hypot(mover.vx, mover.vy, mover.vz);
-          if (sp > 0.4 || other.y > mover.y + 0.05) other.wake();
-        }
-        if (ox <= 0 || oy <= 0 || oz <= 0) continue;
-        const ia = a.asleep ? 0 : 1 / a.m, ib = b.asleep ? 0 : 1 / b.m, sum = ia + ib;
-        if (sum <= 0) continue;
-        let axis = 0, ov = ox;
-        if (oy < ov) { axis = 1; ov = oy; }
-        if (oz < ov) { axis = 2; ov = oz; }
-        const P = AX_P[axis], V = AX_V[axis];
-        const sgn = a[P] < b[P] ? -1 : 1; // direction a moves
-        a[P] += sgn * ov * (ia / sum) * 0.8; b[P] -= sgn * ov * (ib / sum) * 0.8;
-        const rel = (a[V] - b[V]) * sgn; // > 0: separating
-        if (rel < 0) {
-          const j = -rel / sum * 1.1;
-          a[V] += sgn * j * ia; b[V] -= sgn * j * ib;
-        }
-        if (axis === 1) {
-          // resting one on the other: friction drags the top one along
-          const top = sgn > 0 ? a : b, bot = sgn > 0 ? b : a;
-          top.supported = true;
-          const k2 = Math.min(1, h * 8);
-          top.vx += (bot.vx - top.vx) * k2; top.vz += (bot.vz - top.vz) * k2;
+      const acx = a._gcx, acz = a._gcz;
+      const stamp = ++this._visitStamp;
+      for (let dcz = -1; dcz <= 1; dcz++) {
+        const ncz = acz + dcz;
+        for (let dcx = -1; dcx <= 1; dcx++) {
+          const ncx = acx + dcx;
+          const bucket = ((ncx * 73856093) ^ (ncz * 19349663)) & PHYS_MASK;
+          for (let bi = head[bucket]; bi !== -1; bi = next[bi]) {
+            const b = bodies[bi];
+            if (b === a || b.dead || b.K.debris || b._visit === stamp) continue;
+            b._visit = stamp;
+            if (b._awakeTick === tick && b._idx <= a._idx) continue;
+            if (a.asleep && b.asleep) continue;
+            const eb = b.ext();
+            const ox = ea[0] + eb[0] - Math.abs(a.x - b.x), oy = ea[1] + eb[1] - Math.abs(a.y - b.y), oz = ea[2] + eb[2] - Math.abs(a.z - b.z);
+            if (ox <= -0.03 || oy <= -0.03 || oz <= -0.03) continue;
+            // a moving body wakes what it touches, and whatever rests on it (so a stacked crate
+            // falls when the one below goes); a sleeper otherwise stays put like a wall
+            const mover = a.asleep ? b : a, other = a.asleep ? a : b;
+            if (other.asleep) {
+              const sp = Math.hypot(mover.vx, mover.vy, mover.vz);
+              if (sp > 0.4 || other.y > mover.y + 0.05) other.wake();
+            }
+            if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+            const ia = a.asleep ? 0 : 1 / a.m, ib = b.asleep ? 0 : 1 / b.m, sum = ia + ib;
+            if (sum <= 0) continue;
+            let axis = 0, ov = ox;
+            if (oy < ov) { axis = 1; ov = oy; }
+            if (oz < ov) { axis = 2; ov = oz; }
+            const P = AX_P[axis], V = AX_V[axis];
+            const sgn = a[P] < b[P] ? -1 : 1; // direction a moves
+            a[P] += sgn * ov * (ia / sum) * 0.8; b[P] -= sgn * ov * (ib / sum) * 0.8;
+            if (axis !== 1) this._gridDirty = true;
+            const rel = (a[V] - b[V]) * sgn; // > 0: separating
+            if (rel < 0) {
+              const j = -rel / sum * 1.1;
+              a[V] += sgn * j * ia; b[V] -= sgn * j * ib;
+            }
+            if (axis === 1) {
+              // resting one on the other: friction drags the top one along
+              const top = sgn > 0 ? a : b, bot = sgn > 0 ? b : a;
+              top.supported = true;
+              const k2 = Math.min(1, h * 8);
+              top.vx += (bot.vx - top.vx) * k2; top.vz += (bot.vz - top.vz) * k2;
+            }
+          }
         }
       }
     }
+    return true;
   }
 
   // ------------------------------------------------------------ render packing (zero-allocation)

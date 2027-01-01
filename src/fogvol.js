@@ -334,12 +334,8 @@ export function createFogVolumeBaker(device) {
       { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
     ],
   });
-  const bakePipe = device.createComputePipeline({
-    label: 'fogvol-bake-pipe',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [bakeBgl] }),
-    compute: { module: bakeMod, entryPoint: 'main' },
-  });
-
+  let bakePipe = null;
+  let blurPipe = null;
   const blurBgl = device.createBindGroupLayout({
     label: 'fogvol-blur-bgl',
     entries: [
@@ -349,10 +345,24 @@ export function createFogVolumeBaker(device) {
       { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
     ],
   });
-  const blurPipe = device.createComputePipeline({
-    label: 'fogvol-blur-pipe',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [blurBgl] }),
-    compute: { module: blurMod, entryPoint: 'main' },
+  const ready = Promise.all([
+    device.createComputePipelineAsync({
+      label: 'fogvol-bake-pipe',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [bakeBgl] }),
+      compute: { module: bakeMod, entryPoint: 'main' },
+    }),
+    device.createComputePipelineAsync({
+      label: 'fogvol-blur-pipe',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [blurBgl] }),
+      compute: { module: blurMod, entryPoint: 'main' },
+    }),
+  ]).then(([bp, blp]) => {
+    bakePipe = bp;
+    blurPipe = blp;
+    return true;
+  }).catch((err) => {
+    console.error('FogVolume pipeline creation failed:', err);
+    return false;
   });
 
   const jumpSamp = device.createSampler({
@@ -367,6 +377,7 @@ export function createFogVolumeBaker(device) {
   const bakeAB = new ArrayBuffer(112);
   const bakeF32 = new Float32Array(bakeAB);
   const bakeU32 = new Uint32Array(bakeAB);
+  const blurParamU32 = new Uint32Array(8);
 
   // 1x1x1 dummy rgba16float 3D texture
   const dummyTex = device.createTexture({
@@ -385,7 +396,7 @@ export function createFogVolumeBaker(device) {
 
   function bake(encoder, sceneBufs, gridMeta, jumpObj) {
     const gm = gridMeta && gridMeta.grid ? gridMeta.grid : gridMeta;
-    if (!encoder || !Array.isArray(sceneBufs) || sceneBufs.length < 7 || !gm || !(gm.nx > 0) || !(gm.nz > 0) || !(gm.cs > 0)) {
+    if (!bakePipe || !blurPipe || !encoder || !Array.isArray(sceneBufs) || sceneBufs.length < 7 || !gm || !(gm.nx > 0) || !(gm.nz > 0) || !(gm.cs > 0)) {
       curMin = [0, 0, 0, 0];
       curInv = [0, 0, 0, 0];
       curActive = false;
@@ -448,8 +459,11 @@ export function createFogVolumeBaker(device) {
     bakeU32[27] = 0;
     device.queue.writeBuffer(bakeParamBuf, 0, bakeAB);
 
+    blurParamU32[0] = fx; blurParamU32[1] = fy; blurParamU32[2] = fz;
+    blurParamU32[4] = rowU32; blurParamU32[5] = 0; blurParamU32[6] = 0; blurParamU32[7] = 0;
     for (let axis = 0; axis < 3; axis++) {
-      device.queue.writeBuffer(blurParamBufs[axis], 0, new Uint32Array([fx, fy, fz, axis, rowU32, 0, 0, 0]));
+      blurParamU32[3] = axis;
+      device.queue.writeBuffer(blurParamBufs[axis], 0, blurParamU32);
     }
 
     const bakeBg = device.createBindGroup({
@@ -530,6 +544,8 @@ export function createFogVolumeBaker(device) {
   return {
     bake,
     destroy,
+    ready,
+    isReady: () => !!(bakePipe && blurPipe),
     get view() { return curActive && bakedView ? bakedView : dummyView; },
     get dummyView() { return dummyView; },
     get min() { return curMin; },

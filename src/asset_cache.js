@@ -41,19 +41,39 @@ const sessionRevalidated = new Set();
 const inflightIndex = new Map();
 const inflightAsset = new Map();
 
-// Conditional revalidation fetch for small index/manifest JSONs:
-// Uses HTTP `no-cache` (sends If-None-Match / If-Modified-Since -> fast 304 when unchanged!),
-// deduplicates concurrent callers on the same page load, and falls back to Cache API if offline.
+// Stale-while-revalidate fetch for small index/manifest JSONs:
+// - If cached in Cache API (and !opts.force), returns immediately for instant warm boot
+//   and revalidates in the background (`no-cache`) to refresh the cache for the next load.
+// - On cache miss, opts.force, or when Cache API is unavailable, fetches via `no-cache`
+//   and falls back to Cache API if offline.
 export async function fetchIndex(url, opts = {}) {
   const key = normUrl(url);
   if (!opts.force && inflightIndex.has(key)) return inflightIndex.get(key);
 
   const p = (async () => {
     const cache = await openAssetCache();
+    if (!opts.force && cache) {
+      const hit = await cache.match(key);
+      if (hit) {
+        try {
+          const data = await hit.json();
+          if (data != null) {
+            if (!sessionRevalidated.has(key)) {
+              sessionRevalidated.add(key);
+              fetch(url, { cache: 'no-cache' }).then((r) => {
+                if (r.ok) cache.put(key, r).catch(() => {});
+              }).catch(() => {});
+            }
+            return data;
+          }
+        } catch (_) { /* corrupted cache entry -> fall through to network */ }
+      }
+    }
     try {
       const r = await fetch(url, { cache: 'no-cache' });
       if (r.ok) {
         if (cache) cache.put(key, r.clone()).catch(() => {});
+        sessionRevalidated.add(key);
         return await r.json();
       }
     } catch (_) { /* fall through to cache */ }

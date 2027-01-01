@@ -151,6 +151,50 @@ export function extractSolidShellBoxes(prims) {
     }
   }
 
+  // Build a fast 2D XZ spatial bucket grid over subtractors when subCount > 8 so
+  // box-vs-subtractor testing runs in O(N) instead of O(N_boxes * N_sub).
+  let subGridNx = 0, subGridNz = 0;
+  let subInvX = 0, subInvZ = 0;
+  let subCellOff = null, subCellIdx = null;
+  if (subCount > 8) {
+    const spanX = Math.max(subGMaxX - subGMinX, 1e-3);
+    const spanZ = Math.max(subGMaxZ - subGMinZ, 1e-3);
+    subGridNx = Math.min(64, Math.max(4, Math.ceil(spanX / 8)));
+    subGridNz = Math.min(64, Math.max(4, Math.ceil(spanZ / 8)));
+    subInvX = subGridNx / spanX;
+    subInvZ = subGridNz / spanZ;
+    const nCells = subGridNx * subGridNz;
+    const counts = new Int32Array(nCells);
+    for (let si = 0; si < subCount; si++) {
+      const o = si * 6;
+      const x0 = Math.max(0, Math.min(subGridNx - 1, Math.floor((subBB[o] - subGMinX) * subInvX)));
+      const x1 = Math.max(0, Math.min(subGridNx - 1, Math.floor((subBB[o + 3] - subGMinX) * subInvX)));
+      const z0 = Math.max(0, Math.min(subGridNz - 1, Math.floor((subBB[o + 2] - subGMinZ) * subInvZ)));
+      const z1 = Math.max(0, Math.min(subGridNz - 1, Math.floor((subBB[o + 5] - subGMinZ) * subInvZ)));
+      for (let gz = z0; gz <= z1; gz++) {
+        const row = gz * subGridNx;
+        for (let gx = x0; gx <= x1; gx++) counts[row + gx]++;
+      }
+    }
+    subCellOff = new Int32Array(nCells + 1);
+    for (let c = 0; c < nCells; c++) subCellOff[c + 1] = subCellOff[c] + counts[c];
+    subCellIdx = new Int32Array(subCellOff[nCells]);
+    const writePtr = subCellOff.slice(0, nCells);
+    for (let si = 0; si < subCount; si++) {
+      const o = si * 6;
+      const x0 = Math.max(0, Math.min(subGridNx - 1, Math.floor((subBB[o] - subGMinX) * subInvX)));
+      const x1 = Math.max(0, Math.min(subGridNx - 1, Math.floor((subBB[o + 3] - subGMinX) * subInvX)));
+      const z0 = Math.max(0, Math.min(subGridNz - 1, Math.floor((subBB[o + 2] - subGMinZ) * subInvZ)));
+      const z1 = Math.max(0, Math.min(subGridNz - 1, Math.floor((subBB[o + 5] - subGMinZ) * subInvZ)));
+      for (let gz = z0; gz <= z1; gz++) {
+        const row = gz * subGridNx;
+        for (let gx = x0; gx <= x1; gx++) {
+          subCellIdx[writePtr[row + gx]++] = o;
+        }
+      }
+    }
+  }
+
   // 2. Filter eligible opaque axis-aligned boxes and pack into flat Float32Array.
   const out = new Float32Array(n * SHELL_INSTANCE_FLOATS);
   let count = 0;
@@ -183,14 +227,39 @@ export function extractSolidShellBoxes(prims) {
       maxZ >= subGMinZ && minZ <= subGMaxZ
     ) {
       let carved = false;
-      for (let j = 0; j < subLen; j += 6) {
-        if (
-          maxX >= subBB[j]     && minX <= subBB[j + 3] &&
-          maxY >= subBB[j + 1] && minY <= subBB[j + 4] &&
-          maxZ >= subBB[j + 2] && minZ <= subBB[j + 5]
-        ) {
-          carved = true;
-          break;
+      if (subCellOff) {
+        const x0 = Math.max(0, Math.min(subGridNx - 1, Math.floor((minX - subGMinX) * subInvX)));
+        const x1 = Math.max(0, Math.min(subGridNx - 1, Math.floor((maxX - subGMinX) * subInvX)));
+        const z0 = Math.max(0, Math.min(subGridNz - 1, Math.floor((minZ - subGMinZ) * subInvZ)));
+        const z1 = Math.max(0, Math.min(subGridNz - 1, Math.floor((maxZ - subGMinZ) * subInvZ)));
+        outer: for (let gz = z0; gz <= z1; gz++) {
+          const row = gz * subGridNx;
+          for (let gx = x0; gx <= x1; gx++) {
+            const cell = row + gx;
+            const end = subCellOff[cell + 1];
+            for (let k = subCellOff[cell]; k < end; k++) {
+              const j = subCellIdx[k];
+              if (
+                maxX >= subBB[j]     && minX <= subBB[j + 3] &&
+                maxY >= subBB[j + 1] && minY <= subBB[j + 4] &&
+                maxZ >= subBB[j + 2] && minZ <= subBB[j + 5]
+              ) {
+                carved = true;
+                break outer;
+              }
+            }
+          }
+        }
+      } else {
+        for (let j = 0; j < subLen; j += 6) {
+          if (
+            maxX >= subBB[j]     && minX <= subBB[j + 3] &&
+            maxY >= subBB[j + 1] && minY <= subBB[j + 4] &&
+            maxZ >= subBB[j + 2] && minZ <= subBB[j + 5]
+          ) {
+            carved = true;
+            break;
+          }
         }
       }
       if (carved) continue;
@@ -239,7 +308,8 @@ export function createShellPass(device) {
     ],
   });
 
-  const pipeline = device.createRenderPipeline({
+  let pipeline = null;
+  const ready = device.createRenderPipelineAsync({
     label: 'shell-prepass',
     layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
     vertex: {
@@ -278,6 +348,12 @@ export function createShellPass(device) {
       depthWriteEnabled: true,
       depthCompare: 'less',
     },
+  }).then((p) => {
+    pipeline = p;
+    return p;
+  }).catch((err) => {
+    console.error('Shell prepass pipeline creation failed:', err);
+    return null;
   });
 
   // Static unit cube vertex buffer (36 vertices x 3 floats = 432 bytes).
@@ -365,11 +441,10 @@ export function createShellPass(device) {
     curW = W;
     curH = H;
 
-    // Initialize newly allocated texture to (1200.0, -2.0) immediately so reading
-    // getView() before any draw (or when disabled) never observes (0, 0).
-    const enc = device.createCommandEncoder({ label: 'shell-init-clear' });
-    clearShellTarget(enc);
-    device.queue.submit([enc.finish()]);
+    // Mark dirty so render() clears the newly allocated texture inside the main frame
+    // command encoder (via loadOp:'clear' when drawing or clearShellTarget when skipped)
+    // without issuing a redundant mid-frame queue.submit().
+    dirty = true;
     return true;
   }
 
@@ -398,7 +473,7 @@ export function createShellPass(device) {
     if (!shellView) return;
 
     // Single-screen only; split-screen (>= 2 panes) falls back cleanly to pure raymarching.
-    const shouldDraw = enabled && boxCount > 0 && instBuf && !(splitCount >= 1.5);
+    const shouldDraw = !!pipeline && enabled && boxCount > 0 && instBuf && !(splitCount >= 1.5);
     if (!shouldDraw) {
       if (dirty) clearShellTarget(encoder);
       return;
@@ -473,5 +548,7 @@ export function createShellPass(device) {
     setEnabled,
     getCount,
     destroy,
+    ready,
+    isReady: () => !!pipeline,
   };
 }

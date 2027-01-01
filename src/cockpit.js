@@ -637,38 +637,65 @@ fn envTap(hdr: vec3f) -> vec3f {
   return x / (x + vec3f(0.75));
 }
 
+// Cheap 1-tap blurred city irradiance lookup for diffuse cabin bounce (+ optional 1-tap rear mirror)
+fn sampleCityEnvDiffuse(dir: vec3f) -> vec3f {
+  let d = normalize(dir);
+  let fz = max(abs(d.z), 0.30);
+  let hasMirror = u.envMeta.y > 0.5;
+  let needRear = hasMirror && d.z < 0.30;
+  let needFront = !hasMirror || d.z > -0.30;
+
+  var frontCol = vec3f(0.0);
+  if (needFront) {
+    let fuv = clamp(vec2f(0.5 + (d.x / fz) * 0.44, 0.5 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
+    frontCol = textureSampleLevel(blurTex, envSamp, fuv, 0.0).rgb;
+  }
+  if (!needRear) {
+    return envTap(frontCol);
+  }
+  let ruv = clamp(vec2f(0.5 + (d.x / fz) * 0.34, 0.52 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
+  let rearCol = textureSampleLevel(mirrorTex, envSamp, ruv, 0.0).rgb;
+  let frontWeight = smoothstep(-0.30, 0.30, d.z);
+  return envTap(mix(rearCol, frontCol, frontWeight));
+}
+
 // Live 360-degree vehicle-space city environment lookup from front HDR + pre-blurred mip + live rear mirror!
+// Branch-skips mirror taps when !hasMirror || d.z >= 0.30 and skips sharp frontTex when rough >= 0.90.
 fn sampleCityEnv(dir: vec3f, rough: f32) -> vec3f {
   let d = normalize(dir);
-  // Forward hemisphere UV projection onto live front render
   let fz = max(abs(d.z), 0.30);
-  let fuv = clamp(vec2f(0.5 + (d.x / fz) * 0.44, 0.5 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
-  // Rear hemisphere UV projection onto live rearview mirror render
+  let hasMirror = u.envMeta.y > 0.5;
+  let needRear = hasMirror && d.z < 0.30;
+  let needFront = !hasMirror || d.z > -0.30;
+
+  var frontCol = vec3f(0.0);
+  if (needFront) {
+    let fuv = clamp(vec2f(0.5 + (d.x / fz) * 0.44, 0.5 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
+    if (rough >= 0.90) {
+      frontCol = textureSampleLevel(blurTex, envSamp, fuv, 0.0).rgb;
+    } else {
+      let rad = 0.014 + rough * 0.065;
+      var fBlur = textureSampleLevel(blurTex, envSamp, fuv, 0.0).rgb * 0.50;
+      fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f( rad,  rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.25;
+      fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f(-rad, -rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.25;
+      let fSharp = textureSampleLevel(frontTex, envSamp, fuv, 0.0).rgb;
+      frontCol = mix(fSharp, fBlur, clamp(rough * 1.35, 0.18, 1.0));
+    }
+  }
+
+  if (!needRear) {
+    return envTap(frontCol);
+  }
+
+  // Rear hemisphere 3-tap from live mirrorTex (only executed when hasMirror && d.z < 0.30)
   let ruv = clamp(vec2f(0.5 + (d.x / fz) * 0.34, 0.52 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
-
-  let rad = 0.014 + rough * 0.075;
-  // 5-tap wide diffuse/rough filter on pre-blurred front city texture
-  var fBlur = textureSampleLevel(blurTex, envSamp, fuv, 0.0).rgb * 0.36;
-  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f( rad,  rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
-  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f(-rad,  rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
-  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f( rad, -rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
-  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f(-rad, -rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
-
-  // Sharper reflection contribution for low-roughness metals & wet hood
-  let fSharp = textureSampleLevel(frontTex, envSamp, fuv, 0.0).rgb;
-  let frontCol = mix(fSharp, fBlur, clamp(rough * 1.35, 0.18, 1.0));
-
-  // Rear hemisphere multi-tap from live mirrorTex (reflects signs/headlights behind the vehicle!)
-  let rRad = 0.022 + rough * 0.085;
-  var rearCol = textureSampleLevel(mirrorTex, envSamp, ruv, 0.0).rgb * 0.40;
-  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f( rRad,  rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
-  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f(-rRad,  rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
-  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f( rRad, -rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
-  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f(-rRad, -rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
+  let rRad = 0.022 + rough * 0.075;
+  var rearCol = textureSampleLevel(mirrorTex, envSamp, ruv, 0.0).rgb * 0.50;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f( rRad,  rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.25;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f(-rRad, -rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.25;
 
   let frontWeight = smoothstep(-0.30, 0.30, d.z);
-  let blended = select(frontCol, mix(rearCol, frontCol, frontWeight), u.envMeta.y > 0.5);
-  return envTap(blended);
+  return envTap(mix(rearCol, frontCol, frontWeight));
 }
 
 @fragment fn fsOpaque(v: VOut) -> @location(0) vec4f {
@@ -734,8 +761,8 @@ fn sampleCityEnv(dir: vec3f, rough: f32) -> vec3f {
   let f0 = select(select(0.085, 0.28, m == 1), 0.14, m == 6);
   let fres = f0 + (1.0 - f0) * pow(1.0 - ndv, 3.2);
 
-  // 1) LIVE Diffuse City Irradiance bouncing into the cabin from the actual passing neon buildings!
-  let envDiffuse = sampleCityEnv(n, 0.95);
+  // 1) LIVE Diffuse City Irradiance bouncing into the cabin (1-tap pre-blurred env)
+  let envDiffuse = sampleCityEnvDiffuse(n);
   // 2) LIVE Diffuse-Reflective / Rough Specular Environment Reflection along R = reflect(-V, N)!
   let envRefl = sampleCityEnv(reflDir, rough);
 
@@ -865,76 +892,120 @@ fn sampleCityEnv(dir: vec3f, rough: f32) -> vec3f {
 `;
 
 export function createCockpitRenderer(device, format) {
-  const mod = device.createShaderModule({ code: COCKPIT_WGSL, label: 'cockpit-3d' });
-  if (mod.getCompilationInfo) {
-    mod.getCompilationInfo().then((info) => {
-      const errs = info.messages.filter((m) => m.type === 'error');
-      if (errs.length) console.error('WGSL compile errors (cockpit):\n' + errs.map((e) => `${e.lineNum}:${e.linePos} ${e.message}`).join('\n'));
-    });
-  }
+  // Lazily initialized on first render() call (i.e. only when Cruise actually activates)
+  // using createRenderPipelineAsync so City Builder boot pays zero shader/pipeline/mesh cost.
+  let ready = false;
+  let initPromise = null;
+  let bgl = null;
+  let opaquePipe = null;
+  let glassPipe = null;
+  let uBuf = null;
+  let uF32 = null;
+  let fallbackTex = null;
+  let fallbackView = null;
+  let fallbackSamp = null;
+  let models = null;
 
-  const bgl = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-    ],
-  });
-  const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
-
-  const vbufLayout = [{
-    arrayStride: VERT_FLOATS * 4,
-    attributes: [
-      { shaderLocation: 0, offset: 0,  format: 'float32x3' }, // pos
-      { shaderLocation: 1, offset: 12, format: 'float32x3' }, // norm
-      { shaderLocation: 2, offset: 24, format: 'float32x2' }, // uv
-      { shaderLocation: 3, offset: 32, format: 'float32x3' }, // col
-      { shaderLocation: 4, offset: 44, format: 'float32' },   // mat
-    ],
-  }];
-
-  const opaquePipe = device.createRenderPipeline({
-    label: 'cockpit-opaque',
-    layout,
-    vertex: { module: mod, entryPoint: 'vsMain', buffers: vbufLayout },
-    fragment: { module: mod, entryPoint: 'fsOpaque', targets: [{ format }] },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-  });
-
-  const glassPipe = device.createRenderPipeline({
-    label: 'cockpit-glass',
-    layout,
-    vertex: { module: mod, entryPoint: 'vsMain', buffers: vbufLayout },
-    fragment: {
-      module: mod,
-      entryPoint: 'fsGlass',
-      targets: [{
-        format,
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-        },
-      }],
-    },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
-  });
-
-  const uBuf = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const uF32 = new Float32Array(28);
-  const fallbackTex = device.createTexture({
-    size: [1, 1],
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  device.queue.writeTexture({ texture: fallbackTex }, new Uint8Array([10, 18, 28, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1]);
-  const fallbackView = fallbackTex.createView();
-  const fallbackSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   let cachedBG = null;
   let cachedF = null, cachedB = null, cachedM = null, cachedS = null;
+  let depthTex = null;
+  let depthView = null;
+  let depthW = 0, depthH = 0;
+
+  function ensureInit() {
+    if (ready || initPromise) return initPromise;
+    const mod = device.createShaderModule({ code: COCKPIT_WGSL, label: 'cockpit-3d' });
+    if (mod.getCompilationInfo) {
+      mod.getCompilationInfo().then((info) => {
+        const errs = info.messages.filter((m) => m.type === 'error');
+        if (errs.length) console.error('WGSL compile errors (cockpit):\n' + errs.map((e) => `${e.lineNum}:${e.linePos} ${e.message}`).join('\n'));
+      });
+    }
+
+    bgl = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+    });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+
+    const vbufLayout = [{
+      arrayStride: VERT_FLOATS * 4,
+      attributes: [
+        { shaderLocation: 0, offset: 0,  format: 'float32x3' }, // pos
+        { shaderLocation: 1, offset: 12, format: 'float32x3' }, // norm
+        { shaderLocation: 2, offset: 24, format: 'float32x2' }, // uv
+        { shaderLocation: 3, offset: 32, format: 'float32x3' }, // col
+        { shaderLocation: 4, offset: 44, format: 'float32' },   // mat
+      ],
+    }];
+
+    uBuf = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    uF32 = new Float32Array(28);
+    fallbackTex = device.createTexture({
+      size: [1, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture({ texture: fallbackTex }, new Uint8Array([10, 18, 28, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1]);
+    fallbackView = fallbackTex.createView();
+    fallbackSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+    const upload = (arr) => {
+      const buf = device.createBuffer({ size: Math.max(48, arr.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      if (arr.byteLength) device.queue.writeBuffer(buf, 0, arr);
+      return { buf, count: arr.length / VERT_FLOATS };
+    };
+    const carRaw = buildCarCockpit();
+    const flyerRaw = buildFlyerCockpit();
+    models = {
+      1: { opaque: upload(carRaw.opaque), glass: upload(carRaw.glass), pivot: carRaw.pivot },
+      2: { opaque: upload(flyerRaw.opaque), glass: upload(flyerRaw.glass), pivot: flyerRaw.pivot },
+    };
+
+    // Note: cockpit opaque mesh mixes CW box faces and CCW screen quads (gauges, console, mirror),
+    // so cullMode stays 'none' to guarantee no interior faces or displays ever vanish.
+    initPromise = Promise.all([
+      device.createRenderPipelineAsync({
+        label: 'cockpit-opaque',
+        layout,
+        vertex: { module: mod, entryPoint: 'vsMain', buffers: vbufLayout },
+        fragment: { module: mod, entryPoint: 'fsOpaque', targets: [{ format }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      device.createRenderPipelineAsync({
+        label: 'cockpit-glass',
+        layout,
+        vertex: { module: mod, entryPoint: 'vsMain', buffers: vbufLayout },
+        fragment: {
+          module: mod,
+          entryPoint: 'fsGlass',
+          targets: [{
+            format,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            },
+          }],
+        },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+      }),
+    ]).then(([opP, glP]) => {
+      opaquePipe = opP;
+      glassPipe = glP;
+      ready = true;
+    }).catch((err) => {
+      console.error('Cockpit pipeline init failed:', err);
+      initPromise = null;
+    });
+    return initPromise;
+  }
 
   function getBG(env) {
     const f = (env && env.frontView) || fallbackView;
@@ -957,23 +1028,6 @@ export function createCockpitRenderer(device, format) {
     return cachedBG;
   }
 
-  const upload = (arr) => {
-    const buf = device.createBuffer({ size: Math.max(48, arr.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    if (arr.byteLength) device.queue.writeBuffer(buf, 0, arr);
-    return { buf, count: arr.length / VERT_FLOATS };
-  };
-
-  const carRaw = buildCarCockpit();
-  const flyerRaw = buildFlyerCockpit();
-  const models = {
-    1: { opaque: upload(carRaw.opaque), glass: upload(carRaw.glass), pivot: carRaw.pivot },
-    2: { opaque: upload(flyerRaw.opaque), glass: upload(flyerRaw.glass), pivot: flyerRaw.pivot },
-  };
-
-  let depthTex = null;
-  let depthView = null;
-  let depthW = 0, depthH = 0;
-
   function ensureDepth(w, h) {
     if (depthTex && depthW === w && depthH === h) return;
     if (depthTex) depthTex.destroy();
@@ -984,6 +1038,10 @@ export function createCockpitRenderer(device, format) {
 
   function render(enc, targetView, w, h, params, env) {
     if (!params || !params.mode) return;
+    if (!ready) {
+      ensureInit();
+      return;
+    }
     const mdl = models[params.mode];
     if (!mdl) return;
     ensureDepth(w, h);

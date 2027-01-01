@@ -1,17 +1,17 @@
 // WebGPU setup.
 //
 // Per frame (deferred SDF pipeline):
-//   prepass   - quarter-res conservative depth pre-pass (r32float) to advance primary ray start
-//   geom      - lean material-free full-res primary raymarch -> gHit0 (rgba32f) + gHit1 (rgba16f) + depth32float
+//   prepass   - quarter-res conservative depth pre-pass (r32float) to advance primary ray start (City only; skipped in Descent)
+//   geom      - lean material-free full-res primary raymarch -> gHit0 (rg32f) + gHit1 (rgba16f) + depth32float
 //   shade     - march-free full-res surface shading + lighting -> slim 5-target G-buffer (direct, diff, specF+T, alb, normRgh)
 //   shadow    - (q >= 1) dedicated material-free half-res shadow raymarch
 //   refl      - (q >= 1) dedicated half-res mirror reflection raymarch (matte/sky early-out)
-//   gi        - (q >= 2) dedicated quarter-res 1-bounce diffuse GI raymarch
+//   gi        - (q >= 2) dedicated quarter-res 1-bounce diffuse GI raymarch (lazy-compiled & lazily allocated)
 //   compute   - single unified compute pass:
-//                 temporal (q2) -> denoiseH (q2) -> composite (compV/compQ1/compFast) -> bloom chain
-//   final     - 1-tap native or 5-tap Catmull-Rom upscale, bloom, exposure, tonemap
-import { buildShaders } from './shader.js?v=0.9.43';
-import { TEMPORAL, DENOISE_H, REFL_BLUR, COMP_V, COMP_Q1, COMP_FAST, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
+//                 reflBlurH/V -> temporal (q2) -> denoiseH (q2) -> composite (compV/compQ1/compFast) -> bloom chain
+//   final     - 1-tap native or 12-tap EASU + fused zero-sqrt CAS upscale, bloom, exposure, tonemap
+import { buildShaders } from './shader.js?v=0.9.44';
+import { buildPostShaders } from './post.js';
 import { createVolumeAtlas } from './sdf/volume_atlas.js';
 import { createTextureAtlas } from './sdf/tex_atlas.js';
 import { createJumpMapBaker } from './jumpmap.js';
@@ -111,24 +111,23 @@ export async function createRenderer(canvas) {
     return m;
   }
   const sh = buildShaders(hasF16);
+  const postSh = buildPostShaders(hasF16);
+
+  // Boot-essential shaders only (Q2 temporal/denoiseH/compV/GI, pick, and prepass compile lazily on first use!)
   const [
-    mPrepass, mGeom, mShade, mShadow, mSecondary,
-    mTemporal, mDenoiseH, mReflBlur, mCompV, mCompQ1, mCompFast, mDown, mUp, mFinal,
+    mGeom, mShade, mShadow, mSecondary,
+    mReflBlur, mCompQ1, mCompFast, mDown, mUp, mFinal,
   ] = await Promise.all([
-    compile(sh.prepass, 'prepass'),
     compile(sh.geom, 'geom'),
     compile(sh.shade, 'shade'),
     compile(sh.shadow, 'shadow'),
     compile(sh.secondary, 'secondary'),
-    compile(TEMPORAL, 'temporal'),
-    compile(DENOISE_H, 'denoise-h'),
-    compile(REFL_BLUR, 'refl-blur'),
-    compile(COMP_V, 'comp-v'),
-    compile(COMP_Q1, 'comp-q1'),
-    compile(COMP_FAST, 'comp-fast'),
-    compile(BLOOM_DOWN, 'bloom-down'),
-    compile(BLOOM_UP, 'bloom-up'),
-    compile(FINAL, 'final'),
+    compile(postSh.REFL_BLUR, 'refl-blur'),
+    compile(postSh.COMP_Q1, 'comp-q1'),
+    compile(postSh.COMP_FAST, 'comp-fast'),
+    compile(postSh.BLOOM_DOWN, 'bloom-down'),
+    compile(postSh.BLOOM_UP, 'bloom-up'),
+    compile(postSh.FINAL, 'final'),
   ]);
 
   // explicit scene layout shared by prepass, geom, shade, shadow, secondary (refl/GI), and pick
@@ -179,21 +178,15 @@ export async function createRenderer(canvas) {
   const rp = (desc) => device.createRenderPipelineAsync(desc);
   const cp = (m, entry) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint: entry } });
   const [
-    pPrepass, pGeom, pShade, pickPipeline, pShadow, pRefl, pGI,
-    pTemporal, pDenoiseH, pReflBlurH, pReflBlurV, pCompV, pCompQ1, pCompFast, pDownK, pDown, pUp, pFinal,
+    pGeom, pShade, pShadow, pRefl,
+    pReflBlurH, pReflBlurV, pCompQ1, pCompFast, pDownK, pDown, pUp, pFinal,
   ] = await Promise.all([
-    rp({ layout, vertex: { module: mPrepass, entryPoint: 'vs' }, primitive: tri, fragment: { module: mPrepass, entryPoint: 'fsPrepass', targets: [{ format: 'r32float' }] } }),
     rp({ layout: geomLayout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri, fragment: { module: mGeom, entryPoint: 'fsGeom', targets: [{ format: 'rg32float' }, { format: HDR }] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' } }),
     rp({ layout: shadeLayout, vertex: { module: mShade, entryPoint: 'vs' }, primitive: tri, fragment: { module: mShade, entryPoint: 'fsShade', targets: GBUF.map((f) => ({ format: f })) } }),
-    rp({ layout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri, fragment: { module: mGeom, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] } }),
     rp({ layout: secLayout, vertex: { module: mShadow, entryPoint: 'vs' }, primitive: tri, fragment: { module: mShadow, entryPoint: 'fsShadow', targets: [{ format: HDR }] } }),
     rp({ layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri, fragment: { module: mSecondary, entryPoint: 'fsRefl', targets: [{ format: HDR }] } }),
-    rp({ layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri, fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] } }),
-    cp(mTemporal, 'csTemporal'),
-    cp(mDenoiseH, 'csH'),
     cp(mReflBlur, 'csReflBlurH'),
     cp(mReflBlur, 'csReflBlurV'),
-    cp(mCompV, 'csV'),
     cp(mCompQ1, 'csQ1'),
     cp(mCompFast, 'csFast'),
     cp(mDown, 'csDownKaris'),
@@ -203,6 +196,56 @@ export async function createRenderer(canvas) {
   ]);
   const perr = await device.popErrorScope();
   if (perr) throw new Error('Pipeline error: ' + perr.message);
+
+  // ---- Lazy async pipelines (never compiled on Descent q=3 cold boot!)
+  let pPrepass = null;
+  let prepassPromise = null;
+  function ensurePrepassPipeline() {
+    if (pPrepass || prepassPromise) return prepassPromise;
+    prepassPromise = compile(sh.prepass, 'prepass')
+      .then((mPrepass) => rp({ layout, vertex: { module: mPrepass, entryPoint: 'vs' }, primitive: tri, fragment: { module: mPrepass, entryPoint: 'fsPrepass', targets: [{ format: 'r32float' }] } }))
+      .then((p) => { pPrepass = p; return p; })
+      .catch((err) => { console.error('Lazy prepass pipeline error:', err); prepassPromise = null; return null; });
+    return prepassPromise;
+  }
+
+  let pickPipeline = null;
+  let pickPromise = null;
+  let deferredPick = null;
+  function ensurePickPipeline() {
+    if (pickPipeline || pickPromise) return pickPromise;
+    pickPromise = rp({ layout, vertex: { module: mGeom, entryPoint: 'vs' }, primitive: tri, fragment: { module: mGeom, entryPoint: 'fsPick', targets: [{ format: 'rgba32float' }] } })
+      .then((p) => { pickPipeline = p; return p; })
+      .catch((err) => { console.error('Lazy pick pipeline error:', err); pickPromise = null; return null; });
+    return pickPromise;
+  }
+
+  let pGI = null, pTemporal = null, pDenoiseH = null, pCompV = null;
+  let q2PipelinesReady = false;
+  let q2Promise = null;
+  function ensureQ2Pipelines() {
+    if (q2PipelinesReady || q2Promise) return q2Promise;
+    q2Promise = Promise.all([
+      compile(postSh.TEMPORAL, 'temporal'),
+      compile(postSh.DENOISE_H, 'denoise-h'),
+      compile(postSh.COMP_V, 'comp-v'),
+    ]).then(([mTemporal, mDenoiseH, mCompV]) => Promise.all([
+      rp({ layout: secLayout, vertex: { module: mSecondary, entryPoint: 'vs' }, primitive: tri, fragment: { module: mSecondary, entryPoint: 'fsGI', targets: [{ format: HDR }] } }),
+      cp(mTemporal, 'csTemporal'),
+      cp(mDenoiseH, 'csH'),
+      cp(mCompV, 'csV'),
+    ])).then(([giP, tempP, dhP, cvP]) => {
+      pGI = giP; pTemporal = tempP; pDenoiseH = dhP; pCompV = cvP;
+      q2PipelinesReady = true;
+      state.reset = true;
+      return true;
+    }).catch((err) => {
+      console.error('Lazy Q2 pipeline error:', err);
+      q2Promise = null;
+      return false;
+    });
+    return q2Promise;
+  }
 
   const uniformBuf = device.createBuffer({ size: U_VEC4S * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniformBufMirror = device.createBuffer({ size: U_VEC4S * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -328,7 +371,8 @@ export async function createRenderer(canvas) {
   const DYN_BYTES = TOTAL_V4 * 16;
   const actorBuf = device.createBuffer({ size: DYN_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
-  // Contiguous CPU staging buffer for dynBuf -> coalesced 1-or-2-range flush per frame in render()
+  // Contiguous CPU staging buffer for dynBuf with independent per-region dirty sub-ranges
+  // (avoids coalescing across 98 KB of unused rig primitives when FOW/volBeams/actors update!)
   const dynStage = new ArrayBuffer(DYN_BYTES);
   const dynF32 = new Float32Array(dynStage);
   const dynU32 = new Uint32Array(dynStage);
@@ -343,34 +387,39 @@ export async function createRenderer(canvas) {
   const acGridMeta = new Float32Array(4);
   let acMinY = 0, acMaxY = 0, acOccLo = 0, acOccHi = 0, allActorMaxY = 0;
 
-  let dirtyMinA = DYN_BYTES, dirtyMaxA = 0; // dynamic per-frame region [0, RIG_HDR_OFF)
-  let dirtyMinB = DYN_BYTES, dirtyMaxB = 0; // rig region [RIG_HDR_OFF, DYN_BYTES)
-  const markDynA = (lo, hi) => {
-    if (lo < dirtyMinA) dirtyMinA = lo;
-    if (hi > dirtyMaxA) dirtyMaxA = hi;
-  };
-  const markDynB = (lo, hi) => {
-    if (lo < dirtyMinB) dirtyMinB = lo;
-    if (hi > dirtyMaxB) dirtyMaxB = hi;
+  // Ordered non-overlapping dirty slots:
+  //   0: actors, 1: dlights, 2: craters, 3: bounds, 4: dlGrid/crGrid/coop,
+  //   5: acGrid+shMask, 6: rigHdr, 7: rigPrim, 8: fow, 9: volBeams
+  const DIRTY_SLOTS = 10;
+  const dirtyLo = new Int32Array(DIRTY_SLOTS).fill(DYN_BYTES);
+  const dirtyHi = new Int32Array(DIRTY_SLOTS);
+  let anyDirty = false;
+  const markDyn = (slot, lo, hi) => {
+    if (lo < dirtyLo[slot]) dirtyLo[slot] = lo;
+    if (hi > dirtyHi[slot]) dirtyHi[slot] = hi;
+    anyDirty = true;
   };
   function flushDynBuf() {
-    const hasA = dirtyMaxA > dirtyMinA;
-    const hasB = dirtyMaxB > dirtyMinB;
-    if (!hasA && !hasB) return;
-    if (hasA && hasB) {
-      if (dirtyMinB - dirtyMaxA <= 2048) {
-        device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxB - dirtyMinA);
+    if (!anyDirty) return;
+    let runLo = -1, runHi = -1;
+    for (let s = 0; s < DIRTY_SLOTS; s++) {
+      const lo = dirtyLo[s], hi = dirtyHi[s];
+      if (hi <= lo) continue;
+      dirtyLo[s] = DYN_BYTES;
+      dirtyHi[s] = 0;
+      if (runLo < 0) {
+        runLo = lo; runHi = hi;
+      } else if (lo - runHi <= 512) {
+        if (hi > runHi) runHi = hi;
       } else {
-        device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxA - dirtyMinA);
-        device.queue.writeBuffer(actorBuf, dirtyMinB, dynStage, dirtyMinB, dirtyMaxB - dirtyMinB);
+        device.queue.writeBuffer(actorBuf, runLo, dynStage, runLo, runHi - runLo);
+        runLo = lo; runHi = hi;
       }
-    } else if (hasA) {
-      device.queue.writeBuffer(actorBuf, dirtyMinA, dynStage, dirtyMinA, dirtyMaxA - dirtyMinA);
-    } else {
-      device.queue.writeBuffer(actorBuf, dirtyMinB, dynStage, dirtyMinB, dirtyMaxB - dirtyMinB);
     }
-    dirtyMinA = DYN_BYTES; dirtyMaxA = 0;
-    dirtyMinB = DYN_BYTES; dirtyMaxB = 0;
+    if (runLo >= 0) {
+      device.queue.writeBuffer(actorBuf, runLo, dynStage, runLo, runHi - runLo);
+    }
+    anyDirty = false;
   }
 
   const state = {
@@ -385,16 +434,80 @@ export async function createRenderer(canvas) {
   const shellPass = createShellPass(device);
   let lastJumpBaked = null;
   let lastFogBaked = null;
+  let hasBakedOnce = false;
+  let bakeTimer = null;
+  let bakeGeneration = 0;
+  let pendingBakeGrid = null;
   let postOverlayHook = null;
   function setPostOverlay(fn) { postOverlayHook = fn || null; }
   let mirrorCam = null;
-  function setMirrorCamera(cam) { mirrorCam = cam || null; }
+  let mirrorFrameCounter = 0;
+  let mirrorHasRendered = false;
+  function setMirrorCamera(cam) {
+    if (!cam && mirrorCam) {
+      mirrorHasRendered = false;
+      mirrorFrameCounter = 0;
+    }
+    mirrorCam = cam || null;
+  }
   setShellPass((enc, w, h, uBuf, sc) => {
     shellPass.setEnabled(state.useShell);
     shellPass.ensureSize(w, h);
     shellPass.render(enc, uBuf, sc);
     return shellPass.getView();
   });
+
+  async function runSceneBake(grid, gen) {
+    if (!grid || !buffers.length || gen !== bakeGeneration) return;
+    const wantJump = state.useJumpMap;
+    const wantFog = state.useFogVol;
+    if (!wantJump && !wantFog) return;
+
+    const waits = [];
+    if (wantJump && !jumpBaker.isReady()) waits.push(jumpBaker.ready);
+    if (wantFog && !fogBaker.isReady()) waits.push(fogBaker.ready);
+    if (waits.length) {
+      await Promise.all(waits);
+      if (gen !== bakeGeneration || !buffers.length) return;
+    }
+    if (!state.useJumpMap && !state.useFogVol) return;
+
+    const bakeEnc = device.createCommandEncoder({ label: 'scene-bake' });
+    let jm = null;
+    if (state.useJumpMap && jumpBaker.isReady()) {
+      jm = jumpBaker.bake(bakeEnc, buffers, grid);
+    }
+    let fv = null;
+    if (state.useFogVol && fogBaker.isReady()) {
+      fv = fogBaker.bake(bakeEnc, buffers, grid, jm);
+    }
+    device.queue.submit([bakeEnc.finish()]);
+    if (gen !== bakeGeneration) return;
+    if (jm && jm.view) {
+      lastJumpBaked = jm;
+      if (state.useJumpMap) setJumpMap(jm.view, jm.min, jm.inv);
+    }
+    if (fv && fv.view) {
+      lastFogBaked = fv;
+      if (state.useFogVol) setFogVolume(fv.view, fv.min, fv.inv);
+    }
+    hasBakedOnce = true;
+  }
+
+  function scheduleSceneBake(grid, immediate = false) {
+    if (bakeTimer !== null) { clearTimeout(bakeTimer); bakeTimer = null; }
+    pendingBakeGrid = grid;
+    const gen = bakeGeneration;
+    if (!grid || (!state.useJumpMap && !state.useFogVol)) return;
+    if (immediate || !hasBakedOnce) {
+      runSceneBake(grid, gen);
+    } else {
+      bakeTimer = setTimeout(() => {
+        bakeTimer = null;
+        runSceneBake(grid, gen);
+      }, 350);
+    }
+  }
 
   function setScene(g) {
     const arrs = [g.primF, g.cells, g.primIdx, g.lightF, g.lightIdx, g.cellMaxY, g.matF];
@@ -405,7 +518,9 @@ export async function createRenderer(canvas) {
       let buf = buffers[i];
       if (!buf || buf.size < needed) {
         if (buf) buf.destroy();
-        buf = device.createBuffer({ size: needed, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        // 1.5x over-allocation so endless city block crossings avoid destroying/reallocating every shift
+        const allocSize = Math.max(16, Math.ceil((needed * 1.5) / 256) * 256);
+        buf = device.createBuffer({ size: allocSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
         buffers[i] = buf;
         changed = true;
       }
@@ -427,23 +542,13 @@ export async function createRenderer(canvas) {
     fogInvMeta.fill(0);
     lastJumpBaked = null;
     lastFogBaked = null;
+    bakeGeneration++;
     if (changed || boundAtlasVer !== volumeAtlas.version || boundTexVer !== textureAtlas.version) {
       rebuildSceneBindGroup();
     }
-    if (g.grid && g.stats && g.stats.prims > 0) {
-      const bakeEnc = device.createCommandEncoder();
-      const jm = jumpBaker.bake(bakeEnc, buffers, g.grid);
-      const fv = fogBaker.bake(bakeEnc, buffers, g.grid, jm);
-      device.queue.submit([bakeEnc.finish()]);
-      if (jm && jm.view) {
-        lastJumpBaked = jm;
-        if (state.useJumpMap) setJumpMap(jm.view, jm.min, jm.inv);
-      }
-      if (fv && fv.view) {
-        lastFogBaked = fv;
-        if (state.useFogVol) setFogVolume(fv.view, fv.min, fv.inv);
-      }
-    }
+    const bakeGrid = (g.grid && g.stats && g.stats.prims > 0) ? g.grid : null;
+    scheduleSceneBake(bakeGrid, !hasBakedOnce);
+
     shellPass.setBoxes(g.prims || []);
     crGridMeta.fill(0);
     dlGridMeta.fill(0);
@@ -488,7 +593,7 @@ export async function createRenderer(canvas) {
     if (na > 0) {
       const aSrc = f32.subarray(0, na * ACTOR_FLOATS);
       dynF32.set(aSrc, 0);
-      markDynA(0, aSrc.byteLength);
+      markDyn(0, 0, aSrc.byteLength);
       acGridAndSh.fill(0);
       let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
       let maxAllY = -1e9;
@@ -535,7 +640,7 @@ export async function createRenderer(canvas) {
           }
         }
       }
-      markDynA(BOUNDS_OFF, BOUNDS_OFF + na * 16);
+      markDyn(3, BOUNDS_OFF, BOUNDS_OFF + na * 16);
       allActorMaxY = maxAllY > -1e8 ? maxAllY : 0;
       if (nonSmoke > 0) {
         const invX = 8 / Math.max(maxX - minX, 1e-3);
@@ -566,7 +671,7 @@ export async function createRenderer(canvas) {
           }
         }
         acOccLo = occLo; acOccHi = occHi;
-        markDynA(ACGRID_OFF, ACGRID_OFF + acGridAndSh.byteLength);
+        markDyn(5, ACGRID_OFF, ACGRID_OFF + acGridAndSh.byteLength);
       } else {
         acGridMeta[0] = acGridMeta[1] = acGridMeta[2] = acGridMeta[3] = 0;
         acMinY = 0; acMaxY = 0; acOccLo = 0; acOccHi = 0;
@@ -582,9 +687,9 @@ export async function createRenderer(canvas) {
       const n = Math.min(nLights, MAX_DLIGHTS);
       const lSrc = lights.subarray(0, n * DLIGHT_FLOATS);
       dynF32.set(lSrc, DLIGHT_OFF >> 2);
-      markDynA(DLIGHT_OFF, DLIGHT_OFF + lSrc.byteLength);
+      markDyn(1, DLIGHT_OFF, DLIGHT_OFF + lSrc.byteLength);
       buildMaskGrid(lights, n, DLIGHT_FLOATS, 1.0, 0.05, dlMask, dlGridMeta);
-      markDynA(DLGRID_OFF, DLGRID_OFF + dlMask.byteLength);
+      markDyn(4, DLGRID_OFF, DLGRID_OFF + dlMask.byteLength);
       state.dlightCount = n;
     } else {
       dlGridMeta.fill(0);
@@ -596,9 +701,9 @@ export async function createRenderer(canvas) {
     if (nc > 0) {
       const cSrc = f32.subarray(0, nc * DLIGHT_FLOATS);
       dynF32.set(cSrc, CRATER_OFF >> 2);
-      markDynA(CRATER_OFF, CRATER_OFF + cSrc.byteLength);
+      markDyn(2, CRATER_OFF, CRATER_OFF + cSrc.byteLength);
       buildMaskGrid(f32, nc, DLIGHT_FLOATS, 1.65, 0.1, crMask, crGridMeta);
-      markDynA(CRGRID_OFF, CRGRID_OFF + crMask.byteLength);
+      markDyn(4, CRGRID_OFF, CRGRID_OFF + crMask.byteLength);
     } else {
       crGridMeta.fill(0);
     }
@@ -609,7 +714,7 @@ export async function createRenderer(canvas) {
     if (nc > 0 && f32) {
       const pSrc = f32.subarray(0, nc * 24);
       dynF32.set(pSrc, COOP_OFF >> 2);
-      markDynA(COOP_OFF, COOP_OFF + pSrc.byteLength);
+      markDyn(4, COOP_OFF, COOP_OFF + pSrc.byteLength);
     }
   }
 
@@ -619,14 +724,14 @@ export async function createRenderer(canvas) {
       if (nHdrFloats > 0) {
         const hSrc = hdrF32.subarray(0, nHdrFloats);
         dynF32.set(hSrc, RIG_HDR_OFF >> 2);
-        markDynB(RIG_HDR_OFF, RIG_HDR_OFF + hSrc.byteLength);
+        markDyn(6, RIG_HDR_OFF, RIG_HDR_OFF + hSrc.byteLength);
       }
     }
     const np = Math.max(0, Math.min(MAX_RIG_PRIMS, primCount | 0));
     if (np > 0 && primF32) {
       const pSrc = primF32.subarray(0, np * 16);
       dynF32.set(pSrc, RIG_PRIM_OFF >> 2);
-      markDynB(RIG_PRIM_OFF, RIG_PRIM_OFF + pSrc.byteLength);
+      markDyn(7, RIG_PRIM_OFF, RIG_PRIM_OFF + pSrc.byteLength);
     }
   }
 
@@ -647,14 +752,17 @@ export async function createRenderer(canvas) {
       const vSrc = visU32 || expU32;
       const nV = Math.min(512, vSrc.length);
       dynU32.set(vSrc.subarray(0, nV), f0 + 516);
-      markDynB(FOW_OFF, FOW_OFF + (4 + 512 + nV) * 4);
+      markDyn(8, FOW_OFF, FOW_OFF + (4 + 512 + nV) * 4);
     } else {
-      markDynB(FOW_OFF, FOW_OFF + 16);
+      markDyn(8, FOW_OFF, FOW_OFF + 16);
     }
   }
 
+  let prevVBeamN = 0;
   function setVolBeams(f32, count, gain = 1.0) {
     const n = state.useVolBeams && f32 && count > 0 ? Math.min(count | 0, MAX_VBEAMS) : 0;
+    if (n === 0 && prevVBeamN === 0) return;
+    prevVBeamN = n;
     const b0 = VBEAM_OFF >> 2;
     dynF32[b0] = n;
     dynF32[b0 + 1] = gain;
@@ -662,10 +770,11 @@ export async function createRenderer(canvas) {
     dynF32[b0 + 3] = 0;
     if (n > 0) {
       const floats = n * VBEAM_FLOATS;
-      for (let i = 0; i < floats; i++) dynF32[b0 + 4 + i] = f32[i];
-      markDynB(VBEAM_OFF, VBEAM_OFF + (4 + floats) * 4);
+      if (f32.subarray) dynF32.set(f32.subarray(0, floats), b0 + 4);
+      else for (let i = 0; i < floats; i++) dynF32[b0 + 4 + i] = f32[i];
+      markDyn(9, VBEAM_OFF, VBEAM_OFF + (4 + floats) * 4);
     } else {
-      markDynB(VBEAM_OFF, VBEAM_OFF + 16);
+      markDyn(9, VBEAM_OFF, VBEAM_OFF + 16);
     }
   }
 
@@ -684,7 +793,7 @@ export async function createRenderer(canvas) {
     T.geomBG = device.createBindGroup({
       layout: bglGeom,
       entries: [
-        { binding: 0, resource: T.prepass.v },
+        { binding: 0, resource: T.prepass ? T.prepass.v : dummyPrepassView },
         { binding: 1, resource: shellViewOverride || dummyShellView },
       ],
     });
@@ -707,6 +816,70 @@ export async function createRenderer(canvas) {
   function storTex(w, h) {
     return device.createTexture({ size: [w, h], format: HDR, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
   }
+  const mkBG = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: entries.map(([b, r]) => ({ binding: b, resource: r })) });
+  const seq = (list) => list.map((r, i) => [i, r]);
+
+  function ensurePrepassTarget() {
+    if (!T || T.prepass) return;
+    const t = tex(T.qw, T.qh, 'r32float');
+    T.all.push(t);
+    T.prepass = { t, v: t.createView(), w: T.qw, h: T.qh };
+    T.prepassDesc = { colorAttachments: [mkAtt(T.prepass.v)] };
+    rebuildGeomBG();
+  }
+
+  function ensureQ2Targets() {
+    if (!T || T.q2Ready || !q2PipelinesReady) return;
+    const { w, h, qw, qh, all, gHit0, gHit1, g, depth, hdr, shadow, refl, reflTmp, reflFilt, geomAtt } = T;
+    const mk = (ww, hh, f) => { const t = tex(ww, hh, f); all.push(t); return { t, v: t.createView(), w: ww, h: hh }; };
+    const mkS = (ww, hh) => { const t = storTex(ww, hh); all.push(t); return { t, v: t.createView(), w: ww, h: hh }; };
+
+    depth[1] = mk(w, h, 'depth32float');
+    const hist = [[mkS(w, h), mkS(w, h)], [mkS(w, h), mkS(w, h)]];
+    const gi = mk(qw, qh, HDR);
+
+    T.hist = hist;
+    T.gi = gi;
+    T.giDesc = { colorAttachments: [mkAtt(gi.v, CLEAR_INVALID)] };
+    T.geomDescStore[1] = {
+      colorAttachments: geomAtt,
+      depthStencilAttachment: { view: depth[1].v, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1.0 },
+    };
+    T.shadeBG[1] = device.createBindGroup({
+      layout: bglShade,
+      entries: [
+        { binding: 0, resource: gHit0.v },
+        { binding: 1, resource: gHit1.v },
+        { binding: 2, resource: depth[1].v },
+      ],
+    });
+    T.secBG[1] = device.createBindGroup({
+      layout: bglSec,
+      entries: [
+        { binding: 0, resource: depth[1].v },
+        { binding: 1, resource: g[4].v },
+        { binding: 2, resource: g[2].v },
+      ],
+    });
+    T.reflBlurH[1] = mkBG(pReflBlurH, seq([refl.v, g[4].v, depth[1].v, { buffer: uniformBuf }, reflTmp.v]));
+    T.reflBlurV[1] = mkBG(pReflBlurV, seq([reflTmp.v, g[4].v, depth[1].v, { buffer: uniformBuf }, reflFilt.v]));
+    T.compQ1[1] = mkBG(pCompQ1, seq([g[0].v, g[1].v, g[2].v, g[3].v, g[4].v, depth[1].v, shadow.v, reflFilt.v, { buffer: uniformBuf }, hdr.v]));
+
+    // Convention: k is CURRENT frame depth/history write slot; (1 - k) is PREVIOUS frame
+    T.temporal = [0, 1].map((k) => mkBG(pTemporal, seq([
+      { buffer: uniformBuf }, g[1].v, g[2].v, g[4].v, depth[k].v, depth[1 - k].v,
+      hist[1 - k][0].v, gi.v, shadow.v, reflFilt.v, hist[k][0].v, hist[k][1].v,
+    ])));
+    T.denoiseH = [0, 1].map((k) => mkBG(pDenoiseH, seq([
+      g[4].v, depth[k].v, hist[k][0].v, hist[k][1].v, { buffer: uniformBuf }, hist[1 - k][0].v, hist[1 - k][1].v,
+    ])));
+    T.compV = [0, 1].map((k) => mkBG(pCompV, seq([
+      g[0].v, g[4].v, g[2].v, g[3].v, depth[k].v, hist[1 - k][0].v, hist[1 - k][1].v, { buffer: uniformBuf }, hdr.v,
+    ])));
+    T.q2Ready = true;
+    state.reset = true;
+  }
+
   function ensureTargets(w, h) {
     if (T && T.w === w && T.h === h) return;
     if (T) for (const t of T.all) t.destroy();
@@ -716,18 +889,16 @@ export async function createRenderer(canvas) {
     const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
     const qw = Math.max(1, (w + 3) >> 2), qh = Math.max(1, (h + 3) >> 2);
     const nBloom = Math.max(w, h) <= 1024 ? 3 : 4;
-    const prepass = mk(qw, qh, 'r32float');
     const gHit0 = mk(w, h, 'rg32float');
     const gHit1 = mk(w, h, HDR);
     const g = GBUF.map((f) => mk(w, h, f));
-    const depth = [mk(w, h, 'depth32float'), mk(w, h, 'depth32float')];
-    const hist = [[mkS(w, h), mkS(w, h)], [mkS(w, h), mkS(w, h)]];
+    // Only allocate depth[0] upfront; depth[1], hist[2][2], gi, and prepass allocate lazily (~41 MB saved in Descent q=3!)
+    const depth = [mk(w, h, 'depth32float'), null];
     const hdr = mkS(w, h);
     const shadow = mk(hw, hh, HDR);
     const refl = mk(hw, hh, HDR);
     const reflTmp = mkS(hw, hh);
     const reflFilt = mkS(hw, hh);
-    const gi = mk(qw, qh, HDR);
     const down = [], up = [];
     let mw = w, mh = h;
     for (let i = 0; i < nBloom; i++) {
@@ -737,79 +908,64 @@ export async function createRenderer(canvas) {
       if (i < nBloom - 1) up.push(mkS(mw, mh));
     }
 
-    const bg = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: entries.map(([b, r]) => ({ binding: b, resource: r })) });
-    const seq = (list) => list.map((r, i) => [i, r]);
-
     const geomBG = device.createBindGroup({
       layout: bglGeom,
       entries: [
-        { binding: 0, resource: prepass.v },
+        { binding: 0, resource: dummyPrepassView },
         { binding: 1, resource: shellViewOverride || dummyShellView },
       ],
     });
-    const shadeBG = [0, 1].map((k) => device.createBindGroup({
-      layout: bglShade,
-      entries: [
-        { binding: 0, resource: gHit0.v },
-        { binding: 1, resource: gHit1.v },
-        { binding: 2, resource: depth[1 - k].v },
-      ],
-    }));
-    const secBG = [0, 1].map((k) => device.createBindGroup({
-      layout: bglSec,
-      entries: [
-        { binding: 0, resource: depth[1 - k].v },
-        { binding: 1, resource: g[4].v },
-        { binding: 2, resource: g[2].v },
-      ],
-    }));
-    const reflBlurH = [0, 1].map((k) => bg(pReflBlurH, seq([
-      refl.v, g[4].v, depth[1 - k].v, { buffer: uniformBuf }, reflTmp.v,
-    ])));
-    const reflBlurV = [0, 1].map((k) => bg(pReflBlurV, seq([
-      reflTmp.v, g[4].v, depth[1 - k].v, { buffer: uniformBuf }, reflFilt.v,
-    ])));
-    const temporal = [0, 1].map((k) => bg(pTemporal, seq([
-      { buffer: uniformBuf }, g[1].v, g[2].v, g[4].v, depth[1 - k].v, depth[k].v,
-      hist[k][0].v, gi.v, shadow.v, reflFilt.v, hist[1 - k][0].v, hist[1 - k][1].v,
-    ])));
-    const denoiseH = [0, 1].map((k) => bg(pDenoiseH, seq([
-      g[4].v, depth[1 - k].v, hist[1 - k][0].v, hist[1 - k][1].v, { buffer: uniformBuf }, hist[k][0].v, hist[k][1].v,
-    ])));
-    const compV = [0, 1].map((k) => bg(pCompV, seq([
-      g[0].v, g[4].v, g[2].v, g[3].v, depth[1 - k].v, hist[k][0].v, hist[k][1].v, { buffer: uniformBuf }, hdr.v,
-    ])));
-    const compQ1 = [0, 1].map((k) => bg(pCompQ1, seq([
-      g[0].v, g[1].v, g[2].v, g[3].v, g[4].v, depth[1 - k].v, shadow.v, reflFilt.v, { buffer: uniformBuf }, hdr.v,
-    ])));
-    const compFast = bg(pCompFast, seq([g[0].v, g[1].v, g[2].v, g[3].v, hdr.v]));
+    const shadeBG = [
+      device.createBindGroup({
+        layout: bglShade,
+        entries: [
+          { binding: 0, resource: gHit0.v },
+          { binding: 1, resource: gHit1.v },
+          { binding: 2, resource: depth[0].v },
+        ],
+      }),
+      null,
+    ];
+    const secBG = [
+      device.createBindGroup({
+        layout: bglSec,
+        entries: [
+          { binding: 0, resource: depth[0].v },
+          { binding: 1, resource: g[4].v },
+          { binding: 2, resource: g[2].v },
+        ],
+      }),
+      null,
+    ];
+    const reflBlurH = [mkBG(pReflBlurH, seq([refl.v, g[4].v, depth[0].v, { buffer: uniformBuf }, reflTmp.v])), null];
+    const reflBlurV = [mkBG(pReflBlurV, seq([reflTmp.v, g[4].v, depth[0].v, { buffer: uniformBuf }, reflFilt.v])), null];
+    const compQ1 = [mkBG(pCompQ1, seq([g[0].v, g[1].v, g[2].v, g[3].v, g[4].v, depth[0].v, shadow.v, reflFilt.v, { buffer: uniformBuf }, hdr.v])), null];
+    const compFast = mkBG(pCompFast, seq([g[0].v, g[1].v, g[2].v, g[3].v, hdr.v]));
 
-    const downBG = down.map((t, i) => bg(i === 0 ? pDownK : pDown, seq([i === 0 ? hdr.v : down[i - 1].v, sampler, t.v])));
-    const upBG = up.map((t, i) => bg(pUp, seq([i === up.length - 1 ? down[i + 1].v : up[i + 1].v, down[i].v, sampler, t.v])));
-    const finalBG = bg(pFinal, seq([{ buffer: uniformBuf }, hdr.v, up[0].v, sampler, { buffer: postBuf }]));
+    const downBG = down.map((t, i) => mkBG(i === 0 ? pDownK : pDown, seq([i === 0 ? hdr.v : down[i - 1].v, sampler, t.v])));
+    const upBG = up.map((t, i) => mkBG(pUp, seq([i === up.length - 1 ? down[i + 1].v : up[i + 1].v, down[i].v, sampler, t.v])));
+    const finalBG = mkBG(pFinal, seq([{ buffer: uniformBuf }, hdr.v, up[0].v, sampler, { buffer: postBuf }]));
 
     // Pre-allocated render pass descriptors (zero per-frame colorAttachments allocations)
-    const prepassDesc = { colorAttachments: [mkAtt(prepass.v)] };
     const geomAtt = [mkAtt(gHit0.v, CLEAR_HIT0), mkAtt(gHit1.v, CLEAR_INVALID)];
-    const geomDescStore = [0, 1].map((k) => ({
-      colorAttachments: geomAtt,
-      depthStencilAttachment: { view: depth[1 - k].v, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1.0 },
-    }));
-    const geomDescDiscard = [0, 1].map((k) => ({
-      colorAttachments: geomAtt,
-      depthStencilAttachment: { view: depth[1 - k].v, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 1.0 },
-    }));
+    const geomDescStore = [
+      {
+        colorAttachments: geomAtt,
+        depthStencilAttachment: { view: depth[0].v, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1.0 },
+      },
+      null,
+    ];
     const shadeDesc = { colorAttachments: g.map((t) => mkAtt(t.v)) };
     const shadowDesc = { colorAttachments: [mkAtt(shadow.v, CLEAR_INVALID)] };
     const reflDesc = { colorAttachments: [mkAtt(refl.v, CLEAR_INVALID)] };
-    const giDesc = { colorAttachments: [mkAtt(gi.v, CLEAR_INVALID)] };
 
     T = {
-      w, h, hw, hh, nBloom, all, prepass, gHit0, gHit1, g, depth, hist, hdr, shadow, refl, reflTmp, reflFilt, gi,
+      w, h, hw, hh, qw, qh, nBloom, all, prepass: null, prepassDesc: null,
+      gHit0, gHit1, g, depth, hist: null, hdr, shadow, refl, reflTmp, reflFilt, gi: null,
       geomBG, shadeBG, secBG, down, up,
-      reflBlurH, reflBlurV, temporal, denoiseH, compV, compQ1, compFast, downBG, upBG, finalBG,
-      prepassDesc, geomDescStore, geomDescDiscard, shadeDesc, shadowDesc, reflDesc, giDesc,
-      cur: 0,
+      reflBlurH, reflBlurV, temporal: null, denoiseH: null, compV: null, compQ1, compFast, downBG, upBG, finalBG,
+      geomAtt, geomDescStore, shadeDesc, shadowDesc, reflDesc, giDesc: null,
+      q2Ready: false, cur: 0,
     };
     state.reset = true;
   }
@@ -888,6 +1044,18 @@ export async function createRenderer(canvas) {
       ? Math.max(16, Math.min(maxDim & ~7, rawH & ~7))
       : Math.max(16, Math.min(maxDim, rawH));
     ensureTargets(W, H);
+
+    // Lazily compile & allocate Q2 resources only when quality === 2
+    let useQ2 = false;
+    if (state.quality === 2) {
+      if (!q2PipelinesReady) ensureQ2Pipelines();
+      if (q2PipelinesReady) {
+        if (!T.q2Ready) ensureQ2Targets();
+        useQ2 = T.q2Ready;
+      }
+    }
+    if (!useQ2) T.cur = 0;
+
     ext.set(uniforms.subarray(0, UNIFORM_VEC4S * 4));
     ext[24] = W; ext[25] = H;
     const hasActors = ext[54] > 0.5 && state.actorCount > 0;
@@ -897,9 +1065,10 @@ export async function createRenderer(canvas) {
     const P0 = UNIFORM_VEC4S * 4, F0 = P0 + 16, DL0 = F0 + 4, CR0 = DL0 + 4;
     const SM0 = CR0 + 4, SC0 = SM0 + 4, PS0 = SC0 + 16, AC0 = PS0 + 16, AB0 = AC0 + 4;
     const JM0 = AB0 + 4, JI0 = JM0 + 4, FM0 = JI0 + 4, FI0 = FM0 + 4;
+    const effQuality = (state.quality === 2 && !useQ2) ? 1 : state.quality;
     ext.set(state.hasPrev ? state.prev : uniforms.subarray(0, 16), P0);
     ext[F0] = state.frame;
-    ext[F0 + 1] = state.quality;
+    ext[F0 + 1] = effQuality;
     ext[F0 + 2] = hasDlights ? state.dlightCount : 0;
     ext[F0 + 3] = state.reset ? 1 : 0;
     if (hasDlights) ext.set(dlGridMeta, DL0);
@@ -933,8 +1102,14 @@ export async function createRenderer(canvas) {
       extU32[AB0 + 2] = 0;
       extU32[AB0 + 3] = 0;
     }
-    const runPrepass = state.prepass;
+
+    // Skip quarter-res prepass on Descent isometric levels (ext[28] < 0) and lazily compile pPrepass for City
+    const wantPrepass = state.prepass && ext[28] >= 0;
+    if (wantPrepass && !pPrepass) ensurePrepassPipeline();
+    const runPrepass = wantPrepass && !!pPrepass;
+    if (runPrepass) ensurePrepassTarget();
     ext[SM0 + 3] = runPrepass ? 1 : 0;
+
     ext.set(state.splitCams, SC0);
     ext.set(state.hasPrevSplit ? state.prevSplit : state.splitCams, PS0);
     ext.set(jumpMinMeta, JM0);
@@ -963,32 +1138,33 @@ export async function createRenderer(canvas) {
     const enc = device.createCommandEncoder();
     const k = T.cur;
     if (runPrepass) pass(enc, T.prepassDesc, pPrepass, bindGroup);
-    if (shellPassHook) {
+    // Skip shell prepass completely when dynamic craters exist (ext[80] > 0.5)
+    if (shellPassHook && !(ext[80] > 0.5)) {
       const sv = shellPassHook(enc, T.w, T.h, uniformBuf, state.splitCount);
       if ((sv || null) !== shellViewOverride) setShellTexture(sv || null);
     }
     secPass(enc, T.geomDescStore[k], pGeom, T.geomBG);
     secPass(enc, T.shadeDesc, pShade, T.shadeBG[k]);
-    if (state.quality >= 1) {
+    if (effQuality >= 1) {
       secPass(enc, T.shadowDesc, pShadow, T.secBG[k]);
       if (ext[23] > 0.5) secPass(enc, T.reflDesc, pRefl, T.secBG[k]);
     }
-    if (state.quality === 2) {
+    if (useQ2) {
       secPass(enc, T.giDesc, pGI, T.secBG[k]);
     }
 
     const gx = (T.w + 7) >> 3, gy = (T.h + 7) >> 3;
     const cp = enc.beginComputePass();
-    if (state.quality >= 1 && ext[23] > 0.5) {
+    if (effQuality >= 1 && ext[23] > 0.5) {
       cp.setPipeline(pReflBlurH); cp.setBindGroup(0, T.reflBlurH[k]); cp.dispatchWorkgroups((T.hw + 15) >> 4, (T.hh + 7) >> 3);
       cp.setPipeline(pReflBlurV); cp.setBindGroup(0, T.reflBlurV[k]); cp.dispatchWorkgroups((T.hw + 7) >> 3, (T.hh + 15) >> 4);
     }
-    if (state.quality === 2) {
+    if (useQ2) {
       cp.setPipeline(pTemporal); cp.setBindGroup(0, T.temporal[k]); cp.dispatchWorkgroups(gx, gy);
       cp.setPipeline(pDenoiseH); cp.setBindGroup(0, T.denoiseH[k]); cp.dispatchWorkgroups(gx, gy);
       cp.setPipeline(pCompV); cp.setBindGroup(0, T.compV[k]); cp.dispatchWorkgroups(gx, gy);
       T.cur = 1 - k;
-    } else if (state.quality === 1 || state.quality === 3) {
+    } else if (effQuality === 1 || effQuality === 3) {
       cp.setPipeline(pCompQ1); cp.setBindGroup(0, T.compQ1[k]); cp.dispatchWorkgroups(gx, gy);
     } else {
       cp.setPipeline(pCompFast); cp.setBindGroup(0, T.compFast); cp.dispatchWorkgroups(gx, gy);
@@ -1013,45 +1189,56 @@ export async function createRenderer(canvas) {
     finalAtt.view = context.getCurrentTexture().createView();
     pass(enc, finalDesc, pFinal, T.finalBG);
 
-    // Optional live Rearview Mirror mini-raymarch (256x80, ~0.25ms, only active when cruising!)
+    // Optional live Rearview Mirror mini-raymarch (256x80, throttled to 30 Hz, maxSteps <= 64, volBeams = 0)
     const doMirror = !!(mirrorCam && bindGroupMirror);
     if (doMirror) {
       ensureMirrorTargets();
-      extM.set(ext);
-      extM[0] = mirrorCam.pos[0]; extM[1] = mirrorCam.pos[1]; extM[2] = mirrorCam.pos[2];
-      extM[4] = mirrorCam.fwd[0]; extM[5] = mirrorCam.fwd[1]; extM[6] = mirrorCam.fwd[2];
-      extM[7] = Math.tan(((mirrorCam.fov || 46) * Math.PI) / 360);
-      extM[8] = mirrorCam.right[0]; extM[9] = mirrorCam.right[1]; extM[10] = mirrorCam.right[2];
-      extM[11] = MIRROR_W / MIRROR_H;
-      extM[12] = mirrorCam.up[0]; extM[13] = mirrorCam.up[1]; extM[14] = mirrorCam.up[2];
-      extM[24] = MIRROR_W; extM[25] = MIRROR_H;
-      extM[41] = Math.min(ext[41], 128); // fast march cap for crisp rear street & skyline
-      extM[43] = 0; // no debug heatmap in mirror
-      extM[F0 + 1] = 0; // fast quality shading
-      extM[SM0] = 0; // single viewport
-      extM[SM0 + 3] = 0; // no prepass
-      extM[SC0] = mirrorCam.pos[0]; extM[SC0 + 1] = mirrorCam.pos[1]; extM[SC0 + 2] = mirrorCam.pos[2];
-      device.queue.writeBuffer(uniformBufMirror, 0, extM);
+      const updateMirror = !mirrorHasRendered || ((mirrorFrameCounter & 1) === 0);
+      mirrorFrameCounter++;
+      if (updateMirror) {
+        extM.set(ext);
+        extM[0] = mirrorCam.pos[0]; extM[1] = mirrorCam.pos[1]; extM[2] = mirrorCam.pos[2];
+        extM[4] = mirrorCam.fwd[0]; extM[5] = mirrorCam.fwd[1]; extM[6] = mirrorCam.fwd[2];
+        extM[7] = Math.tan(((mirrorCam.fov || 46) * Math.PI) / 360);
+        extM[8] = mirrorCam.right[0]; extM[9] = mirrorCam.right[1]; extM[10] = mirrorCam.right[2];
+        extM[11] = MIRROR_W / MIRROR_H;
+        extM[12] = mirrorCam.up[0]; extM[13] = mirrorCam.up[1]; extM[14] = mirrorCam.up[2];
+        extM[24] = MIRROR_W; extM[25] = MIRROR_H;
+        extM[41] = Math.min(ext[41], 64); // fast march cap <= 64 for 30 Hz rearview
+        extM[43] = 0; // no debug heatmap in mirror
+        extM[F0 + 1] = 0; // fast quality shading
+        extM[SM0] = 0; // single viewport
+        extM[SM0 + 3] = 0; // no prepass
+        extM[SC0] = mirrorCam.pos[0]; extM[SC0 + 1] = mirrorCam.pos[1]; extM[SC0 + 2] = mirrorCam.pos[2];
+        device.queue.writeBuffer(uniformBufMirror, 0, extM);
 
-      const mg = enc.beginRenderPass(M.geomDesc);
-      mg.setPipeline(pGeom);
-      mg.setBindGroup(0, bindGroupMirror);
-      mg.setBindGroup(1, M.geomBG);
-      mg.draw(3);
-      mg.end();
+        // Zero volumetric beam count in GPU dynBuf during mirror shade pass, restore on next frame flush
+        if (prevVBeamN > 0) {
+          enc.clearBuffer(actorBuf, VBEAM_OFF, 16);
+          markDyn(9, VBEAM_OFF, VBEAM_OFF + 16);
+        }
 
-      const ms = enc.beginRenderPass(M.shadeDesc);
-      ms.setPipeline(pShade);
-      ms.setBindGroup(0, bindGroupMirror);
-      ms.setBindGroup(1, M.shadeBG);
-      ms.draw(3);
-      ms.end();
+        const mg = enc.beginRenderPass(M.geomDesc);
+        mg.setPipeline(pGeom);
+        mg.setBindGroup(0, bindGroupMirror);
+        mg.setBindGroup(1, M.geomBG);
+        mg.draw(3);
+        mg.end();
 
-      const mc = enc.beginComputePass();
-      mc.setPipeline(pCompFast);
-      mc.setBindGroup(0, M.compFastBG);
-      mc.dispatchWorkgroups((MIRROR_W + 7) >> 3, (MIRROR_H + 7) >> 3);
-      mc.end();
+        const ms = enc.beginRenderPass(M.shadeDesc);
+        ms.setPipeline(pShade);
+        ms.setBindGroup(0, bindGroupMirror);
+        ms.setBindGroup(1, M.shadeBG);
+        ms.draw(3);
+        ms.end();
+
+        const mc = enc.beginComputePass();
+        mc.setPipeline(pCompFast);
+        mc.setBindGroup(0, M.compFastBG);
+        mc.dispatchWorkgroups((MIRROR_W + 7) >> 3, (MIRROR_H + 7) >> 3);
+        mc.end();
+        mirrorHasRendered = true;
+      }
     }
 
     if (postOverlayHook) {
@@ -1066,23 +1253,31 @@ export async function createRenderer(canvas) {
       });
     }
 
-    const doPick = pick && !pickBusy;
-    if (doPick) {
-      const pp = enc.beginRenderPass(pickDesc);
-      pp.setPipeline(pickPipeline);
-      pp.setBindGroup(0, bindGroup);
-      pp.draw(3);
-      pp.end();
-      enc.copyTextureToBuffer({ texture: pickTex }, { buffer: pickBuf, bytesPerRow: 256 }, [1, 1]);
+    const activePick = pick || deferredPick;
+    let ranPick = null;
+    if (activePick && !pickBusy) {
+      if (!pickPipeline) {
+        deferredPick = activePick;
+        ensurePickPipeline();
+      } else {
+        deferredPick = null;
+        ranPick = activePick;
+        const pp = enc.beginRenderPass(pickDesc);
+        pp.setPipeline(pickPipeline);
+        pp.setBindGroup(0, bindGroup);
+        pp.draw(3);
+        pp.end();
+        enc.copyTextureToBuffer({ texture: pickTex }, { buffer: pickBuf, bytesPerRow: 256 }, [1, 1]);
+      }
     }
     device.queue.submit([enc.finish()]);
-    if (doPick) {
+    if (ranPick) {
       pickBusy = true;
       pickBuf.mapAsync(GPUMapMode.READ).then(() => {
         const v = Array.from(new Float32Array(pickBuf.getMappedRange(0, 16)));
         pickBuf.unmap();
         pickBusy = false;
-        pick.onResult(v, pick.meta);
+        ranPick.onResult(v, ranPick.meta);
       }, () => { pickBusy = false; });
     }
   }
@@ -1091,19 +1286,31 @@ export async function createRenderer(canvas) {
     device, format, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
     setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, setFogOfWar, setVolBeams,
     setJumpMap, setFogVolume, setShellTexture, setShellPass, setPostOverlay, setMirrorCamera, getSceneBuffers: () => buffers, render,
-    setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
+    setQuality: (q) => {
+      state.quality = Math.max(0, Math.min(3, q | 0));
+      state.reset = true;
+      if (state.quality === 2 && !q2PipelinesReady) ensureQ2Pipelines();
+    },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
     setPrepass: (on) => { state.prepass = !!on; },
     setJumpMapEnabled: (on) => {
       state.useJumpMap = !!on;
-      if (state.useJumpMap && lastJumpBaked) setJumpMap(lastJumpBaked.view, lastJumpBaked.min, lastJumpBaked.inv);
-      else setJumpMap(null, null, null);
+      if (state.useJumpMap) {
+        if (lastJumpBaked) setJumpMap(lastJumpBaked.view, lastJumpBaked.min, lastJumpBaked.inv);
+        else if (pendingBakeGrid) scheduleSceneBake(pendingBakeGrid, true);
+      } else {
+        setJumpMap(null, null, null);
+      }
     },
     setFogVolumeEnabled: (on) => {
       state.useFogVol = !!on;
-      if (state.useFogVol && lastFogBaked) setFogVolume(lastFogBaked.view, lastFogBaked.min, lastFogBaked.inv);
-      else setFogVolume(null, null, null);
+      if (state.useFogVol) {
+        if (lastFogBaked) setFogVolume(lastFogBaked.view, lastFogBaked.min, lastFogBaked.inv);
+        else if (pendingBakeGrid) scheduleSceneBake(pendingBakeGrid, true);
+      } else {
+        setFogVolume(null, null, null);
+      }
     },
     setVolBeamsEnabled: (on) => {
       state.useVolBeams = !!on;

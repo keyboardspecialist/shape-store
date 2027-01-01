@@ -362,9 +362,12 @@ export function buildGrid(prims, lights, cellSize) {
   }
 
   const lightF = new Float32Array(Math.max(1, lights.length) * LIGHT_FLOATS);
-  lights.forEach((l, i) => {
-    lightF.set([l.p[0], l.p[1], l.p[2], l.r, l.color[0], l.color[1], l.color[2], l.i], i * LIGHT_FLOATS);
-  });
+  for (let i = 0; i < lights.length; i++) {
+    const l = lights[i];
+    const o = i * LIGHT_FLOATS;
+    lightF[o] = l.p[0]; lightF[o + 1] = l.p[1]; lightF[o + 2] = l.p[2]; lightF[o + 3] = l.r;
+    lightF[o + 4] = l.color[0]; lightF[o + 5] = l.color[1]; lightF[o + 6] = l.color[2]; lightF[o + 7] = l.i;
+  }
 
   return {
     primF, matF, lightF, cells, primIdx, lightIdx, cellMaxY, prims,

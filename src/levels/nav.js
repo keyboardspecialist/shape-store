@@ -5,6 +5,15 @@
 import { VOID } from './layout.js';
 import { LV } from './rules.js';
 
+// Precomputed 8-point unit circle rim offsets (zero-alloc fits() checks)
+const RIM_X = new Float64Array(8);
+const RIM_Z = new Float64Array(8);
+for (let k = 0; k < 8; k++) {
+  const a = (k / 8) * Math.PI * 2;
+  RIM_X[k] = Math.cos(a);
+  RIM_Z[k] = Math.sin(a);
+}
+
 export class NavGrid {
   constructor(ox, oz, w, h, cell, floorY) {
     Object.assign(this, { ox, oz, w, h, cell, floorY });
@@ -14,13 +23,20 @@ export class NavGrid {
   toCell(px, pz) { return [Math.floor((px - this.ox) / this.cell), Math.floor((pz - this.oz) / this.cell)]; }
   center(cx, cz) { return [this.ox + (cx + 0.5) * this.cell, this.oz + (cz + 0.5) * this.cell]; }
   ok(cx, cz) { return cx >= 0 && cz >= 0 && cx < this.w && cz < this.h && this.walk[cz * this.w + cx] === 1; }
-  walkableAt(px, pz) { const [x, z] = this.toCell(px, pz); return this.ok(x, z); }
-  // a circle of radius r fits here (sampled at its rim)
+  walkableAt(px, pz) {
+    const cx = Math.floor((px - this.ox) / this.cell);
+    const cz = Math.floor((pz - this.oz) / this.cell);
+    return cx >= 0 && cz >= 0 && cx < this.w && cz < this.h && this.walk[cz * this.w + cx] === 1;
+  }
+  // a circle of radius r fits here (sampled at its rim, zero allocations)
   fits(px, pz, r) {
-    if (!this.walkableAt(px, pz)) return false;
+    const ox = this.ox, oz = this.oz, cell = this.cell, w = this.w, h = this.h, walk = this.walk;
+    let cx = Math.floor((px - ox) / cell), cz = Math.floor((pz - oz) / cell);
+    if (cx < 0 || cz < 0 || cx >= w || cz >= h || walk[cz * w + cx] !== 1) return false;
     for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2;
-      if (!this.walkableAt(px + Math.cos(a) * r, pz + Math.sin(a) * r)) return false;
+      cx = Math.floor((px + RIM_X[k] * r - ox) / cell);
+      cz = Math.floor((pz + RIM_Z[k] * r - oz) / cell);
+      if (cx < 0 || cz < 0 || cx >= w || cz >= h || walk[cz * w + cx] !== 1) return false;
     }
     return true;
   }
@@ -120,12 +136,16 @@ export class NavGrid {
     out.shift();
     return out;
   }
+  // move by (dx, dz) with sliding along blocked axes (zero-alloc into out)
+  stepInto(out, px, pz, dx, dz, r) {
+    if (this.fits(px + dx, pz + dz, r)) { out[0] = px + dx; out[1] = pz + dz; return out; }
+    if (this.fits(px + dx, pz, r)) { out[0] = px + dx; out[1] = pz; return out; }
+    if (this.fits(px, pz + dz, r)) { out[0] = px; out[1] = pz + dz; return out; }
+    out[0] = px; out[1] = pz; return out;
+  }
   // move by (dx, dz) with sliding along blocked axes
   step(px, pz, dx, dz, r) {
-    if (this.fits(px + dx, pz + dz, r)) return [px + dx, pz + dz];
-    if (this.fits(px + dx, pz, r)) return [px + dx, pz];
-    if (this.fits(px, pz + dz, r)) return [px, pz + dz];
-    return [px, pz];
+    return this.stepInto([0, 0], px, pz, dx, dz, r);
   }
 }
 
