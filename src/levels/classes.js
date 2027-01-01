@@ -3,7 +3,7 @@
 // Four distinct classes:
 //   - Ronin      (Street samurai — sole dash class, high-mobility melee burst & parry)
 //   - Netrunner  (Combat hacker — true caster: AoE, DoTs, CC, debuffs & King of LAN buffs)
-//   - Gunslinger (Corporate solo — ranged burst, ordnance, turrets & tactical marks)
+//   - Gunslinger (Mercenary gunfighter — ranged burst, ordnance, turrets & tactical marks)
 //   - NetSec     (Network security — support/healer: virus scans, quarantine, shields & cleanse)
 //
 // Every hero has 4 active skill slots:
@@ -35,7 +35,7 @@ export const CLASSES = {
     skills: { pulse: 'circuit', nova: 'crash', dash: 'lockdown', lan: 'overclocklan' },
   },
   gunslinger: {
-    id: 'gunslinger', name: 'Gunslinger', title: 'Corporate solo', color: '#ffd02a', look: 2,
+    id: 'gunslinger', name: 'Gunslinger', title: 'Mercenary gunfighter', color: '#ffd02a', look: 2,
     blurb: 'Ex-security contractor armed with heavy iron, explosives, and target painters. Controls lanes with turrets, marks, and raw firepower.',
     base: { crit: 5, move: 5, gunDmg: 8, dodge: 3 },
     start: { weapon: 'Heavy pistol', body: 'Ceramic vest', arms: 'Grip gloves' },

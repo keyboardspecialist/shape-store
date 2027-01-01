@@ -648,9 +648,9 @@ fn buildPlayerRig(D: PlayerData) -> PRig {
   // Unpack CPU-evaluated non-linear motion & attack curves (ZERO pow/exp, minimal trig on GPU!)
   let mBits = u32(max(D.p2.w, 0.0) + 0.5);
   let hasMeta = D.p2.w > 1.5;
-  let fwdLean = select(sp * 0.22, ((f32(mBits & 255u) / 255.0) * 2.0 - 1.0) * 0.48, hasMeta);
-  let sideBank = select(0.0, ((f32((mBits >> 8u) & 255u) / 255.0) * 2.0 - 1.0) * 0.28, hasMeta);
-  let atkTwist = select(0.0, ((f32((mBits >> 16u) & 255u) / 255.0) * 2.0 - 1.0) * 0.62, hasMeta);
+  let fwdLean = select(sp * 0.34, ((f32(mBits & 255u) / 255.0) * 2.0 - 1.0) * 0.68, hasMeta);
+  let sideBank = select(0.0, ((f32((mBits >> 8u) & 255u) / 255.0) * 2.0 - 1.0) * 0.38, hasMeta);
+  let atkTwist = select(0.0, ((f32((mBits >> 16u) & 255u) / 255.0) * 2.0 - 1.0) * 0.85, hasMeta);
 
   let sBits = u32(max(D.g2.z, 0.0) + 0.5);
   let hasSwing = D.g2.z > 1.5;
@@ -658,81 +658,114 @@ fn buildPlayerRig(D: PlayerData) -> PRig {
   let swPitch = select(-0.2, ((f32((sBits >> 8u) & 255u) / 255.0) - 0.5) * 2.8, hasSwing);
   let swWgt = select(clamp(D.g2.z, 0.0, 1.0), f32((sBits >> 16u) & 15u) / 15.0, hasSwing);
   let swMode = select(0u, (sBits >> 20u) & 3u, hasSwing);
+  let isDashPose = swMode == 3u && swPitch < -0.85 && swWgt > 0.05;
+  let dashW = select(0.0, swWgt, isDashPose);
 
   var r: PRig;
   r.cls = cls;
   r.swingWgt = swWgt;
-  let clsBulk = select(select(select(0.96, 0.87, cls == 1), 1.02, cls == 2), 1.08, cls == 3);
-  r.bulk = clsBulk * select(select(1.0, 0.95, gb == 5), 1.08, gb == 4);
+  let clsBulk = select(select(select(1.00, 0.90, cls == 1), 1.05, cls == 2), 1.10, cls == 3);
+  r.bulk = clsBulk * select(select(1.0, 0.96, gb == 5), 1.07, gb == 4);
   let b = r.bulk;
 
-  // Natural asymmetric gait bounce, hip sway & counter-rotating torso twist (ONLY 1 sin + 1 cos!)
+  // Natural asymmetric gait bounce, hip sway, idle breathing & expressive class-specific bladed combat stances!
   let sPh = sin(ph);
   let cPh = cos(ph);
-  let idleW = clamp(1.0 - sp * 3.0, 0.0, 1.0);
-  let bounce = (-0.045 * (2.0 * cPh * cPh - 1.0) + 0.024 * sPh * cPh) * sp;
-  let hipSway = sPh * 0.030 * sp;
-  let torsoYaw = clamp(-sPh * 0.22 * sp + atkTwist, -0.78, 0.78);
-  let cT = 1.0 - 0.48 * torsoYaw * torsoYaw;
+  let idleW = clamp(1.0 - sp * 2.6, 0.0, 1.0) * (1.0 - dashW);
+  let breath = sin(time() * 2.3 + f32(cls) * 1.4) * 0.016 * idleW;
+  let bounce = (-0.058 * (2.0 * cPh * cPh - 1.0) + 0.028 * sPh * cPh) * sp;
+  let hipSway = sPh * 0.036 * sp + select(-0.018, 0.024, cls == 1) * idleW;
+  let idleYaw = select(select(select(-0.24, 0.18, cls == 1), -0.20, cls == 2), -0.15, cls == 3) * idleW;
+  let torsoYaw = clamp(-sPh * 0.28 * sp + idleYaw + atkTwist, -0.92, 0.92);
+  let cT = 1.0 - 0.45 * torsoYaw * torsoYaw;
 
   r.torsoYaw = torsoYaw;
   r.sideBank = sideBank;
 
-  // Articulated spine (pelvis -> leaning chest -> gaze-stabilized head)
-  let pelv = vec3f(hipSway, 0.94 + bounce, 0.0);
-  r.chest = pelv + vec3f(-sideBank * 0.24, 0.35, fwdLean * 0.32 + 0.015);
-  r.head = r.chest + vec3f(-sideBank * 0.14, 0.335, fwdLean * 0.18 + 0.015);
+  // Articulated spine (pelvis -> forward-leaning athletic chest -> gaze-stabilized head)
+  let leanDrop = abs(fwdLean) * 0.09 + idleW * 0.035;
+  let pelv = vec3f(hipSway, 0.92 + bounce - leanDrop * 0.35 + breath * 0.35, 0.0);
+  r.chest = pelv + vec3f(-sideBank * 0.30, 0.35 - leanDrop * 0.55 + breath, fwdLean * 0.44 + 0.03);
+  r.head = r.chest + vec3f(-sideBank * 0.16, 0.345 - abs(fwdLean) * 0.04, fwdLean * 0.24 + 0.02);
 
-  // Shoulders rotate smoothly with counter-twisted torso
-  let ax = 0.215 * b;
-  r.sR = r.chest + vec3f( ax * cT, 0.10 - sideBank * 0.12, -ax * torsoYaw);
-  r.sL = r.chest + vec3f(-ax * cT, 0.10 + sideBank * 0.12,  ax * torsoYaw);
+  // Broad athletic shoulders rotating cleanly with torso twist
+  let ax = 0.232 * b;
+  r.sR = r.chest + vec3f( ax * cT, 0.105 - sideBank * 0.14, -ax * torsoYaw);
+  r.sL = r.chest + vec3f(-ax * cT, 0.105 + sideBank * 0.14,  ax * torsoYaw);
 
-  // Asymmetric human legs: flat stance plant + clean bent knee-lift during swing phase!
-  let lx = 0.102 * b;
-  r.hipL = pelv + vec3f(-lx, -0.02,  sPh * 0.02 * sp);
-  r.hipR = pelv + vec3f( lx, -0.02, -sPh * 0.02 * sp);
-  let zL = sPh * 0.38 * sp + 0.06 * idleW;
-  let zR = -sPh * 0.38 * sp - 0.06 * idleW;
+  // Wide athletic human stance (bent knees + staggered feet when idle, high knee drive on sprint, low lunge on dash!)
+  let lx = 0.114 * b;
+  r.hipL = pelv + vec3f(-lx, -0.02,  sPh * 0.028 * sp + 0.025 * idleW);
+  r.hipR = pelv + vec3f( lx, -0.02, -sPh * 0.028 * sp - 0.025 * idleW);
+  let atkLunge = clamp(fwdLean, 0.0, 0.8) * 0.22 * swWgt * (1.0 - dashW);
+  let zL0 = sPh * 0.48 * sp + (0.165 * idleW + atkLunge);
+  let zR0 = -sPh * 0.48 * sp + (-0.145 * idleW - atkLunge * 0.8);
+  let zL = mix(zL0,  0.34, dashW);
+  let zR = mix(zR0, -0.46, dashW);
   let cLift = cPh * 0.94 + sPh * 0.34;
   let lL0 = max(0.0, cLift); let lR0 = max(0.0, -cLift);
-  let liftL = lL0 * lL0 * 0.22 * sp;
-  let liftR = lR0 * lR0 * 0.22 * sp;
-  r.ftL = vec3f(-lx - 0.016 + hipSway * 0.25, 0.06 + liftL, zL);
-  r.ftR = vec3f( lx + 0.016 + hipSway * 0.25, 0.06 + liftR, zR);
-  r.knL = mix(r.hipL, r.ftL, 0.48) + vec3f(-0.014, 0.03 + liftL * 0.24, 0.085 + max(0.0, zL) * 0.34 + liftL * 0.65);
-  r.knR = mix(r.hipR, r.ftR, 0.48) + vec3f( 0.014, 0.03 + liftR * 0.24, 0.085 + max(0.0, zR) * 0.34 + liftR * 0.65);
+  let liftL = mix(lL0 * lL0 * 0.28 * sp, 0.04, dashW);
+  let liftR = mix(lR0 * lR0 * 0.28 * sp, 0.26, dashW);
+  r.ftL = vec3f(-lx - 0.036 * idleW - 0.018 + hipSway * 0.25, 0.065 + liftL, zL);
+  r.ftR = vec3f( lx + 0.042 * idleW + 0.018 + hipSway * 0.25, 0.065 + liftR, zR);
+  r.knL = mix(r.hipL, r.ftL, 0.47) + vec3f(-0.028, 0.035 + liftL * 0.26, 0.125 + max(0.0, zL) * 0.38 + liftL * 0.72 + dashW * 0.14);
+  r.knR = mix(r.hipR, r.ftR, 0.47) + vec3f( 0.028, 0.035 + liftR * 0.26, 0.125 + max(0.0, zR) * 0.38 + liftR * 0.72);
 
-  // Natural human arms + CPU-driven non-linear attack/cast/recoil poses!
-  let armPump = sPh * 0.34 * sp;
-  let armLift = abs(sPh) * 0.065 * sp;
-  var hL = r.sL + vec3f(-0.055, -0.43 + armLift, -armPump + 0.12 + sp * 0.07);
-  var hR = r.sR + vec3f( 0.050, -0.43 + armLift,  armPump + 0.13 + sp * 0.07);
-  var w = normalize(vec3f(0.07, -0.42, 0.90));
+  // Expressive class-specific idle weapon holds + athletic pumping sprint arms!
+  let armPump = sPh * 0.44 * sp;
+  let armUp = max(0.0, sPh) * 0.16 * sp;
+  let armUpL = max(0.0, -sPh) * 0.16 * sp;
+  var hLRun = r.sL + vec3f(-0.065, -0.34 + armUpL, -armPump + 0.16 + sp * 0.10);
+  var hRRun = r.sR + vec3f( 0.065, -0.34 + armUp,   armPump + 0.16 + sp * 0.10);
+  var hLIdle = r.chest + vec3f(-0.18 * b, -0.14 + breath * 1.4, 0.24);
+  var hRIdle = r.chest + vec3f( 0.22 * b, -0.17 + breath * 1.4, 0.28);
+  var w = normalize(vec3f(-0.28, -0.22, 0.93));
+  if (cls == 1) {
+    hLIdle = r.chest + vec3f(-0.26 * b, -0.12 + breath * 1.5, 0.22);
+    hRIdle = r.chest + vec3f( 0.16 * b, -0.04 + breath * 1.5, 0.32);
+    w = normalize(vec3f(-0.12, 0.18, 0.97));
+  } else if (cls == 2) {
+    hLIdle = r.chest + vec3f(-0.26 * b, -0.24 + breath * 1.2, 0.14);
+    hRIdle = r.chest + vec3f( 0.26 * b, -0.22 + breath * 1.2, 0.26);
+    w = normalize(vec3f(0.06, -0.26, 0.96));
+  } else if (cls == 3) {
+    hLIdle = r.chest + vec3f(-0.08 * b, -0.14 + breath * 1.2, 0.38);
+    hRIdle = r.chest + vec3f( 0.18 * b, -0.15 + breath * 1.2, 0.32);
+    w = normalize(vec3f(-0.34, -0.16, 0.92));
+  }
+  var hL = mix(hLRun, hLIdle, idleW);
+  var hR = mix(hRRun, hRIdle, idleW);
 
   if (swWgt > 0.01) {
-    let cp = cos(swPitch);
-    let dir = normalize(vec3f(sin(swAng) * cp, sin(swPitch), cos(swAng) * cp));
-    if (swMode == 2u) {
-      w = normalize(mix(w, dir, swWgt));
-      hR = mix(hR, r.chest + vec3f(ax * 0.56, 0.03 + swPitch * 0.24, 0.42 - max(0.0, swPitch) * 0.12), swWgt);
-      hL = mix(hL, hR + w * select(0.08, 0.20, wl >= 7) + vec3f(-0.06, -0.04, 0.0), swWgt * 0.88);
-    } else if (swMode == 3u) {
-      let push = swPitch * 0.85;
-      hR = mix(hR, r.chest + vec3f(ax * 0.52, 0.04 + push * 0.15, 0.34 + push * 0.32), swWgt);
-      hL = mix(hL, r.chest + vec3f(-ax * 0.48, 0.02 + push * 0.15, 0.30 + push * 0.30), swWgt * 0.88);
-      w = normalize(mix(w, dir, swWgt));
+    if (isDashPose) {
+      // Unmistakable low cyber-sprint ninja dash crouch: both arms & blade swept dramatically back!
+      hR = mix(hR, r.sR + vec3f( 0.14, -0.20, -0.46), dashW);
+      hL = mix(hL, r.sL + vec3f(-0.16, -0.18, -0.42), dashW);
+      w = normalize(mix(w, vec3f(0.18, -0.12, -0.97), dashW));
     } else {
-      hR = mix(hR, r.sR + dir * 0.52 + vec3f(0.0, 0.03, 0.05), swWgt);
-      w = normalize(mix(w, dir, swWgt));
-      let offTgt = select(r.sL + vec3f(-0.17, -0.25, -0.20 - swAng * 0.10), hR + vec3f(-0.06, -0.05, -0.06), swMode == 1u);
-      hL = mix(hL, offTgt, swWgt * 0.85);
+      let cp = cos(swPitch);
+      let dir = normalize(vec3f(sin(swAng) * cp, sin(swPitch), cos(swAng) * cp));
+      if (swMode == 2u) {
+        w = normalize(mix(w, dir, swWgt));
+        hR = mix(hR, r.chest + vec3f(ax * 0.50, 0.04 + swPitch * 0.28, 0.44 - max(0.0, swPitch) * 0.12), swWgt);
+        hL = mix(hL, hR + w * select(0.10, 0.24, wl >= 7) + vec3f(-0.06, -0.04, 0.0), swWgt * 0.90);
+      } else if (swMode == 3u) {
+        let push = swPitch * 0.92;
+        hR = mix(hR, r.chest + vec3f(ax * 0.48, 0.06 + push * 0.20, 0.38 + push * 0.36), swWgt);
+        hL = mix(hL, r.chest + vec3f(-ax * 0.46, 0.04 + push * 0.20, 0.36 + push * 0.34), swWgt * 0.90);
+        w = normalize(mix(w, dir, swWgt));
+      } else {
+        hR = mix(hR, r.sR + dir * 0.56 + vec3f(0.0, 0.04, 0.08), swWgt);
+        w = normalize(mix(w, dir, swWgt));
+        let offTgt = select(r.sL + vec3f(-0.22, -0.20, -0.26 - swAng * 0.14), hR + vec3f(-0.05, -0.04, -0.05), swMode == 1u);
+        hL = mix(hL, offTgt, swWgt * 0.88);
+      }
     }
   }
   r.hL = hL;
   r.hR = hR;
-  r.eL = mix(r.sL, r.hL, 0.48) + vec3f(-0.075, -0.03, -0.10);
-  r.eR = mix(r.sR, r.hR, 0.48) + vec3f( 0.075, -0.03, -0.10);
+  r.eL = mix(r.sL, r.hL, 0.48) + vec3f(-0.105, -0.04, -0.145);
+  r.eR = mix(r.sR, r.hR, 0.48) + vec3f( 0.105, -0.04, -0.145);
   r.w = w;
   r.side = normalize(cross(w, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
   return r;
@@ -745,7 +778,7 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
   let b = R.bulk;
 
   // Small-angle torso twist frame (zero trig!) + head frame
-  let sT = -R.torsoYaw; let cT = 1.0 - 0.48 * sT * sT;
+  let sT = -R.torsoYaw; let cT = 1.0 - 0.45 * sT * sT;
   let dt = q - R.chest;
   let tq = vec3f(dt.x * cT + dt.z * sT, dt.y, -dt.x * sT + dt.z * cT);
   let hq = q - R.head;
@@ -759,92 +792,94 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
     let cr = evalRigDist(q, u32(pi));
     r = vec2f(cr.x, select(0.0, 100.0 + cr.y, cr.y >= 0.0));
   } else {
-  // ---- 1) Organic Sculpted Human Torso, Fitted Streetwear Jacket & Belt (part 0 = streetwear, 10 = belt/boots) ----
-  let rib = sdTapSeg(tq, vec3f(-0.145 * b, 0.06, 0.0), vec3f(0.145 * b, 0.06, 0.0), 0.105 * b, 0.105 * b);
-  let waist = sdTapSeg(q, pelvPos + vec3f(0.0, 0.02, 0.0), R.chest + vec3f(0.0, 0.02, 0.0), 0.126 * b, 0.152 * b);
-  let collar = max(sdCyl(tq - vec3f(0.0, 0.175, -0.015), 0.122 * b, 0.048), -(sdCyl(tq - vec3f(0.0, 0.185, 0.025), 0.088 * b, 0.072)));
-  r = vec2f(min(smin(rib, waist, 0.048), collar), 0.0);
-  r = pmin(r, sdCyl(q - (pelvPos + vec3f(0.0, 0.05, 0.0)), 0.138 * b, 0.028), 10.0);
+  // ---- 1) Sculpted Athletic Human Torso (flat-front broad V-taper chest, trim waist, contoured hips & streetwear jacket!) ----
+  let rib = (length((tq - vec3f(0.0, 0.045, 0.0)) / vec3f(0.205 * b, 0.165, 0.106 * b)) - 1.0) * 0.106 * b;
+  let waist = sdTapSeg(q, pelvPos + vec3f(0.0, 0.02, 0.0), R.chest + vec3f(0.0, 0.02, 0.0), 0.118 * b, 0.138 * b);
+  let hips = sdTapSeg(q, R.hipL + vec3f(0.0, 0.04, 0.0), R.hipR + vec3f(0.0, 0.04, 0.0), 0.090 * b, 0.090 * b);
+  let collar = max(sdCyl(tq - vec3f(0.0, 0.175, -0.015), 0.122 * b, 0.046), -(sdCyl(tq - vec3f(0.0, 0.185, 0.025), 0.090 * b, 0.072)));
+  r = vec2f(min(smin(smin(rib, waist, 0.048), hips, 0.042), collar), 0.0);
+  r = pmin(r, sdCyl(q - (pelvPos + vec3f(0.0, 0.055, 0.0)), 0.132 * b, 0.028), 10.0);
 
-  // ---- 2) Organic Human Head, Sculpted Jaw, Subtle Nose Bridge & Neck (part 8 = human skin!) ----
-  let cran = (length((hq - vec3f(0.0, 0.036, -0.005)) / vec3f(0.102, 0.124, 0.114)) - 1.0) * 0.102;
-  let jaw = sdTapSeg(hq, vec3f(0.0, 0.006, 0.012), vec3f(0.0, -0.072, 0.038), 0.076, 0.045);
-  let nose = sdTapSeg(hq, vec3f(0.0, 0.016, 0.098), vec3f(0.0, -0.016, 0.118), 0.018, 0.016);
-  let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.060 * b, 0.048);
+  // ---- 2) Heroic Human Head, Sculpted Jaw, Nose Bridge & Neck (part 8 = human skin!) ----
+  let cran = (length((hq - vec3f(0.0, 0.038, -0.005)) / vec3f(0.106, 0.128, 0.118)) - 1.0) * 0.106;
+  let jaw = sdTapSeg(hq, vec3f(0.0, 0.006, 0.014), vec3f(0.0, -0.075, 0.040), 0.078, 0.046);
+  let nose = sdTapSeg(hq, vec3f(0.0, 0.016, 0.102), vec3f(0.0, -0.018, 0.122), 0.019, 0.016);
+  let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.064 * b, 0.050);
   r = pmin(r, min(smin(smin(cran, jaw, 0.034), nose, 0.016), neck), 8.0);
 
-  // ---- 3) Sculpted Human Hairstyles per Class (part 9 = hair, full back/crown coverage framing human face!) ----
+  // ---- 3) Expressive Cyberpunk Hairstyles per Class (part 9 = hair, bold isometric silhouette!) ----
   if (gh != 2 && gh != 5) {
-    var hairD = max((length((hq - vec3f(0.0, 0.056, -0.016)) / vec3f(0.112, 0.124, 0.122)) - 1.0) * 0.106, hq.z - (0.024 + hq.y * 0.58));
+    var hairD = max((length((hq - vec3f(0.0, 0.060, -0.016)) / vec3f(0.118, 0.128, 0.126)) - 1.0) * 0.110, hq.z - (0.026 + hq.y * 0.58));
     if (cls == 0) {
-      // Ronin: swept dark hair + flowing samurai topknot/ponytail
-      let sway = clamp(D.p2.z, 0.0, 1.0) * 0.14;
-      hairD = min(hairD, sdTapSeg(hq, vec3f(0.0, 0.115, -0.085), vec3f(0.0, 0.055 - sway * 0.45, -0.26 - sway), 0.044, 0.016));
+      // Ronin: thick swept dark hair + dynamic flowing samurai ponytail whipping with sprint & slash!
+      let sway = clamp(D.p2.z, 0.0, 1.0) * 0.22;
+      let whipX = -R.torsoYaw * 0.16 - R.sideBank * 0.14;
+      hairD = min(hairD, sdTapSeg(hq, vec3f(0.0, 0.122, -0.088), vec3f(whipX, 0.050 - sway * 0.35, -0.34 - sway), 0.050, 0.018));
     } else if (cls == 1) {
-      // Netrunner: sleek asymmetric cyber-bob framing cheeks + side-swept bangs
-      hairD = min(hairD, min(sdTapSeg(ahq, vec3f(0.094, 0.062, -0.008), vec3f(0.086, -0.060, 0.028), 0.038, 0.022),
-                             sdTapSeg(hq, vec3f(-0.070, 0.118, 0.050), vec3f(0.078, 0.070, 0.088), 0.036, 0.022)));
+      // Netrunner: lush asymmetric electric plum-violet cyber-bob framing cheeks & sweeping front bangs!
+      hairD = min(hairD, min(sdTapSeg(ahq, vec3f(0.104, 0.064, -0.008), vec3f(0.098, -0.078, 0.032), 0.046, 0.026),
+                             sdTapSeg(hq, vec3f(-0.078, 0.124, 0.052), vec3f(0.086, 0.072, 0.094), 0.042, 0.024)));
     } else if (cls == 2) {
-      // Gunslinger: windswept locks curling beneath the outlaw hat brim
-      hairD = min(hairD, sdTapSeg(ahq, vec3f(0.082, 0.028, -0.04), vec3f(0.072, -0.065, -0.075), 0.038, 0.024));
+      // Gunslinger: tousled locks curling beneath the dark leather outlaw hat brim
+      hairD = min(hairD, sdTapSeg(ahq, vec3f(0.090, 0.028, -0.04), vec3f(0.082, -0.075, -0.078), 0.044, 0.026));
     } else {
-      // NetSec: crisp cropped high-top fade
-      hairD = min(hairD, sdBox(hq - vec3f(0.0, 0.132, -0.005), vec3f(0.080, 0.034, 0.094), 0.030));
+      // NetSec: crisp athletic high-top fade
+      hairD = min(hairD, sdBox(hq - vec3f(0.0, 0.138, -0.005), vec3f(0.086, 0.038, 0.098), 0.032));
     }
     r = pmin(r, hairD, 9.0);
   }
 
-  // ---- 4) Articulated Tapered Human Legs + Sculpted Combat Boots ----
+  // ---- 4) Athletic Human Legs (sculpted thighs & calves) + Substantial Streetwear Combat Boots ----
   let legGear = gl == 1 || gl == 3;
-  let thR0 = select(0.082, select(0.090, 0.100, gl == 3), legGear) * b;
-  let thR1 = select(0.056, select(0.064, 0.074, gl == 3), legGear) * b;
-  let shR1 = select(0.040, select(0.048, 0.056, gl == 3), legGear) * b;
+  let thR0 = select(0.094, select(0.102, 0.110, gl == 3), legGear) * b;
+  let thR1 = select(0.068, select(0.074, 0.082, gl == 3), legGear) * b;
+  let shR1 = select(0.050, select(0.056, 0.062, gl == 3), legGear) * b;
   let legId = select(0.0, 4.0, legGear);
   r = pmin(r, min(min(sdTapSeg(q, R.hipL, R.knL, thR0, thR1), sdTapSeg(q, R.knL, R.ftL, thR1, shR1)),
                   min(sdTapSeg(q, R.hipR, R.knR, thR0, thR1), sdTapSeg(q, R.knR, R.ftR, thR1, shR1))), legId);
   let bootId = select(10.0, 4.0, gl == 3 || gl == 4);
-  r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, -0.015, -0.025), R.ftL + vec3f(0.0, -0.022, 0.115), 0.048, 0.040),
-                  sdTapSeg(q, R.ftR + vec3f(0.0, -0.015, -0.025), R.ftR + vec3f(0.0, -0.022, 0.115), 0.048, 0.040)), bootId);
+  r = pmin(r, min(sdTapSeg(q, R.ftL + vec3f(0.0, -0.012, -0.030), R.ftL + vec3f(0.0, -0.022, 0.125), 0.060, 0.050),
+                  sdTapSeg(q, R.ftR + vec3f(0.0, -0.012, -0.030), R.ftR + vec3f(0.0, -0.022, 0.125), 0.060, 0.050)), bootId);
 
-  // ---- 5) Articulated Tapered Human Arms + Hands ----
-  let ar0 = select(0.062, 0.072, ga == 4) * b;
-  let ar1 = select(0.046, 0.054, ga == 4) * b;
-  let ar2 = select(0.034, 0.042, ga == 4) * b;
+  // ---- 5) Muscular Tapered Human Arms (deltoid -> elbow -> forearm) + Hands ----
+  let ar0 = select(0.070, 0.080, ga == 4) * b;
+  let ar1 = select(0.052, 0.060, ga == 4) * b;
+  let ar2 = select(0.038, 0.046, ga == 4) * b;
   let armId = select(0.0, 3.0, ga == 4);
   r = pmin(r, min(min(sdTapSeg(q, R.sL, R.eL, ar0, ar1), sdTapSeg(q, R.eL, R.hL, ar1, ar2)),
                   min(sdTapSeg(q, R.sR, R.eR, ar0, ar1), sdTapSeg(q, R.eR, R.hR, ar1, ar2))), armId);
-  r = pmin(r, min(length(q - R.hL) - 0.044, length(q - R.hR) - 0.044), select(8.0, 3.0, ga >= 2));
+  r = pmin(r, min(length(q - R.hL) - 0.046, length(q - R.hR) - 0.046), select(8.0, 3.0, ga >= 2));
 
   // ---- 6) Distinct Per-Class Human Cyberpunk Kit (tailored curved coats wrapping hips, moves fluidly in torso/head space!) ----
   let coatDrop = clamp(-tq.y - 0.16, 0.0, 0.42);
-  let coatTrail = -coatDrop * (0.14 + clamp(D.p2.z, 0.0, 1.0) * 0.24);
-  let coatShiftX = -R.sideBank * coatDrop * 0.35;
-  let coatR = 0.132 * b + coatDrop * 0.16;
+  let coatTrail = -coatDrop * (0.14 + clamp(D.p2.z, 0.0, 1.0) * 0.28);
+  let coatShiftX = -R.sideBank * coatDrop * 0.42;
+  let coatR = 0.136 * b + coatDrop * 0.18;
   let coatShell = max(abs(length(vec2f(tq.x - coatShiftX, tq.z - coatTrail)) - coatR) - 0.011, tq.z - 0.015);
   if (cls == 0) {
     // Ronin: slim layered cyber-samurai shoulder guards, tailored haori hem & diagonal back scabbard
-    r = pmin(r, sdBox(atq - vec3f(0.245 * b, 0.125, -0.01), vec3f(0.072, 0.024, 0.088), 0.016), 7.0);
+    r = pmin(r, sdBox(atq - vec3f(0.255 * b, 0.125, -0.01), vec3f(0.072, 0.024, 0.088), 0.016), 7.0);
     r = pmin(r, max(coatShell, abs(tq.y + 0.34) - 0.15), 7.0);
-    r = pmin(r, sdSeg(tq, vec3f(-0.15, 0.23, -0.148), vec3f(0.17, -0.34, -0.158), 0.018), 7.0);
+    r = pmin(r, sdSeg(tq, vec3f(-0.15, 0.23, -0.152), vec3f(0.17, -0.34, -0.162), 0.018), 7.0);
   } else if (cls == 1) {
     // Netrunner: sleek popped tech-collar, delicate thin halo ring behind head & tailored curved tech-coat
     r = pmin(r, max(sdCyl(tq - vec3f(0.0, 0.215, -0.02), 0.155, 0.075), -(sdCyl(tq - vec3f(0.0, 0.215, 0.025), 0.124, 0.10))), 7.0);
-    r = pmin(r, length(vec2f(length(hq.xy - vec2f(0.0, 0.075)) - 0.20, hq.z + 0.135)) - 0.010, 7.0);
+    r = pmin(r, length(vec2f(length(hq.xy - vec2f(0.0, 0.078)) - 0.21, hq.z + 0.138)) - 0.010, 7.0);
     r = pmin(r, max(coatShell, abs(tq.y + 0.39) - 0.21), 7.0);
   } else if (cls == 2) {
     // Gunslinger: stylish dark leather wide-brim outlaw fedora (face clearly visible underneath!), poncho shoulder, twin holsters & curved duster
-    let hatQ = hq - vec3f(0.0, 0.132, 0.012);
-    r = pmin(r, sdCyl(hatQ, 0.228, 0.010), 7.0);
-    r = pmin(r, sdBox(hatQ - vec3f(0.0, 0.052, -0.004), vec3f(0.102, 0.048, 0.116), 0.028), 7.0);
-    r = pmin(r, sdBox(tq - vec3f(0.23 * b, 0.115, 0.0), vec3f(0.072, 0.040, 0.090), 0.022), 7.0);
-    r = pmin(r, sdBox(vec3f(abs(q.x - pelvPos.x) - 0.172 * b, q.y - (pelvPos.y - 0.06), q.z - pelvPos.z - 0.02), vec3f(0.036, 0.088, 0.052), 0.015), 10.0);
+    let hatQ = hq - vec3f(0.0, 0.136, 0.012);
+    r = pmin(r, sdCyl(hatQ, 0.236, 0.010), 7.0);
+    r = pmin(r, sdBox(hatQ - vec3f(0.0, 0.054, -0.004), vec3f(0.104, 0.050, 0.118), 0.028), 7.0);
+    r = pmin(r, sdBox(tq - vec3f(0.24 * b, 0.115, 0.0), vec3f(0.074, 0.040, 0.092), 0.022), 7.0);
+    r = pmin(r, sdBox(vec3f(abs(q.x - pelvPos.x) - 0.180 * b, q.y - (pelvPos.y - 0.06), q.z - pelvPos.z - 0.02), vec3f(0.038, 0.090, 0.054), 0.015), 10.0);
     r = pmin(r, max(coatShell, abs(tq.y + 0.40) - 0.22), 7.0);
   } else {
     // NetSec: sleek compact comms-pack, slender dual aerials & low-profile shoulder sensor pod
-    r = pmin(r, sdBox(tq - vec3f(0.0, -0.02, -0.175), vec3f(0.135, 0.165, 0.060), 0.024), 7.0);
-    r = pmin(r, sdSeg(atq, vec3f(0.095, 0.14, -0.185), vec3f(0.110, 0.48, -0.20), 0.010), 7.0);
+    r = pmin(r, sdBox(tq - vec3f(0.0, -0.02, -0.178), vec3f(0.135, 0.165, 0.060), 0.024), 7.0);
+    r = pmin(r, sdSeg(atq, vec3f(0.095, 0.14, -0.188), vec3f(0.110, 0.48, -0.20), 0.010), 7.0);
     r = pmin(r, length(atq - vec3f(0.110, 0.50, -0.20)) - 0.018, 7.0);
-    r = pmin(r, sdBox(tq - vec3f(-0.24 * b, 0.19, 0.01), vec3f(0.046, 0.044, 0.058), 0.018), 7.0);
+    r = pmin(r, sdBox(tq - vec3f(-0.25 * b, 0.19, 0.01), vec3f(0.046, 0.044, 0.058), 0.018), 7.0);
   }
 
   // ---- Equipped Gear Slots (Human-fitting cyberpunk accessories — procedural boxy loot head/body/offhand overrides disabled so human faces & jackets shine!) ----
@@ -854,43 +889,43 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
     if (gr.x < r.x) { r = vec2f(gr.x, select(1.0, 100.0 + gr.y, gr.y >= 0.0)); }
   } else if (gh == 1) {
     // Sleek curved wrap-around cyber shades (leaves nose, cheeks, chin & hair visible!)
-    r = pmin(r, sdTapSeg(hq, vec3f(-0.072, 0.024, 0.092), vec3f(0.072, 0.024, 0.092), 0.020, 0.020), 1.0);
+    r = pmin(r, sdTapSeg(hq, vec3f(-0.074, 0.024, 0.096), vec3f(0.074, 0.024, 0.096), 0.020, 0.020), 1.0);
   } else if (gh == 2) {
     // Sleek open-face ballistic half-helmet + ear comms (keeps human face & jaw visible!)
-    let cap = max((length((hq - vec3f(0.0, 0.062, -0.014)) / vec3f(0.116, 0.114, 0.124)) - 1.0) * 0.105, -(hq.y - 0.026 + hq.z * 0.38));
-    r = pmin(r, min(cap, length(ahq - vec3f(0.108, 0.012, -0.008)) - 0.024), 1.0);
+    let cap = max((length((hq - vec3f(0.0, 0.064, -0.014)) / vec3f(0.120, 0.118, 0.128)) - 1.0) * 0.108, -(hq.y - 0.026 + hq.z * 0.38));
+    r = pmin(r, min(cap, length(ahq - vec3f(0.112, 0.012, -0.008)) - 0.024), 1.0);
   } else if (gh == 3) {
     // Slim cyberpunk jaw rebreather mask (eyes, brow & hair stay human!)
-    r = pmin(r, sdTapSeg(hq, vec3f(0.0, -0.032, 0.088), vec3f(0.0, -0.064, 0.076), 0.044, 0.030), 1.0);
-    r = pmin(r, length(ahq - vec3f(0.056, -0.048, 0.074)) - 0.020, 1.0);
+    r = pmin(r, sdTapSeg(hq, vec3f(0.0, -0.032, 0.092), vec3f(0.0, -0.066, 0.080), 0.044, 0.030), 1.0);
+    r = pmin(r, length(ahq - vec3f(0.058, -0.048, 0.076)) - 0.020, 1.0);
   } else if (gh == 4) {
     // Thin neural crown ring above hair
-    r = pmin(r, length(vec2f(length(hq.xz) - 0.135, hq.y - 0.115)) - 0.011, 1.0);
+    r = pmin(r, length(vec2f(length(hq.xz) - 0.140, hq.y - 0.120)) - 0.011, 1.0);
   } else if (gh == 5) {
     // Open-face streetwear hood (human face visible inside hood!)
-    r = pmin(r, max((length((hq - vec3f(0.0, 0.044, -0.024)) / vec3f(0.128, 0.134, 0.134)) - 1.0) * 0.11, hq.z - 0.044), 1.0);
+    r = pmin(r, max((length((hq - vec3f(0.0, 0.046, -0.024)) / vec3f(0.132, 0.138, 0.138)) - 1.0) * 0.112, hq.z - 0.046), 1.0);
   }
   let gbSlot = 23u + u32(max(0, gb - 1));
   if (gb >= 1 && gb <= 5 && dynBuf[RIG_HDR_V4 + gbSlot * 2u].y > 0.5) {
     let gr = evalRigDist(tq + vec3f(0.0, 1.28, 0.01), gbSlot);
     if (gr.x < r.x) { r = vec2f(gr.x, select(2.0, 100.0 + gr.y, gr.y >= 0.0)); }
   } else if (gb == 1) {
-    // Fitted street chest-rig hugging human ribcage
-    r = pmin(r, sdTapSeg(tq, vec3f(-0.145 * b, 0.055, 0.012), vec3f(0.145 * b, 0.055, 0.012), 0.112 * b, 0.112 * b), 2.0);
+    // Fitted street chest-rig hugging human ribcage (smooth athletic contour!)
+    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.212 * b, 0.162, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
   } else if (gb == 2) {
     // Fitted jacket + tailored curved coat-tail (no boxy slab!)
-    r = pmin(r, sdTapSeg(tq, vec3f(-0.145 * b, 0.055, 0.010), vec3f(0.145 * b, 0.055, 0.010), 0.112 * b, 0.112 * b), 2.0);
+    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.006)) / vec3f(0.214 * b, 0.165, 0.114 * b)) - 1.0) * 0.110 * b, 2.0);
     r = pmin(r, max(coatShell, abs(tq.y + 0.37) - 0.18), 2.0);
   } else if (gb == 3) {
-    // Sleek athletic tactical chest vest
-    r = pmin(r, sdBox(tq - vec3f(0.0, 0.025, 0.018), vec3f(0.148 * b, 0.132, 0.115 * b), 0.044), 2.0);
+    // Sleek contoured tactical chest-plate hugging upper ribcage
+    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.210 * b, 0.158, 0.116 * b)) - 1.0) * 0.112 * b, 2.0);
   } else if (gb == 4) {
     // Armored street-jacket chest + contoured shoulder pads
-    r = pmin(r, sdBox(tq - vec3f(0.0, 0.03, 0.016), vec3f(0.165 * b, 0.145, 0.125 * b), 0.048), 2.0);
-    r = pmin(r, sdBox(atq - vec3f(0.245 * b, 0.115, 0.0), vec3f(0.072, 0.044, 0.088), 0.026), 2.0);
+    r = pmin(r, (length((tq - vec3f(0.0, 0.04, 0.008)) / vec3f(0.222 * b, 0.172, 0.122 * b)) - 1.0) * 0.116 * b, 2.0);
+    r = pmin(r, sdBox(atq - vec3f(0.255 * b, 0.115, 0.0), vec3f(0.072, 0.044, 0.088), 0.026), 2.0);
   } else if (gb == 5) {
     // Slim stealth harness across upper chest
-    r = pmin(r, sdTapSeg(tq, vec3f(-0.125 * b, 0.085, 0.022), vec3f(0.125 * b, 0.085, 0.022), 0.086 * b, 0.086 * b), 2.0);
+    r = pmin(r, (length((tq - vec3f(0.0, 0.055, 0.006)) / vec3f(0.200 * b, 0.135, 0.108 * b)) - 1.0) * 0.106 * b, 2.0);
   }
   if (ga == 1) { r = pmin(r, min(length(q - R.hR), length(q - R.hL)) - 0.052, 3.0); }
   else if (ga == 2) { r = pmin(r, min(sdTapSeg(q, R.eR, R.hR, 0.060, 0.052), sdTapSeg(q, R.eL, R.hL, 0.060, 0.052)), 3.0); }

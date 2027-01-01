@@ -890,15 +890,15 @@ export class Sim {
     if (W.ranged) {
       const isDeckCast = W.wt === 'deck' || W.wt === 'scan';
       st.swingKind = isDeckCast ? 3 : 4;
-      st.swingDur = isDeckCast ? 0.26 : Math.max(0.14, Math.min(0.24, st.cd.attack * 0.88));
+      st.swingDur = isDeckCast ? 0.32 : Math.max(0.18, Math.min(0.28, st.cd.attack * 0.92));
     } else if (W.aoe360 > 0 || W.wt === 'blunt') {
       st.swingKind = 2;
-      st.swingDur = Math.max(0.28, Math.min(0.42, st.cd.attack * 0.95));
+      st.swingDur = Math.max(0.36, Math.min(0.48, st.cd.attack * 1.02));
     } else {
       st.comboIdx = st.comboTimer > 0 ? (st.comboIdx + 1) % 3 : 0;
-      st.comboTimer = 0.88;
+      st.comboTimer = 1.25;
       st.swingKind = st.comboIdx;
-      st.swingDur = st.comboIdx === 2 ? Math.max(0.30, Math.min(0.40, st.cd.attack * 0.98)) : Math.max(0.21, Math.min(0.30, st.cd.attack * 0.88));
+      st.swingDur = st.comboIdx === 2 ? Math.max(0.36, Math.min(0.46, st.cd.attack * 1.04)) : Math.max(0.26, Math.min(0.35, st.cd.attack * 0.94));
     }
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     if (W.ranged) {
