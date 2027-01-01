@@ -94,22 +94,39 @@ const FLYER_COLORS = [
 const FLYER_TIERS = [20, 30, 42, 56, 72, 92, 114];
 const FLYER_X_ALT_OFFSET = 4.5; // vertical separation between X and Z sky-corridors
 
+const LIGHT_FLYER_HEAD = [0.86, 0.96, 1.0];
+const LIGHT_FLYER_TAIL = [1.0, 0.10, 0.22];
+const LIGHT_PATROL_RED = [1.0, 0.1, 0.2];
+const LIGHT_PATROL_BLUE = [0.1, 0.45, 1.0];
+const LIGHT_CAR_HEAD = [0.82, 0.94, 1.0];
+const LIGHT_CAR_TAIL = [1.0, 0.1, 0.25];
+
 function quatFromYaw(yaw) {
   const h = yaw * 0.5;
   return [0, Math.sin(h), 0, Math.cos(h)];
 }
 
-// Build quaternion qY(yaw) * qX(pitch) * qZ(roll) for flying car attitude
-function quatFromYPR(yaw, pitch, roll) {
+function quatFromYawInto(out, yaw) {
+  const h = yaw * 0.5;
+  out[0] = 0; out[1] = Math.sin(h); out[2] = 0; out[3] = Math.cos(h);
+  return out;
+}
+
+// Write quaternion qY(yaw) * qX(pitch) * qZ(roll) in-place (zero allocation)
+function quatFromYPRInto(out, yaw, pitch, roll) {
   const cy = Math.cos(yaw * 0.5), sy = Math.sin(yaw * 0.5);
   const cp = Math.cos(pitch * 0.5), sp = Math.sin(pitch * 0.5);
   const cr = Math.cos(roll * 0.5), sr = Math.sin(roll * 0.5);
-  return [
-    cy * sp * cr + sy * cp * sr,
-    sy * cp * cr - cy * sp * sr,
-    cy * cp * sr - sy * sp * cr,
-    cy * cp * cr + sy * sp * sr,
-  ];
+  out[0] = cy * sp * cr + sy * cp * sr;
+  out[1] = sy * cp * cr - cy * sp * sr;
+  out[2] = cy * cp * sr - sy * sp * cr;
+  out[3] = cy * cp * cr + sy * sp * sr;
+  return out;
+}
+
+// Build quaternion qY(yaw) * qX(pitch) * qZ(roll) for flying car attitude
+function quatFromYPR(yaw, pitch, roll) {
+  return quatFromYPRInto([0, 0, 0, 1], yaw, pitch, roll);
 }
 
 function wrapAngle(a) {
@@ -864,7 +881,7 @@ export class CityLifeSim {
                 o.z = kz * P + newDir * laneOff;
                 o.yaw = newDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
               }
-              o.q = quatFromYaw(o.yaw);
+              quatFromYawInto(o.q, o.yaw);
             }
           }
         }
@@ -883,7 +900,7 @@ export class CityLifeSim {
             o.x = clamp(o.x, B.minX + 2, B.maxX - 2);
             o.yaw = o.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
           }
-          o.q = quatFromYaw(o.yaw);
+          quatFromYawInto(o.q, o.yaw);
         }
         continue;
       }
@@ -1054,7 +1071,7 @@ export class CityLifeSim {
         // Slight forward dip when cruising, pitch nose up when climbing
         const wantPitch = clamp(vy / Math.max(f.curSpeed, 12), -0.32, 0.32) - 0.035;
         f.pitch += (wantPitch - f.pitch) * Math.min(1, dt * 5.0);
-        f.q = quatFromYPR(f.yaw, -f.pitch, f.roll);
+        quatFromYPRInto(f.q, f.yaw, -f.pitch, f.roll);
 
         // Smooth banking turns at avenue intersections
         if (f.turnCooldown <= 0 && Math.abs(yawErr) < 0.12) {
@@ -1107,7 +1124,7 @@ export class CityLifeSim {
           f.yaw = f.targetYaw;
           f.roll = 0;
           f.pitch = 0;
-          f.q = quatFromYaw(f.yaw);
+          quatFromYawInto(f.q, f.yaw);
         }
         continue;
       }
@@ -1160,13 +1177,14 @@ export class CityLifeSim {
       if (this._skyRespawnT >= 2.8) {
         this._skyRespawnT = 0;
         const alongZ = Math.random() < 0.5;
-        const k = Math.floor(rand(-city.radius, city.radius + 0.999));
+        const baseK = alongZ ? B.cbx : B.cbz;
+        const k = baseK + Math.floor(rand(-B.R, B.R + 0.999));
         const dir = Math.random() < 0.5 ? 1 : -1;
         const tier = pick(FLYER_TIERS);
         const y = tier + (alongZ ? 0 : FLYER_X_ALT_OFFSET);
         const pos = alongZ
-          ? [k * P + dir * skyLaneOff, y, dir > 0 ? -skyBound + 2 : skyBound - 2]
-          : [dir > 0 ? -skyBound + 2 : skyBound - 2, y, k * P - dir * skyLaneOff];
+          ? [k * P + dir * skyLaneOff, y, dir > 0 ? B.cz - B.skyBound + 2 : B.cz + B.skyBound - 2]
+          : [dir > 0 ? B.cx - B.skyBound + 2 : B.cx + B.skyBound - 2, y, k * P - dir * skyLaneOff];
         this.spawnFlyer(pos, city, { axis: alongZ ? 'z' : 'x', dir });
       }
     }
@@ -1191,11 +1209,11 @@ export class CityLifeSim {
         f.h[0], f.h[1], f.h[2], f.mat,
       );
       const fx = Math.sin(f.yaw), fz = Math.cos(f.yaw);
-      pushLight(f.x + fx * 3.8, f.y - 0.1, f.z + fz * 3.8, 18, [0.86, 0.96, 1.0], 2.2);
-      pushLight(f.x - fx * 3.2, f.y, f.z - fz * 3.2, 13, [1.0, 0.10, 0.22], 1.7);
+      pushLight(f.x + fx * 3.8, f.y - 0.1, f.z + fz * 3.8, 18, LIGHT_FLYER_HEAD, 2.2);
+      pushLight(f.x - fx * 3.2, f.y, f.z - fz * 3.2, 13, LIGHT_FLYER_TAIL, 1.7);
       if (f.patrol && f.flying) {
         const red = ((nowS * 3.8 + f.seed * 0.17) % 1) > 0.5;
-        pushLight(f.x, f.y + 1.0, f.z, 22, red ? [1.0, 0.1, 0.2] : [0.1, 0.45, 1.0], 2.6);
+        pushLight(f.x, f.y + 1.0, f.z, 22, red ? LIGHT_PATROL_RED : LIGHT_PATROL_BLUE, 2.6);
       }
     }
 
@@ -1213,8 +1231,8 @@ export class CityLifeSim {
       );
       if (o.isCar) {
         const fx = Math.sin(o.yaw), fz = Math.cos(o.yaw);
-        pushLight(o.x + fx * 3.2, o.y + 0.3, o.z + fz * 3.2, 16, [0.82, 0.94, 1.0], 2.2);
-        pushLight(o.x - fx * 2.6, o.y + 0.2, o.z - fz * 2.6, 10, [1.0, 0.1, 0.25], 1.4);
+        pushLight(o.x + fx * 3.2, o.y + 0.3, o.z + fz * 3.2, 16, LIGHT_CAR_HEAD, 2.2);
+        pushLight(o.x - fx * 2.6, o.y + 0.2, o.z - fz * 2.6, 10, LIGHT_CAR_TAIL, 1.4);
       } else if (o.kind === 'vending' || o.kind === 'kiosk') {
         pushLight(o.x, o.y + 0.4, o.z, 10, o.col, 1.2);
       }

@@ -15,6 +15,26 @@ import {
 
 const TWO_PI = Math.PI * 2;
 const MAX_SDF_CHUNKS = 32;
+const LIGHT_SINGULARITY = [0.68, 0.28, 1.0];
+const LIGHT_NUKE_CAP = [1.0, 0.56, 0.14];
+const LIGHT_NUKE_STEM = [1.0, 0.36, 0.08];
+
+// In-place Shell sort of light indices by descending score (zero allocation)
+function sortLightIdxDesc(idx, score, n) {
+  let gap = 1;
+  while (gap < n) gap = gap * 3 + 1;
+  for (gap = (gap - 1) / 3; gap >= 1; gap = (gap - 1) / 3) {
+    for (let i = gap; i < n; i++) {
+      const k = idx[i], s = score[k];
+      let j = i;
+      while (j >= gap && score[idx[j - gap]] < s) {
+        idx[j] = idx[j - gap];
+        j -= gap;
+      }
+      idx[j] = k;
+    }
+  }
+}
 
 function primBoundR(p) {
   if (p.type === PRIM.seg) {
@@ -465,6 +485,62 @@ export class WeaponSim {
     this.rigPrimU32 = new Uint32Array(this.rigPrimBuf.buffer);
     this.rigPrimCount = 0;
     this.rigDirty = false;
+
+    // Reusable scratch buffers & bound callbacks for zero-allocation pack()
+    this._lightCap = 256;
+    this._lightTmp = new Float32Array(256 * DLIGHT_FLOATS);
+    this._lightScore = new Float32Array(256);
+    this._lightIdx = new Int32Array(256);
+    this._packNA = 0;
+    this._packMaxNonSmoke = MAX_ACTORS;
+    this._packNL = 0;
+    this._packCamX = 0;
+    this._packCamY = 0;
+    this._packCamZ = 0;
+    this._canPushFn = () => this._packNA < this._packMaxNonSmoke;
+    this._pushActorFn = (
+      ax, ay, az, ty,
+      b0, b1, b2, b3,
+      cr, cg, cb, em,
+      d0, d1, br, by,
+      e0, e1, e2, e3,
+      f0, f1, f2, f3,
+    ) => {
+      const na = this._packNA;
+      if (na >= MAX_ACTORS) return;
+      const ab = this.actorBuf, o = na * ACTOR_FLOATS;
+      ab[o] = ax; ab[o + 1] = ay; ab[o + 2] = az; ab[o + 3] = ty;
+      ab[o + 4] = b0; ab[o + 5] = b1; ab[o + 6] = b2; ab[o + 7] = b3;
+      ab[o + 8] = cr; ab[o + 9] = cg; ab[o + 10] = cb; ab[o + 11] = em;
+      ab[o + 12] = d0; ab[o + 13] = d1; ab[o + 14] = br; ab[o + 15] = by;
+      ab[o + 16] = e0; ab[o + 17] = e1; ab[o + 18] = e2; ab[o + 19] = e3;
+      ab[o + 20] = f0; ab[o + 21] = f1; ab[o + 22] = f2; ab[o + 23] = f3;
+      this._packNA = na + 1;
+    };
+    this._pushLightFn = (x, y, z, r, col, intensity) => {
+      if (intensity <= 0.02 || r <= 0.5) return;
+      const i = this._packNL;
+      if (i >= this._lightCap) {
+        const nextCap = this._lightCap * 2;
+        const nt = new Float32Array(nextCap * DLIGHT_FLOATS);
+        nt.set(this._lightTmp);
+        const ns = new Float32Array(nextCap);
+        ns.set(this._lightScore);
+        const ni = new Int32Array(nextCap);
+        ni.set(this._lightIdx);
+        this._lightCap = nextCap;
+        this._lightTmp = nt;
+        this._lightScore = ns;
+        this._lightIdx = ni;
+      }
+      const o = i * DLIGHT_FLOATS, tmp = this._lightTmp;
+      tmp[o] = x; tmp[o + 1] = y; tmp[o + 2] = z; tmp[o + 3] = r;
+      tmp[o + 4] = col[0]; tmp[o + 5] = col[1]; tmp[o + 6] = col[2]; tmp[o + 7] = intensity;
+      const dx = x - this._packCamX, dy = y - this._packCamY, dz = z - this._packCamZ;
+      this._lightScore[i] = (intensity * r * r) / (dx * dx + dy * dy + dz * dz + 120);
+      this._lightIdx[i] = i;
+      this._packNL = i + 1;
+    };
   }
 
   clear() {
@@ -1913,42 +1989,23 @@ export class WeaponSim {
 
   // ------------------------------------------------------------------ GPU buffer packing
   pack(camPos, extraPack) {
-    const ab = this.actorBuf;
     const lb = this.lightBuf;
-    let na = 0;
-    const lights = [];
+    this._packNA = 0;
+    this._packNL = 0;
+    this._packCamX = camPos[0];
+    this._packCamY = camPos[1];
+    this._packCamZ = camPos[2];
 
-    const pushActor = (
-      ax, ay, az, ty,
-      b0, b1, b2, b3,
-      cr, cg, cb, em,
-      d0, d1, br, by,
-      e0, e1, e2, e3,
-      f0, f1, f2, f3,
-    ) => {
-      if (na >= MAX_ACTORS) return;
-      const o = na * ACTOR_FLOATS;
-      ab[o] = ax; ab[o + 1] = ay; ab[o + 2] = az; ab[o + 3] = ty;
-      ab[o + 4] = b0; ab[o + 5] = b1; ab[o + 6] = b2; ab[o + 7] = b3;
-      ab[o + 8] = cr; ab[o + 9] = cg; ab[o + 10] = cb; ab[o + 11] = em;
-      ab[o + 12] = d0; ab[o + 13] = d1; ab[o + 14] = br; ab[o + 15] = by;
-      ab[o + 16] = e0; ab[o + 17] = e1; ab[o + 18] = e2; ab[o + 19] = e3;
-      ab[o + 20] = f0; ab[o + 21] = f1; ab[o + 22] = f2; ab[o + 23] = f3;
-      na++;
-    };
-
-    const pushLight = (x, y, z, r, col, intensity) => {
-      if (intensity <= 0.02 || r <= 0.5) return;
-      const d2 = (x - camPos[0]) ** 2 + (y - camPos[1]) ** 2 + (z - camPos[2]) ** 2;
-      lights.push({ x, y, z, r, col, intensity, score: (intensity * r * r) / (d2 + 120) });
-    };
+    const pushActor = this._pushActorFn;
+    const pushLight = this._pushLightFn;
 
     // Reserve slots at the tail for smoke plumes (shader walks backward from nActors - 1)
     const maxNonSmoke = MAX_ACTORS - Math.min(this.smoke.length, 34);
+    this._packMaxNonSmoke = maxNonSmoke;
 
     // Beams (type 14)
     for (const b of this.beams) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(b.age / b.life, 0, 1);
       const rad = b.r0 + (b.r1 - b.r0) * (k * k);
       const em = b.em * (1 - k * 0.85);
@@ -1965,7 +2022,7 @@ export class WeaponSim {
 
     // Active singularities (type 4 pulsing orb)
     for (const s of this.singularities) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(s.age / s.life, 0, 1);
       const sc = (2.8 + 4.8 * k) * (1 + 0.14 * Math.sin(this.time * 28));
       pushActor(
@@ -1976,12 +2033,12 @@ export class WeaponSim {
         0, 0, 0, 0,
         0, 0, 0, 0,
       );
-      pushLight(s.x, s.y, s.z, 45 + 30 * k, [0.68, 0.28, 1.0], 5.5 + 5.0 * k);
+      pushLight(s.x, s.y, s.z, 45 + 30 * k, LIGHT_SINGULARITY, 5.5 + 5.0 * k);
     }
 
     // Missiles & projectiles (type 4 glowing warheads)
     for (const m of this.missiles) {
-      if (m.delay > 0 || na >= maxNonSmoke) continue;
+      if (m.delay > 0 || this._packNA >= maxNonSmoke) continue;
       const sc = m.kind === 'nuke' ? 4.4 : m.kind === 'singularity' ? 3.2 : 2.0;
       pushActor(
         m.pos[0], m.pos[1] - 1.1 * sc, m.pos[2], 4,
@@ -1999,13 +2056,13 @@ export class WeaponSim {
       const k = clamp(n.age / n.life, 0, 1);
       const capY = n.y + (40 + 165 * Math.sqrt(k)) * n.power;
       const fade = (1 - k * 0.75);
-      pushLight(n.x, capY - 10 * n.power, n.z, 210 * n.power, [1.0, 0.56, 0.14], 14.0 * fade);
-      pushLight(n.x, n.y + 18 * n.power, n.z, 130 * n.power, [1.0, 0.36, 0.08], 9.0 * fade);
+      pushLight(n.x, capY - 10 * n.power, n.z, 210 * n.power, LIGHT_NUKE_CAP, 14.0 * fade);
+      pushLight(n.x, n.y + 18 * n.power, n.z, 130 * n.power, LIGHT_NUKE_STEM, 9.0 * fade);
     }
 
     // Fireballs (type 11)
     for (const f of this.fireballs) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(f.age / f.life, 0, 1);
       const ease = 1 - (1 - k) * (1 - k);
       const r = f.r0 + (f.r1 - f.r0) * ease;
@@ -2022,7 +2079,7 @@ export class WeaponSim {
 
     // Shockwave rings (type 5)
     for (const r of this.rings) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(r.age / r.life, 0, 1);
       const ease = 1 - (1 - k) * (1 - k);
       const rad = (r.r0 + (r.r1 - r.r0) * ease) / r.scale;
@@ -2039,7 +2096,7 @@ export class WeaponSim {
 
     // Flames (type 9)
     for (const f of this.fires) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(f.age / f.life, 0, 1);
       const fade = k > 0.72 ? (1 - k) / 0.28 : 1;
       const sc = f.scale * (0.4 + 0.6 * fade) * (0.9 + 0.14 * Math.sin(this.time * 13 + f.phase));
@@ -2056,7 +2113,7 @@ export class WeaponSim {
 
     // Ballistic spark & rubble bursts (type 12 / 13)
     for (const b of this.bursts) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(b.age / b.life, 0, 1);
       const br = Math.min(75, Math.max(b.speed * b.age, 4.9 * b.age * b.age) + b.sz * 2.5 + 2.5);
       pushActor(
@@ -2078,7 +2135,7 @@ export class WeaponSim {
 
     // Collapsing building chunks: live-SDF assemblies (sh=17) OR painted-voxel compound slabs (mat=9)
     for (const c of this.chunks) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(c.age / c.life, 0, 1);
       const shrink = k > 0.88 ? Math.max(0.05, (1 - k) / 0.12) : 1.0;
       if (c.isLiveSdf) {
@@ -2098,7 +2155,7 @@ export class WeaponSim {
         continue;
       }
       for (const b of c.boxes) {
-        if (na >= maxNonSmoke) break;
+        if (this._packNA >= maxNonSmoke) break;
         const wOff = qrotVec(c.q, b.off);
         const wx = c.pos[0] + wOff[0];
         const wy = c.pos[1] + wOff[1];
@@ -2120,11 +2177,11 @@ export class WeaponSim {
     }
 
     // Living city entities (driving cars, physics street props, walking pedestrians)
-    if (extraPack) extraPack(pushActor, pushLight, () => na < maxNonSmoke);
+    if (extraPack) extraPack(pushActor, pushLight, this._canPushFn);
 
     // Rigid-body tumbling rubble (type 8)
     for (const d of this.debris) {
-      if (na >= maxNonSmoke) break;
+      if (this._packNA >= maxNonSmoke) break;
       const k = clamp(d.age / d.life, 0, 1);
       const shrink = k > 0.82 ? Math.max(0.05, (1 - k) / 0.18) : 1.0;
       const hx = d.h[0] * shrink, hy = d.h[1] * shrink, hz = d.h[2] * shrink;
@@ -2141,7 +2198,7 @@ export class WeaponSim {
 
     // Smoke plumes MUST BE PACKED LAST (shader walks backward from nActors - 1)
     for (const s of this.smoke) {
-      if (na >= MAX_ACTORS) break;
+      if (this._packNA >= MAX_ACTORS) break;
       const k = clamp(s.age / s.life, 0, 1);
       const r = s.r0 + (s.r1 - s.r0) * Math.sqrt(k);
       const env = Math.sin(clamp(k * Math.PI, 0, Math.PI));
@@ -2163,14 +2220,23 @@ export class WeaponSim {
       pushLight(f.x, f.y, f.z, f.r, f.col, f.intensity * (1 - k) * (1 - k));
     }
 
-    // Sort dynamic lights by visual impact & pack up to MAX_DLIGHTS
-    lights.sort((a, b) => b.score - a.score);
-    const nl = Math.min(lights.length, MAX_DLIGHTS);
-    for (let i = 0; i < nl; i++) {
-      const l = lights[i];
-      const o = i * DLIGHT_FLOATS;
-      lb[o] = l.x; lb[o + 1] = l.y; lb[o + 2] = l.z; lb[o + 3] = l.r;
-      lb[o + 4] = l.col[0]; lb[o + 5] = l.col[1]; lb[o + 6] = l.col[2]; lb[o + 7] = l.intensity;
+    // Sort dynamic lights by visual impact & pack up to MAX_DLIGHTS (zero allocation)
+    const nCand = this._packNL;
+    const nl = Math.min(nCand, MAX_DLIGHTS);
+    const tmp = this._lightTmp;
+    if (nCand <= 8 && nCand <= MAX_DLIGHTS) {
+      const nFloats = nCand * DLIGHT_FLOATS;
+      for (let i = 0; i < nFloats; i++) lb[i] = tmp[i];
+    } else {
+      const idx = this._lightIdx;
+      sortLightIdxDesc(idx, this._lightScore, nCand);
+      for (let i = 0; i < nl; i++) {
+        const so = idx[i] * DLIGHT_FLOATS, doff = i * DLIGHT_FLOATS;
+        lb[doff] = tmp[so]; lb[doff + 1] = tmp[so + 1];
+        lb[doff + 2] = tmp[so + 2]; lb[doff + 3] = tmp[so + 3];
+        lb[doff + 4] = tmp[so + 4]; lb[doff + 5] = tmp[so + 5];
+        lb[doff + 6] = tmp[so + 6]; lb[doff + 7] = tmp[so + 7];
+      }
     }
 
     // Pack craters when dirty
@@ -2193,7 +2259,7 @@ export class WeaponSim {
     }
 
     return {
-      nActors: na,
+      nActors: this._packNA,
       nLights: nl,
       nCraters: Math.min(this.craters.length, MAX_CRATERS),
       craterDirty,

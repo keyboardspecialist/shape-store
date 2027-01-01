@@ -463,12 +463,29 @@ export function layoutBlock(bx, bz, opts, types, typeWeights, typeDistricts, det
   return lots;
 }
 
+// Order-independent 53-bit integer signature of a block's building envelopes so cached
+// endless blocks can skip redundant SpatialContext registration and queryBox work safely.
+function lotEnvelopeHash(lot) {
+  let h = ((lot.id | 0) ^ 0x9e3779b9) >>> 0;
+  h = hashMix(h, Math.round(lot.x * 4) | 0);
+  h = hashMix(h, Math.round(lot.z * 4) | 0);
+  h = hashMix(h, Math.round(lot.w * 4) | 0);
+  h = hashMix(h, Math.round(lot.d * 4) | 0);
+  h = hashMix(h, Math.round((lot.rot || 0) * 16) | 0);
+  h = hashMix(h, Math.round(Math.max(10, lot.height || 30) * 4) | 0);
+  return h >>> 0;
+}
+
+function packBlockSig(sum, xor, count) {
+  return (sum >>> 0) * 2097152 + (((xor ^ Math.imul(count, 2654435761)) >>> 11) & 0x1FFFFF);
+}
+
 // ---------------------------------------------------------------- scene
 export class Scene {
   constructor() {
     this.grammar = null;
     this.lots = [];
-    this.cache = new Map(); // lotId -> {key, prims, lights, anchors, bounds}
+    this.cache = new Map(); // lotId -> {key, baseKey, endlessBlk, endlessBlkSig, prims, lights, anchors, bounds}
     this.warnings = [];
     this.cableSeed = 7;
     this.paint = new PaintLayer();
@@ -476,42 +493,6 @@ export class Scene {
     this.bridgeCache = null;
     this.cableCache = null;
     this.endlessMode = false;
-  }
-
-  // Pre-warm a single block's lots into `this.cache` using strictly block-local SpatialContext
-  // so time-sliced background streaming hits 100% cache reuse when the block enters the active window!
-  prewarmBlock(lots, maxCount = 999) {
-    if (!this.grammar || !lots || !lots.length) return 0;
-    const ctx = new SpatialContext(12);
-    const lotBoxes = new Map();
-    for (let i = 0; i < lots.length; i++) {
-      const lot = lots[i];
-      const yaw = (lot.rot || 0) * Math.PI / 180;
-      const h = Math.max(10, lot.height || 30);
-      lotBoxes.set(lot.id, ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id));
-    }
-    let built = 0;
-    for (let i = 0; i < lots.length && built < maxCount; i++) {
-      const lot = lots[i];
-      const lb = lotBoxes.get(lot.id);
-      const pad = 5;
-      const nearHits = ctx.queryBox({
-        minX: lb.minX - pad, maxX: lb.maxX + pad,
-        minY: 0, maxY: lb.maxY + pad,
-        minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
-      }, 'building', lot.id);
-      let envKey = '';
-      for (let j = 0; j < nearHits.length; j++) {
-        const nh = nearHits[j];
-        envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
-      }
-      const key = this.lotKey(lot, envKey);
-      const hit = this.cache.get(lot.id);
-      if (hit && hit.key === key) continue;
-      this.buildLot(lot, ctx, envKey);
-      built++;
-    }
-    return built;
   }
 
   setGrammar(g) {
@@ -527,6 +508,26 @@ export class Scene {
   // so time-sliced background streaming hits 100% cache reuse when the block enters the active window!
   prewarmBlock(lots, maxCount = 999) {
     if (!this.grammar || !lots || !lots.length) return 0;
+    let bSum = 0, bXor = 0;
+    for (let i = 0; i < lots.length; i++) {
+      const h = lotEnvelopeHash(lots[i]);
+      bSum = (bSum + h) >>> 0;
+      bXor = (bXor ^ h) >>> 0;
+    }
+    const blkSig = packBlockSig(bSum, bXor, lots.length);
+    const blk = lots[0]._blk || '';
+    // Fast skip: if every lot in this block is already cached for this exact block envelope, skip SpatialContext completely!
+    let anyMissing = false;
+    for (let i = 0; i < lots.length; i++) {
+      const lot = lots[i];
+      const hit = this.cache.get(lot.id);
+      if (!hit || hit.endlessBlk !== blk || hit.endlessBlkSig !== blkSig || hit.baseKey !== this.lotBaseKey(lot)) {
+        anyMissing = true;
+        break;
+      }
+    }
+    if (!anyMissing) return 0;
+
     const ctx = new SpatialContext(12);
     const lotBoxes = new Map();
     for (let i = 0; i < lots.length; i++) {
@@ -538,6 +539,9 @@ export class Scene {
     let built = 0;
     for (let i = 0; i < lots.length && built < maxCount; i++) {
       const lot = lots[i];
+      const baseKey = this.lotBaseKey(lot);
+      const hit = this.cache.get(lot.id);
+      if (hit && hit.endlessBlk === blk && hit.endlessBlkSig === blkSig && hit.baseKey === baseKey) continue;
       const lb = lotBoxes.get(lot.id);
       const pad = 5;
       const nearHits = ctx.queryBox({
@@ -550,20 +554,28 @@ export class Scene {
         const nh = nearHits[j];
         envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
       }
-      const key = this.lotKey(lot, envKey);
-      const hit = this.cache.get(lot.id);
-      if (hit && hit.key === key) continue;
-      this.buildLot(lot, ctx, envKey);
+      const key = `${baseKey}|${envKey}`;
+      if (hit && hit.key === key) {
+        hit.baseKey = baseKey;
+        hit.endlessBlk = blk;
+        hit.endlessBlkSig = blkSig;
+        continue;
+      }
+      this.buildLot(lot, ctx, envKey, blk, blkSig, baseKey);
       built++;
     }
     return built;
   }
 
-  lotKey(lot, envKey) {
-    return JSON.stringify([lot.x, lot.z, lot.w, lot.d, lot.rot, lot.type, lot.seed, lot.height, lot.hue, lot.detail, lot.lit, envKey || '']);
+  lotBaseKey(lot) {
+    return `${lot.x}|${lot.z}|${lot.w}|${lot.d}|${lot.rot}|${lot.type}|${lot.seed}|${lot.height}|${lot.hue}|${lot.detail}|${lot.lit}`;
   }
 
-  buildLot(lot, ctx, envKey) {
+  lotKey(lot, envKey) {
+    return `${lot.x}|${lot.z}|${lot.w}|${lot.d}|${lot.rot}|${lot.type}|${lot.seed}|${lot.height}|${lot.hue}|${lot.detail}|${lot.lit}|${envKey || ''}`;
+  }
+
+  buildLot(lot, ctx, envKey, endlessBlk, endlessBlkSig, preBaseKey) {
     if (lot.damagedPrims) {
       const key = 'dmg:' + (lot.dmgVer || 0);
       const hit = this.cache.get(lot.id);
@@ -576,6 +588,9 @@ export class Scene {
       }
       const res = {
         key,
+        baseKey: null,
+        endlessBlk: null,
+        endlessBlkSig: -1,
         prims: lot.damagedPrims,
         lights: lot.damagedLights || [],
         anchors: [],
@@ -587,9 +602,17 @@ export class Scene {
       this.cache.set(lot.id, res);
       return res;
     }
-    const key = this.lotKey(lot, envKey);
+    const baseKey = preBaseKey !== undefined ? preBaseKey : this.lotBaseKey(lot);
+    const key = `${baseKey}|${envKey || ''}`;
     const hit = this.cache.get(lot.id);
-    if (hit && hit.key === key) return hit;
+    if (hit && hit.key === key) {
+      if (endlessBlk) {
+        hit.baseKey = baseKey;
+        hit.endlessBlk = endlessBlk;
+        hit.endlessBlkSig = endlessBlkSig;
+      }
+      return hit;
+    }
     this.grammar.warnings = [];
     let em;
     try {
@@ -604,7 +627,11 @@ export class Scene {
       if (p.op === 0 && top > maxY) maxY = top;
     }
     const res = {
-      key, prims: em.prims, lights: em.lights, anchors: em.anchors, sockets: em.sockets || [], maxY,
+      key,
+      baseKey,
+      endlessBlk: endlessBlk || null,
+      endlessBlkSig: endlessBlk ? endlessBlkSig : -1,
+      prims: em.prims, lights: em.lights, anchors: em.anchors, sockets: em.sockets || [], maxY,
       warnings: this.grammar.warnings.slice(), truncated: em.truncated,
     };
     this.cache.set(lot.id, res);
@@ -619,44 +646,140 @@ export class Scene {
     const warnings = new Set();
     const live = new Set();
     const sig = [];
-    // Pass 0: pre-register lot mass envelopes into shared SpatialContext.
-    // In Endless Mode, use block-local envKeys so pre-warmed frontier blocks achieve 100% cache hit
-    // and blocks scrolling off the far edge never invalidate surviving lots!
-    const ctx = new SpatialContext(12);
-    const lotBoxes = new Map();
-    const blkOfId = this.endlessMode ? new Map() : null;
-    for (const lot of this.lots) {
-      const yaw = (lot.rot || 0) * Math.PI / 180;
-      const h = Math.max(10, lot.height || 30);
-      const box = ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id);
-      lotBoxes.set(lot.id, box);
-      if (blkOfId) blkOfId.set(lot.id, lot._blk || '');
-    }
-    for (const lot of this.lots) {
-      live.add(lot.id);
-      const lb = lotBoxes.get(lot.id);
-      const pad = 5;
-      const nearHits = ctx.queryBox({
-        minX: lb.minX - pad, maxX: lb.maxX + pad,
-        minY: 0, maxY: lb.maxY + pad,
-        minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
-      }, 'building', lot.id);
-      const myBlk = blkOfId ? (lot._blk || '') : null;
-      let envKey = '';
-      for (let i = 0; i < nearHits.length; i++) {
-        const nh = nearHits[i];
-        if (blkOfId && blkOfId.get(nh.owner) !== myBlk) continue;
-        envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
+    const lots = this.lots;
+
+    if (this.endlessMode) {
+      // Fast path for Endless Mode: compute per-block envelope signatures first and reuse
+      // cached lots directly without constructing SpatialContext or calling ctx.queryBox
+      // whenever a block's lot envelopes are unchanged.
+      const blkStats = new Map(); // blk -> { sum, xor, count, sig, dirty }
+      for (let i = 0; i < lots.length; i++) {
+        const lot = lots[i];
+        live.add(lot.id);
+        const blk = lot._blk;
+        if (!blk) continue;
+        const h = lotEnvelopeHash(lot);
+        let st = blkStats.get(blk);
+        if (!st) {
+          st = { sum: h, xor: h, count: 1, sig: 0, dirty: false };
+          blkStats.set(blk, st);
+        } else {
+          st.sum = (st.sum + h) >>> 0;
+          st.xor = (st.xor ^ h) >>> 0;
+          st.count++;
+        }
       }
-      const r = this.buildLot(lot, ctx, envKey);
-      lot.maxY = r.maxY;
-      sig.push(lot.id + r.key);
-      for (const p of r.prims) prims.push(p);
-      for (const l of r.lights) lights.push(l);
-      for (const a of r.anchors) anchors.push({ p: a, lot: lot.id });
-      if (r.sockets) for (const sk of r.sockets) allSockets.push({ sk, lot: lot.id });
-      for (const w of r.warnings) warnings.add(w);
-      if (r.truncated) warnings.add('lot ' + lot.id + ' hit the primitive budget');
+      for (const st of blkStats.values()) {
+        st.sig = packBlockSig(st.sum, st.xor, st.count);
+      }
+
+      const results = new Array(lots.length);
+      let missCount = 0;
+      let hasUnblockedMiss = false;
+      for (let i = 0; i < lots.length; i++) {
+        const lot = lots[i];
+        if (lot.damagedPrims) {
+          results[i] = this.buildLot(lot, null, '');
+          continue;
+        }
+        const blk = lot._blk;
+        if (blk) {
+          const st = blkStats.get(blk);
+          const hit = this.cache.get(lot.id);
+          if (hit && hit.endlessBlk === blk && hit.endlessBlkSig === st.sig && hit.baseKey === this.lotBaseKey(lot)) {
+            results[i] = hit;
+            continue;
+          }
+          st.dirty = true;
+        } else {
+          hasUnblockedMiss = true;
+        }
+        missCount++;
+      }
+
+      if (missCount > 0) {
+        const ctx = new SpatialContext(12);
+        const lotBoxes = new Map();
+        const blkOfId = new Map();
+        for (let i = 0; i < lots.length; i++) {
+          const lot = lots[i];
+          const blk = lot._blk || '';
+          const st = blk ? blkStats.get(blk) : null;
+          if (!hasUnblockedMiss && (!st || !st.dirty)) continue;
+          const yaw = (lot.rot || 0) * Math.PI / 180;
+          const h = Math.max(10, lot.height || 30);
+          const box = ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id);
+          lotBoxes.set(lot.id, box);
+          blkOfId.set(lot.id, blk);
+        }
+        for (let i = 0; i < lots.length; i++) {
+          if (results[i]) continue;
+          const lot = lots[i];
+          const lb = lotBoxes.get(lot.id);
+          const pad = 5;
+          const nearHits = ctx.queryBox({
+            minX: lb.minX - pad, maxX: lb.maxX + pad,
+            minY: 0, maxY: lb.maxY + pad,
+            minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
+          }, 'building', lot.id);
+          const myBlk = lot._blk || '';
+          let envKey = '';
+          for (let j = 0; j < nearHits.length; j++) {
+            const nh = nearHits[j];
+            if (blkOfId.get(nh.owner) !== myBlk) continue;
+            envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
+          }
+          const st = myBlk ? blkStats.get(myBlk) : null;
+          results[i] = this.buildLot(lot, ctx, envKey, myBlk || null, st ? st.sig : -1);
+        }
+      }
+
+      for (let i = 0; i < lots.length; i++) {
+        const lot = lots[i];
+        const r = results[i];
+        lot.maxY = r.maxY;
+        sig.push(lot.id + r.key);
+        for (const p of r.prims) prims.push(p);
+        for (const l of r.lights) lights.push(l);
+        for (const a of r.anchors) anchors.push({ p: a, lot: lot.id });
+        if (r.sockets) for (const sk of r.sockets) allSockets.push({ sk, lot: lot.id });
+        for (const w of r.warnings) warnings.add(w);
+        if (r.truncated) warnings.add('lot ' + lot.id + ' hit the primitive budget');
+      }
+    } else {
+      // Static city mode: shared SpatialContext across all lots
+      const ctx = new SpatialContext(12);
+      const lotBoxes = new Map();
+      for (const lot of lots) {
+        const yaw = (lot.rot || 0) * Math.PI / 180;
+        const h = Math.max(10, lot.height || 30);
+        const box = ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id);
+        lotBoxes.set(lot.id, box);
+      }
+      for (const lot of lots) {
+        live.add(lot.id);
+        const lb = lotBoxes.get(lot.id);
+        const pad = 5;
+        const nearHits = ctx.queryBox({
+          minX: lb.minX - pad, maxX: lb.maxX + pad,
+          minY: 0, maxY: lb.maxY + pad,
+          minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
+        }, 'building', lot.id);
+        let envKey = '';
+        for (let i = 0; i < nearHits.length; i++) {
+          const nh = nearHits[i];
+          envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
+        }
+        const r = this.buildLot(lot, ctx, envKey);
+        lot.maxY = r.maxY;
+        sig.push(lot.id + r.key);
+        for (const p of r.prims) prims.push(p);
+        for (const l of r.lights) lights.push(l);
+        for (const a of r.anchors) anchors.push({ p: a, lot: lot.id });
+        if (r.sockets) for (const sk of r.sockets) allSockets.push({ sk, lot: lot.id });
+        for (const w of r.warnings) warnings.add(w);
+        if (r.truncated) warnings.add('lot ' + lot.id + ' hit the primitive budget');
+      }
     }
     // Keep a generous LRU cache margin (up to +900 inactive lots) so pre-warmed frontier blocks
     // and recently-visited Endless City blocks stay hot in RAM at 0 ms grammar cost!

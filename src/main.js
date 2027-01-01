@@ -3,7 +3,7 @@ import { loadCustomGrammars } from './grammar_components.js';
 import { cachedFetchText } from './asset_cache.js';
 import { Scene, layoutCity, layoutBlock, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
-import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from './renderer.js';
+import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from './renderer.js?v=0.9.44';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
 import { vkey, vunkey, DIRS } from './paint.js';
 import { WEAPONS, WEAPON_IDS, WeaponSim } from './weapons.js';
@@ -15,7 +15,7 @@ import { createCockpitRenderer } from './cockpit.js';
 import { createCruiseController } from './cruise.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.39';
+const BUILD_VERSION = 'v0.9.44';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -407,6 +407,7 @@ const weapons = new WeaponSim({
 cityLife = new CityLifeSim({
   onExplode: (pos, rad, isCar) => weapons.explodeSecondary(pos, rad, isCar),
 });
+const packCityLife = (pa, pl, cp) => cityLife.packInto(pa, pl, cp);
 
 function lifeSurfaceY(x, y, z) {
   const P = paintDims();
@@ -416,7 +417,7 @@ function lifeSurfaceY(x, y, z) {
   for (let gy = maxGy; gy >= 0; gy--) {
     if (scene.paint.has(gx, gy, gz)) { best = Math.max(best, (gy + 1) * P.floor); break; }
   }
-  const lot = lotAt([x, y, z], 0.1);
+  const lot = lotAtXYZ(x, y, z, 0.1);
   if (lot) {
     const top = lot.maxY || lot.height || 0;
     if (y >= top - 1.6) best = Math.max(best, top);
@@ -427,7 +428,7 @@ function lifeSurfaceY(x, y, z) {
 function lifeBlocked(x, y, z, rad) {
   const P = paintDims();
   if (y >= 0 && scene.paint.has(Math.floor(x / P.cell), Math.floor(y / P.floor), Math.floor(z / P.cell))) return true;
-  const lot = lotAt([x, y, z], rad);
+  const lot = lotAtXYZ(x, y, z, rad);
   if (lot && y < (lot.maxY || lot.height || 0) - 0.9) return true;
   return false;
 }
@@ -750,6 +751,7 @@ function regenerateCity() {
 function rebuild() {
   const t0 = performance.now();
   const { prims, lights } = scene.assemble();
+  rebuildLotIndex();
   const t1 = performance.now();
   // Auto-adapt grid cell size on giant mega-cities so buildGrid stays fast and sharp
   const effCell = scene.lots.length > 420 ? Math.max(state.view.cell, 8)
@@ -1163,6 +1165,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (lot) {
       lot.x = Math.round((state.hover[0] + state.grab.off[0]) * 2) / 2;
       lot.z = Math.round((state.hover[1] + state.grab.off[1]) * 2) / 2;
+      lotGridDirty = true;
       dirty = true;
       syncSelectionUI();
     }
@@ -1273,7 +1276,7 @@ window.addEventListener('keydown', (e) => {
     case 'Digit1': setMode('select'); break;
     case 'Digit2': setMode('place'); break;
     case 'KeyG': if (lot) startGrab(lot); break;
-    case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
+    case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; lotGridDirty = true; dirty = true; syncSelectionUI(); } break;
     case 'KeyN': if (lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
     case 'KeyF': if (lot) focusLot(lot); break;
     case 'KeyH': resetCameraToCity(true); flash('centered camera on city'); break;
@@ -1395,17 +1398,90 @@ function voxelizeLot(lot, quiet) {
   if (!quiet) flash(`${lot.type} → painted ${style} cells (undo restores it)`);
   return true;
 }
+// 2D spatial hash over scene.lots for O(1) lotAt() queries (24m cells, integer-packed keys)
+const LOT_CELL = 24;
+const lotGrid = new Map();
+let lotGridDirty = true;
+let lotGridRef = null;
+let lotGridLen = -1;
+
+function rebuildLotIndex() {
+  lotGrid.clear();
+  const lots = scene.lots;
+  for (let i = 0; i < lots.length; i++) {
+    const lot = lots[i];
+    const yaw = ((lot.rot || 0) * Math.PI) / 180;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    lot._cosYaw = c;
+    lot._sinYaw = s;
+    const hw = lot.w * 0.5, hd = lot.d * 0.5;
+    const ac = Math.abs(c), as = Math.abs(s);
+    const ex = hw * ac + hd * as;
+    const ez = hw * as + hd * ac;
+    const x0 = Math.floor((lot.x - ex) / LOT_CELL);
+    const x1 = Math.floor((lot.x + ex) / LOT_CELL);
+    const z0 = Math.floor((lot.z - ez) / LOT_CELL);
+    const z1 = Math.floor((lot.z + ez) / LOT_CELL);
+    for (let cz = z0; cz <= z1; cz++) {
+      const zOff = cz + 0x80000;
+      for (let cx = x0; cx <= x1; cx++) {
+        const key = (cx + 0x80000) * 0x100000 + zOff;
+        let bucket = lotGrid.get(key);
+        if (!bucket) { bucket = []; lotGrid.set(key, bucket); }
+        bucket.push(lot);
+      }
+    }
+  }
+  lotGridDirty = false;
+  lotGridRef = lots;
+  lotGridLen = lots.length;
+}
+
 // generated lot containing a world point (within a small margin)
-function lotAt(p, margin) {
-  const m = margin === undefined ? 0.6 : margin;
-  for (const lot of scene.lots) {
-    if (p[1] > (lot.maxY || lot.height || 0) + m) continue;
-    const yaw = (lot.rot * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
-    const dx = p[0] - lot.x, dz = p[2] - lot.z;
-    const lx = dx * c - dz * s, lz = dx * s + dz * c;
-    if (Math.abs(lx) <= lot.w / 2 + m && Math.abs(lz) <= lot.d / 2 + m) return lot;
+function lotAtXYZ(px, py, pz, m) {
+  if (lotGridDirty || lotGridRef !== scene.lots || lotGridLen !== scene.lots.length) {
+    rebuildLotIndex();
+  }
+  if (lotGrid.size === 0) return null;
+  // Scale query margin by sqrt(2) so rotated lot corners expanded by m in local space are always covered
+  const qm = m > 0 ? m * 1.42 : 0;
+  const x0 = Math.floor((px - qm) / LOT_CELL);
+  const x1 = Math.floor((px + qm) / LOT_CELL);
+  const z0 = Math.floor((pz - qm) / LOT_CELL);
+  const z1 = Math.floor((pz + qm) / LOT_CELL);
+  if (x0 === x1 && z0 === z1) {
+    const bucket = lotGrid.get((x0 + 0x80000) * 0x100000 + (z0 + 0x80000));
+    if (!bucket) return null;
+    for (let i = 0; i < bucket.length; i++) {
+      const lot = bucket[i];
+      if (py > (lot.maxY || lot.height || 0) + m) continue;
+      const c = lot._cosYaw, s = lot._sinYaw;
+      const dx = px - lot.x, dz = pz - lot.z;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) <= lot.w * 0.5 + m && Math.abs(lz) <= lot.d * 0.5 + m) return lot;
+    }
+    return null;
+  }
+  for (let cz = z0; cz <= z1; cz++) {
+    const zOff = cz + 0x80000;
+    for (let cx = x0; cx <= x1; cx++) {
+      const bucket = lotGrid.get((cx + 0x80000) * 0x100000 + zOff);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const lot = bucket[i];
+        if (py > (lot.maxY || lot.height || 0) + m) continue;
+        const c = lot._cosYaw, s = lot._sinYaw;
+        const dx = px - lot.x, dz = pz - lot.z;
+        const lx = dx * c - dz * s, lz = dx * s + dz * c;
+        if (Math.abs(lx) <= lot.w * 0.5 + m && Math.abs(lz) <= lot.d * 0.5 + m) return lot;
+      }
+    }
   }
   return null;
+}
+
+function lotAt(p, margin) {
+  return lotAtXYZ(p[0], p[1], p[2], margin === undefined ? 0.6 : margin);
 }
 scene.paint.onLots = (add, remove) => {
   scene.lots = scene.lots.filter((l) => remove.indexOf(l) < 0).concat(add.filter((l) => scene.lots.indexOf(l) < 0));
@@ -1434,7 +1510,7 @@ function startGrab(lot) {
 }
 function endGrab(commit) {
   const lot = lotById(state.selected);
-  if (!commit && lot && state.grab) { lot.x = state.grab.orig[0]; lot.z = state.grab.orig[1]; dirty = true; }
+  if (!commit && lot && state.grab) { lot.x = state.grab.orig[0]; lot.z = state.grab.orig[1]; lotGridDirty = true; dirty = true; }
   state.grab = null;
   state.mode = 'select';
   updateModeUI();
@@ -1638,7 +1714,7 @@ function buildUI() {
 
   const s = $('#selPanel');
   const L = () => lotById(state.selected) || {};
-  const setL = (k) => (x) => { const l = lotById(state.selected); if (l) { l[k] = x; l._edited = true; dirty = true; } };
+  const setL = (k) => (x) => { const l = lotById(state.selected); if (l) { l[k] = x; l._edited = true; if (k === 'w' || k === 'd' || k === 'rot' || k === 'x' || k === 'z') lotGridDirty = true; dirty = true; } };
   const ts = selectBox(s, 'type', scene.grammar.types, () => L().type, setL('type'));
   typeSelects.push(ts);
   selControls = [
@@ -1762,6 +1838,8 @@ function buildUI() {
 function stripLot(l) {
   const o = Object.assign({}, l);
   delete o.maxY;
+  delete o._cosYaw;
+  delete o._sinYaw;
   return o;
 }
 
@@ -1804,6 +1882,9 @@ let lastPickValid = false, lastPickTime = 0;
 let lpMx = 0, lpMy = 0, lpCx = 0, lpCy = 0, lpCz = 0, lpYaw = 0, lpPitch = 0, lpPrims = -1, lpRefs = -1;
 let lastActors = 0, lastLights = 0;
 const vbeamBuf = new Float32Array(MAX_VBEAMS * VBEAM_FLOATS);
+const _topFlyerD2 = new Float32Array(8);
+const _topFlyer = new Array(8);
+let prevVolBeamN = -1;
 let cachedTowers = null;
 let cachedTowersRef = null;
 let cachedTowersLen = -1;
@@ -1815,16 +1896,14 @@ const SEARCHLIGHT_COLS = [
   [0.62, 0.24, 1.0],
   [1.0, 0.36, 0.22],
 ];
+function writeVolBeam(n, ax, ay, az, w0, bx, by, bz, w1, r, g, b, sc) {
+  const o = n * VBEAM_FLOATS;
+  vbeamBuf[o] = ax; vbeamBuf[o + 1] = ay; vbeamBuf[o + 2] = az; vbeamBuf[o + 3] = w0;
+  vbeamBuf[o + 4] = bx; vbeamBuf[o + 5] = by; vbeamBuf[o + 6] = bz; vbeamBuf[o + 7] = w1;
+  vbeamBuf[o + 8] = r;  vbeamBuf[o + 9] = g;  vbeamBuf[o + 10] = b; vbeamBuf[o + 11] = sc;
+}
 function packCityVolBeams(tSec) {
   let n = 0;
-  const push = (ax, ay, az, w0, bx, by, bz, w1, r, g, b, sc) => {
-    if (n >= MAX_VBEAMS) return;
-    const o = n * VBEAM_FLOATS;
-    vbeamBuf[o] = ax; vbeamBuf[o + 1] = ay; vbeamBuf[o + 2] = az; vbeamBuf[o + 3] = w0;
-    vbeamBuf[o + 4] = bx; vbeamBuf[o + 5] = by; vbeamBuf[o + 6] = bz; vbeamBuf[o + 7] = w1;
-    vbeamBuf[o + 8] = r;  vbeamBuf[o + 9] = g;  vbeamBuf[o + 10] = b; vbeamBuf[o + 11] = sc;
-    n++;
-  };
   // 1. Active weapon beams (Ion Cannon, Hyper-Railgun, Nuke reentry)
   const wBeams = weapons.beams;
   for (let i = 0; i < wBeams.length && n < MAX_VBEAMS; i++) {
@@ -1834,7 +1913,7 @@ function packCityVolBeams(tSec) {
     if (em < 0.05) continue;
     const r0 = Math.max(0.18, bm.r0 || 0.5);
     const r1 = Math.max(0.18, bm.r1 || r0);
-    push(bm.a[0], bm.a[1], bm.a[2], r0, bm.e[0], bm.e[1], bm.e[2], r1,
+    writeVolBeam(n++, bm.a[0], bm.a[1], bm.a[2], r0, bm.e[0], bm.e[1], bm.e[2], r1,
       bm.col[0] * em, bm.col[1] * em, bm.col[2] * em, 1.5);
   }
   // 2. Sweeping megatower searchlights (top 6 tallest buildings)
@@ -1871,25 +1950,34 @@ function packCityVolBeams(tSec) {
       const dz = Math.cos(az) * Math.sin(tilt) * len;
       const col = SEARCHLIGHT_COLS[i % SEARCHLIGHT_COLS.length];
       const pwr = 0.28 * vis;
-      push(lot.x, topY, lot.z, 0.55, lot.x + dx, topY + dy, lot.z + dz, 6.2,
+      writeVolBeam(n++, lot.x, topY, lot.z, 0.55, lot.x + dx, topY + dy, lot.z + dz, 6.2,
         col[0] * pwr, col[1] * pwr, col[2] * pwr, 0.75);
     }
   }
-  // 3. Nearest flying spinner volumetric headlight cones
+  // 3. Nearest flying spinner volumetric headlight cones (zero-alloc top-8 insertion)
   const flyers = cityLife.flyers;
   if (flyers && flyers.length && state.view.daytime < 0.75) {
     const cx = cam.pos[0], cy = cam.pos[1], cz = cam.pos[2];
-    const near = [];
+    let nearN = 0;
     for (let i = 0; i < flyers.length; i++) {
       const fl = flyers[i];
       if (!fl.flying) continue;
-      const d2 = (fl.x - cx) ** 2 + (fl.y - cy) ** 2 + (fl.z - cz) ** 2;
-      if (d2 < 175 * 175) near.push([d2, fl]);
+      const fx = fl.x - cx, fy = fl.y - cy, fz = fl.z - cz;
+      const d2 = fx * fx + fy * fy + fz * fz;
+      if (d2 >= 175 * 175) continue;
+      if (nearN < 8 || d2 < _topFlyerD2[nearN - 1]) {
+        let j = nearN < 8 ? nearN++ : 7;
+        while (j > 0 && d2 < _topFlyerD2[j - 1]) {
+          _topFlyerD2[j] = _topFlyerD2[j - 1];
+          _topFlyer[j] = _topFlyer[j - 1];
+          j--;
+        }
+        _topFlyerD2[j] = d2;
+        _topFlyer[j] = fl;
+      }
     }
-    near.sort((a, b) => a[0] - b[0]);
-    const cap = Math.min(near.length, 8);
-    for (let i = 0; i < cap && n < MAX_VBEAMS; i++) {
-      const fl = near[i][1];
+    for (let i = 0; i < nearN && n < MAX_VBEAMS; i++) {
+      const fl = _topFlyer[i];
       const sx = Math.sin(fl.yaw), sz = Math.cos(fl.yaw);
       const ax = fl.x + sx * 2.2, ay = fl.y - 0.15, az = fl.z + sz * 2.2;
       const len = fl.patrol ? 22.0 : 15.5;
@@ -1898,11 +1986,15 @@ function packCityVolBeams(tSec) {
       const g = fl.patrol ? 0.86 : 0.88;
       const b = fl.patrol ? 1.0 : 0.78;
       const pwr = fl.patrol ? 0.65 : 0.42;
-      push(ax, ay, az, 0.28, bx, by, bz, fl.patrol ? 2.1 : 1.55,
+      writeVolBeam(n++, ax, ay, az, 0.28, bx, by, bz, fl.patrol ? 2.1 : 1.55,
         r * pwr, g * pwr, b * pwr, 0.48);
     }
+    for (let i = 0; i < nearN; i++) _topFlyer[i] = null;
   }
-  renderer.setVolBeams(vbeamBuf, n, 1.0);
+  if (n > 0 || prevVolBeamN !== 0) {
+    renderer.setVolBeams(vbeamBuf, n, 1.0);
+    prevVolBeamN = n;
+  }
 }
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 const t0 = performance.now();
@@ -2850,6 +2942,7 @@ function updateCityGamepad(dt, now) {
     if (lot) {
       lot.x = Math.round((state.hover[0] + state.grab.off[0]) * 2) / 2;
       lot.z = Math.round((state.hover[1] + state.grab.off[1]) * 2) / 2;
+      lotGridDirty = true;
       dirty = true;
       syncSelectionUI();
     }
@@ -2912,6 +3005,7 @@ function updateCityGamepad(dt, now) {
       const lot = lotById(state.selected);
       if (lot) {
         lot.rot = ((lot.rot + step * 15 + 540) % 360) - 180;
+        lotGridDirty = true;
         dirty = true;
         syncSelectionUI();
         updatePadHud();
@@ -3063,7 +3157,7 @@ function frame(now) {
   let nActors = 0, nCraters = Math.min(weapons.craters.length, 48);
   const anyDyn = weapons.hasActive() || cityLife.hasActive() || weapons.rigDirty;
   if (anyDyn || lastActors > 0 || lastLights > 0 || weapons.craterDirty) {
-    const pk = weapons.pack(cam.pos, cityLife.hasActive() ? (pa, pl, cp) => cityLife.packInto(pa, pl, cp) : null);
+    const pk = weapons.pack(cam.pos, cityLife.hasActive() ? packCityLife : null);
     nActors = pk.nActors;
     nCraters = pk.nCraters;
     if (pk.rigUpdated) {
