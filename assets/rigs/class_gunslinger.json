@@ -169,7 +169,7 @@
   "prims": [
     {
       "id": "chest",
-      "name": "Jacket Chest",
+      "name": "Jacket Torso",
       "bone": 2,
       "shape": "box",
       "op": "union",
@@ -177,8 +177,8 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.045,
-        0.006
+        0.04,
+        0.004
       ],
       "rot": [
         0,
@@ -187,8 +187,8 @@
       ],
       "size": [
         0.2028,
-        0.155,
-        0.11232
+        0.165,
+        0.11960000000000001
       ],
       "round": 0.055,
       "slot": 0,
@@ -198,7 +198,47 @@
         0.08
       ],
       "metal": 0.08,
-      "rough": 0.5,
+      "rough": 0.52,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "traps",
+      "name": "Shoulders & Traps",
+      "bone": 2,
+      "shape": "capsule",
+      "op": "smooth",
+      "smoothK": 0.045,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.145,
+        -0.004
+      ],
+      "rot": [
+        0,
+        0,
+        90
+      ],
+      "size": [
+        0.07696,
+        0.13,
+        0.074
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0.19,
+        0.12,
+        0.08
+      ],
+      "metal": 0.08,
+      "rough": 0.52,
       "emit": 0,
       "emitColor": [
         1,
@@ -217,7 +257,7 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.13,
+        0.145,
         0
       ],
       "rot": [
@@ -226,11 +266,11 @@
         0
       ],
       "size": [
-        0.13104000000000002,
-        0.115,
-        0.09568
+        0.13728,
+        0.145,
+        0.10192000000000001
       ],
-      "round": 0.04,
+      "round": 0.042,
       "slot": 0,
       "color": [
         0.19,
@@ -239,6 +279,207 @@
       ],
       "metal": 0.06,
       "rough": 0.54,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "inner_tee",
+      "name": "Inner Undershirt",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.035,
+        0.09984000000000001
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.060320000000000006,
+        0.145,
+        0.028
+      ],
+      "round": 0.014,
+      "slot": 0,
+      "color": [
+        0.045,
+        0.048,
+        0.06
+      ],
+      "metal": 0.02,
+      "rough": 0.72,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "lapels",
+      "name": "Jacket Lapels",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.01,
+      "mirrorX": true,
+      "pos": [
+        0.07904,
+        0.045,
+        0.11024
+      ],
+      "rot": [
+        0,
+        0,
+        -9
+      ],
+      "size": [
+        0.028,
+        0.14,
+        0.02
+      ],
+      "round": 0.008,
+      "slot": 7,
+      "color": [
+        0.19,
+        0.12,
+        0.08
+      ],
+      "metal": 0.14,
+      "rough": 0.44,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "lapel_piping",
+      "name": "Lapel Trim",
+      "bone": 2,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.006,
+      "mirrorX": true,
+      "pos": [
+        0.05824,
+        0.045,
+        0.1248
+      ],
+      "rot": [
+        0,
+        0,
+        -9
+      ],
+      "size": [
+        0.007,
+        0.126,
+        0.007
+      ],
+      "round": 0.003,
+      "slot": 7,
+      "color": [
+        0.03,
+        0.03,
+        0.04
+      ],
+      "metal": 0.2,
+      "rough": 0.2,
+      "emit": 1.15,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "collar_wrap",
+      "name": "Jacket Collar",
+      "bone": 2,
+      "shape": "cylinder",
+      "op": "union",
+      "smoothK": 0.015,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.195,
+        -0.012
+      ],
+      "rot": [
+        8,
+        0,
+        0
+      ],
+      "size": [
+        0.1092,
+        0.042,
+        0.1092
+      ],
+      "round": 0.012,
+      "slot": 0,
+      "color": [
+        0.19,
+        0.12,
+        0.08
+      ],
+      "metal": 0.1,
+      "rough": 0.48,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "collar_cut",
+      "name": "Collar Opening",
+      "bone": 2,
+      "shape": "cylinder",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.205,
+        0.028
+      ],
+      "rot": [
+        8,
+        0,
+        0
+      ],
+      "size": [
+        0.08736000000000001,
+        0.068,
+        0.08736000000000001
+      ],
+      "round": 0,
+      "slot": 0,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 0.5,
       "emit": 0,
       "emitColor": [
         1,
@@ -266,11 +507,11 @@
         0
       ],
       "size": [
-        0.1508,
-        0.072,
-        0.10400000000000001
+        0.15392,
+        0.082,
+        0.1092
       ],
-      "round": 0.04,
+      "round": 0.038,
       "slot": 0,
       "color": [
         0.058,
@@ -297,7 +538,7 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.055,
+        0.058,
         0
       ],
       "rot": [
@@ -306,9 +547,9 @@
         0
       ],
       "size": [
-        0.14040000000000002,
-        0.026,
-        0.14040000000000002
+        0.14144,
+        0.024,
+        0.14144
       ],
       "round": 0.008,
       "slot": 7,
@@ -317,7 +558,7 @@
         0.068,
         0.062
       ],
-      "metal": 0.12,
+      "metal": 0.14,
       "rough": 0.4,
       "emit": 0,
       "emitColor": [
@@ -326,46 +567,6 @@
         0.14
       ],
       "useClassTint": false
-    },
-    {
-      "id": "chest_trim",
-      "name": "Jacket Lapel Piping",
-      "bone": 2,
-      "shape": "box",
-      "op": "union",
-      "smoothK": 0.01,
-      "mirrorX": true,
-      "pos": [
-        0.0728,
-        0.02,
-        0.11232
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.012,
-        0.12,
-        0.01
-      ],
-      "round": 0.004,
-      "slot": 7,
-      "color": [
-        0.04,
-        0.04,
-        0.05
-      ],
-      "metal": 0.2,
-      "rough": 0.2,
-      "emit": 1.25,
-      "emitColor": [
-        1,
-        0.72,
-        0.14
-      ],
-      "useClassTint": true
     },
     {
       "id": "neck",
@@ -377,20 +578,20 @@
       "mirrorX": false,
       "pos": [
         0,
-        -0.14,
-        0
+        -0.142,
+        -0.006
       ],
       "rot": [
-        0,
+        4,
         0,
         0
       ],
       "size": [
-        0.054,
-        0.068,
-        0.054
+        0.052,
+        0.072,
+        0.052
       ],
-      "round": 0.012,
+      "round": 0.01,
       "slot": 0,
       "color": [
         0.58,
@@ -411,13 +612,13 @@
       "id": "head",
       "name": "Human Cranium",
       "bone": 3,
-      "shape": "sphere",
+      "shape": "box",
       "op": "smooth",
-      "smoothK": 0.03,
+      "smoothK": 0.026,
       "mirrorX": false,
       "pos": [
         0,
-        0.035,
+        0.032,
         -0.004
       ],
       "rot": [
@@ -426,11 +627,11 @@
         0
       ],
       "size": [
-        0.108,
-        0.124,
-        0.114
+        0.1,
+        0.118,
+        0.108
       ],
-      "round": 0,
+      "round": 0.068,
       "slot": 1,
       "color": [
         0.58,
@@ -449,56 +650,16 @@
     },
     {
       "id": "jaw",
-      "name": "Sculpted Jaw",
+      "name": "Sculpted Jaw & Chin",
       "bone": 3,
-      "shape": "capsule",
+      "shape": "box",
       "op": "smooth",
-      "smoothK": 0.032,
+      "smoothK": 0.03,
       "mirrorX": false,
       "pos": [
         0,
-        -0.035,
-        0.026
-      ],
-      "rot": [
-        18,
-        0,
-        0
-      ],
-      "size": [
-        0.052,
-        0.045,
-        0.052
-      ],
-      "round": 0,
-      "slot": 1,
-      "color": [
-        0.58,
-        0.38,
-        0.26
-      ],
-      "metal": 0,
-      "rough": 0.56,
-      "emit": 0,
-      "emitColor": [
-        1,
-        0.72,
-        0.14
-      ],
-      "useClassTint": false
-    },
-    {
-      "id": "nose",
-      "name": "Nose Bridge",
-      "bone": 3,
-      "shape": "capsule",
-      "op": "smooth",
-      "smoothK": 0.014,
-      "mirrorX": false,
-      "pos": [
-        0,
-        0,
-        0.11
+        -0.048,
+        0.02
       ],
       "rot": [
         14,
@@ -506,11 +667,11 @@
         0
       ],
       "size": [
-        0.016,
-        0.018,
-        0.016
+        0.064,
+        0.058,
+        0.068
       ],
-      "round": 0,
+      "round": 0.038,
       "slot": 1,
       "color": [
         0.58,
@@ -528,77 +689,37 @@
       "useClassTint": false
     },
     {
-      "id": "eyes",
-      "name": "Eyes",
-      "bone": 3,
-      "shape": "sphere",
-      "op": "union",
-      "smoothK": 0.005,
-      "mirrorX": true,
-      "pos": [
-        0.034,
-        0.024,
-        0.104
-      ],
-      "rot": [
-        0,
-        0,
-        0
-      ],
-      "size": [
-        0.013,
-        0.01,
-        0.01
-      ],
-      "round": 0,
-      "slot": 1,
-      "color": [
-        0.04,
-        0.04,
-        0.05
-      ],
-      "metal": 0,
-      "rough": 0.12,
-      "emit": 0.45,
-      "emitColor": [
-        1,
-        0.72,
-        0.14
-      ],
-      "useClassTint": true
-    },
-    {
-      "id": "brows",
-      "name": "Eyebrows",
+      "id": "ears",
+      "name": "Ears",
       "bone": 3,
       "shape": "box",
-      "op": "union",
-      "smoothK": 0.004,
+      "op": "smooth",
+      "smoothK": 0.01,
       "mirrorX": true,
       "pos": [
-        0.036,
-        0.046,
-        0.104
+        0.098,
+        0.008,
+        -0.012
       ],
       "rot": [
         0,
-        0,
-        -4
+        -10,
+        -6
       ],
       "size": [
-        0.02,
-        0.005,
-        0.008
+        0.016,
+        0.026,
+        0.018
       ],
-      "round": 0.002,
+      "round": 0.01,
       "slot": 1,
       "color": [
-        0.22,
-        0.12,
-        0.062
+        0.58,
+        0.38,
+        0.26
       ],
       "metal": 0,
-      "rough": 0.5,
+      "rough": 0.56,
       "emit": 0,
       "emitColor": [
         1,
@@ -616,7 +737,7 @@
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
-        -0.015,
+        -0.012,
         -0.13,
         -0.02
       ],
@@ -626,9 +747,9 @@
         -6
       ],
       "size": [
-        0.06656000000000001,
+        0.06448,
         0.13,
-        0.064
+        0.062
       ],
       "round": 0,
       "slot": 3,
@@ -706,9 +827,9 @@
         0
       ],
       "size": [
-        0.045,
-        0.045,
-        0.045
+        0.044,
+        0.044,
+        0.044
       ],
       "round": 0,
       "slot": 3,
@@ -736,7 +857,7 @@
       "smoothK": 0.02,
       "mirrorX": false,
       "pos": [
-        0.015,
+        0.012,
         -0.13,
         -0.02
       ],
@@ -746,9 +867,9 @@
         6
       ],
       "size": [
-        0.06656000000000001,
+        0.06448,
         0.13,
-        0.064
+        0.062
       ],
       "round": 0,
       "slot": 3,
@@ -826,9 +947,9 @@
         0
       ],
       "size": [
-        0.045,
-        0.045,
-        0.045
+        0.044,
+        0.044,
+        0.044
       ],
       "round": 0,
       "slot": 3,
@@ -948,7 +1069,7 @@
       "size": [
         0.066,
         0.058,
-        0.122
+        0.12
       ],
       "round": 0.026,
       "slot": 4,
@@ -1068,7 +1189,7 @@
       "size": [
         0.066,
         0.058,
-        0.122
+        0.12
       ],
       "round": 0.026,
       "slot": 4,
@@ -1088,37 +1209,158 @@
       "useClassTint": false
     },
     {
-      "id": "hair_locks",
+      "id": "hair_cap",
       "name": "Tousled Chestnut Hair",
       "bone": 3,
-      "shape": "capsule",
+      "shape": "box",
       "op": "union",
-      "smoothK": 0.01,
-      "mirrorX": true,
+      "smoothK": 0.015,
+      "mirrorX": false,
       "pos": [
-        0.086,
-        -0.02,
-        -0.058
+        0,
+        0.038,
+        -0.022
       ],
       "rot": [
-        -16,
         0,
-        8
+        0,
+        0
       ],
       "size": [
-        0.036,
-        0.058,
-        0.036
+        0.11,
+        0.118,
+        0.114
       ],
-      "round": 0,
+      "round": 0.064,
       "slot": 7,
       "color": [
-        0.22,
-        0.12,
-        0.062
+        0.2,
+        0.11,
+        0.058
       ],
       "metal": 0.04,
       "rough": 0.38,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "hair_cut",
+      "name": "Hairline Cutout",
+      "bone": 3,
+      "shape": "box",
+      "op": "subtract",
+      "scope": "prev",
+      "smoothK": 0.01,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.014,
+        0.09
+      ],
+      "rot": [
+        -14,
+        0,
+        0
+      ],
+      "size": [
+        0.104,
+        0.112,
+        0.09
+      ],
+      "round": 0.018,
+      "slot": 7,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 0.5,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "aviators",
+      "name": "Cyber Aviator Shades",
+      "bone": 3,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.006,
+      "mirrorX": true,
+      "pos": [
+        0.044,
+        0.022,
+        0.1
+      ],
+      "rot": [
+        0,
+        -14,
+        -4
+      ],
+      "size": [
+        0.036,
+        0.024,
+        0.016
+      ],
+      "round": 0.008,
+      "slot": 1,
+      "color": [
+        0.025,
+        0.022,
+        0.02
+      ],
+      "metal": 0.72,
+      "rough": 0.08,
+      "emit": 0.25,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": true
+    },
+    {
+      "id": "aviator_bridge",
+      "name": "Shades Bridge",
+      "bone": 3,
+      "shape": "box",
+      "op": "union",
+      "smoothK": 0.004,
+      "mirrorX": false,
+      "pos": [
+        0,
+        0.032,
+        0.108
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        0.026,
+        0.006,
+        0.006
+      ],
+      "round": 0.002,
+      "slot": 1,
+      "color": [
+        0.35,
+        0.28,
+        0.16
+      ],
+      "metal": 0.85,
+      "rough": 0.2,
       "emit": 0,
       "emitColor": [
         1,
@@ -1137,20 +1379,20 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.136,
-        0.012
+        0.106,
+        0.008
       ],
       "rot": [
-        -4,
+        -5,
         0,
         0
       ],
       "size": [
-        0.236,
+        0.228,
         0.01,
-        0.236
+        0.228
       ],
-      "round": 0.004,
+      "round": 0.005,
       "slot": 7,
       "color": [
         0.15,
@@ -1169,7 +1411,7 @@
     },
     {
       "id": "hat_band",
-      "name": "Neon Hatband",
+      "name": "Amber Hatband",
       "bone": 3,
       "shape": "cylinder",
       "op": "union",
@@ -1177,18 +1419,18 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.15,
-        0.01
+        0.122,
+        0.006
       ],
       "rot": [
-        -4,
+        -5,
         0,
         0
       ],
       "size": [
-        0.124,
-        0.01,
-        0.124
+        0.118,
+        0.009,
+        0.118
       ],
       "round": 0.003,
       "slot": 7,
@@ -1199,7 +1441,7 @@
       ],
       "metal": 0.2,
       "rough": 0.3,
-      "emit": 1.4,
+      "emit": 1.25,
       "emitColor": [
         1,
         0.72,
@@ -1217,18 +1459,18 @@
       "mirrorX": false,
       "pos": [
         0,
-        0.19,
-        0.008
+        0.162,
+        0.004
       ],
       "rot": [
-        -4,
+        -5,
         0,
         0
       ],
       "size": [
         0.104,
-        0.05,
-        0.118
+        0.052,
+        0.116
       ],
       "round": 0.028,
       "slot": 7,
@@ -1239,6 +1481,46 @@
       ],
       "metal": 0.08,
       "rough": 0.56,
+      "emit": 0,
+      "emitColor": [
+        1,
+        0.72,
+        0.14
+      ],
+      "useClassTint": false
+    },
+    {
+      "id": "scarf",
+      "name": "Outlaw Neck Scarf",
+      "bone": 3,
+      "shape": "torus",
+      "op": "union",
+      "smoothK": 0.012,
+      "mirrorX": false,
+      "pos": [
+        0,
+        -0.115,
+        0.004
+      ],
+      "rot": [
+        8,
+        0,
+        0
+      ],
+      "size": [
+        0.072,
+        0.028,
+        0.028
+      ],
+      "round": 0,
+      "slot": 7,
+      "color": [
+        0.14,
+        0.06,
+        0.05
+      ],
+      "metal": 0.04,
+      "rough": 0.68,
       "emit": 0,
       "emitColor": [
         1,
@@ -1266,9 +1548,9 @@
         -10
       ],
       "size": [
-        0.074,
-        0.04,
-        0.092
+        0.078,
+        0.042,
+        0.096
       ],
       "round": 0.022,
       "slot": 7,
@@ -1296,7 +1578,7 @@
       "smoothK": 0.01,
       "mirrorX": true,
       "pos": [
-        0.18,
+        0.175,
         -0.06,
         0.02
       ],
@@ -1306,9 +1588,9 @@
         0
       ],
       "size": [
-        0.038,
-        0.09,
-        0.054
+        0.042,
+        0.094,
+        0.056
       ],
       "round": 0.015,
       "slot": 7,
@@ -1337,8 +1619,8 @@
       "mirrorX": false,
       "pos": [
         0,
-        -0.22,
-        -0.12
+        -0.21,
+        -0.11
       ],
       "rot": [
         10,
@@ -1348,9 +1630,9 @@
       "size": [
         0.18,
         0.24,
-        0.02
+        0.022
       ],
-      "round": 0.014,
+      "round": 0.01,
       "slot": 7,
       "color": [
         0.15,

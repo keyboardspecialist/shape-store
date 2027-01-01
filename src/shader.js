@@ -827,12 +827,12 @@ fn playerParts(q: vec3f, D: PlayerData, pi: i32, R: PRig) -> vec2f {
   r = vec2f(min(smin(smin(rib, waist, 0.048), hips, 0.042), collar), 0.0);
   r = pmin(r, sdCyl(q - (pelvPos + vec3f(0.0, 0.055, 0.0)), 0.132 * b, 0.028), 10.0);
 
-  // ---- 2) Heroic Human Head, Sculpted Jaw, Nose Bridge & Neck (part 8 = human skin!) ----
-  let cran = (length((hq - vec3f(0.0, 0.038, -0.005)) / vec3f(0.106, 0.128, 0.118)) - 1.0) * 0.106;
-  let jaw = sdTapSeg(hq, vec3f(0.0, 0.006, 0.014), vec3f(0.0, -0.075, 0.040), 0.078, 0.046);
-  let nose = sdTapSeg(hq, vec3f(0.0, 0.016, 0.102), vec3f(0.0, -0.018, 0.122), 0.019, 0.016);
-  let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.064 * b, 0.050);
-  r = pmin(r, min(smin(smin(cran, jaw, 0.034), nose, 0.016), neck), 8.0);
+  // ---- 2) Stylized Human Head, Tapered Jaw, Subtle Ears & Neck (clean, handsome stylized silhouette — zero uncanny blob!) ----
+  let cran = (length((hq - vec3f(0.0, 0.036, -0.006)) / vec3f(0.102, 0.122, 0.112)) - 1.0) * 0.102;
+  let jaw = sdTapSeg(hq, vec3f(0.0, 0.004, 0.012), vec3f(0.0, -0.072, 0.034), 0.072, 0.040);
+  let ears = sdBox(ahq - vec3f(0.098, 0.006, -0.014), vec3f(0.008, 0.018, 0.012), 0.008);
+  let neck = sdTapSeg(q, R.chest + vec3f(0.0, 0.11, 0.0), R.head - vec3f(0.0, 0.048, 0.0), 0.060 * b, 0.048);
+  r = pmin(r, min(smin(smin(cran, jaw, 0.032), ears, 0.010), neck), 8.0);
 
   // ---- 3) Expressive Cyberpunk Hairstyles per Class (part 9 = hair, bold isometric silhouette!) ----
   if (gh != 2 && gh != 5) {
@@ -2678,19 +2678,10 @@ fn playerSurf(p: vec3f, n: vec3f, pi: i32) -> Surf {
       vec3f(0.58, 0.38, 0.26), cls == 2), // Gunslinger: sun-weathered bronze
       vec3f(0.38, 0.24, 0.16), cls == 3); // NetSec: rich warm deep brown
     s = Surf(skinCol, vec3f(0.0), 0.0, 0.28, 0.56, 0.0);
-    // Subtle natural facial features (brows + dark eyes + lip tint) on the head so close-ups read unmistakably human!
-    if (q.y > 1.45 && hq.z > 0.065) {
-      let eyeX = abs(hq.x) - 0.034;
-      if (abs(eyeX) < 0.014 && abs(hq.y - 0.024) < 0.010) {
-        // Dark human eyes with subtle cybernetic iris glint
-        s = Surf(vec3f(0.04, 0.04, 0.05), cc * 0.45, 0.15, 0.95, 0.10, 0.0);
-      } else if (abs(hq.x) > 0.014 && abs(hq.x) < 0.056 && hq.y > 0.040 && hq.y < 0.054) {
-        // Natural eyebrows
-        s.alb *= 0.35;
-      } else if (abs(hq.x) < 0.028 && abs(hq.y + 0.036) < 0.008) {
-        // Subtle lip shading
-        s.alb = mix(s.alb, vec3f(0.45, 0.22, 0.20), 0.45);
-      }
+    // Sleek reflective dark cyberpunk shades across eye-line (stylish, unmistakably human — zero uncanny dot eyes!)
+    if (q.y > 1.45 && hq.z > 0.062 && hq.y > 0.008 && hq.y < 0.042 && abs(hq.x) < 0.088) {
+      let rim = select(0.28, 1.35, abs(hq.y - 0.025) < 0.005);
+      s = Surf(vec3f(0.02, 0.025, 0.035), cc * rim, 0.35, 0.95, 0.08, 0.45);
     }
     return s;
   }
