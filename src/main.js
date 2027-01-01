@@ -13,7 +13,7 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.33';
+const BUILD_VERSION = 'v0.9.34';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -523,6 +523,20 @@ function updateEndlessStream(now) {
   if (typeof updatePadHud === 'function') updatePadHud();
 }
 
+function resetCameraToCity(force = false) {
+  const P = Math.max(8, (state.city.block || 40) + (state.city.street || 12));
+  const span = Math.max(120, ((state.city.radius || 4) + 0.8) * P);
+  const camDist = Math.hypot(cam.pos[0], cam.pos[2]);
+  if (!force && camDist <= span + 110) return false;
+  const dist = Math.max(160, Math.min(480, span * 0.82 + 55));
+  cam.pos[0] = 0;
+  cam.pos[1] = Math.max(42, Math.min(135, dist * 0.28));
+  cam.pos[2] = -dist;
+  cam.yaw = 0;
+  cam.pitch = -0.18;
+  return true;
+}
+
 function regenerateCity() {
   weapons.clear();
   cityLife.clear(true);
@@ -533,6 +547,7 @@ function regenerateCity() {
   } else {
     scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts);
     nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+    resetCameraToCity(false);
   }
   // converted/damaged lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) { e.l = null; e.d = null; }
@@ -1047,6 +1062,7 @@ window.addEventListener('keydown', (e) => {
     case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
     case 'KeyN': if (lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
     case 'KeyF': if (lot) focusLot(lot); break;
+    case 'KeyH': resetCameraToCity(true); flash('centered camera on city'); break;
     case 'BracketRight': if (lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
     case 'BracketLeft': if (lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
     case 'Delete': case 'Backspace': if (lot) deleteLot(lot); break;
@@ -1378,7 +1394,8 @@ function buildUI() {
     state.city.endless = x;
     if (x && state.city.radius < 4) { state.city.radius = 5; radiusCtrl.sync(); }
     regenerateCity();
-    flash(x ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode');
+    if (!x) resetCameraToCity(false);
+    flash(x ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode · camera centered');
   });
   const layoutCtrl = selectBox(c, 'layout', ['grid', 'radial', 'organic'], () => state.city.layout || 'grid', (x) => { state.city.layout = x; regenerateCity(); });
   const ZONE_OPTS = ['mixed districts', 'heavy industrial', 'neon downtown'];
@@ -1473,6 +1490,7 @@ function buildUI() {
 
   $('#voxBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) voxelizeLot(l); });
   $('#regen').addEventListener('click', regenerateCity);
+  if ($('#centerCam')) $('#centerCam').addEventListener('click', () => { resetCameraToCity(true); flash('centered camera on city'); });
   $('#clear').addEventListener('click', () => { weapons.clear(); cityLife.clear(false); if (skyTrafficCtrl) skyTrafficCtrl.sync(); scene.lots = []; select(-1); dirty = true; });
   $('#reseed').addEventListener('click', () => { const l = lotById(state.selected); if (l) { l.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } });
   $('#grabBtn').addEventListener('click', () => { const l = lotById(state.selected); if (l) startGrab(l); });
@@ -2081,7 +2099,8 @@ function buildRadialRings() {
           if (ctrls.endlessCtrl) ctrls.endlessCtrl.sync();
           if (ctrls.radiusCtrl) ctrls.radiusCtrl.sync();
           regenerateCity();
-          flash(state.city.endless ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode');
+          if (!state.city.endless) resetCameraToCity(false);
+          flash(state.city.endless ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode · camera centered');
         },
       },
       {
@@ -2273,6 +2292,19 @@ function buildRadialRings() {
           state.view.reflections = !state.view.reflections;
           if (ctrls.reflCtrl) ctrls.reflCtrl.sync();
           flash(state.view.reflections ? 'reflections: on' : 'reflections: off');
+        },
+      },
+      {
+        id: 'center-cam',
+        icon: '⌖',
+        short: 'Center Cam',
+        label: 'Center Camera on City',
+        sub: 'Warp camera back to the city skyline overview (H)',
+        keepOpen: false,
+        act: () => {
+          resetCameraToCity(true);
+          if (state.city.endless) updateEndlessStream(performance.now() + 999);
+          flash('centered camera on city');
         },
       },
       {
