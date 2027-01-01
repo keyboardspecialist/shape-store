@@ -475,6 +475,43 @@ export class Scene {
     this.paintCache = new Map(); // chunk key -> {ver, prims, lights}
     this.bridgeCache = null;
     this.cableCache = null;
+    this.endlessMode = false;
+  }
+
+  // Pre-warm a single block's lots into `this.cache` using strictly block-local SpatialContext
+  // so time-sliced background streaming hits 100% cache reuse when the block enters the active window!
+  prewarmBlock(lots, maxCount = 999) {
+    if (!this.grammar || !lots || !lots.length) return 0;
+    const ctx = new SpatialContext(12);
+    const lotBoxes = new Map();
+    for (let i = 0; i < lots.length; i++) {
+      const lot = lots[i];
+      const yaw = (lot.rot || 0) * Math.PI / 180;
+      const h = Math.max(10, lot.height || 30);
+      lotBoxes.set(lot.id, ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id));
+    }
+    let built = 0;
+    for (let i = 0; i < lots.length && built < maxCount; i++) {
+      const lot = lots[i];
+      const lb = lotBoxes.get(lot.id);
+      const pad = 5;
+      const nearHits = ctx.queryBox({
+        minX: lb.minX - pad, maxX: lb.maxX + pad,
+        minY: 0, maxY: lb.maxY + pad,
+        minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
+      }, 'building', lot.id);
+      let envKey = '';
+      for (let j = 0; j < nearHits.length; j++) {
+        const nh = nearHits[j];
+        envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
+      }
+      const key = this.lotKey(lot, envKey);
+      const hit = this.cache.get(lot.id);
+      if (hit && hit.key === key) continue;
+      this.buildLot(lot, ctx, envKey);
+      built++;
+    }
+    return built;
   }
 
   setGrammar(g) {
@@ -483,6 +520,43 @@ export class Scene {
     this.paintCache.clear();
     this.bridgeCache = null;
     this.cableCache = null;
+    this.endlessMode = false;
+  }
+
+  // Pre-warm a single block's lots into `this.cache` using strictly block-local SpatialContext
+  // so time-sliced background streaming hits 100% cache reuse when the block enters the active window!
+  prewarmBlock(lots, maxCount = 999) {
+    if (!this.grammar || !lots || !lots.length) return 0;
+    const ctx = new SpatialContext(12);
+    const lotBoxes = new Map();
+    for (let i = 0; i < lots.length; i++) {
+      const lot = lots[i];
+      const yaw = (lot.rot || 0) * Math.PI / 180;
+      const h = Math.max(10, lot.height || 30);
+      lotBoxes.set(lot.id, ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id));
+    }
+    let built = 0;
+    for (let i = 0; i < lots.length && built < maxCount; i++) {
+      const lot = lots[i];
+      const lb = lotBoxes.get(lot.id);
+      const pad = 5;
+      const nearHits = ctx.queryBox({
+        minX: lb.minX - pad, maxX: lb.maxX + pad,
+        minY: 0, maxY: lb.maxY + pad,
+        minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
+      }, 'building', lot.id);
+      let envKey = '';
+      for (let j = 0; j < nearHits.length; j++) {
+        const nh = nearHits[j];
+        envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
+      }
+      const key = this.lotKey(lot, envKey);
+      const hit = this.cache.get(lot.id);
+      if (hit && hit.key === key) continue;
+      this.buildLot(lot, ctx, envKey);
+      built++;
+    }
+    return built;
   }
 
   lotKey(lot, envKey) {
@@ -545,15 +619,18 @@ export class Scene {
     const warnings = new Set();
     const live = new Set();
     const sig = [];
-    // Pass 0: pre-register all lot mass envelopes into shared SpatialContext so
-    // signs, balconies, awnings, and street furniture respect neighboring buildings.
+    // Pass 0: pre-register lot mass envelopes into shared SpatialContext.
+    // In Endless Mode, use block-local envKeys so pre-warmed frontier blocks achieve 100% cache hit
+    // and blocks scrolling off the far edge never invalidate surviving lots!
     const ctx = new SpatialContext(12);
     const lotBoxes = new Map();
+    const blkOfId = this.endlessMode ? new Map() : null;
     for (const lot of this.lots) {
       const yaw = (lot.rot || 0) * Math.PI / 180;
       const h = Math.max(10, lot.height || 30);
       const box = ctx.registerOriented([lot.x, h * 0.5, lot.z], [lot.w * 0.5, h * 0.5, lot.d * 0.5], yaw, 'building', lot.id);
       lotBoxes.set(lot.id, box);
+      if (blkOfId) blkOfId.set(lot.id, lot._blk || '');
     }
     for (const lot of this.lots) {
       live.add(lot.id);
@@ -564,9 +641,11 @@ export class Scene {
         minY: 0, maxY: lb.maxY + pad,
         minZ: lb.minZ - pad, maxZ: lb.maxZ + pad,
       }, 'building', lot.id);
+      const myBlk = blkOfId ? (lot._blk || '') : null;
       let envKey = '';
       for (let i = 0; i < nearHits.length; i++) {
         const nh = nearHits[i];
+        if (blkOfId && blkOfId.get(nh.owner) !== myBlk) continue;
         envKey += nh.owner + ':' + Math.round(nh.minX) + ',' + Math.round(nh.minZ) + ';';
       }
       const r = this.buildLot(lot, ctx, envKey);
@@ -579,13 +658,13 @@ export class Scene {
       for (const w of r.warnings) warnings.add(w);
       if (r.truncated) warnings.add('lot ' + lot.id + ' hit the primitive budget');
     }
-    // Keep an LRU cache margin (up to +450 inactive lots) so Endless City block streaming
-    // reuses recently-visited blocks at 0 ms grammar cost when flying back and forth!
-    if (this.cache.size > live.size + 450) {
+    // Keep a generous LRU cache margin (up to +900 inactive lots) so pre-warmed frontier blocks
+    // and recently-visited Endless City blocks stay hot in RAM at 0 ms grammar cost!
+    if (this.cache.size > live.size + 900) {
       for (const k of Array.from(this.cache.keys())) {
         if (!live.has(k)) {
           this.cache.delete(k);
-          if (this.cache.size <= live.size + 300) break;
+          if (this.cache.size <= live.size + 650) break;
         }
       }
     }
@@ -647,7 +726,7 @@ export class Scene {
       arr.push(i);
     }
     let count = 0;
-    const maxCables = 300;
+    const maxCables = this.endlessMode ? 150 : 300;
     for (let i = 0; i < anchors.length && count < maxCables; i++) {
       const A = anchors[i];
       const bx = Math.floor(A.p[0] / CS), bz = Math.floor(A.p[2] / CS);

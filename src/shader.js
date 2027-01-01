@@ -5019,10 +5019,19 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     }
 
     let fd = u.res.z * (0.55 + 0.45 * exp(-max(p.y, 0.0) * 0.02));
-    let fogT = exp(-hitT * fd);
+    var fogT = exp(-hitT * fd);
+    var streamVis = 1.0;
+    if (u.city.x >= 0.0 && u.deform.w > 1.0 && hitId >= 0) {
+      let gmin = u.grid.xy;
+      let gmax = gmin + u.gridDim.xy * u.grid.z;
+      let edgeD = min(min(p.x - gmin.x, gmax.x - p.x), min(p.z - gmin.y, gmax.y - p.z));
+      let svEdge = clamp(edgeD / u.deform.w, 0.0, 1.0);
+      streamVis = svEdge * svEdge * (3.0 - 2.0 * svEdge);
+      fogT *= streamVis;
+    }
     var colOut = col * fogT + fogColor(rd) * (1.0 - fogT);
-    var Eout = E;
-    var Fout = F;
+    var Eout = E * streamVis;
+    var Fout = F * streamVis;
     var rghOut = pRough;
     if (fow.x < 0.999) {
       let edgeVis = smoothstep(0.015, 0.48, fow.y);
@@ -5047,11 +5056,25 @@ fn evalVolBeams(ro: vec3f, rd: vec3f, primaryT: f32) -> vec3f {
     let holoLayer = holoEval(hp, rd, holoId);
     if (holoLayer.a > 0.001) {
       let hfd = u.res.z * (0.55 + 0.45 * exp(-max(hp.y, 0.0) * 0.02));
-      let holoFog = exp(-holoT * hfd);
+      var holoFog = exp(-holoT * hfd);
+      if (u.city.x >= 0.0 && u.deform.w > 1.0) {
+        let gmin = u.grid.xy;
+        let gmax = gmin + u.gridDim.xy * u.grid.z;
+        let edgeD = min(min(hp.x - gmin.x, gmax.x - hp.x), min(hp.z - gmin.y, gmax.y - hp.z));
+        holoFog *= smoothstep(0.0, u.deform.w, edgeD);
+      }
       col = col * (1.0 - holoLayer.a * 0.42) + holoLayer.rgb * holoFog;
     }
   }
-  col += hit1.rgb * u.res.w * 0.2 * smoothstep(0.015, 0.42, fow.y);
+  var glowEdgeVis = 1.0;
+  if (u.city.x >= 0.0 && u.deform.w > 1.0 && hitId >= 0) {
+    let gp = ro + rd * hitT;
+    let gmin = u.grid.xy;
+    let gmax = gmin + u.gridDim.xy * u.grid.z;
+    let edgeD = min(min(gp.x - gmin.x, gmax.x - gp.x), min(gp.z - gmin.y, gmax.y - gp.z));
+    glowEdgeVis = smoothstep(0.0, u.deform.w, edgeD);
+  }
+  col += hit1.rgb * u.res.w * 0.2 * smoothstep(0.015, 0.42, fow.y) * glowEdgeVis;
   // R3V volumetric fog (Simpson's 3/8 rule over wall-occluded 3D radiance grid) + analytical ray-beam shafts
   col += integrateFogVol(ro, rd, primaryT);
   col += evalVolBeams(ro, rd, primaryT);

@@ -13,7 +13,7 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.34';
+const BUILD_VERSION = 'v0.9.35';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -458,10 +458,27 @@ let endlessCenter = { bx: 0, bz: 0 };
 let endlessStreamR = 5;
 let lastEndlessStream = 0;
 const endlessOverrides = new Map(); // 'bx,bz' -> lots[] (preserves edits, emplacements & battle damage!)
+const endlessBlockCache = new Map(); // 'bx,bz' -> generated lots[] (deterministic per block; constant detail so Scene.cache hits 100%!)
+let endlessPrewarmList = []; // upcoming frontier blocks sorted by camera heading
 
 function endlessBlockOf(x, z) {
   const P = Math.max(8, (state.city.block || 40) + (state.city.street || 12));
   return [Math.floor(x / P + 0.5), Math.floor(z / P + 0.5)];
+}
+function getEndlessBlockLots(bx, bz) {
+  const key = `${bx},${bz}`;
+  if (endlessOverrides.has(key)) return endlessOverrides.get(key);
+  let bl = endlessBlockCache.get(key);
+  if (!bl) {
+    // Fixed deterministic detail (0.8) so moving the camera NEVER invalidates cached lot primitives!
+    bl = layoutBlock(bx, bz, state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts, 0.8);
+    endlessBlockCache.set(key, bl);
+    if (endlessBlockCache.size > 480) {
+      const firstK = endlessBlockCache.keys().next().value;
+      endlessBlockCache.delete(firstK);
+    }
+  }
+  return bl;
 }
 function snapshotEndlessBlock(blkKey) {
   if (!state.city.endless || !blkKey) return;
@@ -486,6 +503,35 @@ function snapshotDirtyEndlessBlocks() {
   }
   for (const blkKey of byBlk.keys()) snapshotEndlessBlock(blkKey);
 }
+function queueEndlessFrontier(cbx, cbz) {
+  const R = endlessStreamR;
+  const { fwd } = camBasis();
+  const fx = fwd[0], fz = fwd[2];
+  const cand = [];
+  // Pre-warm the next 1-block ring around the active window, prioritizing blocks directly ahead of the camera!
+  for (let bz = cbz - R - 1; bz <= cbz + R + 1; bz++) {
+    for (let bx = cbx - R - 1; bx <= cbx + R + 1; bx++) {
+      if (Math.abs(bx - cbx) <= R && Math.abs(bz - cbz) <= R) continue;
+      const dx = bx - cbx, dz = bz - cbz;
+      const inv = 1 / Math.max(1, Math.hypot(dx, dz));
+      const dot = (dx * fx + dz * fz) * inv;
+      cand.push({ bx, bz, prio: dot });
+    }
+  }
+  cand.sort((a, b) => b.prio - a.prio);
+  endlessPrewarmList = cand;
+}
+function stepEndlessPrewarm() {
+  if (!state.city.endless || !scene.grammar || !endlessPrewarmList.length) return;
+  const tStart = performance.now();
+  // Time-slice to <= 3.5 ms/frame so pre-warming is 100% invisible at 60fps!
+  while (endlessPrewarmList.length && (performance.now() - tStart) < 3.5) {
+    const item = endlessPrewarmList[0];
+    const lots = getEndlessBlockLots(item.bx, item.bz);
+    const built = scene.prewarmBlock(lots, 2);
+    if (built === 0) endlessPrewarmList.shift();
+  }
+}
 function buildEndlessWindow(cbx, cbz) {
   const R = Math.max(4, Math.min(7, state.city.radius || 5));
   endlessStreamR = R;
@@ -493,15 +539,7 @@ function buildEndlessWindow(cbx, cbz) {
   const lots = [];
   for (let bz = cbz - R; bz <= cbz + R; bz++) {
     for (let bx = cbx - R; bx <= cbx + R; bx++) {
-      const key = `${bx},${bz}`;
-      if (endlessOverrides.has(key)) {
-        const saved = endlessOverrides.get(key);
-        for (let i = 0; i < saved.length; i++) lots.push(saved[i]);
-        continue;
-      }
-      const d = Math.hypot(bx - cbx, bz - cbz);
-      const det = d > R - 1.2 ? 0.6 : (d > R - 2.4 ? 0.8 : 1.0);
-      const bl = layoutBlock(bx, bz, state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts, det);
+      const bl = getEndlessBlockLots(bx, bz);
       for (let i = 0; i < bl.length; i++) lots.push(bl[i]);
     }
   }
@@ -509,10 +547,13 @@ function buildEndlessWindow(cbx, cbz) {
   let maxId = nextId;
   for (let i = 0; i < lots.length; i++) if (lots[i].id >= maxId) maxId = lots[i].id + 1;
   nextId = maxId;
+  queueEndlessFrontier(cbx, cbz);
 }
 function updateEndlessStream(now) {
   if (!state.city.endless || !scene.grammar) return;
-  if (now - lastEndlessStream < 260) return;
+  // Always pre-warm upcoming blocks incrementally every frame!
+  stepEndlessPrewarm();
+  if (now - lastEndlessStream < 320) return;
   const [cbx, cbz] = endlessBlockOf(cam.pos[0], cam.pos[2]);
   if (cbx === endlessCenter.bx && cbz === endlessCenter.bz) return;
   lastEndlessStream = now;
@@ -541,6 +582,9 @@ function regenerateCity() {
   weapons.clear();
   cityLife.clear(true);
   endlessOverrides.clear();
+  endlessBlockCache.clear();
+  endlessPrewarmList = [];
+  scene.endlessMode = !!state.city.endless;
   if (state.city.endless) {
     const [cbx, cbz] = endlessBlockOf(cam.pos[0], cam.pos[2]);
     buildEndlessWindow(cbx, cbz);
@@ -1392,7 +1436,7 @@ function buildUI() {
   const c = $('#cityPanel');
   const endlessCtrl = checkbox(c, 'endless city', () => !!state.city.endless, (x) => {
     state.city.endless = x;
-    if (x && state.city.radius < 4) { state.city.radius = 5; radiusCtrl.sync(); }
+    if (x && (state.city.radius < 4 || state.city.radius > 6)) { state.city.radius = 5; radiusCtrl.sync(); }
     regenerateCity();
     if (!x) resetCameraToCity(false);
     flash(x ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode · camera centered');
@@ -1626,8 +1670,19 @@ function packCityVolBeams(tSec) {
       .slice(0, 6);
   }
   if (cachedTowers && state.view.daytime < 0.7) {
+    const gMeta = grid && grid.grid;
+    const edgeFadeW = state.city.endless ? Math.max(55, (state.city.block + state.city.street) * 1.55) : 0;
     for (let i = 0; i < cachedTowers.length && n < MAX_VBEAMS - 8; i++) {
       const lot = cachedTowers[i];
+      let vis = 1.0;
+      if (edgeFadeW > 0 && gMeta) {
+        const gminX = gMeta.minX, gminZ = gMeta.minZ;
+        const gmaxX = gminX + gMeta.nx * gMeta.cs, gmaxZ = gminZ + gMeta.nz * gMeta.cs;
+        const ed = Math.min(lot.x - gminX, gmaxX - lot.x, lot.z - gminZ, gmaxZ - lot.z);
+        const s = Math.max(0, Math.min(1, ed / edgeFadeW));
+        vis = s * s * (3 - 2 * s);
+        if (vis < 0.03) continue;
+      }
       const topY = (lot.maxY || lot.height || 60) + 1.2;
       const spd = 0.22 + (i % 3) * 0.09;
       const az = tSec * spd + i * 1.37;
@@ -1637,7 +1692,7 @@ function packCityVolBeams(tSec) {
       const dy = Math.cos(tilt) * len;
       const dz = Math.cos(az) * Math.sin(tilt) * len;
       const col = SEARCHLIGHT_COLS[i % SEARCHLIGHT_COLS.length];
-      const pwr = 0.28;
+      const pwr = 0.28 * vis;
       push(lot.x, topY, lot.z, 0.55, lot.x + dx, topY + dy, lot.z + dz, 6.2,
         col[0] * pwr, col[1] * pwr, col[2] * pwr, 0.75);
     }
@@ -2095,7 +2150,7 @@ function buildRadialRings() {
         keepOpen: true,
         act: () => {
           state.city.endless = !state.city.endless;
-          if (state.city.endless && state.city.radius < 4) state.city.radius = 5;
+          if (state.city.endless && (state.city.radius < 4 || state.city.radius > 6)) state.city.radius = 5;
           if (ctrls.endlessCtrl) ctrls.endlessCtrl.sync();
           if (ctrls.radiusCtrl) ctrls.radiusCtrl.sync();
           regenerateCity();
@@ -2834,7 +2889,8 @@ function frame(now) {
   U[44] = cur ? cur.min[0] - 0.05 : 0; U[45] = cur ? cur.min[1] - 0.05 : 0; U[46] = cur ? cur.min[2] - 0.05 : 0; U[47] = cur ? 1 : 0;
   U[48] = cur ? cur.max[0] + 0.05 : 0; U[49] = cur ? cur.max[1] + 0.05 : 0; U[50] = cur ? cur.max[2] + 0.05 : 0; U[51] = cur ? cur.color : 0;
   U[52] = pickNdcX; U[53] = pickNdcY; U[54] = nActors; U[55] = 0;
-  U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = 0;
+  const endlessFadeW = state.city.endless ? Math.max(55, (state.city.block + state.city.street) * 1.55) : 0;
+  U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = endlessFadeW;
   packCityVolBeams(U[3]);
   renderer.render(U, pickReq);
   requestAnimationFrame(frame);

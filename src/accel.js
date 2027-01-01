@@ -69,19 +69,32 @@ export function f32ToF16Bits(val) {
   return sign | (hExp << 10) | hMant;
 }
 
-function primAABB(p) {
+function writePrimAABB(p, bb, o) {
   if (p.type === PRIM.seg) {
     const r = p.r + p.k;
-    return [
-      Math.min(p.a[0], p.b[0]) - r, Math.min(p.a[1], p.b[1]) - r, Math.min(p.a[2], p.b[2]) - r,
-      Math.max(p.a[0], p.b[0]) + r, Math.max(p.a[1], p.b[1]) + r, Math.max(p.a[2], p.b[2]) + r,
-    ];
+    const ax = p.a[0], ay = p.a[1], az = p.a[2];
+    const bx = p.b[0], by = p.b[1], bz = p.b[2];
+    bb[o]     = (ax < bx ? ax : bx) - r;
+    bb[o + 1] = (ay < by ? ay : by) - r;
+    bb[o + 2] = (az < bz ? az : bz) - r;
+    bb[o + 3] = (ax > bx ? ax : bx) + r;
+    bb[o + 4] = (ay > by ? ay : by) + r;
+    bb[o + 5] = (az > bz ? az : bz) + r;
+    return;
   }
-  const c = Math.abs(Math.cos(p.yaw)), s = Math.abs(Math.sin(p.yaw));
-  const ex = c * p.h[0] + s * p.h[2] + p.k;
-  const ez = s * p.h[0] + c * p.h[2] + p.k;
-  const ey = p.h[1] + p.k;
-  return [p.c[0] - ex, p.c[1] - ey, p.c[2] - ez, p.c[0] + ex, p.c[1] + ey, p.c[2] + ez];
+  const yaw = p.yaw || 0;
+  const c = yaw === 0 ? 1 : Math.abs(Math.cos(yaw));
+  const s = yaw === 0 ? 0 : Math.abs(Math.sin(yaw));
+  const h = p.h, k = p.k, pc = p.c;
+  const ex = c * h[0] + s * h[2] + k;
+  const ez = s * h[0] + c * h[2] + k;
+  const ey = h[1] + k;
+  bb[o]     = pc[0] - ex;
+  bb[o + 1] = pc[1] - ey;
+  bb[o + 2] = pc[2] - ez;
+  bb[o + 3] = pc[0] + ex;
+  bb[o + 4] = pc[1] + ey;
+  bb[o + 5] = pc[2] + ez;
 }
 
 function primBoundRadius(p) {
@@ -101,23 +114,25 @@ function primBoundRadius(p) {
 export function buildGrid(prims, lights, cellSize) {
   let cs = cellSize || 6;
   const N = prims.length;
-  // AABBs into one flat typed array
+  // AABBs into one flat typed array (zero JS heap allocations)
   const bb = new Float32Array(N * 6);
   let minX = 1e9, minZ = 1e9, maxX = -1e9, maxZ = -1e9, maxY = 1;
   for (let i = 0; i < N; i++) {
-    const b = primAABB(prims[i]);
-    bb.set(b, i * 6);
-    if (b[0] < minX) minX = b[0];
-    if (b[2] < minZ) minZ = b[2];
-    if (b[3] > maxX) maxX = b[3];
-    if (b[5] > maxZ) maxZ = b[5];
-    if (b[4] > maxY) maxY = b[4];
+    const o = i * 6;
+    writePrimAABB(prims[i], bb, o);
+    if (bb[o] < minX) minX = bb[o];
+    if (bb[o + 2] < minZ) minZ = bb[o + 2];
+    if (bb[o + 3] > maxX) maxX = bb[o + 3];
+    if (bb[o + 5] > maxZ) maxZ = bb[o + 5];
+    if (bb[o + 4] > maxY) maxY = bb[o + 4];
   }
   if (!N) { minX = minZ = -10; maxX = maxZ = 10; }
   minX -= 1; minZ -= 1; maxX += 1; maxZ += 1;
   let nx = Math.ceil((maxX - minX) / cs), nz = Math.ceil((maxZ - minZ) / cs);
   while (nx * nz > 256 * 256) { cs *= 1.25; nx = Math.ceil((maxX - minX) / cs); nz = Math.ceil((maxZ - minZ) / cs); }
   const nCells = nx * nz;
+  const invCs = 1 / cs;
+  const invBand = 1 / BAND;
 
   const mnx = Math.ceil(nx / MACRO), mnz = Math.ceil(nz / MACRO);
   const cellMaxY = new Float32Array(nCells + mnx * mnz); // fine cells, then macro cells
@@ -125,23 +140,26 @@ export function buildGrid(prims, lights, cellSize) {
   // pass 1: column spans, band ranges, column heights
   const span = new Int32Array(N * 6);
   const nBands = new Uint32Array(nCells);
-  const bandOf = (y) => Math.max(0, Math.floor(y / BAND));
   for (let i = 0; i < N; i++) {
     const o = i * 6;
-    const pad = EMISSIVE.indexOf(prims[i].mat) >= 0 && prims[i].emit > 0.5 && prims[i].op === 0 ? GLOW_PAD : 0;
-    const x0 = Math.max(0, Math.floor((bb[o] - minX) / cs));
-    const x1 = Math.min(nx - 1, Math.floor((bb[o + 3] - minX) / cs));
-    const z0 = Math.max(0, Math.floor((bb[o + 2] - minZ) / cs));
-    const z1 = Math.min(nz - 1, Math.floor((bb[o + 5] - minZ) / cs));
-    const b0 = bandOf(bb[o + 1] - pad), b1 = bandOf(bb[o + 4] + pad);
-    span.set([x0, x1, z0, z1, b0, b1], i * 6);
-    const isUnion = prims[i].op !== 1;
+    const p = prims[i];
+    const pad = EMISSIVE.indexOf(p.mat) >= 0 && p.emit > 0.5 && p.op === 0 ? GLOW_PAD : 0;
+    let x0 = Math.floor((bb[o] - minX) * invCs); if (x0 < 0) x0 = 0;
+    let x1 = Math.floor((bb[o + 3] - minX) * invCs); if (x1 >= nx) x1 = nx - 1;
+    let z0 = Math.floor((bb[o + 2] - minZ) * invCs); if (z0 < 0) z0 = 0;
+    let z1 = Math.floor((bb[o + 5] - minZ) * invCs); if (z1 >= nz) z1 = nz - 1;
+    let b0 = Math.floor((bb[o + 1] - pad) * invBand); if (b0 < 0) b0 = 0;
+    let b1 = Math.floor((bb[o + 4] + pad) * invBand); if (b1 < 0) b1 = 0;
+    span[o] = x0; span[o + 1] = x1; span[o + 2] = z0; span[o + 3] = z1; span[o + 4] = b0; span[o + 5] = b1;
+    const isUnion = p.op !== 1;
     const top = bb[o + 4] + pad;
     if (isUnion && top > maxY) maxY = top;
+    const nbNeed = b1 + 1;
     for (let z = z0; z <= z1; z++) {
+      const row = z * nx;
       for (let x = x0; x <= x1; x++) {
-        const ci = z * nx + x;
-        if (b1 + 1 > nBands[ci]) nBands[ci] = b1 + 1;
+        const ci = row + x;
+        if (nbNeed > nBands[ci]) nBands[ci] = nbNeed;
         if (isUnion && top > cellMaxY[ci]) cellMaxY[ci] = top;
       }
     }
@@ -195,73 +213,104 @@ export function buildGrid(prims, lights, cellSize) {
     }
   }
 
-  // ---- vertically banded static lights
+  // ---- vertically banded static lights (flat TypedArrays: zero per-cell JS heap allocations!)
   const maxLBand = Math.max(0, Math.floor((maxY + 4) / LBAND));
+  const invLBand = 1 / LBAND;
   const nLBands = new Uint32Array(nCells);
-  const lSpan = new Int32Array(lights.length * 6);
-  const range = (lo, hi, n, mn) => [
-    Math.max(0, Math.floor((lo - mn) / cs)),
-    Math.min(n - 1, Math.floor((hi - mn) / cs)),
-  ];
-  for (let i = 0; i < lights.length; i++) {
+  const nL = lights.length;
+  const lSpan = new Int32Array(nL * 6);
+  for (let i = 0; i < nL; i++) {
     const l = lights[i];
-    const [x0, x1] = range(l.p[0] - l.r, l.p[0] + l.r, nx, minX);
-    const [z0, z1] = range(l.p[2] - l.r, l.p[2] + l.r, nz, minZ);
-    const b0 = Math.max(0, Math.floor((l.p[1] - l.r) / LBAND));
-    const b1 = Math.min(maxLBand, Math.max(0, Math.floor((l.p[1] + l.r) / LBAND)));
-    lSpan.set([x0, x1, z0, z1, b0, b1], i * 6);
+    const lp = l.p, lr = l.r;
+    let x0 = Math.floor((lp[0] - lr - minX) * invCs); if (x0 < 0) x0 = 0;
+    let x1 = Math.floor((lp[0] + lr - minX) * invCs); if (x1 >= nx) x1 = nx - 1;
+    let z0 = Math.floor((lp[2] - lr - minZ) * invCs); if (z0 < 0) z0 = 0;
+    let z1 = Math.floor((lp[2] + lr - minZ) * invCs); if (z1 >= nz) z1 = nz - 1;
+    let b0 = Math.floor((lp[1] - lr) * invLBand); if (b0 < 0) b0 = 0;
+    let b1 = Math.floor((lp[1] + lr) * invLBand); if (b1 > maxLBand) b1 = maxLBand; if (b1 < 0) b1 = 0;
+    const o = i * 6;
+    lSpan[o] = x0; lSpan[o + 1] = x1; lSpan[o + 2] = z0; lSpan[o + 3] = z1; lSpan[o + 4] = b0; lSpan[o + 5] = b1;
+    const need = b1 + 1;
     for (let z = z0; z <= z1; z++) {
+      const row = z * nx;
       for (let x = x0; x <= x1; x++) {
-        const ci = z * nx + x;
-        if (b1 + 1 > nLBands[ci]) nLBands[ci] = b1 + 1;
+        const ci = row + x;
+        if (need > nLBands[ci]) nLBands[ci] = need;
       }
     }
   }
   const lbandBase = new Uint32Array(nCells);
   let nlb = 0;
   for (let i = 0; i < nCells; i++) { lbandBase[i] = nlb; nlb += nLBands[i]; }
-  const lBuckets = new Array(nlb);
-  for (let k = 0; k < nlb; k++) lBuckets[k] = [];
 
-  for (let i = 0; i < lights.length; i++) {
+  // Fixed top-MAX_LIGHTS_PER_CELL flat arrays: eliminates ~180k JS array/tuple allocations per rebuild!
+  const lbIdx = new Uint32Array(Math.max(1, nlb) * MAX_LIGHTS_PER_CELL);
+  const lbScore = new Float32Array(Math.max(1, nlb) * MAX_LIGHTS_PER_CELL);
+  const lbCount = new Uint8Array(Math.max(1, nlb));
+  const halfCs = cs * 0.5;
+
+  for (let i = 0; i < nL; i++) {
     const l = lights[i];
+    const lp = l.p, r = l.r, r2 = r * r, rInv = 1 / (r > 1 ? r : 1), li = l.i;
     const o = i * 6;
     const x0 = lSpan[o], x1 = lSpan[o + 1], z0 = lSpan[o + 2], z1 = lSpan[o + 3], b0 = lSpan[o + 4], b1 = lSpan[o + 5];
-    const r = l.r, rInv = 1 / Math.max(r, 1);
     for (let z = z0; z <= z1; z++) {
       const cz = minZ + (z + 0.5) * cs;
-      const dz = Math.max(0, Math.abs(cz - l.p[2]) - cs * 0.5);
+      let dz = Math.abs(cz - lp[2]) - halfCs; if (dz < 0) dz = 0;
+      const dz2 = dz * dz;
+      const row = z * nx;
       for (let x = x0; x <= x1; x++) {
         const cx = minX + (x + 0.5) * cs;
-        const dx = Math.max(0, Math.abs(cx - l.p[0]) - cs * 0.5);
-        const d2xz = dx * dx + dz * dz;
-        if (d2xz > r * r) continue;
-        const base = lbandBase[z * nx + x];
+        let dx = Math.abs(cx - lp[0]) - halfCs; if (dx < 0) dx = 0;
+        const d2xz = dx * dx + dz2;
+        if (d2xz > r2) continue;
+        const base = lbandBase[row + x];
         for (let b = b0; b <= b1; b++) {
           const by0 = b * LBAND, by1 = by0 + LBAND;
-          const dy = l.p[1] < by0 ? by0 - l.p[1] : l.p[1] > by1 ? l.p[1] - by1 : 0;
+          const dy = lp[1] < by0 ? by0 - lp[1] : lp[1] > by1 ? lp[1] - by1 : 0;
           const d2 = d2xz + dy * dy;
-          if (d2 > r * r) continue;
-          const d = Math.sqrt(d2);
-          lBuckets[base + b].push([i, l.i * Math.max(0.05, 1 - d * rInv)]);
+          if (d2 > r2) continue;
+          const f = 1 - Math.sqrt(d2) * rInv;
+          const sc = li * (f > 0.05 ? f : 0.05);
+          const k = base + b;
+          const c = lbCount[k];
+          const kb = k * MAX_LIGHTS_PER_CELL;
+          if (c < MAX_LIGHTS_PER_CELL) {
+            // Insertion-sort descending by score
+            let pos = c;
+            while (pos > 0 && lbScore[kb + pos - 1] < sc) {
+              lbScore[kb + pos] = lbScore[kb + pos - 1];
+              lbIdx[kb + pos] = lbIdx[kb + pos - 1];
+              pos--;
+            }
+            lbScore[kb + pos] = sc;
+            lbIdx[kb + pos] = i;
+            lbCount[k] = c + 1;
+          } else if (sc > lbScore[kb + MAX_LIGHTS_PER_CELL - 1]) {
+            let pos = MAX_LIGHTS_PER_CELL - 1;
+            while (pos > 0 && lbScore[kb + pos - 1] < sc) {
+              lbScore[kb + pos] = lbScore[kb + pos - 1];
+              lbIdx[kb + pos] = lbIdx[kb + pos - 1];
+              pos--;
+            }
+            lbScore[kb + pos] = sc;
+            lbIdx[kb + pos] = i;
+          }
         }
       }
     }
   }
 
   let lightRefs = 0;
-  for (let k = 0; k < nlb; k++) {
-    const L = lBuckets[k];
-    if (L.length > MAX_LIGHTS_PER_CELL) { L.sort((a, b) => b[1] - a[1]); L.length = MAX_LIGHTS_PER_CELL; }
-    lightRefs += L.length;
-  }
+  for (let k = 0; k < nlb; k++) lightRefs += lbCount[k];
   const lHead = nlb * 2;
   const lightIdx = new Uint32Array(Math.max(4, lHead + lightRefs));
   let lo = lHead;
   for (let k = 0; k < nlb; k++) {
-    const L = lBuckets[k];
-    lightIdx[k * 2] = lo; lightIdx[k * 2 + 1] = L.length;
-    for (let j = 0; j < L.length; j++) lightIdx[lo++] = L[j][0];
+    const c = lbCount[k];
+    lightIdx[k * 2] = lo; lightIdx[k * 2 + 1] = c;
+    const kb = k * MAX_LIGHTS_PER_CELL;
+    for (let j = 0; j < c; j++) lightIdx[lo++] = lbIdx[kb + j];
   }
 
   const cells = new Uint32Array(nCells * 4);
