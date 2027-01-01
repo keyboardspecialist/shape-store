@@ -15,7 +15,7 @@ import { createCockpitRenderer } from './cockpit.js';
 import { createCruiseController } from './cruise.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.38';
+const BUILD_VERSION = 'v0.9.39';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -449,6 +449,33 @@ let padCruiseTierLatched = 0;
 let lastFrameTimeSec = 0;
 let lastCruiseHudMs = 0;
 
+let cruiseHudBuilt = false;
+let cruiseHudLastHints = '';
+let cruiseHudEls = null;
+
+function ensureCruiseHudDom(el) {
+  if (cruiseHudBuilt) return;
+  cruiseHudBuilt = true;
+  el.innerHTML = `<div class="crz-bar">`
+    + `<span class="crz-tag"></span>`
+    + `<span class="crz-stat" data-k="spd"></span>`
+    + `<span class="crz-stat" data-k="alt"></span>`
+    + `<span class="crz-sig"></span>`
+    + `<button class="crz-btn" type="button" data-crz="switch"></button>`
+    + `<button class="crz-btn" type="button" data-crz="center">Center</button>`
+    + `<button class="crz-btn hot" type="button" data-crz="exit">Exit</button>`
+    + `</div>`
+    + `<div class="crz-hints"></div>`;
+  cruiseHudEls = {
+    tag: el.querySelector('.crz-tag'),
+    spd: el.querySelector('[data-k="spd"]'),
+    alt: el.querySelector('[data-k="alt"]'),
+    sig: el.querySelector('.crz-sig'),
+    sw: el.querySelector('[data-crz="switch"]'),
+    hints: el.querySelector('.crz-hints'),
+  };
+}
+
 function updateCruiseHud(force = false) {
   const el = $('#cruiseHud');
   if (!el) return;
@@ -458,6 +485,7 @@ function updateCruiseHud(force = false) {
   const now = performance.now();
   if (!force && now - lastCruiseHudMs < 90) return;
   lastCruiseHudMs = now;
+  ensureCruiseHudDom(el);
   const st = cruise.state;
   const isFlyer = st.kind === 'flyer';
   const kmh = Math.round(st.speed * 3.6);
@@ -474,16 +502,15 @@ function updateCruiseHud(force = false) {
     hints = `<b>Drag</b> Look Around · <b>A/D</b> Turn · ${isFlyer ? '<b>Q/E</b> Altitude · ' : ''}<b>W/S</b> Speed · <b>Space</b> ${switchLabel} · <b>C</b> Center · <b>Esc</b> Exit`;
   }
   el.style.setProperty('--ca', accent);
-  el.innerHTML = `<div class="crz-bar">`
-    + `<span class="crz-tag">${title}</span>`
-    + `<span class="crz-stat">${kmh} KM/H</span>`
-    + `<span class="crz-stat">${isFlyer ? `ALT ${alt}M` : 'STREET'}</span>`
-    + `<span class="crz-sig">${sig}</span>`
-    + `<button class="crz-btn" data-crz="switch">${switchLabel}</button>`
-    + `<button class="crz-btn" data-crz="center">Center</button>`
-    + `<button class="crz-btn hot" data-crz="exit">Exit</button>`
-    + `</div>`
-    + `<div class="crz-hints">${hints}</div>`;
+  cruiseHudEls.tag.textContent = title;
+  cruiseHudEls.spd.textContent = `${kmh} KM/H`;
+  cruiseHudEls.alt.textContent = isFlyer ? `ALT ${alt}M` : 'STREET';
+  cruiseHudEls.sig.textContent = sig;
+  cruiseHudEls.sw.textContent = switchLabel;
+  if (hints !== cruiseHudLastHints) {
+    cruiseHudLastHints = hints;
+    cruiseHudEls.hints.innerHTML = hints;
+  }
 }
 
 function startCruise(kind = 'car') {
@@ -535,6 +562,9 @@ function toggleCruiseKind() {
 }
 
 if ($('#cruiseHud')) {
+  $('#cruiseHud').addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.closest && e.target.closest('[data-crz]')) e.stopPropagation();
+  });
   $('#cruiseHud').addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('[data-crz]') : null;
     if (!btn) return;
