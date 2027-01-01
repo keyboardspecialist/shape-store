@@ -356,13 +356,20 @@ export function createJumpMapBaker(device) {
     // Exact trilinear error bound + 5mm f16 quantization guard
     const halfDiag = 0.5 * Math.hypot(vx, vy, vz) + 0.005;
 
-    // Conservative search neighborhood:
-    // Descent (cs=2, BAND=2): rCells=2, rBands=2 -> maxSafe=4.0m (5x5x5 max)
-    // City    (cs=6, BAND=2): rCells=1, rBands=3 -> maxSafe=6.0m (3x7x3 max)
-    const targetR = isCity ? 6.0 : 4.0;
+    // Conservative search neighborhood scaled so maxSafe always stays well above halfDiag
+    // even on giant radius=7..12 mega-cities (800m-1300m span)!
+    const targetR = isCity ? clamp(Math.max(8.0, halfDiag * 2.15), 8.0, 20.0) : 4.0;
     const rCells = clamp(Math.ceil(targetR / cs), 1, 3);
-    const rBands = clamp(Math.ceil(targetR / BAND), 1, 4);
+    const rBands = clamp(Math.ceil(targetR / BAND), 1, 10);
     const maxSafe = Math.min(rCells * cs, rBands * BAND);
+    if (maxSafe <= halfDiag + 0.75) {
+      if (curActive) version++;
+      curMin = [0, 0, 0, 0];
+      curInv = [0, 0, 0, 0];
+      curDims = [1, 1, 1];
+      curActive = false;
+      return { view: dummyView, texture: dummyTex, min: curMin, inv: curInv, dims: curDims, version };
+    }
 
     // 256-byte row alignment required by copyBufferToTexture
     const rowBytes = Math.ceil((jx * 2) / 256) * 256;

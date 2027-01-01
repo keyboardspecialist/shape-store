@@ -1695,7 +1695,8 @@ const PREPASS_WGSL = /* wgsl */ `
   let acTopY = select(-1e9, u.acBoundsY.y + 0.5, u.acGrid.z > 0.0);
   let ceilY = max(topY, select(-1e9, max(u.player.y + 4.0, acTopY), hasDyn));
 
-  for (var i = 0; i < 28; i++) {
+  let preSteps = select(48, 28, u.city.x < 0.0);
+  for (var i = 0; i < preSteps; i++) {
     if (t >= tEnd) { t = tEnd; break; }
     let coneR = t * coneTan + 0.12;
     let p = ro + rd * t;
@@ -1707,31 +1708,31 @@ const PREPASS_WGSL = /* wgsl */ `
     }
     if (u.city.x >= 0.0 && p.y <= coneR) { break; }
     var stp: f32;
-    let jSafe = sampleJumpSafe(p);
-    if (jSafe > max(0.25, coneR)) {
-      stp = jSafe;
-    } else {
-      let g = (p.xz - gmin) * invCs;
-      if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
-        let ix = i32(g.x); let iz = i32(g.y);
-        let mx = ix / MACRO; let mz = iz / MACRO;
-        let mY = cellMaxY[nCells + mz * mnx + mx];
-        if (p.y > mY + coneR + 0.05) {
-          let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
-          let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
-          let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
-          stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY - coneR) * descend, 0.02));
+    let g = (p.xz - gmin) * invCs;
+    if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
+      let ix = i32(g.x); let iz = i32(g.y);
+      let mx = ix / MACRO; let mz = iz / MACRO;
+      let mY = cellMaxY[nCells + mz * mnx + mx];
+      if (p.y > mY + coneR + 0.05) {
+        let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
+        let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
+        let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
+        stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY - coneR) * descend, 0.02));
+      } else {
+        let ci = u32(iz * nx + ix);
+        let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
+        let cmax = cmin + vec2f(cs);
+        let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
+        var tExit = max(min(tx, tz), 0.0) + 0.01;
+        let cY = cellMaxY[ci];
+        if (p.y > cY + coneR + 0.05) {
+          stp = min(tExit, max((p.y - cY - coneR) * descend, 0.02));
         } else {
-          let ci = u32(iz * nx + ix);
-          let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
-          let cmax = cmin + vec2f(cs);
-          let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
-          var tExit = max(min(tx, tz), 0.0) + 0.01;
-          let cY = cellMaxY[ci];
-          if (p.y > cY + coneR + 0.05) {
-            stp = min(tExit, max((p.y - cY - coneR) * descend, 0.02));
+          let jSafe = sampleJumpSafe(p);
+          if (jSafe > max(0.25, coneR)) {
+            stp = jSafe;
           } else if (p.y > cY + 0.05) {
             break;
           } else {
@@ -1748,11 +1749,11 @@ const PREPASS_WGSL = /* wgsl */ `
             }
           }
         }
-      } else {
-        if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
-        let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
-        stp = length(q) + 0.05;
       }
+    } else {
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
+      stp = length(q) + 0.05;
     }
     if (hasDyn) {
       stp = min(stp, max(dynTMin - coneR - 0.25 - t, 0.0));
@@ -4103,46 +4104,53 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
     }
     var stp: f32;
     let jThresh = select(max(0.25, eps), max(0.12, eps), isLvl);
-    var didJump = false;
-    if (allowJump) {
-      let jSafe = sampleJumpSafe(p);
-      let jGlowOk = isLvl || !stepGlow || jSafe > 0.78;
-      if (jSafe > jThresh && jGlowOk && (overStep == 0.0 || jSafe + prevD >= overStep)) {
-        stp = jSafe;
-        overStep = 0.0; prevD = 0.0;
+    let g = (p.xz - gmin) * invCs;
+    if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
+      let ix = i32(g.x); let iz = i32(g.y);
+      let mx = ix / MACRO; let mz = iz / MACRO;
+      let mY = cellMaxY[nCells + mz * mnx + mx];
+      if (p.y > mY + 0.05) {
+        // Above entire 8x8 macro-cell: take full macro-cell leap (up to 64m!) instead of small jump-map steps
+        let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
+        let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
+        let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
+        stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
+        overStep = 0.0; prevD = 0.0; allowJump = true;
         lastId = -2; lastD = 1e9;
-        didJump = true;
-      } else if (jSafe <= jThresh) {
-        allowJump = false;
-      }
-    }
-    if (!didJump) {
-      let g = (p.xz - gmin) * invCs;
-      if (g.x >= 0.0 && g.y >= 0.0 && g.x < u.gridDim.x && g.y < u.gridDim.y) {
-        let ix = i32(g.x); let iz = i32(g.y);
-        let mx = ix / MACRO; let mz = iz / MACRO;
-        let mY = cellMaxY[nCells + mz * mnx + mx];
-        if (p.y > mY + 0.05) {
-          let mmin = gmin + vec2f(f32(mx * MACRO), f32(mz * MACRO)) * cs;
-          let mmax = min(mmin + vec2f(cs * f32(MACRO)), gmax);
-          let tx = (select(mmin.x, mmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(mmin.y, mmax.y, rd.z > 0.0) - p.z) * inv.y;
-          stp = min(max(min(tx, tz), 0.0) + 0.01, max((p.y - mY) * descend, 0.02));
-          overStep = 0.0; prevD = 0.0;
+      } else {
+        let ci = u32(iz * nx + ix);
+        let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
+        let cmax = cmin + vec2f(cs);
+        let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
+        let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
+        var tExit = max(min(tx, tz), 0.0) + 0.01;
+        let cY = cellMaxY[ci];
+        if (p.y > cY + 0.05) {
+          // Above this column's tallest building: take full column leap (or larger jump-map leap if bigger)
+          stp = min(tExit, max((p.y - cY) * descend, 0.02));
+          if (allowJump) {
+            let jSafe = sampleJumpSafe(p);
+            let jGlowOk = isLvl || !stepGlow || jSafe > 0.78;
+            if (jSafe > stp && jGlowOk) { stp = jSafe; }
+          }
+          overStep = 0.0; prevD = 0.0; allowJump = true;
           lastId = -2; lastD = 1e9;
         } else {
-          let ci = u32(iz * nx + ix);
-          let cmin = gmin + vec2f(f32(ix), f32(iz)) * cs;
-          let cmax = cmin + vec2f(cs);
-          let tx = (select(cmin.x, cmax.x, rd.x > 0.0) - p.x) * inv.x;
-          let tz = (select(cmin.y, cmax.y, rd.z > 0.0) - p.z) * inv.y;
-          var tExit = max(min(tx, tz), 0.0) + 0.01;
-          let cY = cellMaxY[ci];
-          if (p.y > cY + 0.05) {
-            stp = min(tExit, max((p.y - cY) * descend, 0.02));
-            overStep = 0.0; prevD = 0.0;
-            lastId = -2; lastD = 1e9;
-          } else {
+          var didJump = false;
+          if (allowJump) {
+            let jSafe = sampleJumpSafe(p);
+            let jGlowOk = isLvl || !stepGlow || jSafe > 0.78;
+            if (jSafe > jThresh && jGlowOk && (overStep == 0.0 || jSafe + prevD >= overStep)) {
+              stp = jSafe;
+              overStep = 0.0; prevD = 0.0;
+              lastId = -2; lastD = 1e9;
+              didJump = true;
+            } else if (jSafe <= jThresh) {
+              allowJump = false;
+            }
+          }
+          if (!didJump) {
             let bnd = max(floor(p.y * INV_BAND), 0.0);
             if (rd.y > 1e-5) { tExit = min(tExit, ((bnd + 1.0) * BAND - p.y) * invY + 0.01); }
             else if (rd.y < -1e-5 && bnd > 0.0) { tExit = min(tExit, (bnd * BAND - p.y) * invY + 0.01); }
@@ -4178,13 +4186,13 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
             }
           }
         }
-      } else {
-        if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
-        let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
-        stp = length(q) + 0.05;
-        overStep = 0.0; prevD = 0.0;
-        lastId = -2; lastD = 1e9;
       }
+    } else {
+      if (!hasDyn && !gCrater && ((p.x < gmin.x && rd.x <= 0.0) || (p.x > gmax.x && rd.x >= 0.0) || (p.z < gmin.y && rd.z <= 0.0) || (p.z > gmax.y && rd.z >= 0.0))) { t = tEnd; break; }
+      let q = max(max(gmin - p.xz, p.xz - gmax), vec2f(0.0));
+      stp = length(q) + 0.05;
+      overStep = 0.0; prevD = 0.0;
+      lastId = -2; lastD = 1e9;
     }
     let dt = min(min(stp, dp), gd);
     if (stepGlow && dynId < -99.0) {
@@ -4204,7 +4212,7 @@ fn march(ro: vec3f, rd: vec3f, t0: f32, tmax: f32, maxSteps: i32, wantGlow: bool
   h.steps = f32(i);
   if (!gCrater && t >= tG && tG < tLim) { h.t = tG; h.id = -1; return h; }
   if (gCrater && t >= tFloor && tFloor < tLim) { h.t = tFloor; h.id = -4; return h; }
-  if (useShell && t >= tShell - shellSnap) { h.t = tShell; h.id = shellId; h.pureBand = true; return h; }
+  if (useShell && (t >= tShell - shellSnap || i >= maxSteps)) { h.t = tShell; h.id = shellId; h.pureBand = true; return h; }
   if (i >= maxSteps && lastId >= 0 && lastD < 0.5) { h.t = t; h.id = lastId; }
   return h;
 }
@@ -4256,7 +4264,8 @@ struct GeomOut {
   let tShell = select(1200.0, sh.x, hasShell);
   let shellId = select(-2, i32(round(sh.y)), hasShell);
 
-  var hit = march(ro, rd, tStart, 1200.0, min(i32(u.misc.y), 116), true, true, tShell, shellId);
+  let primaryMaxSteps = select(min(i32(u.misc.y), 400), min(i32(u.misc.y), 116), u.city.x < 0.0);
+  var hit = march(ro, rd, tStart, 1200.0, primaryMaxSteps, true, true, tShell, shellId);
 
   if (u.misc.w > 0.5) {
     o.hit0 = vec2f(hit.steps, evals);
