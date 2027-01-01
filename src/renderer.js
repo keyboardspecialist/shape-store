@@ -10,7 +10,7 @@
 //   compute   - single unified compute pass:
 //                 temporal (q2) -> denoiseH (q2) -> composite (compV/compQ1/compFast) -> bloom chain
 //   final     - 1-tap native or 5-tap Catmull-Rom upscale, bloom, exposure, tonemap
-import { buildShaders } from './shader.js?v=0.9.41';
+import { buildShaders } from './shader.js?v=0.9.42';
 import { TEMPORAL, DENOISE_H, REFL_BLUR, COMP_V, COMP_Q1, COMP_FAST, BLOOM_DOWN, BLOOM_UP, FINAL } from './post.js';
 import { createVolumeAtlas } from './sdf/volume_atlas.js';
 import { createTextureAtlas } from './sdf/tex_atlas.js';

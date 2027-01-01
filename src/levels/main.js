@@ -1,9 +1,9 @@
 // SHAPE//DESCENT: the hub city, a campaign of generated levels, a player, menus.
 import { Grammar } from '../grammar.js';
 import { buildGrid } from '../accel.js';
-import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from '../renderer.js?v=0.9.41';
+import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from '../renderer.js?v=0.9.42';
 import { createRigRuntime } from '../sdf/runtime.js';
-import { Sim, PLAYER_COLORS, partyScale } from './combat.js?v=0.9.41';
+import { Sim, PLAYER_COLORS, partyScale } from './combat.js?v=0.9.42';
 import { newHero, newArcadeHero, migrateHero, RARITY, INV_SIZE, SLOTS } from './items.js';
 import { drawOverlay, drawSplitChrome, renderSplitPane, updateHud, renderInventory, renderCharacter, renderClassSelect, renderVendor, vendorStock, setTouchMode, CURSOR_COLORS, buildCursorSvg, cursorCss, showTipForEl, hideTip, renderCoopSetup, renderPartySwitcher, renderRosterPicker, SKILL_GLYPH } from './hud.js';
 import { CLASSES, CLASS_IDS, SKILL_SLOTS, learn, respec, respecCost, pointsSpent, pointsFree, heroClass, abilityFor, abilityId, equipAbility } from './classes.js';
@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.41';
+const BUILD_VERSION = 'v0.9.42';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -5264,20 +5264,91 @@ function playerFootY(pl, fy, isLevel, downed) {
   if (downed) py -= 0.48;
   return py;
 }
-// Differentiated non-linear attack acceleration curves evaluated on CPU (zero GPU shader bloat!).
-// Bold, high-contrast isometric keyframes: coiled Anticipation -> explosive Quartic Snap -> visible Hold/Follow-Through -> crisp Recovery!
+// Differentiated non-linear attack / cast / LAN / spin / throw curves evaluated on CPU (zero GPU shader bloat!).
+// Bold, high-contrast isometric keyframes across 9 distinct styles (modes 0..7 packed exact in 24-bit f32):
+//   mode 0 = one-hand slash / overhand throw, 1 = two-hand overhead cleave, 2 = firearm aim+recoil,
+//   3 = one-hand cyber-cast (wrist-deck brace + palm thrust), 4 = 360-deg whirlwind spin,
+//   5 = radial AoE ground-slam / shockwave spread, 6 = skyward two-hand LAN broadcast beacon, 7 = dash crouch!
 function evalAttackPose(st, wl) {
   const active = st && st.swing > 0.001;
   if (!active) {
-    // Firearms keep a subtle relaxed ready stance even between shots
     if (wl >= 6 && wl <= 8) return { ang: -0.04, pitch: -0.18, wgt: 0.48, twist: 0.16, lean: 0, dip: 0, mode: 2 };
     return { ang: 0, pitch: -0.2, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 };
   }
   const u = Math.max(0, Math.min(1, 1 - st.swing));
   const kind = st.swingKind | 0;
   const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-4, b - a))); return t * t * (3 - 2 * t); };
+  if (kind === 8) {
+    // LAN BROADCAST / SQUAD UPLINK / HEAL PULSE (mode 6):
+    // Grounded gather (0..0.18) -> heroic skyward double-arm V-beacon raise (0.18..0.46) -> radiant pulse hold -> graceful lower!
+    const gather = smooth(0, 0.18, u) * (1 - smooth(0.18, 0.34, u));
+    const tRaise = Math.max(0, Math.min(1, (u - 0.14) / 0.28));
+    const raise = 1 - Math.pow(1 - tRaise, 3);
+    const pulse = Math.sin(Math.max(0, u - 0.38) * 18) * 0.08 * (1 - smooth(0.72, 1.0, u));
+    const rec = 1 - smooth(0.74, 1.0, u);
+    return {
+      ang: (0.25 + 0.75 * raise + pulse) * rec, // controls arm outward V-spread in mode 6
+      pitch: (-0.25 * gather + (1.28 + pulse) * raise) * rec, // skyward elevation height!
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: 0,
+      lean: (0.12 * gather - 0.28 * raise) * rec, // chest lifts proud & slightly back as arms rise skyward!
+      dip: (0.10 * gather - 0.05 * raise) * rec,
+      mode: 6,
+    };
+  }
+  if (kind === 7) {
+    // RADIAL SHOCKWAVE / SYSTEM CRASH / SEISMIC SLAM (mode 5):
+    // Deep coiled crouch with arms crossed tight at chest (0..0.28) -> violent quartic outward arm-fling explosion -> impact hold!
+    const coil = Math.pow(Math.min(1, u / 0.28), 1.7);
+    const tBurst = Math.max(0, Math.min(1, (u - 0.28) / 0.20));
+    const burst = 1 - Math.pow(1 - tBurst, 4);
+    const rec = 1 - smooth(0.72, 1.0, u);
+    return {
+      ang: (-0.95 * coil * (1 - burst) + 1.65 * burst) * rec, // <0 = crossed inward, >0 = flung violently wide!
+      pitch: (0.35 * coil * (1 - burst) - 0.45 * burst) * rec,
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: 0,
+      lean: (0.34 * coil * (1 - burst) - 0.14 * burst) * rec,
+      dip: (0.22 * coil * (1 - burst) + 0.06 * burst) * rec,
+      mode: 5,
+    };
+  }
+  if (kind === 6) {
+    // OVERHAND THROW (Frag, Napalm, Turret, Shuriken — mode 0 with dramatic pitching wind-up!):
+    // Cock right hand high behind ear while left arm points at target (0..0.26) -> explosive quartic pitching whip forward-down!
+    const wUp = Math.pow(Math.min(1, u / 0.26), 1.6);
+    const tThrow = Math.max(0, Math.min(1, (u - 0.26) / 0.20));
+    const whip = 1 - Math.pow(1 - tThrow, 4);
+    const rec = 1 - smooth(0.68, 1.0, u);
+    return {
+      ang: (0.85 * wUp * (1 - whip) - 0.35 * whip),
+      pitch: (1.28 * wUp * (1 - whip) - 0.58 * whip),
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: (0.68 * wUp - 0.88 * whip) * rec,
+      lean: (-0.26 * wUp + 0.58 * whip) * rec,
+      dip: (0.04 * wUp + 0.10 * whip) * rec,
+      mode: 0,
+    };
+  }
+  if (kind === 5) {
+    // 360-DEG WHIRLWIND / TEMPEST BLADE SPIN (mode 4):
+    // Quick wind-up coil (0..0.14) -> rapid full-360 cubic-ease spin -> crisp decelerating landing!
+    const tSpin = Math.max(0, Math.min(1, (u - 0.12) / 0.66));
+    const spinProg = 1 - Math.pow(1 - tSpin, 2.4);
+    const rec = 1 - smooth(0.76, 1.0, u);
+    const spinAng = -1.9 + spinProg * 3.8; // maps to full ~360 deg sweep in shader!
+    return {
+      ang: spinAng,
+      pitch: -0.08 + 0.18 * Math.sin(spinProg * Math.PI),
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: Math.sin(spinProg * Math.PI * 2) * 0.95 * rec,
+      lean: 0.32 * rec,
+      dip: 0.16 * rec,
+      mode: 4,
+    };
+  }
   if (kind === 4 || (wl >= 6 && wl <= 8 && kind !== 3)) {
-    // FIREARM RECOIL: instant exponential muzzle pop (0..0.24) -> crisp shoulder kick & controlled aim recovery!
+    // FIREARM RECOIL (mode 2): instant exponential muzzle pop -> crisp shoulder kick & controlled aim recovery!
     const kick = Math.exp(-u * 9.5) * smooth(0, 0.06, u);
     const rec = smooth(1.0, 0.58, u);
     return {
@@ -5287,28 +5358,29 @@ function evalAttackPose(st, wl) {
       twist: 0.28 * rec + kick * 0.14,
       lean: -kick * 0.28,
       dip: kick * 0.05,
-      mode: 2, // 2 = firearm two-hand aim + recoil
+      mode: 2,
     };
   }
   if (kind === 3) {
-    // SKILL / CYBERDECK CAST: deep inward energy gather (0..0.24) -> explosive cubic two-hand forward thrust -> hold & settle!
-    const wUp = smooth(0, 0.24, u);
-    const tS = Math.max(0, Math.min(1, (u - 0.24) / 0.28));
+    // ONE-HAND QUICKHACK / CYBER-SPELL / BEAM CAST (mode 3):
+    // Left hand braced on wrist-deck near chest; right arm draws back (0..0.20) -> explosive cubic pointed palm/deck thrust forward-high!
+    const wUp = smooth(0, 0.20, u);
+    const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.24));
     const snap = 1 - Math.pow(1 - tS, 3);
     const rec = 1 - smooth(0.68, 1.0, u);
-    const push = (-0.42 * wUp + (1.18 + 0.42 * wUp) * snap) * rec;
+    const thrust = (-0.45 * wUp + (1.20 + 0.45 * wUp) * snap) * rec;
     return {
-      ang: 0,
-      pitch: 0.12 + push * 0.34,
-      wgt: smooth(0, 0.09, u) * rec,
-      twist: 0,
-      lean: (-0.20 * wUp + 0.52 * snap) * rec,
-      dip: (0.08 * wUp - 0.06 * snap) * rec,
-      mode: 3, // 3 = two-hand forward cast
+      ang: (-0.28 * wUp + 0.14 * snap) * rec,
+      pitch: (0.10 + thrust * 0.42),
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: (0.42 * wUp - 0.58 * snap) * rec,
+      lean: (-0.18 * wUp + 0.44 * snap) * rec,
+      dip: (0.06 * wUp - 0.02 * snap) * rec,
+      mode: 3,
     };
   }
   if (kind === 2) {
-    // HEAVY OVERHEAD CLEAVE / SLAM: dramatic high two-hand raise (0..0.30) -> violent quartic gravity slam (0.30..0.54) -> heavy impact hold!
+    // HEAVY OVERHEAD CLEAVE / BLUNT SLAM (mode 1): dramatic high two-hand raise -> violent quartic gravity slam -> impact hold!
     const wUp = Math.pow(Math.min(1, u / 0.30), 1.6);
     const tS = Math.max(0, Math.min(1, (u - 0.30) / 0.24));
     const slam = 1 - Math.pow(1 - tS, 4);
@@ -5320,11 +5392,11 @@ function evalAttackPose(st, wl) {
       twist: (0.36 * wUp - 0.72 * slam) * rec,
       lean: (-0.30 * wUp + 0.84 * slam) * rec,
       dip: (-0.06 * wUp + 0.24 * slam) * rec,
-      mode: 1, // 1 = two-hand heavy overhead
+      mode: 1,
     };
   }
   if (kind === 1) {
-    // BACKHAND RISING CROSS (Combo 1): tight left coil -> explosive 200-deg quartic rip left-to-right -> hold follow-through!
+    // BACKHAND RISING CROSS (Combo 1, mode 0): tight left coil -> explosive 200-deg quartic rip left-to-right -> hold follow-through!
     const wUp = Math.pow(Math.min(1, u / 0.20), 1.8);
     const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.26));
     const snap = 1 - Math.pow(1 - tS, 4);
@@ -5340,7 +5412,7 @@ function evalAttackPose(st, wl) {
       mode: 0,
     };
   }
-  // FOREHAND WHIP SLASH (Combo 0): coiled anticipation -> explosive 205-deg quartic whip lunge -> hold follow-through!
+  // FOREHAND WHIP SLASH (Combo 0, mode 0): coiled anticipation -> explosive 205-deg quartic whip lunge -> hold follow-through!
   const wUp = Math.pow(Math.min(1, u / 0.20), 1.8);
   const tS = Math.max(0, Math.min(1, (u - 0.20) / 0.26));
   const snap = 1 - Math.pow(1 - tS, 4);
@@ -5363,13 +5435,13 @@ function pack3Bytes(a, b, c) {
   return A + B * 256 + C * 65536;
 }
 function packSwingPose(atk, dash) {
-  // Packs ang[-2..2](8b), pitch[-1.4..1.4](8b), wgt[0..1](4b), mode[0..3](2b) -> 22 bits exact in f32!
+  // Packs ang[-2..2](8b), pitch[-1.4..1.4](8b), wgt[0..1](4b), mode[0..7](4b) -> 24 bits exact in IEEE-754 f32!
   const isDashPose = dash > 0.15 && atk.wgt < 0.1;
-  const A = isDashPose ? 0 : Math.max(0, Math.min(255, Math.round((Math.max(-2, Math.min(2, atk.ang)) / 4 + 0.5) * 255)));
-  const P = isDashPose ? 0 : Math.max(0, Math.min(255, Math.round((Math.max(-1.4, Math.min(1.4, atk.pitch)) / 2.8 + 0.5) * 255)));
+  const A = isDashPose ? 128 : Math.max(0, Math.min(255, Math.round((Math.max(-2, Math.min(2, atk.ang)) / 4 + 0.5) * 255)));
+  const P = isDashPose ? 128 : Math.max(0, Math.min(255, Math.round((Math.max(-1.4, Math.min(1.4, atk.pitch)) / 2.8 + 0.5) * 255)));
   const wVal = isDashPose ? dash : atk.wgt;
   const W = Math.max(0, Math.min(15, Math.round(Math.max(0, Math.min(1, wVal)) * 15)));
-  const M = isDashPose ? 3 : (atk.mode & 3);
+  const M = isDashPose ? 7 : (atk.mode & 15);
   return A + P * 256 + W * 65536 + M * 1048576;
 }
 function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {

@@ -657,8 +657,8 @@ fn buildPlayerRig(D: PlayerData) -> PRig {
   let swAng = select(0.0, ((f32(sBits & 255u) / 255.0) - 0.5) * 4.0, hasSwing);
   let swPitch = select(-0.2, ((f32((sBits >> 8u) & 255u) / 255.0) - 0.5) * 2.8, hasSwing);
   let swWgt = select(clamp(D.g2.z, 0.0, 1.0), f32((sBits >> 16u) & 15u) / 15.0, hasSwing);
-  let swMode = select(0u, (sBits >> 20u) & 3u, hasSwing);
-  let isDashPose = swMode == 3u && swPitch < -0.85 && swWgt > 0.05;
+  let swMode = select(0u, (sBits >> 20u) & 15u, hasSwing);
+  let isDashPose = swMode == 7u && swWgt > 0.05;
   let dashW = select(0.0, swWgt, isDashPose);
 
   var r: PRig;
@@ -738,23 +738,50 @@ fn buildPlayerRig(D: PlayerData) -> PRig {
 
   if (swWgt > 0.01) {
     if (isDashPose) {
-      // Unmistakable low cyber-sprint ninja dash crouch: both arms & blade swept dramatically back!
+      // Mode 7: Low cyber-sprint ninja dash crouch — both arms & blade swept dramatically back!
       hR = mix(hR, r.sR + vec3f( 0.14, -0.20, -0.46), dashW);
       hL = mix(hL, r.sL + vec3f(-0.16, -0.18, -0.42), dashW);
       w = normalize(mix(w, vec3f(0.18, -0.12, -0.97), dashW));
+    } else if (swMode == 6u) {
+      // Mode 6: LAN BROADCAST / SQUAD UPLINK / HEAL CHANNEL — heroic skyward double-arm V-beacon salute!
+      let spread = clamp(swAng, 0.0, 1.2);
+      let lift = clamp(swPitch, -0.4, 1.4);
+      hR = mix(hR, r.chest + vec3f( ax + 0.18 * spread, 0.06 + 0.44 * lift, 0.14), swWgt);
+      hL = mix(hL, r.chest + vec3f(-ax - 0.18 * spread, 0.06 + 0.44 * lift, 0.14), swWgt);
+      w = normalize(mix(w, normalize(vec3f(0.28, 0.92, 0.25)), swWgt));
+    } else if (swMode == 5u) {
+      // Mode 5: RADIAL SHOCKWAVE / SYSTEM CRASH / SEISMIC SLAM — tight chest cross -> explosive wide double-arm fling!
+      let openAmt = clamp(swAng, -1.0, 1.7);
+      let xSpread = select(0.06 * b, ax + 0.34 * clamp(openAmt, 0.0, 1.4), openAmt > 0.0);
+      let zReach = select(0.28, 0.14, openAmt > 0.0);
+      let yOff = select(-0.04, -0.06 + swPitch * 0.24, openAmt > 0.0);
+      hR = mix(hR, r.chest + vec3f( xSpread, yOff, zReach), swWgt);
+      hL = mix(hL, r.chest + vec3f(-xSpread, yOff, zReach), swWgt);
+      w = normalize(mix(w, normalize(vec3f(select(-0.4, 0.85, openAmt > 0.0), swPitch * 0.5, 0.35)), swWgt));
+    } else if (swMode == 4u) {
+      // Mode 4: 360-DEG WHIRLWIND / TEMPEST SPIN — wide-arm horizontal blade tornado!
+      let spinA = swAng * 1.65;
+      let sSp = sin(spinA); let cSp = cos(spinA);
+      let spinDir = normalize(vec3f(sSp, swPitch * 0.25, cSp));
+      hR = mix(hR, r.chest + vec3f( sSp * 0.52, -0.02,  cSp * 0.52), swWgt);
+      hL = mix(hL, r.chest + vec3f(-sSp * 0.44,  0.04, -cSp * 0.44), swWgt);
+      w = normalize(mix(w, spinDir, swWgt));
     } else {
       let cp = cos(swPitch);
       let dir = normalize(vec3f(sin(swAng) * cp, sin(swPitch), cos(swAng) * cp));
       if (swMode == 2u) {
+        // Mode 2: FIREARM AIM & RECOIL — two-hand support + snappy upward muzzle kick!
         w = normalize(mix(w, dir, swWgt));
         hR = mix(hR, r.chest + vec3f(ax * 0.50, 0.04 + swPitch * 0.28, 0.44 - max(0.0, swPitch) * 0.12), swWgt);
         hL = mix(hL, hR + w * select(0.10, 0.24, wl >= 7) + vec3f(-0.06, -0.04, 0.0), swWgt * 0.90);
       } else if (swMode == 3u) {
-        let push = swPitch * 0.92;
-        hR = mix(hR, r.chest + vec3f(ax * 0.48, 0.06 + push * 0.20, 0.38 + push * 0.36), swWgt);
-        hL = mix(hL, r.chest + vec3f(-ax * 0.46, 0.04 + push * 0.20, 0.36 + push * 0.34), swWgt * 0.90);
+        // Mode 3: ONE-HAND QUICKHACK / CYBER-SPELL / BEAM CAST — left hand braced on wrist-deck, right arm snaps forward-high!
+        let thrust = clamp(swPitch, -0.4, 1.0);
+        hR = mix(hR, r.chest + vec3f(ax * 0.34 + swAng * 0.22, 0.08 + thrust * 0.30, 0.36 + thrust * 0.26), swWgt);
+        hL = mix(hL, r.chest + vec3f(-ax * 0.52, -0.04, 0.24), swWgt * 0.90);
         w = normalize(mix(w, dir, swWgt));
       } else {
+        // Mode 0 (one-hand whip slash / backhand cross / overhand throw) & Mode 1 (two-hand overhead cleave)!
         hR = mix(hR, r.sR + dir * 0.56 + vec3f(0.0, 0.04, 0.08), swWgt);
         w = normalize(mix(w, dir, swWgt));
         let offTgt = select(r.sL + vec3f(-0.22, -0.20, -0.26 - swAng * 0.14), hR + vec3f(-0.05, -0.04, -0.05), swMode == 1u);

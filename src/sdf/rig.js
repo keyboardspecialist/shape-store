@@ -597,66 +597,118 @@ export function exportRigToWGSL(rig) {
   return lines.join('\n');
 }
 
-// ---- Starter Presets matching SHAPE//DESCENT's 4 Classes, Weapons & Enemies ----
-function baseHumanoidPrims(accent, bulk = 1.0) {
+// ---- Starter Presets matching SHAPE//DESCENT's 4 Human Hero Classes, Weapons & Enemies ----
+function baseHumanoidPrims(accent, bulk = 1.0, opts = {}) {
+  const skin = opts.skin || [0.64, 0.45, 0.35];
+  const jacket = opts.jacket || [0.10, 0.09, 0.12];
+  const pants = opts.pants || [0.058, 0.062, 0.080];
+  const boots = opts.boots || [0.085, 0.068, 0.062];
+  const brow = opts.hair || [0.05, 0.05, 0.06];
+  const handCol = opts.gloves ? [0.07, 0.07, 0.08] : skin;
   return [
-    { id: 'chest', name: 'Chest', bone: 2, shape: 'box', op: 'union', smoothK: 0.04, mirrorX: false, pos: [0, 0.04, 0.01], rot: [0, 0, 0], size: [0.19 * bulk, 0.16, 0.125 * bulk], round: 0.035, slot: 2, color: [0.09, 0.10, 0.13], metal: 0.55, rough: 0.34, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'waist', name: 'Waist', bone: 1, shape: 'box', op: 'smooth', smoothK: 0.04, mirrorX: false, pos: [0, 0.13, 0], rot: [0, 0, 0], size: [0.135 * bulk, 0.11, 0.10 * bulk], round: 0.03, slot: 0, color: [0.06, 0.065, 0.08], metal: 0.3, rough: 0.48, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'pelvis', name: 'Pelvis', bone: 1, shape: 'box', op: 'union', smoothK: 0.03, mirrorX: false, pos: [0, 0.0, 0], rot: [0, 0, 0], size: [0.155 * bulk, 0.075, 0.11 * bulk], round: 0.03, slot: 0, color: [0.07, 0.075, 0.095], metal: 0.4, rough: 0.42, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'neck', name: 'Neck', bone: 3, shape: 'cylinder', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.14, 0], rot: [0, 0, 0], size: [0.056, 0.06, 0.056], round: 0.01, slot: 0, color: [0.06, 0.06, 0.07], metal: 0.2, rough: 0.5, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'head', name: 'Cranium', bone: 3, shape: 'box', op: 'union', smoothK: 0.03, mirrorX: false, pos: [0, 0.02, 0], rot: [0, 0, 0], size: [0.105, 0.12, 0.115], round: 0.045, slot: 1, color: [0.08, 0.09, 0.11], metal: 0.5, rough: 0.3, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'visor', name: 'Cyber Visor', bone: 3, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.02, 0.11], rot: [0, 0, 0], size: [0.095, 0.026, 0.03], round: 0.012, slot: 1, color: [0.02, 0.03, 0.04], metal: 0.2, rough: 0.15, emit: 2.4, emitColor: accent, useClassTint: true },
-    { id: 'chest_trim', name: 'Chest Glow Strip', bone: 2, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.075 * bulk, 0.02, 0.135 * bulk], rot: [0, 0, 0], size: [0.014, 0.11, 0.012], round: 0.005, slot: 7, color: [0.05, 0.05, 0.06], metal: 0.2, rough: 0.2, emit: 1.8, emitColor: accent, useClassTint: true },
-    { id: 'arm_uL', name: 'Upper Arm L', bone: 4, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.015, -0.13, -0.02], rot: [8, 0, -6], size: [0.054 * bulk, 0.13, 0.054], round: 0.0, slot: 3, color: [0.07, 0.075, 0.09], metal: 0.35, rough: 0.45, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'arm_lL', name: 'Forearm L', bone: 5, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.01, -0.13, 0.05], rot: [-20, 0, -4], size: [0.048 * bulk, 0.13, 0.048], round: 0.0, slot: 3, color: [0.09, 0.10, 0.12], metal: 0.5, rough: 0.35, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'arm_uR', name: 'Upper Arm R', bone: 7, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.015, -0.13, -0.02], rot: [8, 0, 6], size: [0.054 * bulk, 0.13, 0.054], round: 0.0, slot: 3, color: [0.07, 0.075, 0.09], metal: 0.35, rough: 0.45, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'arm_lR', name: 'Forearm R', bone: 8, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.01, -0.13, 0.05], rot: [-20, 0, 4], size: [0.048 * bulk, 0.13, 0.048], round: 0.0, slot: 3, color: [0.09, 0.10, 0.12], metal: 0.5, rough: 0.35, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'thighL', name: 'Thigh L', bone: 10, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.21, 0.02], rot: [-8, 0, 0], size: [0.068 * bulk, 0.21, 0.068], round: 0.0, slot: 4, color: [0.06, 0.065, 0.08], metal: 0.3, rough: 0.48, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'shinL', name: 'Shin L', bone: 11, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.005, -0.21, -0.02], rot: [8, 0, 0], size: [0.056 * bulk, 0.21, 0.056], round: 0.0, slot: 4, color: [0.08, 0.09, 0.11], metal: 0.45, rough: 0.38, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'bootL', name: 'Boot L', bone: 12, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, 0.045], rot: [0, 0, 0], size: [0.064, 0.056, 0.115], round: 0.02, slot: 4, color: [0.05, 0.055, 0.07], metal: 0.5, rough: 0.35, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'thighR', name: 'Thigh R', bone: 13, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.21, 0.02], rot: [-8, 0, 0], size: [0.068 * bulk, 0.21, 0.068], round: 0.0, slot: 4, color: [0.06, 0.065, 0.08], metal: 0.3, rough: 0.48, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'shinR', name: 'Shin R', bone: 14, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.005, -0.21, -0.02], rot: [8, 0, 0], size: [0.056 * bulk, 0.21, 0.056], round: 0.0, slot: 4, color: [0.08, 0.09, 0.11], metal: 0.45, rough: 0.38, emit: 0, emitColor: accent, useClassTint: false },
-    { id: 'bootR', name: 'Boot R', bone: 15, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, 0.045], rot: [0, 0, 0], size: [0.064, 0.056, 0.115], round: 0.02, slot: 4, color: [0.05, 0.055, 0.07], metal: 0.5, rough: 0.35, emit: 0, emitColor: accent, useClassTint: false },
+    // Athletic V-taper streetwear jacket, trim waist, pelvis & leather belt
+    { id: 'chest', name: 'Jacket Chest', bone: 2, shape: 'box', op: 'union', smoothK: 0.04, mirrorX: false, pos: [0, 0.045, 0.006], rot: [0, 0, 0], size: [0.195 * bulk, 0.155, 0.108 * bulk], round: 0.055, slot: 0, color: jacket, metal: 0.08, rough: 0.50, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'waist', name: 'Waist', bone: 1, shape: 'box', op: 'smooth', smoothK: 0.045, mirrorX: false, pos: [0, 0.13, 0], rot: [0, 0, 0], size: [0.126 * bulk, 0.115, 0.092 * bulk], round: 0.04, slot: 0, color: jacket, metal: 0.06, rough: 0.54, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'pelvis', name: 'Hips', bone: 1, shape: 'box', op: 'smooth', smoothK: 0.04, mirrorX: false, pos: [0, 0.01, 0], rot: [0, 0, 0], size: [0.145 * bulk, 0.072, 0.10 * bulk], round: 0.04, slot: 0, color: pants, metal: 0.05, rough: 0.66, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'belt', name: 'Leather Belt', bone: 1, shape: 'cylinder', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.055, 0], rot: [0, 0, 0], size: [0.135 * bulk, 0.026, 0.135 * bulk], round: 0.008, slot: 7, color: boots, metal: 0.12, rough: 0.40, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'chest_trim', name: 'Jacket Lapel Piping', bone: 2, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.070 * bulk, 0.02, 0.108 * bulk], rot: [0, 0, 0], size: [0.012, 0.12, 0.010], round: 0.004, slot: 7, color: [0.04, 0.04, 0.05], metal: 0.2, rough: 0.2, emit: 1.25, emitColor: accent, useClassTint: true },
+    // Sculpted organic human head, jaw, nose, eyes, brows & neck
+    { id: 'neck', name: 'Human Neck', bone: 3, shape: 'cylinder', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.14, 0], rot: [0, 0, 0], size: [0.054, 0.068, 0.054], round: 0.012, slot: 0, color: skin, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'head', name: 'Human Cranium', bone: 3, shape: 'sphere', op: 'smooth', smoothK: 0.03, mirrorX: false, pos: [0, 0.035, -0.004], rot: [0, 0, 0], size: [0.108, 0.124, 0.114], round: 0.0, slot: 1, color: skin, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'jaw', name: 'Sculpted Jaw', bone: 3, shape: 'capsule', op: 'smooth', smoothK: 0.032, mirrorX: false, pos: [0, -0.035, 0.026], rot: [18, 0, 0], size: [0.052, 0.045, 0.052], round: 0.0, slot: 1, color: skin, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'nose', name: 'Nose Bridge', bone: 3, shape: 'capsule', op: 'smooth', smoothK: 0.014, mirrorX: false, pos: [0, 0.0, 0.110], rot: [14, 0, 0], size: [0.016, 0.018, 0.016], round: 0.0, slot: 1, color: skin, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'eyes', name: 'Eyes', bone: 3, shape: 'sphere', op: 'union', smoothK: 0.005, mirrorX: true, pos: [0.034, 0.024, 0.104], rot: [0, 0, 0], size: [0.013, 0.010, 0.010], round: 0.0, slot: 1, color: [0.04, 0.04, 0.05], metal: 0.0, rough: 0.12, emit: 0.45, emitColor: accent, useClassTint: true },
+    { id: 'brows', name: 'Eyebrows', bone: 3, shape: 'box', op: 'union', smoothK: 0.004, mirrorX: true, pos: [0.036, 0.046, 0.104], rot: [0, 0, -4], size: [0.020, 0.005, 0.008], round: 0.002, slot: 1, color: brow, metal: 0.0, rough: 0.5, emit: 0, emitColor: accent, useClassTint: false },
+    // Muscular tapered arms + human hands
+    { id: 'arm_uL', name: 'Upper Arm L', bone: 4, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.015, -0.13, -0.02], rot: [8, 0, -6], size: [0.064 * bulk, 0.13, 0.064], round: 0.0, slot: 3, color: jacket, metal: 0.08, rough: 0.52, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'arm_lL', name: 'Forearm L', bone: 5, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.01, -0.13, 0.05], rot: [-20, 0, -4], size: [0.048 * bulk, 0.13, 0.048], round: 0.0, slot: 3, color: jacket, metal: 0.08, rough: 0.52, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'hand_L', name: 'Hand L', bone: 6, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, -0.01, 0.01], rot: [0, 0, 0], size: [0.045, 0.045, 0.045], round: 0.0, slot: 3, color: handCol, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'arm_uR', name: 'Upper Arm R', bone: 7, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.015, -0.13, -0.02], rot: [8, 0, 6], size: [0.064 * bulk, 0.13, 0.064], round: 0.0, slot: 3, color: jacket, metal: 0.08, rough: 0.52, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'arm_lR', name: 'Forearm R', bone: 8, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.01, -0.13, 0.05], rot: [-20, 0, 4], size: [0.048 * bulk, 0.13, 0.048], round: 0.0, slot: 3, color: jacket, metal: 0.08, rough: 0.52, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'hand_R', name: 'Hand R', bone: 9, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, -0.01, 0.01], rot: [0, 0, 0], size: [0.045, 0.045, 0.045], round: 0.0, slot: 3, color: handCol, metal: 0.0, rough: 0.56, emit: 0, emitColor: accent, useClassTint: false },
+    // Athletic human legs + leather streetwear boots
+    { id: 'thighL', name: 'Thigh L', bone: 10, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.21, 0.02], rot: [-8, 0, 0], size: [0.082 * bulk, 0.21, 0.082], round: 0.0, slot: 4, color: pants, metal: 0.05, rough: 0.68, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'shinL', name: 'Shin L', bone: 11, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.005, -0.21, -0.02], rot: [8, 0, 0], size: [0.060 * bulk, 0.21, 0.060], round: 0.0, slot: 4, color: pants, metal: 0.05, rough: 0.66, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'bootL', name: 'Boot L', bone: 12, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, 0.045], rot: [0, 0, 0], size: [0.066, 0.058, 0.122], round: 0.026, slot: 4, color: boots, metal: 0.12, rough: 0.40, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'thighR', name: 'Thigh R', bone: 13, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.21, 0.02], rot: [-8, 0, 0], size: [0.082 * bulk, 0.21, 0.082], round: 0.0, slot: 4, color: pants, metal: 0.05, rough: 0.68, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'shinR', name: 'Shin R', bone: 14, shape: 'capsule', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.005, -0.21, -0.02], rot: [8, 0, 0], size: [0.060 * bulk, 0.21, 0.060], round: 0.0, slot: 4, color: pants, metal: 0.05, rough: 0.66, emit: 0, emitColor: accent, useClassTint: false },
+    { id: 'bootR', name: 'Boot R', bone: 15, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, 0.045], rot: [0, 0, 0], size: [0.066, 0.058, 0.122], round: 0.026, slot: 4, color: boots, metal: 0.12, rough: 0.40, emit: 0, emitColor: accent, useClassTint: false },
   ];
 }
 
 function defaultClips() {
   return {
     idle: {
-      dur: 2.0, loop: true,
+      dur: 2.2, loop: true,
       keys: [
-        { t: 0.0, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [0, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [4, 0, -4] }, shoulderR: { pos: [0, 0, 0], rot: [4, 0, 4] } } },
-        { t: 1.0, ease: 'smooth', bones: { torso: { pos: [0, 0.025, 0], rot: [2, 0, 0] }, shoulderL: { pos: [0, 0.01, 0], rot: [-3, 0, -7] }, shoulderR: { pos: [0, 0.01, 0], rot: [-3, 0, 7] } } },
+        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, -0.03, 0], rot: [0, -10, 0] }, torso: { pos: [0, 0, 0], rot: [4, -12, 0] }, hipL: { pos: [0, 0, 0], rot: [-16, -8, -4] }, kneeL: { pos: [0, 0, 0], rot: [18, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [14, 10, 4] }, kneeR: { pos: [0, 0, 0], rot: [16, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-26, 12, -10] }, elbowL: { pos: [0, 0, 0], rot: [-40, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-34, -12, 10] }, elbowR: { pos: [0, 0, 0], rot: [-36, 0, 0] } } },
+        { t: 1.1, ease: 'smooth', bones: { pelvis: { pos: [0, -0.015, 0], rot: [0, -8, 0] }, torso: { pos: [0, 0.022, 0], rot: [2, -10, 0] }, hipL: { pos: [0, 0, 0], rot: [-14, -8, -4] }, kneeL: { pos: [0, 0, 0], rot: [15, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [12, 10, 4] }, kneeR: { pos: [0, 0, 0], rot: [14, 0, 0] }, shoulderL: { pos: [0, 0.01, 0], rot: [-30, 14, -12] }, elbowL: { pos: [0, 0, 0], rot: [-44, 0, 0] }, shoulderR: { pos: [0, 0.01, 0], rot: [-38, -14, 12] }, elbowR: { pos: [0, 0, 0], rot: [-40, 0, 0] } } },
       ],
       events: [],
     },
     walk: {
-      dur: 0.72, loop: true,
+      dur: 0.64, loop: true,
       keys: [
-        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, 0.02, 0], rot: [4, 6, 0] }, torso: { pos: [0, 0, 0], rot: [6, -8, 0] }, hipL: { pos: [0, 0, 0], rot: [-32, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [12, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [28, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [36, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [24, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-26, 0, 0] } } },
-        { t: 0.18, ease: 'smooth', bones: { pelvis: { pos: [0, -0.02, 0], rot: [3, 0, 0] }, torso: { pos: [0, 0, 0], rot: [5, 0, 0] }, hipL: { pos: [0, 0, 0], rot: [-6, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [18, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [6, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [24, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [0, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [0, 0, 0] } } },
-        { t: 0.36, ease: 'smooth', bones: { pelvis: { pos: [0, 0.02, 0], rot: [4, -6, 0] }, torso: { pos: [0, 0, 0], rot: [6, 8, 0] }, hipL: { pos: [0, 0, 0], rot: [28, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [36, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [-32, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [12, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-26, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [24, 0, 0] } } },
-        { t: 0.54, ease: 'smooth', bones: { pelvis: { pos: [0, -0.02, 0], rot: [3, 0, 0] }, torso: { pos: [0, 0, 0], rot: [5, 0, 0] }, hipL: { pos: [0, 0, 0], rot: [6, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [24, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [-6, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [18, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [0, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [0, 0, 0] } } },
+        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, 0.03, 0], rot: [8, 10, 0] }, torso: { pos: [0, 0, 0.04], rot: [16, -16, 0] }, hipL: { pos: [0, 0, 0], rot: [-46, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [18, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [38, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [56, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [38, 0, -6] }, elbowL: { pos: [0, 0, 0], rot: [-64, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-42, 0, 6] }, elbowR: { pos: [0, 0, 0], rot: [-72, 0, 0] } } },
+        { t: 0.16, ease: 'smooth', bones: { pelvis: { pos: [0, -0.03, 0], rot: [6, 0, 0] }, torso: { pos: [0, 0, 0.04], rot: [14, 0, 0] }, hipL: { pos: [0, 0, 0], rot: [-8, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [24, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [8, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [36, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [0, 0, -6] }, elbowL: { pos: [0, 0, 0], rot: [-50, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [0, 0, 6] }, elbowR: { pos: [0, 0, 0], rot: [-50, 0, 0] } } },
+        { t: 0.32, ease: 'smooth', bones: { pelvis: { pos: [0, 0.03, 0], rot: [8, -10, 0] }, torso: { pos: [0, 0, 0.04], rot: [16, 16, 0] }, hipL: { pos: [0, 0, 0], rot: [38, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [56, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [-46, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [18, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-42, 0, -6] }, elbowL: { pos: [0, 0, 0], rot: [-72, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [38, 0, 6] }, elbowR: { pos: [0, 0, 0], rot: [-64, 0, 0] } } },
+        { t: 0.48, ease: 'smooth', bones: { pelvis: { pos: [0, -0.03, 0], rot: [6, 0, 0] }, torso: { pos: [0, 0, 0.04], rot: [14, 0, 0] }, hipL: { pos: [0, 0, 0], rot: [8, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [36, 0, 0] }, hipR: { pos: [0, 0, 0], rot: [-8, 0, 0] }, kneeR: { pos: [0, 0, 0], rot: [24, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [0, 0, -6] }, elbowL: { pos: [0, 0, 0], rot: [-50, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [0, 0, 6] }, elbowR: { pos: [0, 0, 0], rot: [-50, 0, 0] } } },
       ],
       events: [],
     },
     attack: {
-      dur: 0.44, loop: true,
+      dur: 0.46, loop: true,
       keys: [
-        { t: 0.0, ease: 'snap', bones: { torso: { pos: [0, 0, 0], rot: [6, -34, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-110, -45, -18] }, elbowR: { pos: [0, 0, 0], rot: [-35, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [24, 15, -12] } } },
-        { t: 0.14, ease: 'snap', bones: { torso: { pos: [0, -0.03, 0.05], rot: [14, 38, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-62, 58, -10] }, elbowR: { pos: [0, 0, 0], rot: [-10, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-30, -18, -8] } } },
-        { t: 0.34, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [4, 12, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-20, 12, 0] }, elbowR: { pos: [0, 0, 0], rot: [-15, 0, 0] } } },
+        { t: 0.0, ease: 'snap', bones: { pelvis: { pos: [0, -0.05, -0.02], rot: [0, -18, 0] }, torso: { pos: [0, 0, -0.02], rot: [-6, -42, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-115, -55, -24] }, elbowR: { pos: [0, 0, 0], rot: [-42, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-18, 22, -16] } } },
+        { t: 0.14, ease: 'snap', bones: { pelvis: { pos: [0, -0.08, 0.06], rot: [8, 24, 0] }, torso: { pos: [0, -0.03, 0.08], rot: [22, 54, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-68, 72, -12] }, elbowR: { pos: [0, 0, 0], rot: [-10, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [42, -28, -22] } } },
+        { t: 0.34, ease: 'smooth', bones: { pelvis: { pos: [0, -0.04, 0.02], rot: [4, 8, 0] }, torso: { pos: [0, 0, 0.02], rot: [8, 16, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-28, 16, 0] }, elbowR: { pos: [0, 0, 0], rot: [-24, 0, 0] } } },
       ],
-      events: [{ t: 0.12, sfx: 'blade_1', label: 'Slash Impact' }],
+      events: [{ t: 0.12, sfx: 'blade_1', label: 'Whip Slash' }],
+    },
+    slam: {
+      dur: 0.54, loop: true,
+      keys: [
+        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, 0.02, -0.04], rot: [-8, 0, 0] }, torso: { pos: [0, 0.02, -0.04], rot: [-18, 16, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-155, -24, -14] }, shoulderR: { pos: [0, 0, 0], rot: [-155, 24, 14] }, elbowL: { pos: [0, 0, 0], rot: [-24, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-24, 0, 0] } } },
+        { t: 0.22, ease: 'snap', bones: { pelvis: { pos: [0, -0.18, 0.08], rot: [16, -12, 0] }, torso: { pos: [0, -0.06, 0.10], rot: [36, -26, 0] }, hipL: { pos: [0, 0, 0], rot: [-42, 0, 0] }, kneeL: { pos: [0, 0, 0], rot: [56, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-28, -22, -8] }, shoulderR: { pos: [0, 0, 0], rot: [-28, 22, 8] }, elbowL: { pos: [0, 0, 0], rot: [-12, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-12, 0, 0] } } },
+        { t: 0.44, ease: 'smooth', bones: { pelvis: { pos: [0, -0.04, 0], rot: [4, 0, 0] }, torso: { pos: [0, 0, 0], rot: [6, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-24, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-24, 0, 0] } } },
+      ],
+      events: [{ t: 0.20, sfx: 'slam', label: 'Overhead Cleave' }],
     },
     cast: {
-      dur: 0.70, loop: true,
+      dur: 0.56, loop: true,
       keys: [
-        { t: 0.0, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [-6, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-68, -22, -16] }, shoulderR: { pos: [0, 0, 0], rot: [-68, 22, 16] }, elbowL: { pos: [0, 0, 0], rot: [-45, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-45, 0, 0] } } },
-        { t: 0.32, ease: 'snap', bones: { torso: { pos: [0, 0.04, 0.05], rot: [12, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-92, 14, -6] }, shoulderR: { pos: [0, 0, 0], rot: [-92, -14, 6] }, elbowL: { pos: [0, 0, 0], rot: [-8, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-8, 0, 0] } } },
-        { t: 0.62, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [0, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-15, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-15, 0, 0] } } },
+        { t: 0.0, ease: 'smooth', bones: { torso: { pos: [0, 0, -0.03], rot: [-10, -24, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-52, -32, -14] }, elbowL: { pos: [0, 0, 0], rot: [-75, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-48, -36, 18] }, elbowR: { pos: [0, 0, 0], rot: [-85, 0, 0] } } },
+        { t: 0.20, ease: 'snap', bones: { torso: { pos: [0, 0.01, 0.06], rot: [16, 28, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-58, -28, -10] }, elbowL: { pos: [0, 0, 0], rot: [-78, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-104, 8, 6] }, elbowR: { pos: [0, 0, 0], rot: [-8, 0, 0] } } },
+        { t: 0.46, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [4, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-26, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-28, 0, 0] } } },
       ],
-      events: [{ t: 0.30, sfx: 'crash', label: 'Packet Burst' }],
+      events: [{ t: 0.18, sfx: 'circuit', label: 'Quickhack Thrust' }],
+    },
+    lan: {
+      dur: 0.78, loop: true,
+      keys: [
+        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, -0.08, 0], rot: [6, 0, 0] }, torso: { pos: [0, -0.02, 0], rot: [10, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-36, -24, -18] }, shoulderR: { pos: [0, 0, 0], rot: [-36, 24, 18] }, elbowL: { pos: [0, 0, 0], rot: [-68, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-68, 0, 0] } } },
+        { t: 0.24, ease: 'snap', bones: { pelvis: { pos: [0, 0.02, 0], rot: [-4, 0, 0] }, torso: { pos: [0, 0.04, -0.02], rot: [-16, 0, 0] }, head: { pos: [0, 0.01, 0], rot: [-18, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-158, 12, -32] }, shoulderR: { pos: [0, 0, 0], rot: [-158, -12, 32] }, elbowL: { pos: [0, 0, 0], rot: [-14, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-14, 0, 0] } } },
+        { t: 0.56, ease: 'smooth', bones: { pelvis: { pos: [0, 0.01, 0], rot: [-2, 0, 0] }, torso: { pos: [0, 0.03, -0.01], rot: [-12, 0, 0] }, head: { pos: [0, 0, 0], rot: [-12, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-148, 10, -28] }, shoulderR: { pos: [0, 0, 0], rot: [-148, -10, 28] }, elbowL: { pos: [0, 0, 0], rot: [-18, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-18, 0, 0] } } },
+      ],
+      events: [{ t: 0.22, sfx: 'lan_on', label: 'LAN Broadcast' }],
+    },
+    shockwave: {
+      dur: 0.62, loop: true,
+      keys: [
+        { t: 0.0, ease: 'smooth', bones: { pelvis: { pos: [0, -0.14, 0], rot: [12, 0, 0] }, torso: { pos: [0, -0.04, 0.04], rot: [22, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-64, -46, -12] }, shoulderR: { pos: [0, 0, 0], rot: [-64, 46, 12] }, elbowL: { pos: [0, 0, 0], rot: [-88, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-88, 0, 0] } } },
+        { t: 0.24, ease: 'snap', bones: { pelvis: { pos: [0, -0.04, 0], rot: [-4, 0, 0] }, torso: { pos: [0, 0.02, -0.03], rot: [-12, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-22, 24, -84] }, shoulderR: { pos: [0, 0, 0], rot: [-22, -24, 84] }, elbowL: { pos: [0, 0, 0], rot: [-10, 0, 0] }, elbowR: { pos: [0, 0, 0], rot: [-10, 0, 0] } } },
+        { t: 0.50, ease: 'smooth', bones: { pelvis: { pos: [0, -0.02, 0], rot: [0, 0, 0] }, torso: { pos: [0, 0, 0], rot: [0, 0, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-24, 0, -18] }, shoulderR: { pos: [0, 0, 0], rot: [-24, 0, 18] } } },
+      ],
+      events: [{ t: 0.22, sfx: 'crash', label: 'Radial Shockwave' }],
+    },
+    throw: {
+      dur: 0.52, loop: true,
+      keys: [
+        { t: 0.0, ease: 'smooth', bones: { torso: { pos: [0, 0, -0.04], rot: [-14, -44, 0] }, shoulderL: { pos: [0, 0, 0], rot: [-78, 12, -10] }, elbowL: { pos: [0, 0, 0], rot: [-14, 0, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-156, -32, 24] }, elbowR: { pos: [0, 0, 0], rot: [-72, 0, 0] } } },
+        { t: 0.20, ease: 'snap', bones: { pelvis: { pos: [0, -0.08, 0.06], rot: [10, 22, 0] }, torso: { pos: [0, -0.02, 0.08], rot: [26, 42, 0] }, shoulderL: { pos: [0, 0, 0], rot: [36, -18, -22] }, shoulderR: { pos: [0, 0, 0], rot: [-36, 18, 8] }, elbowR: { pos: [0, 0, 0], rot: [-8, 0, 0] } } },
+        { t: 0.42, ease: 'smooth', bones: { torso: { pos: [0, 0, 0], rot: [6, 8, 0] }, shoulderR: { pos: [0, 0, 0], rot: [-22, 0, 0] } } },
+      ],
+      events: [{ t: 0.18, sfx: 'frag', label: 'Overhand Release' }],
     },
   };
 }
@@ -676,11 +728,12 @@ export function createStarterRigs() {
       overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
       prims: [
-        ...baseHumanoidPrims(roninCol, 1.0),
-        { id: 'pauldron', name: 'Samurai Pauldrons', bone: 2, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.29, 0.17, 0], rot: [0, 0, -14], size: [0.105, 0.042, 0.125], round: 0.018, slot: 7, color: [0.10, 0.09, 0.12], metal: 0.75, rough: 0.28, emit: 0.8, emitColor: roninCol, useClassTint: true },
-        { id: 'tasset', name: 'Armored Tassets', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.19, -0.17, -0.01], rot: [0, 0, 8], size: [0.055, 0.19, 0.12], round: 0.015, slot: 7, color: [0.09, 0.09, 0.11], metal: 0.65, rough: 0.32, emit: 0, emitColor: roninCol, useClassTint: false },
-        { id: 'horns', name: 'Oni Cyber Horns', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.11, 0.15, 0.01], rot: [-28, 0, -34], size: [0.018, 0.095, 0.018], round: 0.0, slot: 7, color: [0.12, 0.06, 0.09], metal: 0.5, rough: 0.22, emit: 2.2, emitColor: roninCol, useClassTint: true },
-        { id: 'scabbard', name: 'Back Scabbard', bone: 2, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0.0, -0.05, -0.17], rot: [0, 0, 28], size: [0.025, 0.39, 0.025], round: 0.0, slot: 7, color: [0.06, 0.06, 0.08], metal: 0.7, rough: 0.3, emit: 0, emitColor: roninCol, useClassTint: false },
+        ...baseHumanoidPrims(roninCol, 1.0, { skin: [0.68, 0.48, 0.37], hair: [0.045, 0.05, 0.072], jacket: [0.14, 0.065, 0.095] }),
+        { id: 'hair_crown', name: 'Swept Hair', bone: 3, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.068, -0.022], rot: [0, 0, 0], size: [0.114, 0.112, 0.118], round: 0.0, slot: 7, color: [0.045, 0.05, 0.072], metal: 0.06, rough: 0.30, emit: 0, emitColor: roninCol, useClassTint: false },
+        { id: 'ponytail', name: 'Samurai Ponytail', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.078, -0.19], rot: [72, 0, 0], size: [0.036, 0.13, 0.036], round: 0.0, slot: 7, color: [0.045, 0.05, 0.072], metal: 0.06, rough: 0.30, emit: 0, emitColor: roninCol, useClassTint: false },
+        { id: 'pauldron', name: 'Haori Shoulder Guards', bone: 2, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.255, 0.125, -0.01], rot: [0, 0, -10], size: [0.072, 0.024, 0.088], round: 0.016, slot: 7, color: [0.10, 0.07, 0.09], metal: 0.32, rough: 0.42, emit: 0.5, emitColor: roninCol, useClassTint: true },
+        { id: 'tasset', name: 'Tailored Haori Hem', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.135, -0.16, -0.06], rot: [8, 0, 6], size: [0.052, 0.15, 0.072], round: 0.014, slot: 7, color: [0.11, 0.06, 0.085], metal: 0.12, rough: 0.50, emit: 0, emitColor: roninCol, useClassTint: false },
+        { id: 'scabbard', name: 'Back Scabbard', bone: 2, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0.0, -0.05, -0.155], rot: [0, 0, 28], size: [0.019, 0.36, 0.019], round: 0.0, slot: 7, color: [0.06, 0.06, 0.08], metal: 0.55, rough: 0.32, emit: 0, emitColor: roninCol, useClassTint: false },
       ],
       clips: defaultClips(),
     },
@@ -692,11 +745,14 @@ export function createStarterRigs() {
       overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
       prims: [
-        ...baseHumanoidPrims(netCol, 0.88),
-        { id: 'collar', name: 'High Collar Outer', bone: 2, shape: 'cylinder', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.28, -0.02], rot: [0, 0, 0], size: [0.185, 0.11, 0.185], round: 0.01, slot: 7, color: [0.06, 0.09, 0.12], metal: 0.55, rough: 0.3, emit: 0, emitColor: netCol, useClassTint: false },
-        { id: 'collar_cut', name: 'Collar Hollow', bone: 2, shape: 'cylinder', op: 'smoothSub', scope: 'prev', smoothK: 0.015, mirrorX: false, pos: [0, 0.29, 0.03], rot: [0, 0, 0], size: [0.145, 0.14, 0.145], round: 0.0, slot: 7, color: [0, 0, 0], metal: 0, rough: 0.5, emit: 0, emitColor: netCol, useClassTint: false },
-        { id: 'halo', name: 'Neural Halo', bone: 3, shape: 'torus', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.07, -0.14], rot: [90, 0, 0], size: [0.25, 0.018, 0.018], round: 0.0, slot: 7, color: [0.05, 0.14, 0.18], metal: 0.4, rough: 0.2, emit: 2.6, emitColor: netCol, useClassTint: true },
-        { id: 'mantle', name: 'Split Tech Mantle', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.12, -0.22, -0.15], rot: [6, 0, 0], size: [0.082, 0.34, 0.024], round: 0.012, slot: 7, color: [0.05, 0.07, 0.10], metal: 0.45, rough: 0.36, emit: 0, emitColor: netCol, useClassTint: false },
+        ...baseHumanoidPrims(netCol, 0.90, { skin: [0.75, 0.56, 0.47], hair: [0.20, 0.075, 0.32], jacket: [0.075, 0.10, 0.16] }),
+        { id: 'hair_crown', name: 'Violet Cyber-Bob', bone: 3, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.068, -0.022], rot: [0, 0, 0], size: [0.116, 0.114, 0.120], round: 0.0, slot: 7, color: [0.20, 0.075, 0.32], metal: 0.06, rough: 0.30, emit: 0, emitColor: netCol, useClassTint: false },
+        { id: 'hair_sides', name: 'Bob Side Locks', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.102, -0.008, 0.012], rot: [-14, 0, -6], size: [0.036, 0.075, 0.036], round: 0.0, slot: 7, color: [0.20, 0.075, 0.32], metal: 0.06, rough: 0.30, emit: 0, emitColor: netCol, useClassTint: false },
+        { id: 'hair_bangs', name: 'Swept Bangs', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0.005, 0.095, 0.078], rot: [0, 0, 68], size: [0.030, 0.072, 0.030], round: 0.0, slot: 7, color: [0.20, 0.075, 0.32], metal: 0.06, rough: 0.30, emit: 0, emitColor: netCol, useClassTint: false },
+        { id: 'collar', name: 'Popped Tech Collar', bone: 2, shape: 'cylinder', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.215, -0.02], rot: [0, 0, 0], size: [0.155, 0.075, 0.155], round: 0.01, slot: 7, color: [0.07, 0.085, 0.14], metal: 0.25, rough: 0.40, emit: 0, emitColor: netCol, useClassTint: false },
+        { id: 'collar_cut', name: 'Collar Hollow', bone: 2, shape: 'cylinder', op: 'smoothSub', scope: 'prev', smoothK: 0.015, mirrorX: false, pos: [0, 0.225, 0.025], rot: [0, 0, 0], size: [0.124, 0.10, 0.124], round: 0.0, slot: 7, color: [0, 0, 0], metal: 0, rough: 0.5, emit: 0, emitColor: netCol, useClassTint: false },
+        { id: 'halo', name: 'Delicate Neural Halo', bone: 3, shape: 'torus', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.078, -0.138], rot: [90, 0, 0], size: [0.21, 0.011, 0.011], round: 0.0, slot: 7, color: [0.04, 0.12, 0.16], metal: 0.3, rough: 0.2, emit: 1.4, emitColor: netCol, useClassTint: true },
+        { id: 'mantle', name: 'Tailored Tech-Coat', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: true, pos: [0.11, -0.20, -0.11], rot: [10, 0, 0], size: [0.075, 0.24, 0.018], round: 0.012, slot: 7, color: [0.07, 0.085, 0.14], metal: 0.12, rough: 0.46, emit: 0, emitColor: netCol, useClassTint: false },
       ],
       clips: defaultClips(),
     },
@@ -708,12 +764,14 @@ export function createStarterRigs() {
       overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
       prims: [
-        ...baseHumanoidPrims(gunCol, 1.06),
-        { id: 'hat_brim', name: 'Outlaw Hat Brim', bone: 3, shape: 'cylinder', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.12, 0.02], rot: [-4, 0, 0], size: [0.24, 0.014, 0.24], round: 0.005, slot: 7, color: [0.10, 0.08, 0.06], metal: 0.25, rough: 0.45, emit: 0, emitColor: gunCol, useClassTint: false },
-        { id: 'hat_crown', name: 'Outlaw Hat Crown', bone: 3, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.18, 0.01], rot: [-4, 0, 0], size: [0.115, 0.055, 0.13], round: 0.02, slot: 7, color: [0.08, 0.07, 0.06], metal: 0.3, rough: 0.42, emit: 0.4, emitColor: gunCol, useClassTint: true },
-        { id: 'pauldron_r', name: 'Asym Shoulder Plate', bone: 7, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.03, 0.05, 0], rot: [0, 0, -10], size: [0.10, 0.065, 0.12], round: 0.025, slot: 7, color: [0.16, 0.13, 0.09], metal: 0.72, rough: 0.3, emit: 0.8, emitColor: gunCol, useClassTint: true },
-        { id: 'holsters', name: 'Twin Hip Holsters', bone: 1, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.21, -0.08, 0.02], rot: [0, 0, 0], size: [0.045, 0.10, 0.065], round: 0.016, slot: 7, color: [0.11, 0.08, 0.05], metal: 0.4, rough: 0.45, emit: 0, emitColor: gunCol, useClassTint: false },
-        { id: 'duster', name: 'Duster Coat Tail', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.25, -0.15], rot: [8, 0, 0], size: [0.23, 0.30, 0.035], round: 0.015, slot: 7, color: [0.09, 0.07, 0.06], metal: 0.2, rough: 0.52, emit: 0, emitColor: gunCol, useClassTint: false },
+        ...baseHumanoidPrims(gunCol, 1.04, { skin: [0.58, 0.38, 0.26], hair: [0.22, 0.12, 0.062], jacket: [0.19, 0.12, 0.08] }),
+        { id: 'hair_locks', name: 'Tousled Chestnut Hair', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.086, -0.02, -0.058], rot: [-16, 0, 8], size: [0.036, 0.058, 0.036], round: 0.0, slot: 7, color: [0.22, 0.12, 0.062], metal: 0.04, rough: 0.38, emit: 0, emitColor: gunCol, useClassTint: false },
+        { id: 'hat_brim', name: 'Leather Fedora Brim', bone: 3, shape: 'cylinder', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.136, 0.012], rot: [-4, 0, 0], size: [0.236, 0.010, 0.236], round: 0.004, slot: 7, color: [0.15, 0.092, 0.058], metal: 0.08, rough: 0.56, emit: 0, emitColor: gunCol, useClassTint: false },
+        { id: 'hat_band', name: 'Neon Hatband', bone: 3, shape: 'cylinder', op: 'union', smoothK: 0.005, mirrorX: false, pos: [0, 0.150, 0.010], rot: [-4, 0, 0], size: [0.124, 0.010, 0.124], round: 0.003, slot: 7, color: [0.12, 0.08, 0.04], metal: 0.2, rough: 0.3, emit: 1.4, emitColor: gunCol, useClassTint: true },
+        { id: 'hat_crown', name: 'Leather Fedora Crown', bone: 3, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, 0.190, 0.008], rot: [-4, 0, 0], size: [0.104, 0.050, 0.118], round: 0.028, slot: 7, color: [0.15, 0.092, 0.058], metal: 0.08, rough: 0.56, emit: 0, emitColor: gunCol, useClassTint: false },
+        { id: 'pauldron_r', name: 'Leather Shoulder Poncho', bone: 7, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0.02, 0.04, 0], rot: [0, 0, -10], size: [0.074, 0.040, 0.092], round: 0.022, slot: 7, color: [0.16, 0.10, 0.065], metal: 0.15, rough: 0.52, emit: 0, emitColor: gunCol, useClassTint: false },
+        { id: 'holsters', name: 'Twin Hip Holsters', bone: 1, shape: 'box', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.18, -0.06, 0.02], rot: [0, 0, 0], size: [0.038, 0.090, 0.054], round: 0.015, slot: 7, color: [0.085, 0.065, 0.055], metal: 0.12, rough: 0.44, emit: 0, emitColor: gunCol, useClassTint: false },
+        { id: 'duster', name: 'Leather Duster Tail', bone: 1, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.22, -0.12], rot: [10, 0, 0], size: [0.18, 0.24, 0.020], round: 0.014, slot: 7, color: [0.15, 0.092, 0.058], metal: 0.08, rough: 0.56, emit: 0, emitColor: gunCol, useClassTint: false },
       ],
       clips: defaultClips(),
     },
@@ -725,11 +783,13 @@ export function createStarterRigs() {
       overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
       prims: [
-        ...baseHumanoidPrims(secCol, 1.12),
-        { id: 'backpack', name: 'Scanner Rig Pack', bone: 2, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, -0.22], rot: [0, 0, 0], size: [0.19, 0.22, 0.095], round: 0.025, slot: 7, color: [0.08, 0.11, 0.10], metal: 0.65, rough: 0.32, emit: 0, emitColor: secCol, useClassTint: false },
-        { id: 'antennas', name: 'Twin Comms Antennas', bone: 2, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.14, 0.40, -0.24], rot: [-4, 0, -3], size: [0.016, 0.26, 0.016], round: 0.0, slot: 7, color: [0.14, 0.18, 0.16], metal: 0.8, rough: 0.25, emit: 0, emitColor: secCol, useClassTint: false },
-        { id: 'beacon', name: 'Antenna Beacons', bone: 2, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.15, 0.67, -0.25], rot: [0, 0, 0], size: [0.036, 0.036, 0.036], round: 0.0, slot: 7, color: [0.04, 0.2, 0.12], metal: 0.2, rough: 0.2, emit: 2.5, emitColor: secCol, useClassTint: true },
-        { id: 'med_pod', name: 'Holo-Med Shoulder Pod', bone: 4, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.07, 0.16, 0.02], rot: [0, 0, 0], size: [0.07, 0.065, 0.085], round: 0.02, slot: 7, color: [0.1, 0.14, 0.12], metal: 0.6, rough: 0.3, emit: 1.6, emitColor: secCol, useClassTint: true },
+        ...baseHumanoidPrims(secCol, 1.08, { skin: [0.38, 0.24, 0.16], hair: [0.07, 0.06, 0.058], jacket: [0.085, 0.135, 0.125] }),
+        { id: 'hair_fade', name: 'High-Top Fade', bone: 3, shape: 'box', op: 'union', smoothK: 0.015, mirrorX: false, pos: [0, 0.135, -0.006], rot: [0, 0, 0], size: [0.086, 0.038, 0.098], round: 0.032, slot: 7, color: [0.07, 0.06, 0.058], metal: 0.04, rough: 0.42, emit: 0, emitColor: secCol, useClassTint: false },
+        { id: 'shades', name: 'Cyber Shades', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.008, mirrorX: false, pos: [0, 0.024, 0.104], rot: [0, 0, 90], size: [0.018, 0.074, 0.018], round: 0.0, slot: 1, color: [0.02, 0.025, 0.035], metal: 0.3, rough: 0.10, emit: 1.0, emitColor: secCol, useClassTint: true },
+        { id: 'backpack', name: 'Compact Comms Pack', bone: 2, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [0, -0.02, -0.178], rot: [0, 0, 0], size: [0.135, 0.165, 0.060], round: 0.024, slot: 7, color: [0.085, 0.105, 0.115], metal: 0.35, rough: 0.42, emit: 0, emitColor: secCol, useClassTint: false },
+        { id: 'antennas', name: 'Dual Comms Aerials', bone: 2, shape: 'capsule', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.102, 0.31, -0.192], rot: [-4, 0, -3], size: [0.010, 0.17, 0.010], round: 0.0, slot: 7, color: [0.12, 0.14, 0.15], metal: 0.65, rough: 0.30, emit: 0, emitColor: secCol, useClassTint: false },
+        { id: 'beacon', name: 'Aerial Tip LEDs', bone: 2, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: true, pos: [0.110, 0.50, -0.20], rot: [0, 0, 0], size: [0.018, 0.018, 0.018], round: 0.0, slot: 7, color: [0.04, 0.18, 0.12], metal: 0.2, rough: 0.2, emit: 1.4, emitColor: secCol, useClassTint: true },
+        { id: 'med_pod', name: 'Shoulder Sensor Pod', bone: 4, shape: 'box', op: 'union', smoothK: 0.02, mirrorX: false, pos: [-0.04, 0.13, 0.01], rot: [0, 0, 0], size: [0.046, 0.044, 0.058], round: 0.018, slot: 7, color: [0.085, 0.105, 0.115], metal: 0.35, rough: 0.38, emit: 0.9, emitColor: secCol, useClassTint: true },
       ],
       clips: defaultClips(),
     },
@@ -813,8 +873,11 @@ export function createStarterRigs() {
     {
       id: 'enemy_trooper', name: 'Street Enforcer', category: 'enemy', targetSlot: 0, overrideGame: false,
       bones: structuredClone(STANDARD_BONES),
-      grammar: { id: 'character', params: { style: 'humanoid', palette: 'crimson', archetype: 'humanoid', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.2, useClassTint: false } },
-      prims: buildFromGrammar('character', { style: 'humanoid', palette: 'crimson', archetype: 'humanoid', bulk: 1.0, shoulderStyle: 'none', headKit: 'visor', backKit: 'none', glow: 2.2, useClassTint: false }),
+      prims: [
+        ...baseHumanoidPrims([1.0, 0.25, 0.20], 1.02, { skin: [0.54, 0.38, 0.29], hair: [0.06, 0.055, 0.06], jacket: [0.10, 0.095, 0.12], gloves: true }),
+        { id: 'enforcer_cap', name: 'Tactical Cap', bone: 3, shape: 'sphere', op: 'union', smoothK: 0.01, mirrorX: false, pos: [0, 0.072, -0.016], rot: [0, 0, 0], size: [0.114, 0.098, 0.120], round: 0.0, slot: 7, color: [0.06, 0.055, 0.065], metal: 0.12, rough: 0.44, emit: 0, emitColor: [1.0, 0.25, 0.20], useClassTint: false },
+        { id: 'enforcer_visor', name: 'Enforcer Visor', bone: 3, shape: 'capsule', op: 'union', smoothK: 0.008, mirrorX: false, pos: [0, 0.026, 0.105], rot: [0, 0, 90], size: [0.018, 0.078, 0.018], round: 0.0, slot: 1, color: [0.02, 0.02, 0.03], metal: 0.2, rough: 0.12, emit: 2.0, emitColor: [1.0, 0.25, 0.20], useClassTint: false },
+      ],
       clips: defaultClips(),
     },
     {

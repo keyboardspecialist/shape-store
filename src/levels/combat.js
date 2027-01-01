@@ -201,7 +201,7 @@ function makePlayerState(hero, idx) {
     dashProg: 0,
     swing: 0,
     swingDur: 0.25,
-    swingKind: 0, // 0=forehand whip, 1=backhand cross, 2=overhead cleave/slam, 3=skill/deck cast, 4=gun recoil
+    swingKind: 0, // 0=forehand whip, 1=backhand cross, 2=overhead cleave, 3=one-hand quickhack cast, 4=gun recoil, 5=360 whirlwind spin, 6=overhand throw, 7=radial shockwave/slam, 8=LAN skyward broadcast
     comboIdx: 0,
     comboTimer: 0,
     hurtFlash: 0,
@@ -1017,9 +1017,42 @@ export class Sim {
 
     this.spend(slot, st);
     player.yaw = yaw;
-    st.swing = ab.isLan ? 0.85 : 1.0;
-    st.swingKind = ab.isDash ? 2 : 3;
-    st.swingDur = ab.isLan ? 0.34 : 0.30;
+    // Differentiate animations across all 40 skills: LAN broadcast, dash, spin, throw, shockwave, firearm burst, heavy cleave, or quickhack cast!
+    const id = ab.id;
+    const isLanOff = !!(ab.isLan && ab.reservePct && st.reservedLan === id);
+    if (ab.isLan || id === 'nanitepatch' || id === 'bullettime' || id === 'deflect') {
+      st.swingKind = 8; // Skyward two-hand LAN beacon / uplink broadcast!
+      st.swingDur = isLanOff ? 0.24 : 0.56;
+      st.swing = isLanOff ? 0.65 : 1.0;
+    } else if (ab.isDash) {
+      st.swingKind = 0;
+      st.swingDur = 0.26;
+      st.swing = 0.0; // Dash crouch pose takes over via st.dashProg!
+    } else if (id === 'whirlwind' || id === 'tempest') {
+      st.swingKind = 5; // Full 360-deg wide-arm spinning slash!
+      st.swingDur = 0.44;
+      st.swing = 1.0;
+    } else if (id === 'frag' || id === 'napalm' || id === 'turret' || id === 'shuriken') {
+      st.swingKind = 6; // Athletic overhand pitching throw!
+      st.swingDur = 0.36;
+      st.swing = 1.0;
+    } else if (id === 'slam' || id === 'crash' || id === 'emppurge' || id === 'staticcloud' || id === 'blackwall') {
+      st.swingKind = 7; // Two-hand coiled chest gather -> violent radial shockwave spread!
+      st.swingDur = 0.46;
+      st.swing = 1.0;
+    } else if (id === 'execute') {
+      st.swingKind = 2; // Heavy two-hand overhead guillotine cleave!
+      st.swingDur = 0.42;
+      st.swing = 1.0;
+    } else if (id === 'scatter' || id === 'railslug' || id === 'missiles' || id === 'painter') {
+      st.swingKind = 4; // Heavy two-hand ordnance/firearm recoil kick!
+      st.swingDur = id === 'railslug' ? 0.34 : 0.28;
+      st.swing = 1.0;
+    } else {
+      st.swingKind = 3; // Crisp one-hand cyber-deck projection / beam cast!
+      st.swingDur = 0.36;
+      st.swing = 1.0;
+    }
     const ox = player.x + (dx / l) * 0.6, oz = player.z + (dz / l) * 0.6;
 
     // 1. LAN AURA / PACKET BROADCAST SKILLS (sustained Energy Reservation toggles + timed burst ultimates!)
