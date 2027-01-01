@@ -198,7 +198,12 @@ function makePlayerState(hero, idx) {
     cd: { attack: 0, pulse: 0, nova: 0, dash: 0, lan: 0, stim: 0 },
     invuln: 0,
     dashing: null,
+    dashProg: 0,
     swing: 0,
+    swingDur: 0.25,
+    swingKind: 0, // 0=forehand whip, 1=backhand cross, 2=overhead cleave/slam, 3=skill/deck cast, 4=gun recoil
+    comboIdx: 0,
+    comboTimer: 0,
     hurtFlash: 0,
     nextCrit: false,
     healOver: null,
@@ -882,6 +887,19 @@ export class Sim {
     st.cd.attack = Math.max(0.12, S.attackTime / Math.max(0.5, hasteFactor));
     player.yaw = yaw;
     st.swing = 1;
+    if (W.ranged) {
+      const isDeckCast = W.wt === 'deck' || W.wt === 'scan';
+      st.swingKind = isDeckCast ? 3 : 4;
+      st.swingDur = isDeckCast ? 0.26 : Math.max(0.14, Math.min(0.24, st.cd.attack * 0.88));
+    } else if (W.aoe360 > 0 || W.wt === 'blunt') {
+      st.swingKind = 2;
+      st.swingDur = Math.max(0.28, Math.min(0.42, st.cd.attack * 0.95));
+    } else {
+      st.comboIdx = st.comboTimer > 0 ? (st.comboIdx + 1) % 3 : 0;
+      st.comboTimer = 0.88;
+      st.swingKind = st.comboIdx;
+      st.swingDur = st.comboIdx === 2 ? Math.max(0.30, Math.min(0.40, st.cd.attack * 0.98)) : Math.max(0.21, Math.min(0.30, st.cd.attack * 0.88));
+    }
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     if (W.ranged) {
       const crit = st.nextCrit; st.nextCrit = false;
@@ -999,7 +1017,9 @@ export class Sim {
 
     this.spend(slot, st);
     player.yaw = yaw;
-    st.swing = ab.isLan ? 0.45 : 0.7;
+    st.swing = ab.isLan ? 0.85 : 1.0;
+    st.swingKind = ab.isDash ? 2 : 3;
+    st.swingDur = ab.isLan ? 0.34 : 0.30;
     const ox = player.x + (dx / l) * 0.6, oz = player.z + (dz / l) * 0.6;
 
     // 1. LAN AURA / PACKET BROADCAST SKILLS (sustained Energy Reservation toggles + timed burst ultimates!)
@@ -1079,7 +1099,8 @@ export class Sim {
     // 2. RONIN DASH (sole dash skill in the game!)
     if (ab.isDash) {
       const D = Math.min(ab.dist, l);
-      st.dashing = { vx: (dx / l) * ab.speed, vz: (dz / l) * ab.speed, speed: ab.speed, left: D, hit: new Set(), hitB: new Set(), ab };
+      st.dashing = { vx: (dx / l) * ab.speed, vz: (dz / l) * ab.speed, speed: ab.speed, left: D, total: D, hit: new Set(), hitB: new Set(), ab };
+      st.dashProg = 1.0;
       player.path = null;
       st.invuln = ab.invuln;
       this.events('skill', { id: ab.id, x: player.x, z: player.z, idx: st.idx });
@@ -1841,7 +1862,9 @@ export class Sim {
       }
       for (const k in st.cd) st.cd[k] = Math.max(0, st.cd[k] - dt);
       st.invuln = Math.max(0, st.invuln - dt);
-      st.swing = Math.max(0, st.swing - dt * 5);
+      st.swing = Math.max(0, st.swing - dt / Math.max(0.12, st.swingDur || 0.25));
+      st.comboTimer = Math.max(0, (st.comboTimer || 0) - dt);
+      st.dashProg = st.dashing ? 1.0 : (st.dashProg || 0) * Math.exp(-dt * 10.5);
       st.hurtFlash = Math.max(0, (st.hurtFlash || 0) - dt * 3);
       let bw = 0;
       for (let bi = 0; bi < st.buffs.length; bi++) {
@@ -1871,7 +1894,11 @@ export class Sim {
         }
       }
       if (st.dashing && !st.downed) {
-        const D = st.dashing, V = D.speed, s = Math.min(D.left, V * dt), ab = D.ab;
+        const D = st.dashing, V = D.speed, ab = D.ab;
+        // Differentiated ballistic ease-out dash curve: explosive launch (1.6x) -> sleek decelerating glide (0.55x)!
+        const prog = 1 - Math.max(0, Math.min(1, D.left / Math.max(0.1, D.total || D.left)));
+        const curveMult = 1.62 - 1.04 * prog * prog;
+        const s = Math.min(D.left, V * curveMult * dt);
         const [nx, nz] = this.nav.step(p.x, p.z, (D.vx / V) * s, (D.vz / V) * s, 0.35);
         const moved = Math.hypot(nx - p.x, nz - p.z);
         p.x = nx; p.z = nz;
@@ -2189,16 +2216,19 @@ export class Sim {
       const effDmg = e.dmg * linkDmg * (1 - (e.weakenAmt || 0) / 100);
 
       if (e.state === 'wind') {
-        if (e.stun > 0) { e.state = 'chase'; e.tell = 0; e.cd = 0.5; continue; }
+        if (e.stun > 0) { e.state = 'chase'; e.tell = 0; e.wind01 = 0; e.cd = 0.5; continue; }
         e.t -= dt;
         e.yaw += angDiff(face, e.yaw) * (1 - Math.exp(-dt * (A.sniper ? 3.5 : 6)));
         e.tell = 1;
+        e.wind01 = Math.max(0, Math.min(1, 1 - e.t / Math.max(0.08, e.windMax || A.wind || 0.45)));
         // Sniper laser-sight telegraph beam!
         if (A.sniper && this.R() < 0.45) {
           this.addBeam(e.x, this.floorY + 1.3 * e.scale, e.z, e.x + Math.sin(e.yaw) * 16, this.floorY + 1.2, e.z + Math.cos(e.yaw) * 16, [1, 0.1, 0.12], 0.025, 0.06, 5);
         }
         if (e.t <= 0) {
           e.tell = 0;
+          e.wind01 = 0;
+          e.strike01 = 1.0;
           if (A.bomber) {
             // Kamikaze detonation!
             this.kill(e, this.pStates[0]);
@@ -2274,7 +2304,7 @@ export class Sim {
             mz = (dz / dist) * want - (dx / dist) * e.strafe * 0.6;
             if (this.R() < dt * 0.4) e.strafe *= -1;
             if (e.cd <= 0 && e.stun <= 0) {
-              e.state = 'wind'; e.windKind = 'shot'; e.t = A.wind;
+              e.state = 'wind'; e.windKind = 'shot'; e.t = A.wind; e.windMax = e.t;
               if (A.sniper) this.events('enemy_sniper', { x: e.x, z: e.z });
             }
           } else {
@@ -2283,7 +2313,7 @@ export class Sim {
           }
         } else if (dist < reach) {
           if (e.cd <= 0 && e.stun <= 0) {
-            e.state = 'wind'; e.windKind = 'melee'; e.t = A.wind * (e.boss ? 1.15 : 1);
+            e.state = 'wind'; e.windKind = 'melee'; e.t = A.wind * (e.boss ? 1.15 : 1); e.windMax = e.t;
             if (A.bomber) this.events('enemy_beep', { x: e.x, z: e.z });
           }
         } else if (los && dist < 7) {
@@ -2299,8 +2329,10 @@ export class Sim {
           if (f) { mx = f[0]; mz = f[1]; }
         }
         if (e.boss && e.cd <= 0 && dist >= reach && dist < 15 && los && e.state === 'chase') {
-          e.state = 'wind'; e.windKind = 'shot'; e.t = 0.55;
+          e.state = 'wind'; e.windKind = 'shot'; e.t = 0.55; e.windMax = 0.55;
         }
+        e.wind01 = (e.wind01 || 0) * Math.exp(-dt * 12);
+        e.strike01 = Math.max(0, (e.strike01 || 0) - dt * 3.6);
         if (mx || mz) e.yaw += angDiff(Math.atan2(mx, mz), e.yaw) * (1 - Math.exp(-dt * 8));
         else e.yaw += angDiff(face, e.yaw) * (1 - Math.exp(-dt * 8));
       }
@@ -2802,8 +2834,9 @@ export class Sim {
       else if (e.corrupt > 0) col = COL_CORRUPT;
       else if (e.vuln > 0) col = COL_VULN;
       // Pack subtype marker in aux1 (speed01 + integer flag for riot shield / leader crown in shader!)
+      // Pack telegraph wind-up & strike snap into A.e (e0=wind01, e1=strike01, e2=isRangedWind, e3=0)
       const flag = A.frontShield ? 2.0 : e.leader ? 4.0 : 0.0;
-      put(e.x, y, e.z, A.type, e.yaw, e.phase, sc, flash, col, emit, A.bulk || 1, Math.min(0.95, e.speed01) + flag, A.br * sc, A.by * sc);
+      put(e.x, y, e.z, A.type, e.yaw, e.phase, sc, flash, col, emit, A.bulk || 1, Math.min(0.95, e.speed01) + flag, A.br * sc, A.by * sc, e.wind01 || 0, e.strike01 || 0, e.windKind === 'shot' ? 1 : 0, 0);
       // Leader or Gauntlet Spawner Pod ground ring!
       if ((e.leader || A.spawner) && !e.dying) {
         const ringCol = A.spawner ? COL_SPAWNER : (A.admin ? [0.06, 0.92, 1.0] : (e.boss ? col : COL_LEADER_RING));

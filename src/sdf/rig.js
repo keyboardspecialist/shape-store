@@ -288,33 +288,48 @@ export function sampleClipPose(rig, clipName, timeSec) {
 }
 
 // Compute procedural locomotion/attack pose overrides (for live game blending when a clip isn't authored)
+// Uses non-linear anticipation -> quartic whip snap -> damped follow-through acceleration curves!
 export function proceduralPose(phase = 0, speed = 0, swing = 0, isGun = false) {
   const sw = Math.sin(phase) * speed;
-  const bob = Math.abs(Math.cos(phase)) * 0.035 * speed;
+  const liftL = Math.pow(Math.max(0, Math.cos(phase - 0.35)), 1.35) * speed;
+  const liftR = Math.pow(Math.max(0, -Math.cos(phase - 0.35)), 1.35) * speed;
+  const bob = (-0.042 * Math.cos(phase * 2) + 0.012 * Math.sin(phase * 2)) * speed;
   const pose = {
-    pelvis: { pos: [0, bob, 0], rot: [speed * 4, sw * 5, 0] },
-    torso: { pos: [0, 0, 0], rot: [speed * 6, -sw * 7, 0] },
-    hipL: { pos: [0, 0, 0], rot: [-sw * 34, 0, 0] },
-    kneeL: { pos: [0, 0, 0], rot: [Math.max(0, sw) * 40, 0, 0] },
-    hipR: { pos: [0, 0, 0], rot: [sw * 34, 0, 0] },
-    kneeR: { pos: [0, 0, 0], rot: [Math.max(0, -sw) * 40, 0, 0] },
-    shoulderL: { pos: [0, 0, 0], rot: [sw * 28, 0, 0] },
-    elbowL: { pos: [0, 0, 0], rot: [-18 - Math.max(0, -sw) * 20, 0, 0] },
-    shoulderR: { pos: [0, 0, 0], rot: [-sw * 28, 0, 0] },
-    elbowR: { pos: [0, 0, 0], rot: [-18 - Math.max(0, sw) * 20, 0, 0] },
+    pelvis: { pos: [sw * 0.028, bob, 0], rot: [speed * 5, sw * 9, -sw * 2.5] },
+    torso: { pos: [0, 0, 0], rot: [speed * 10, -sw * 13, 0] },
+    head: { pos: [0, 0, 0], rot: [-speed * 5, sw * 5, 0] },
+    hipL: { pos: [0, 0, 0], rot: [-sw * 38 - liftL * 14, 0, 0] },
+    kneeL: { pos: [0, 0, 0], rot: [8 + liftL * 54 + Math.max(0, sw) * 18, 0, 0] },
+    hipR: { pos: [0, 0, 0], rot: [sw * 38 - liftR * 14, 0, 0] },
+    kneeR: { pos: [0, 0, 0], rot: [8 + liftR * 54 + Math.max(0, -sw) * 18, 0, 0] },
+    shoulderL: { pos: [0, 0, 0], rot: [sw * 32, 0, 0] },
+    elbowL: { pos: [0, 0, 0], rot: [-24 - Math.max(0, -sw) * 24, 0, 0] },
+    shoulderR: { pos: [0, 0, 0], rot: [-sw * 32, 0, 0] },
+    elbowR: { pos: [0, 0, 0], rot: [-24 - Math.max(0, sw) * 24, 0, 0] },
   };
   if (swing > 0.01) {
-    const k = Math.max(0, Math.min(1, swing));
+    // Convert countdown (1 -> 0) into forward progress u (0 -> 1)
+    const u = Math.max(0, Math.min(1, 1 - swing));
     if (isGun) {
-      const aim = Math.min(1, k * 4);
-      pose.shoulderR.rot = [-75 * aim, -10 * aim, 0];
-      pose.elbowR.rot = [-12 * aim, 0, 0];
-      pose.torso.rot[1] -= 12 * aim;
+      const kick = Math.exp(-u * 10.5) * Math.min(1, u / 0.06);
+      const aim = Math.min(1, (1 - u) * 3.5);
+      pose.shoulderR.rot = [-78 * aim - kick * 24, -10 * aim, 0];
+      pose.elbowR.rot = [-14 * aim - kick * 10, 0, 0];
+      pose.shoulderL.rot = [-58 * aim - kick * 12, 22 * aim, 0];
+      pose.elbowL.rot = [-35 * aim, 0, 0];
+      pose.torso.rot[0] -= kick * 8;
+      pose.torso.rot[1] -= 15 * aim;
     } else {
-      const arc = -55 + k * 155;
-      pose.torso.rot[1] += (k - 0.5) * 42;
-      pose.shoulderR.rot = [-75 + Math.sin(k * Math.PI) * -25, arc * 0.55, -20];
-      pose.elbowR.rot = [-22, 0, 0];
+      const wUp = Math.pow(Math.min(1, u / 0.17), 1.8);
+      const tSnap = Math.max(0, Math.min(1, (u - 0.17) / 0.28));
+      const snap = 1 - Math.pow(1 - tSnap, 4);
+      const rec = 1 - Math.max(0, Math.min(1, (u - 0.58) / 0.42));
+      const arc = (-68 * wUp) + (175 + 14 * Math.sin(Math.max(0, (u - 0.45) / 0.55) * Math.PI)) * snap;
+      pose.torso.rot[1] += (28 * wUp - 68 * snap) * rec;
+      pose.torso.rot[0] += (-8 * wUp + 16 * snap) * rec;
+      pose.shoulderR.rot = [-72 - Math.sin(snap * Math.PI) * 28, arc * 0.55, -22];
+      pose.elbowR.rot = [-24 + snap * 12, 0, 0];
+      pose.shoulderL.rot = [24 * snap, -18 * snap, 0];
     }
   }
   return pose;

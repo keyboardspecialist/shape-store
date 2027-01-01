@@ -24,7 +24,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const canvas = $('#gpu');
 const CAMPAIGN_LEN = 60;
-const BUILD_VERSION = 'v0.9.36';
+const BUILD_VERSION = 'v0.9.40';
 const SAVE_KEY = 'shape-descent-save', OPT_KEY = 'shape-descent-options', ROYALE_BEST_KEY = 'shape-descent-royale-best', ARCADE_BEST_KEY = 'shape-descent-arcade-best';
 const PLAYER_R = 0.35, RUN = 6.5;
 
@@ -186,6 +186,7 @@ function makeRuntimePlayer(idx) {
     color: PLAYER_COLORS[idx] || '#05d9e8',
     padSlot: -1, // -1 = KB+M / unassigned; 0..7 = explicit Gamepad.index
     x: 0, z: 0, yaw: 0, phase: 0, speed: 0, path: null, visible: false, target: null, loot: null,
+    vx: 0, vz: 0, lean: 0, bank: 0, dashAmt: 0, yawVel: 0,
     hero: null,
     menuOpen: false,
     input: null,
@@ -4533,6 +4534,61 @@ function updateParty(dt, now) {
   }
   revealAround();
 }
+// Momentum-driven human locomotion with differentiated launch/brake curves, cornering bank,
+// forward sprint lean, and grounded idle foot settle (responsive yet fluid & weighty!).
+function stepHumanLocomotion(pl, nav, wantVx, wantVz, run, dt, isDashing = false) {
+  const ox = pl.x, oz = pl.z;
+  const oldYaw = pl.yaw;
+  const wantSpd = Math.hypot(wantVx, wantVz);
+  const curSpd = Math.hypot(pl.vx || 0, pl.vz || 0);
+  // Differentiated acceleration curves:
+  //   - Explosive snappy launch (accelRate 16.5) with quick initial push-off
+  //   - High-friction crisp plant & brake (decelRate 22.0) when releasing stick/keys
+  //   - Extra grip when reversing direction so pivoting feels sharp & athletic!
+  const dotV = wantSpd > 1e-3 && curSpd > 1e-3 ? ((pl.vx * wantVx + pl.vz * wantVz) / (curSpd * wantSpd)) : 1;
+  const rate = wantSpd > 0.2 ? (dotV < 0.15 ? 25.0 : 16.5) : 22.0;
+  const k = 1 - Math.exp(-dt * rate);
+  const nvx = (pl.vx || 0) + (wantVx - (pl.vx || 0)) * k;
+  const nvz = (pl.vz || 0) + (wantVz - (pl.vz || 0)) * k;
+  const ax = dt > 1e-4 ? (nvx - (pl.vx || 0)) / dt : 0;
+  const az = dt > 1e-4 ? (nvz - (pl.vz || 0)) / dt : 0;
+  pl.vx = nvx;
+  pl.vz = nvz;
+  const spdNow = Math.hypot(nvx, nvz);
+  if (spdNow > 0.04) {
+    [pl.x, pl.z] = nav.step(pl.x, pl.z, nvx * dt, nvz * dt, PLAYER_R);
+  }
+  if (wantSpd > 0.25) {
+    pl.yaw = turn(pl.yaw, Math.atan2(wantVx, wantVz), dt);
+  }
+  const moved = Math.hypot(pl.x - ox, pl.z - oz);
+  const effSpd = dt > 1e-4 ? Math.min(1.25, moved / dt / Math.max(0.5, run)) : 0;
+  pl.speed += (Math.min(1, effSpd) - pl.speed) * (1 - Math.exp(-dt * 14));
+  if (moved > 1e-4) {
+    pl.phase += moved * 2.55;
+  } else if (pl.speed < 0.14 && !isDashing) {
+    // Gently settle legs back toward grounded neutral stance (multiple of PI) when stopping!
+    const restPhase = Math.round(pl.phase / Math.PI) * Math.PI;
+    pl.phase += (restPhase - pl.phase) * (1 - Math.exp(-dt * 9));
+  }
+  // Body-local forward acceleration lean + lateral cornering bank!
+  const fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
+  const rx = Math.cos(pl.yaw), rz = -Math.sin(pl.yaw);
+  const fwdAcc = (ax * fx + az * fz) / Math.max(4, run * 3.8);
+  const latAcc = (ax * rx + az * rz) / Math.max(4, run * 3.8);
+  let dyaw = pl.yaw - oldYaw;
+  dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+  const yawRate = dt > 1e-4 ? dyaw / dt : 0;
+  pl.yawVel = (pl.yawVel || 0) + (yawRate - (pl.yawVel || 0)) * (1 - Math.exp(-dt * 12));
+  const wantLean = Math.max(-0.85, Math.min(1.0, pl.speed * 0.42 + fwdAcc * 0.72));
+  const wantBank = Math.max(-1.0, Math.min(1.0, latAcc * 0.55 - pl.yawVel * 0.10 * Math.max(0.25, pl.speed)));
+  const lk = 1 - Math.exp(-dt * 10);
+  pl.lean = (pl.lean || 0) + (wantLean - (pl.lean || 0)) * lk;
+  pl.bank = (pl.bank || 0) + (wantBank - (pl.bank || 0)) * lk;
+  if (moved < spdNow * dt * 0.25) { pl.vx *= 0.4; pl.vz *= 0.4; }
+  return moved;
+}
+
 function updateCoopPlayer(pl, dt, ps) {
   const nav = game.world.nav;
   const sim = game.sim;
@@ -4541,14 +4597,19 @@ function updateCoopPlayer(pl, dt, ps) {
     pl.path = null; pl.target = null; pl.loot = null;
     pl.menuOpen = true;
     pl.input = { mx: 0, mz: 0, attack: false, menuOpen: true };
+    pl.vx = 0; pl.vz = 0;
     pl.speed *= Math.exp(-dt * 10);
+    pl.lean *= Math.exp(-dt * 8);
+    pl.bank *= Math.exp(-dt * 8);
     return;
   }
   pl.menuOpen = false;
   pl.input = null;
   if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
     pl.speed *= 0.9;
-    if (st.dashing) { pl.phase += dt * 20; pl.speed = 1; }
+    pl.vx *= 0.85; pl.vz *= 0.85;
+    if (st.dashing) { pl.phase += dt * 20; pl.speed = 1; pl.lean = 1.0; }
+    else { pl.lean *= Math.exp(-dt * 8); pl.bank *= Math.exp(-dt * 8); }
     return;
   }
   const lm = (sim && st) ? sim.liveMods(st) : { move: 0, slow: 0 };
@@ -4560,24 +4621,17 @@ function updateCoopPlayer(pl, dt, ps) {
       const yaw = tgt ? Math.atan2(tgt.x - pl.x, tgt.z - pl.z) : padAimYawFor(pl);
       sim.attack(pl, yaw, tgt);
     }
-    const ox = pl.x, oz = pl.z;
     let mx = 0, mz = 0;
     if (Math.hypot(ps.ls[0], ps.ls[1]) > 0.05) {
       const w = padStickWorld(ps.ls[0], ps.ls[1]);
       mx += w[0]; mz += w[1];
     }
-    if (mx || mz) {
-      const l = Math.hypot(mx, mz);
-      const s = run * dt * Math.min(1, l) / l;
-      [pl.x, pl.z] = nav.step(pl.x, pl.z, mx * s, mz * s, PLAYER_R);
-      pl.yaw = turn(pl.yaw, Math.atan2(mx, mz), dt);
-    }
-    const moved = Math.hypot(pl.x - ox, pl.z - oz);
-    pl.phase += moved * 2.6;
-    const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
-    pl.speed += (target - pl.speed) * (1 - Math.exp(-dt * 12));
+    const ml = Math.hypot(mx, mz);
+    const wantVx = ml > 1e-4 ? (mx / ml) * run * Math.min(1, ml) : 0;
+    const wantVz = ml > 1e-4 ? (mz / ml) * run * Math.min(1, ml) : 0;
+    stepHumanLocomotion(pl, nav, wantVx, wantVz, run, dt, false);
   } else {
-    pl.speed *= Math.exp(-dt * 10);
+    stepHumanLocomotion(pl, nav, 0, 0, run, dt, false);
   }
 }
 function updatePlayer(dt, now, p0Pad) {
@@ -4598,7 +4652,9 @@ function updatePlayer(dt, now, p0Pad) {
   const run = RUN * (1 + ((st ? st.stats.move : 0) + (lm.move || 0)) / 100) * (1 - (lm.slow || 0));
   if (st && (st.downed || st.hero.hp <= 0 || st.dashing)) {
     player.speed *= 0.9;
-    if (st.dashing) { player.phase += dt * 20; player.speed = 1; }
+    player.vx *= 0.85; player.vz *= 0.85;
+    if (st.dashing) { player.phase += dt * 20; player.speed = 1; player.lean = 1.0; }
+    else { player.lean *= Math.exp(-dt * 8); player.bank *= Math.exp(-dt * 8); }
     return;
   }
   const pActive = !!(p0Pad && p0Pad.active);
@@ -4652,37 +4708,31 @@ function updatePlayer(dt, now, p0Pad) {
   if (held('left')) { mx -= rt[0]; mz -= rt[1]; }
   if (Math.hypot(stick.x, stick.y) > 0.15) { const w = stickWorld(); mx += w[0]; mz += w[1]; }
   if (pActive && Math.hypot(p0Pad.ls[0], p0Pad.ls[1]) > 0.05) { const w = padStickWorld(p0Pad.ls[0], p0Pad.ls[1]); mx += w[0]; mz += w[1]; }
-  let moved = 0;
-  const ox = player.x, oz = player.z;
   if (mx || mz) {
     player.path = null; player.target = null;
     const l = Math.hypot(mx, mz);
-    const s = run * dt * Math.min(1, l) / l; // the stick is analog
-    [player.x, player.z] = nav.step(player.x, player.z, mx * s, mz * s, PLAYER_R);
-    player.yaw = turn(player.yaw, Math.atan2(mx, mz), dt);
+    const mag = Math.min(1, l);
+    stepHumanLocomotion(player, nav, (mx / l) * run * mag, (mz / l) * run * mag, run, dt, false);
   } else {
     if (mouse && mouse.mode === 'move' && now - (mouse.t || 0) > 120) { mouse.t = now; moveToCursor(false); }
     if (player.path && player.path.length) {
-      let budget = run * dt;
-      while (budget > 0 && player.path.length) {
+      let wantVx = 0, wantVz = 0;
+      while (player.path.length) {
         const [tx, tz] = player.path[0];
         const dx = tx - player.x, dz = tz - player.z, d = Math.hypot(dx, dz);
-        if (d < 1e-3) { player.path.shift(); continue; }
-        player.yaw = turn(player.yaw, Math.atan2(dx, dz), dt);
-        const s = Math.min(budget, d);
-        const [nx, nz] = nav.step(player.x, player.z, (dx / d) * s, (dz / d) * s, PLAYER_R);
-        if (nx === player.x && nz === player.z) { player.path = null; break; } // stuck: give up
-        player.x = nx; player.z = nz;
-        budget -= s;
-        if (s >= d) player.path.shift();
+        if (d < 0.28) { player.path.shift(); continue; }
+        const brake = player.path.length === 1 ? Math.min(1, d / 0.85) : 1;
+        wantVx = (dx / d) * run * brake;
+        wantVz = (dz / d) * run * brake;
+        break;
       }
+      const m = stepHumanLocomotion(player, nav, wantVx, wantVz, run, dt, false);
+      if ((wantVx || wantVz) && m < 1e-4) player.path = null;
       if (player.path && !player.path.length) player.path = null;
+    } else {
+      stepHumanLocomotion(player, nav, 0, 0, run, dt, false);
     }
   }
-  moved = Math.hypot(player.x - ox, player.z - oz);
-  player.phase += moved * 2.6;
-  const target = dt > 0 ? Math.min(1, moved / dt / run) : 0;
-  player.speed += (target - player.speed) * (1 - Math.exp(-dt * 12));
 }
 // Wall-aware 3D GPU Fog-of-War bitmasks (128x128 explored memory + 128x128 live LOS visibility)
 const fowBits = new Uint32Array(512);
@@ -5214,13 +5264,127 @@ function playerFootY(pl, fy, isLevel, downed) {
   if (downed) py -= 0.48;
   return py;
 }
+// Differentiated non-linear attack acceleration curves evaluated on CPU (zero GPU shader bloat!).
+// Each strike separates coiled Anticipation -> explosive Quartic/Cubic Snap -> damped Overshoot Settle!
+function evalAttackPose(st, wl) {
+  const active = st && st.swing > 0.001;
+  if (!active) {
+    // Firearms keep a subtle relaxed ready stance even between shots
+    if (wl >= 6 && wl <= 8) return { ang: -0.04, pitch: -0.22, wgt: 0.42, twist: 0.14, lean: 0, dip: 0, mode: 2 };
+    return { ang: 0, pitch: -0.2, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 };
+  }
+  const u = Math.max(0, Math.min(1, 1 - st.swing));
+  const kind = st.swingKind | 0;
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-4, b - a))); return t * t * (3 - 2 * t); };
+  if (kind === 4 || (wl >= 6 && wl <= 8 && kind !== 3)) {
+    // FIREARM RECOIL: instant exponential muzzle pop (0..0.22) -> smooth controlled recovery (0.22..1.0)!
+    const kick = Math.exp(-u * 10.5) * smooth(0, 0.06, u);
+    const rec = smooth(1.0, 0.55, u);
+    return {
+      ang: -0.04,
+      pitch: 0.02 + kick * 0.42,
+      wgt: Math.max(0.55, rec),
+      twist: 0.22 * rec + kick * 0.10,
+      lean: -kick * 0.18,
+      dip: kick * 0.03,
+      mode: 2, // 2 = firearm two-hand support
+    };
+  }
+  if (kind === 3) {
+    // SKILL / CYBERDECK CAST: inward coil (0..0.22) -> explosive cubic forward thrust (0.22..0.54) -> settle!
+    const wUp = smooth(0, 0.22, u);
+    const tS = Math.max(0, Math.min(1, (u - 0.22) / 0.30));
+    const snap = 1 - Math.pow(1 - tS, 3);
+    const rec = 1 - smooth(0.62, 1.0, u);
+    const push = (-0.35 * wUp + (1.05 + 0.35 * wUp) * snap) * rec;
+    return {
+      ang: 0,
+      pitch: 0.08 + push * 0.25,
+      wgt: smooth(0, 0.10, u) * rec,
+      twist: 0,
+      lean: (-0.12 * wUp + 0.32 * snap) * rec,
+      dip: (0.05 * wUp - 0.05 * snap) * rec,
+      mode: 3, // 3 = two-hand forward cast
+    };
+  }
+  if (kind === 2) {
+    // HEAVY OVERHEAD CLEAVE / SLAM: slow weighty raise (0..0.28) -> violent quartic gravity slam (0.28..0.54) -> heavy settle!
+    const wUp = Math.pow(Math.min(1, u / 0.28), 1.6);
+    const tS = Math.max(0, Math.min(1, (u - 0.28) / 0.25));
+    const slam = 1 - Math.pow(1 - tS, 4);
+    const rec = 1 - smooth(0.62, 1.0, u);
+    return {
+      ang: 0.30 * wUp * (1 - slam) - 0.22 * slam,
+      pitch: u <= 0.28 ? (0.10 + 1.15 * wUp) : (1.25 - 2.15 * slam),
+      wgt: smooth(0, 0.10, u) * rec,
+      twist: (0.26 * wUp - 0.58 * slam) * rec,
+      lean: (-0.22 * wUp + 0.62 * slam) * rec,
+      dip: (-0.04 * wUp + 0.18 * slam) * rec,
+      mode: 1, // 1 = two-hand heavy overhead
+    };
+  }
+  if (kind === 1) {
+    // BACKHAND CROSS SLASH (Combo 1): tight left coil -> quartic whip snap left-to-right -> damped overshoot!
+    const wUp = Math.pow(Math.min(1, u / 0.17), 1.8);
+    const tS = Math.max(0, Math.min(1, (u - 0.17) / 0.27));
+    const snap = 1 - Math.pow(1 - tS, 4);
+    const over = Math.sin(Math.max(0, Math.min(1, (u - 0.44) / 0.56)) * Math.PI) * 0.14;
+    const rec = 1 - smooth(0.58, 1.0, u);
+    return {
+      ang: (-1.30 * wUp) * (1 - snap) + (1.55 + over) * snap,
+      pitch: -0.34 + 0.58 * snap,
+      wgt: smooth(0, 0.08, u) * rec,
+      twist: (-0.42 * wUp + 0.96 * snap) * rec,
+      lean: (-0.06 * wUp + 0.26 * snap) * rec,
+      dip: (0.05 * wUp + 0.04 * Math.sin(tS * Math.PI)) * rec,
+      mode: 0,
+    };
+  }
+  // FOREHAND WHIP SLASH (Combo 0): coiled anticipation -> explosive quartic snap -> damped follow-through!
+  const wUp = Math.pow(Math.min(1, u / 0.16), 1.8);
+  const tS = Math.max(0, Math.min(1, (u - 0.16) / 0.28));
+  const snap = 1 - Math.pow(1 - tS, 4);
+  const over = Math.sin(Math.max(0, Math.min(1, (u - 0.44) / 0.56)) * Math.PI) * 0.15;
+  const rec = 1 - smooth(0.58, 1.0, u);
+  return {
+    ang: (1.34 * wUp) * (1 - snap) + (-1.60 - over) * snap,
+    pitch: 0.28 - 0.54 * snap,
+    wgt: smooth(0, 0.08, u) * rec,
+    twist: (0.46 * wUp - 1.04 * snap) * rec,
+    lean: (-0.08 * wUp + 0.30 * snap) * rec,
+    dip: (0.06 * wUp + 0.04 * Math.sin(tS * Math.PI)) * rec,
+    mode: 0,
+  };
+}
+function pack3Bytes(a, b, c) {
+  const A = Math.max(0, Math.min(255, Math.round((Math.max(-1, Math.min(1, a || 0)) * 0.5 + 0.5) * 255)));
+  const B = Math.max(0, Math.min(255, Math.round((Math.max(-1, Math.min(1, b || 0)) * 0.5 + 0.5) * 255)));
+  const C = Math.max(0, Math.min(255, Math.round((Math.max(-1, Math.min(1, c || 0)) * 0.5 + 0.5) * 255)));
+  return A + B * 256 + C * 65536;
+}
+function packSwingPose(atk, dash) {
+  // Packs ang[-2..2](8b), pitch[-1.4..1.4](8b), wgt[0..1](4b), mode[0..3](2b) -> 22 bits exact in f32!
+  const A = Math.max(0, Math.min(255, Math.round((Math.max(-2, Math.min(2, atk.ang)) / 4 + 0.5) * 255)));
+  const P = Math.max(0, Math.min(255, Math.round((Math.max(-1.4, Math.min(1.4, atk.pitch)) / 2.8 + 0.5) * 255)));
+  const wVal = dash > 0.15 && atk.wgt < 0.1 ? dash : atk.wgt;
+  const W = Math.max(0, Math.min(15, Math.round(Math.max(0, Math.min(1, wVal)) * 15)));
+  const M = (dash > 0.15 && atk.wgt < 0.1) ? 3 : (atk.mode & 3);
+  return A + P * 256 + W * 65536 + M * 1048576;
+}
 function writePlayerSlot(arr, o, pl, h, sim, fy, isLevel) {
   const st = sim ? sim.stateOf(pl) : null;
   const downed = !!(st && st.downed);
   const py = playerFootY(pl, fy, isLevel, downed);
-  arr[o] = pl.x; arr[o + 1] = py; arr[o + 2] = pl.z; arr[o + 3] = pl.visible ? 1 : 0;
-  arr[o + 4] = pl.yaw; arr[o + 5] = pl.phase; arr[o + 6] = downed ? 0 : pl.speed; arr[o + 7] = 1;
-  writeGearData(arr, o + 8, h, st ? st.swing : 0);
+  const wl = (h && h.eq && h.eq.weapon) ? (h.eq.weapon.look || 1) : 0;
+  const dashAmt = st ? (st.dashProg || 0) : 0;
+  const atk = downed ? { ang: 0, pitch: 0, wgt: 0, twist: 0, lean: 0, dip: 0, mode: 0 } : evalAttackPose(st, wl);
+  const fwdLean = Math.max(-1, Math.min(1, (pl.lean || 0) * 0.55 + dashAmt * 0.65 + atk.lean));
+  const sideBank = Math.max(-1, Math.min(1, (pl.bank || 0) * 0.65));
+  const twist = Math.max(-1, Math.min(1, atk.twist));
+  arr[o] = pl.x; arr[o + 1] = py - (downed ? 0 : (atk.dip + dashAmt * 0.14)); arr[o + 2] = pl.z; arr[o + 3] = pl.visible ? 1 : 0;
+  arr[o + 4] = pl.yaw; arr[o + 5] = pl.phase; arr[o + 6] = downed ? 0 : pl.speed;
+  arr[o + 7] = downed ? pack3Bytes(0, 0, 0) : pack3Bytes(fwdLean, sideBank, twist);
+  writeGearData(arr, o + 8, h, downed ? 0 : packSwingPose(atk, dashAmt));
 }
 let dynResScale = opts.resScale || 0.75;
 let curCanvasDpr = 1;
