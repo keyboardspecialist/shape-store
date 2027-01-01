@@ -13,7 +13,7 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.35';
+const BUILD_VERSION = 'v0.9.36';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -433,6 +433,7 @@ const lifeEnv = {
   groundY: (x, z) => weapons.groundY(x, z),
   surfaceY: lifeSurfaceY,
   isBlocked: lifeBlocked,
+  get camPos() { return cam.pos; },
 };
 
 // ------------------------------------------------------------------ rules
@@ -549,6 +550,8 @@ function buildEndlessWindow(cbx, cbz) {
   nextId = maxId;
   queueEndlessFrontier(cbx, cbz);
 }
+let endlessAutoLife = true; // automatically keeps streamed Endless streets alive with cars, crowd & props!
+
 function updateEndlessStream(now) {
   if (!state.city.endless || !scene.grammar) return;
   // Always pre-warm upcoming blocks incrementally every frame!
@@ -559,6 +562,7 @@ function updateEndlessStream(now) {
   lastEndlessStream = now;
   snapshotDirtyEndlessBlocks();
   buildEndlessWindow(cbx, cbz);
+  cityLife.streamEndlessLife(state.city, cam.pos, endlessAutoLife);
   if (state.selected >= 0 && !lotById(state.selected)) select(-1);
   dirty = true;
   if (typeof updatePadHud === 'function') updatePadHud();
@@ -588,6 +592,7 @@ function regenerateCity() {
   if (state.city.endless) {
     const [cbx, cbz] = endlessBlockOf(cam.pos[0], cam.pos[2]);
     buildEndlessWindow(cbx, cbz);
+    endlessAutoLife = true;
   } else {
     scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts);
     nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
@@ -595,7 +600,8 @@ function regenerateCity() {
   }
   // converted/damaged lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) { e.l = null; e.d = null; }
-  if (cityLife.skyTraffic > 0) cityLife.populateSkyways(state.city, cityLife.skyTraffic);
+  if (cityLife.skyTraffic > 0) cityLife.populateSkyways(state.city, cityLife.skyTraffic, cam.pos);
+  if (state.city.endless && endlessAutoLife) cityLife.streamEndlessLife(state.city, cam.pos, true);
   select(-1);
   dirty = true;
   if (typeof updatePadHud === 'function') updatePadHud();
@@ -1515,18 +1521,20 @@ function buildUI() {
     lb.appendChild(b);
   }
   const lo = $('#lifeOpts');
-  skyTrafficCtrl = slider(lo, 'sky traffic', 0, 56, 2, () => cityLife.skyTraffic, (x) => cityLife.setSkyTraffic(x, state.city));
+  skyTrafficCtrl = slider(lo, 'sky traffic', 0, 56, 2, () => cityLife.skyTraffic, (x) => cityLife.setSkyTraffic(x, state.city, cam.pos));
   selectBox(lo, 'prop type', PROP_KINDS, () => cityLife.propKind, (x) => (cityLife.propKind = x));
   $('#populateBtn').addEventListener('click', () => {
+    endlessAutoLife = true;
     cityLife.populateStreets(state.city, cam.pos);
     if (cityLife.skyTraffic === 0) {
-      cityLife.setSkyTraffic(36, state.city);
+      cityLife.setSkyTraffic(36, state.city, cam.pos);
       skyTrafficCtrl.sync();
     }
     const c = cityLife.countSummary();
     flash(`populated: ${c.flyers} flyers · ${c.cars} cars · ${c.people} people · ${c.props} props`);
   });
   $('#clearLifeBtn').addEventListener('click', () => {
+    endlessAutoLife = false;
     cityLife.clear(false);
     skyTrafficCtrl.sync();
     flash('cleared props, traffic & crowd');
@@ -2093,7 +2101,7 @@ function buildRadialRings() {
         sub: 'LT / RT adjust flying spinner count (0–56)',
         keepOpen: true,
         step: (dir) => {
-          cityLife.setSkyTraffic(Math.max(0, Math.min(56, cityLife.skyTraffic + dir * 6)), state.city);
+          cityLife.setSkyTraffic(Math.max(0, Math.min(56, cityLife.skyTraffic + dir * 6)), state.city, cam.pos);
           if (skyTrafficCtrl) skyTrafficCtrl.sync();
           flash(`sky traffic: ${cityLife.skyTraffic}`);
           updatePadHud();
@@ -2107,9 +2115,10 @@ function buildRadialRings() {
         sub: 'Fill streets & skies with cars, flyers & crowd',
         keepOpen: true,
         act: () => {
+          endlessAutoLife = true;
           cityLife.populateStreets(state.city, cam.pos);
           if (cityLife.skyTraffic === 0) {
-            cityLife.setSkyTraffic(36, state.city);
+            cityLife.setSkyTraffic(36, state.city, cam.pos);
             if (skyTrafficCtrl) skyTrafficCtrl.sync();
           }
           const c = cityLife.countSummary();
@@ -2124,6 +2133,7 @@ function buildRadialRings() {
         sub: 'Remove street props, traffic & pedestrians',
         keepOpen: true,
         act: () => {
+          endlessAutoLife = false;
           cityLife.clear(false);
           if (skyTrafficCtrl) skyTrafficCtrl.sync();
           flash('cleared props, traffic & crowd');
@@ -2626,7 +2636,7 @@ function updateCityGamepad(dt, now) {
       flash(`emplace: ${state.place.type}`);
     } else if (isLife()) {
       if (state.mode === 'flyers') {
-        cityLife.setSkyTraffic(cityLife.skyTraffic + step * 4, state.city);
+        cityLife.setSkyTraffic(cityLife.skyTraffic + step * 4, state.city, cam.pos);
         if (skyTrafficCtrl) skyTrafficCtrl.sync();
         updatePadHud();
         flash(`sky traffic: ${cityLife.skyTraffic}`);

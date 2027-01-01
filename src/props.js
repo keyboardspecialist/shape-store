@@ -199,6 +199,25 @@ function snapToSidewalk(x, z, city) {
   };
 }
 
+function cityBounds(city, anchor = null) {
+  const P = Math.max(8, (city.block || 40) + (city.street || 12));
+  const endless = !!city.endless;
+  const R = endless ? Math.max(4, Math.min(7, city.radius || 5)) : Math.max(1, city.radius || 3);
+  const cbx = endless && anchor ? Math.round(anchor[0] / P) : 0;
+  const cbz = endless && anchor ? Math.round(anchor[2] / P) : 0;
+  const cx = cbx * P;
+  const cz = cbz * P;
+  const bound = (R + 0.55) * P;
+  const skyBound = (R + 0.72) * P;
+  return {
+    P, R, endless, cbx, cbz, cx, cz, bound, skyBound,
+    minX: cx - bound, maxX: cx + bound,
+    minZ: cz - bound, maxZ: cz + bound,
+    skyMinX: cx - skyBound, skyMaxX: cx + skyBound,
+    skyMinZ: cz - skyBound, skyMaxZ: cz + skyBound,
+  };
+}
+
 export class CityLifeSim {
   constructor(opts = {}) {
     this.onExplode = opts.onExplode || null;
@@ -418,25 +437,26 @@ export class CityLifeSim {
     return flyer;
   }
 
-  populateSkyways(city, count = this.skyTraffic) {
-    const P = city.block + city.street;
-    const R = Math.max(1, city.radius);
+  populateSkyways(city, count = this.skyTraffic, anchor = null) {
+    const B = cityBounds(city, anchor);
+    const { P, R, cbx, cbz, cx, cz } = B;
     const laneOff = city.street * 0.28;
     const span = (R + 0.55) * P;
     const n = Math.max(0, Math.min(56, Math.round(count)));
-    const coreR = Math.min(1, R);
+    const coreR = Math.min(2, R);
     for (let i = 0; i < n; i++) {
       const alongZ = i % 2 === 0;
-      // Bias ~55% of sky traffic through downtown core corridors (|k| <= 1) for lively canyon streams
+      // Bias ~55% of sky traffic through central corridors near the camera / downtown core
       const inCore = i < Math.ceil(n * 0.55);
-      const k = inCore
+      const baseK = alongZ ? cbx : cbz;
+      const k = baseK + (inCore
         ? Math.floor(rand(-coreR, coreR + 0.999))
-        : Math.floor(rand(-R, R + 0.999));
+        : Math.floor(rand(-R, R + 0.999)));
       const dir = Math.random() < 0.5 ? 1 : -1;
       const tierPool = inCore ? FLYER_TIERS.slice(0, 5) : FLYER_TIERS;
       const tier = tierPool[i % tierPool.length];
       const y = tier + (alongZ ? 0 : FLYER_X_ALT_OFFSET);
-      const along = rand(-span * 0.92, span * 0.92);
+      const along = (alongZ ? cz : cx) + rand(-span * 0.92, span * 0.92);
       const pos = alongZ
         ? [k * P + dir * laneOff, y, along]
         : [along, y, k * P - dir * laneOff];
@@ -444,7 +464,7 @@ export class CityLifeSim {
     }
   }
 
-  setSkyTraffic(target, city) {
+  setSkyTraffic(target, city, anchor = null) {
     const n = Math.max(0, Math.min(56, Math.round(target)));
     this.skyTraffic = n;
     // Count currently cruising flyers
@@ -459,52 +479,60 @@ export class CityLifeSim {
         }
       }
     } else if (cruising < n && city) {
-      this.populateSkyways(city, n - cruising);
+      this.populateSkyways(city, n - cruising, anchor);
     }
   }
 
-  // One-click street population around the downtown avenues & camera area
-  populateStreets(city, anchor) {
-    const P = city.block + city.street;
-    const R = city.radius;
+  // One-click street population around the downtown avenues & camera area (works in both finite & Endless cities!)
+  populateStreets(city, anchor, counts = null) {
+    const B = cityBounds(city, anchor);
+    const { P, R, cbx, cbz, cx, cz } = B;
     const laneOff = city.street * 0.24;
     const sideOff = city.street * 0.5 + city.sidewalk * 0.5;
-    const ax = anchor ? clamp(anchor[0], -R * P, R * P) : 0;
-    const az = anchor ? clamp(anchor[2], -R * P, R * P) : 0;
+    const ax = anchor ? clamp(anchor[0], cx - R * P, cx + R * P) : cx;
+    const az = anchor ? clamp(anchor[2], cz - R * P, cz + R * P) : cz;
     const cxIdx = Math.round(ax / P);
     const czIdx = Math.round(az / P);
+    const minKx = cbx - R, maxKx = cbx + R;
+    const minKz = cbz - R, maxKz = cbz + R;
+    const nCars = counts ? counts.cars : 16;
+    const nPeds = counts ? counts.people : 34;
+    const nProps = counts ? counts.props : 28;
+    const carSpan = Math.min(R, 3.2) * P;
+    const pedSpan = Math.min(R, 2.8) * P;
+    const propSpan = Math.min(R - 0.1, 2.8) * P;
 
     // 1. Driving neon cars along nearby avenues
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < nCars; i++) {
       const alongZ = i % 2 === 0;
-      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), -R, R);
+      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), alongZ ? minKx : minKz, alongZ ? maxKx : maxKz);
       const dir = Math.random() < 0.5 ? 1 : -1;
-      const span = (R + 0.3) * P;
+      const along = (alongZ ? az : ax) + rand(-carSpan, carSpan);
       const pos = alongZ
-        ? [k * P + dir * laneOff, 0.1, rand(-span, span)]
-        : [rand(-span, span), 0.1, k * P - dir * laneOff];
+        ? [k * P + dir * laneOff, 0.1, along]
+        : [along, 0.1, k * P - dir * laneOff];
       this.spawnCar(pos, city, false);
     }
 
     // 2. Walking cyberpunk pedestrians on sidewalks
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < nPeds; i++) {
       const alongZ = Math.random() < 0.5;
-      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), -R, R);
+      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), alongZ ? minKx : minKz, alongZ ? maxKx : maxKz);
       const side = Math.random() < 0.5 ? 1 : -1;
-      const span = (R + 0.2) * P;
+      const along = (alongZ ? az : ax) + rand(-pedSpan, pedSpan);
       const pos = alongZ
-        ? [k * P + side * sideOff, 0.05, rand(-span, span)]
-        : [rand(-span, span), 0.05, k * P + side * sideOff];
+        ? [k * P + side * sideOff, 0.05, along]
+        : [along, 0.05, k * P + side * sideOff];
       this.spawnPerson(pos, city);
     }
 
     // 3. Sidewalk benches, trash cans, vending machines & explosive barrels
     const streetFurniture = ['bench', 'trash', 'vending', 'barrel', 'kiosk', 'trash', 'bench'];
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < nProps; i++) {
       const alongZ = i % 2 === 0;
-      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), -R, R);
+      const k = clamp((alongZ ? cxIdx : czIdx) + Math.floor(rand(-2, 3)), alongZ ? minKx : minKz, alongZ ? maxKx : maxKz);
       const side = Math.random() < 0.5 ? 1 : -1;
-      const along = rand(-(R - 0.1) * P, (R - 0.1) * P);
+      const along = (alongZ ? az : ax) + rand(-propSpan, propSpan);
       // Skip intersections so furniture sits neatly along block edges
       const mod = ((along % P) + P) % P;
       if (mod < city.street * 0.7 || mod > P - city.street * 0.7) continue;
@@ -512,6 +540,63 @@ export class CityLifeSim {
       const pos = alongZ ? [k * P + side * edgeOff, 0, along] : [along, 0, k * P + side * edgeOff];
       const yaw = alongZ ? (side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5) : (side > 0 ? Math.PI : 0);
       this.spawnProp(pick(streetFurniture), pos, yaw);
+    }
+  }
+
+  // Keep Endless City streets & skyways alive as the camera flies into new streamed sectors:
+  // retires far-behind actors outside the active streaming window and replenishes nearby avenues!
+  streamEndlessLife(city, anchor, autoPopulate = true) {
+    if (!city || !city.endless || !anchor) return;
+    const B = cityBounds(city, anchor);
+    const keepR = (B.R + 0.45) * B.P;
+    const cx = anchor[0], cz = anchor[2];
+
+    // Retire far-behind pedestrians, cars, and street props so actor slots follow the camera
+    for (let i = this.people.length - 1; i >= 0; i--) {
+      const p = this.people[i];
+      if (Math.abs(p.x - cx) > keepR || Math.abs(p.z - cz) > keepR) this.people.splice(i, 1);
+    }
+    let drivingCars = 0;
+    let streetProps = 0;
+    for (let i = this.props.length - 1; i >= 0; i--) {
+      const o = this.props[i];
+      if (Math.abs(o.x - cx) > keepR || Math.abs(o.z - cz) > keepR) {
+        this.props.splice(i, 1);
+        continue;
+      }
+      if (o.isCar && o.driving) drivingCars++;
+      else if (!o.isCar) streetProps++;
+    }
+    // Reposition far-behind skyway flyers smoothly into the camera's new window
+    for (let i = this.flyers.length - 1; i >= 0; i--) {
+      const f = this.flyers[i];
+      if (!f.flying) {
+        if (Math.abs(f.x - cx) > keepR || Math.abs(f.z - cz) > keepR) this.flyers.splice(i, 1);
+        continue;
+      }
+      if (f.x < B.skyMinX || f.x > B.skyMaxX || f.z < B.skyMinZ || f.z > B.skyMaxZ) {
+        const alongZ = f.axis === 'z';
+        const baseK = alongZ ? B.cbx : B.cbz;
+        const k = baseK + Math.floor(rand(-B.R, B.R + 0.999));
+        const skyLaneOff = city.street * 0.28;
+        if (alongZ) {
+          f.laneCoord = k * B.P + f.dir * skyLaneOff;
+          f.x = f.laneCoord;
+          f.z = B.cz + rand(-B.skyBound * 0.9, B.skyBound * 0.9);
+        } else {
+          f.laneCoord = k * B.P - f.dir * skyLaneOff;
+          f.z = f.laneCoord;
+          f.x = B.cx + rand(-B.skyBound * 0.9, B.skyBound * 0.9);
+        }
+      }
+    }
+
+    if (!autoPopulate) return;
+    const needCars = Math.max(0, 14 - drivingCars);
+    const needPeds = Math.max(0, 26 - this.people.length);
+    const needProps = Math.max(0, 20 - streetProps);
+    if (needCars || needPeds || needProps) {
+      this.populateStreets(city, anchor, { cars: needCars, people: needPeds, props: needProps });
     }
   }
 
@@ -619,8 +704,8 @@ export class CityLifeSim {
 
   // ------------------------------------------------------------------ per-frame simulation
   update(dt, city, env) {
-    const P = city.block + city.street;
-    const bound = (city.radius + 0.55) * P;
+    const B = cityBounds(city, env && env.camPos);
+    const P = B.P;
     const laneOff = city.street * 0.24;
     const sideOff = city.street * 0.5 + city.sidewalk * 0.5;
     const groundY = env.groundY || (() => 0);
@@ -689,7 +774,7 @@ export class CityLifeSim {
       const nx = p.x + dx * sp * dt;
       const nz = p.z + dz * sp * dt;
       const nextFloor = Math.max(groundY(nx, nz), surfaceY(nx, p.y + 0.6, nz));
-      const blocked = Math.abs(nx) > bound || Math.abs(nz) > bound ||
+      const blocked = nx < B.minX || nx > B.maxX || nz < B.minZ || nz > B.maxZ ||
         isBlocked(nx, p.y + 0.8, nz, 0.45) ||
         (p.y < 0.8 && nextFloor < -0.55) ||
         (p.y > 1.0 && nextFloor < p.y - 1.5);
@@ -784,18 +869,18 @@ export class CityLifeSim {
           }
         }
 
-        // Wrap / U-turn cleanly at city perimeter
-        if (Math.abs(o.x) > bound || Math.abs(o.z) > bound) {
+        // Wrap / U-turn cleanly at active city perimeter (centered on camera in Endless Mode!)
+        if (o.x < B.minX || o.x > B.maxX || o.z < B.minZ || o.z > B.maxZ) {
           o.dir = -o.dir;
           if (o.axis === 'z') {
             const kx = Math.round(o.x / P);
             o.x = kx * P + o.dir * laneOff;
-            o.z = clamp(o.z, -bound + 2, bound - 2);
+            o.z = clamp(o.z, B.minZ + 2, B.maxZ - 2);
             o.yaw = o.dir > 0 ? 0 : Math.PI;
           } else {
             const kz = Math.round(o.z / P);
             o.z = kz * P - o.dir * laneOff;
-            o.x = clamp(o.x, -bound + 2, bound - 2);
+            o.x = clamp(o.x, B.minX + 2, B.maxX - 2);
             o.yaw = o.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
           }
           o.q = quatFromYaw(o.yaw);
@@ -878,7 +963,6 @@ export class CityLifeSim {
       }
     }
     // 4. Update flying cars (multi-tier skyway corridors + crash physics)
-    const skyBound = (city.radius + 0.72) * P;
     const skyLaneOff = city.street * 0.28;
     let activeCruisers = 0;
     for (let i = this.flyers.length - 1; i >= 0; i--) {
@@ -976,7 +1060,8 @@ export class CityLifeSim {
         if (f.turnCooldown <= 0 && Math.abs(yawErr) < 0.12) {
           const coord = f.axis === 'z' ? f.z : f.x;
           const k = Math.round(coord / P);
-          if (Math.abs(coord - k * P) < 2.2 && Math.abs(k) <= city.radius) {
+          const centerK = f.axis === 'z' ? B.cbz : B.cbx;
+          if (Math.abs(coord - k * P) < 2.2 && Math.abs(k - centerK) <= B.R) {
             f.turnCooldown = rand(2.2, 4.5);
             if (Math.random() < 0.30) {
               const newAxis = f.axis === 'z' ? 'x' : 'z';
@@ -984,12 +1069,12 @@ export class CityLifeSim {
               f.axis = newAxis;
               f.dir = newDir;
               if (newAxis === 'z') {
-                const kx = clamp(Math.round(f.x / P), -city.radius, city.radius);
+                const kx = clamp(Math.round(f.x / P), B.cbx - B.R, B.cbx + B.R);
                 f.laneCoord = kx * P + newDir * skyLaneOff;
                 f.targetYaw = newDir > 0 ? 0 : Math.PI;
                 f.targetY = FLYER_TIERS[f.tierIdx];
               } else {
-                const kz = clamp(Math.round(f.z / P), -city.radius, city.radius);
+                const kz = clamp(Math.round(f.z / P), B.cbz - B.R, B.cbz + B.R);
                 f.laneCoord = kz * P - newDir * skyLaneOff;
                 f.targetYaw = newDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
                 f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;
@@ -998,23 +1083,24 @@ export class CityLifeSim {
           }
         }
 
-        // Seamless city-perimeter wrap so avenues flow like continuous sky-highways
-        if (Math.abs(f.x) > skyBound || Math.abs(f.z) > skyBound) {
-          const coreR = Math.min(1, city.radius);
+        // Seamless city-perimeter wrap around active window (follows camera in Endless Mode!)
+        if (f.x < B.skyMinX || f.x > B.skyMaxX || f.z < B.skyMinZ || f.z > B.skyMaxZ) {
+          const coreR = Math.min(2, B.R);
           const inCore = Math.random() < 0.55;
-          const k = inCore
+          const baseK = f.axis === 'z' ? B.cbx : B.cbz;
+          const k = baseK + (inCore
             ? Math.floor(rand(-coreR, coreR + 0.999))
-            : Math.floor(rand(-city.radius, city.radius + 0.999));
+            : Math.floor(rand(-B.R, B.R + 0.999)));
           f.tierIdx = Math.floor(Math.random() * (inCore ? 5 : FLYER_TIERS.length));
           if (f.axis === 'z') {
             f.laneCoord = k * P + f.dir * skyLaneOff;
             f.x = f.laneCoord;
-            f.z = f.dir > 0 ? -skyBound + 2 : skyBound - 2;
+            f.z = f.dir > 0 ? B.skyMinZ + 2 : B.skyMaxZ - 2;
             f.targetY = FLYER_TIERS[f.tierIdx];
           } else {
             f.laneCoord = k * P - f.dir * skyLaneOff;
             f.z = f.laneCoord;
-            f.x = f.dir > 0 ? -skyBound + 2 : skyBound - 2;
+            f.x = f.dir > 0 ? B.skyMinX + 2 : B.skyMaxX - 2;
             f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;
           }
           f.y = f.targetY;
