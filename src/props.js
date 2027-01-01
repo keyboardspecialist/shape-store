@@ -135,12 +135,12 @@ function snapToSkyLane(x, y, z, city, forcedAxis = null) {
   }
   const alt = FLYER_TIERS[tierIdx] + (axis === 'x' ? FLYER_X_ALT_OFFSET : 0);
   if (axis === 'z') {
-    const dir = x >= kx * P ? 1 : -1;
-    const laneCoord = kx * P + dir * laneOff;
+    const dir = x <= kx * P ? 1 : -1;
+    const laneCoord = kx * P - dir * laneOff;
     return { axis: 'z', dir, laneCoord, x: laneCoord, y: alt, z, tierIdx, yaw: dir > 0 ? 0 : Math.PI };
   }
-  const dir = z >= kz * P ? -1 : 1;
-  const laneCoord = kz * P - dir * laneOff;
+  const dir = z >= kz * P ? 1 : -1;
+  const laneCoord = kz * P + dir * laneOff;
   return { axis: 'x', dir, laneCoord, x, y: alt, z: laneCoord, tierIdx, yaw: dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5 };
 }
 
@@ -164,12 +164,12 @@ function snapToLane(x, z, city) {
   const dx = Math.abs(x - kx * P);
   const dz = Math.abs(z - kz * P);
   if (dx <= dz) {
-    // Driving along Z avenue (x near kx * P)
-    const dir = x >= kx * P ? 1 : -1; // right-hand rule: +z uses +x side? keep consistent
-    return { axis: 'z', dir, x: kx * P + dir * laneOff, z, yaw: dir > 0 ? 0 : Math.PI };
+    // Driving along Z avenue (right-hand traffic: +Z drives on -X side, -Z on +X side)
+    const dir = x <= kx * P ? 1 : -1;
+    return { axis: 'z', dir, x: kx * P - dir * laneOff, z, yaw: dir > 0 ? 0 : Math.PI };
   }
-  const dir = z >= kz * P ? -1 : 1;
-  return { axis: 'x', dir, x, z: kz * P - dir * laneOff, yaw: dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5 };
+  const dir = z >= kz * P ? 1 : -1;
+  return { axis: 'x', dir, x, z: kz * P + dir * laneOff, yaw: dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5 };
 }
 
 // Compute nearest sidewalk corridor for pedestrians
@@ -367,12 +367,12 @@ export class CityLifeSim {
       lane.dir = opts.dir;
       if (lane.axis === 'z') {
         const kx = Math.round(pos[0] / P);
-        lane.laneCoord = kx * P + lane.dir * laneOff;
+        lane.laneCoord = kx * P - lane.dir * laneOff;
         lane.x = lane.laneCoord;
         lane.yaw = lane.dir > 0 ? 0 : Math.PI;
       } else {
         const kz = Math.round(pos[2] / P);
-        lane.laneCoord = kz * P - lane.dir * laneOff;
+        lane.laneCoord = kz * P + lane.dir * laneOff;
         lane.z = lane.laneCoord;
         lane.yaw = lane.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       }
@@ -458,8 +458,8 @@ export class CityLifeSim {
       const y = tier + (alongZ ? 0 : FLYER_X_ALT_OFFSET);
       const along = (alongZ ? cz : cx) + rand(-span * 0.92, span * 0.92);
       const pos = alongZ
-        ? [k * P + dir * laneOff, y, along]
-        : [along, y, k * P - dir * laneOff];
+        ? [k * P - dir * laneOff, y, along]
+        : [along, y, k * P + dir * laneOff];
       this.spawnFlyer(pos, city, { axis: alongZ ? 'z' : 'x', dir });
     }
   }
@@ -509,8 +509,8 @@ export class CityLifeSim {
       const dir = Math.random() < 0.5 ? 1 : -1;
       const along = (alongZ ? az : ax) + rand(-carSpan, carSpan);
       const pos = alongZ
-        ? [k * P + dir * laneOff, 0.1, along]
-        : [along, 0.1, k * P - dir * laneOff];
+        ? [k * P - dir * laneOff, 0.1, along]
+        : [along, 0.1, k * P + dir * laneOff];
       this.spawnCar(pos, city, false);
     }
 
@@ -580,11 +580,11 @@ export class CityLifeSim {
         const k = baseK + Math.floor(rand(-B.R, B.R + 0.999));
         const skyLaneOff = city.street * 0.28;
         if (alongZ) {
-          f.laneCoord = k * B.P + f.dir * skyLaneOff;
+          f.laneCoord = k * B.P - f.dir * skyLaneOff;
           f.x = f.laneCoord;
           f.z = B.cz + rand(-B.skyBound * 0.9, B.skyBound * 0.9);
         } else {
-          f.laneCoord = k * B.P - f.dir * skyLaneOff;
+          f.laneCoord = k * B.P + f.dir * skyLaneOff;
           f.z = f.laneCoord;
           f.x = B.cx + rand(-B.skyBound * 0.9, B.skyBound * 0.9);
         }
@@ -857,11 +857,11 @@ export class CityLifeSim {
               o.dir = newDir;
               if (newAxis === 'z') {
                 const kx = Math.round(o.x / P);
-                o.x = kx * P + newDir * laneOff;
+                o.x = kx * P - newDir * laneOff;
                 o.yaw = newDir > 0 ? 0 : Math.PI;
               } else {
                 const kz = Math.round(o.z / P);
-                o.z = kz * P - newDir * laneOff;
+                o.z = kz * P + newDir * laneOff;
                 o.yaw = newDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
               }
               o.q = quatFromYaw(o.yaw);
@@ -874,12 +874,12 @@ export class CityLifeSim {
           o.dir = -o.dir;
           if (o.axis === 'z') {
             const kx = Math.round(o.x / P);
-            o.x = kx * P + o.dir * laneOff;
+            o.x = kx * P - o.dir * laneOff;
             o.z = clamp(o.z, B.minZ + 2, B.maxZ - 2);
             o.yaw = o.dir > 0 ? 0 : Math.PI;
           } else {
             const kz = Math.round(o.z / P);
-            o.z = kz * P - o.dir * laneOff;
+            o.z = kz * P + o.dir * laneOff;
             o.x = clamp(o.x, B.minX + 2, B.maxX - 2);
             o.yaw = o.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
           }
@@ -1070,12 +1070,12 @@ export class CityLifeSim {
               f.dir = newDir;
               if (newAxis === 'z') {
                 const kx = clamp(Math.round(f.x / P), B.cbx - B.R, B.cbx + B.R);
-                f.laneCoord = kx * P + newDir * skyLaneOff;
+                f.laneCoord = kx * P - newDir * skyLaneOff;
                 f.targetYaw = newDir > 0 ? 0 : Math.PI;
                 f.targetY = FLYER_TIERS[f.tierIdx];
               } else {
                 const kz = clamp(Math.round(f.z / P), B.cbz - B.R, B.cbz + B.R);
-                f.laneCoord = kz * P - newDir * skyLaneOff;
+                f.laneCoord = kz * P + newDir * skyLaneOff;
                 f.targetYaw = newDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
                 f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;
               }
@@ -1093,12 +1093,12 @@ export class CityLifeSim {
             : Math.floor(rand(-B.R, B.R + 0.999)));
           f.tierIdx = Math.floor(Math.random() * (inCore ? 5 : FLYER_TIERS.length));
           if (f.axis === 'z') {
-            f.laneCoord = k * P + f.dir * skyLaneOff;
+            f.laneCoord = k * P - f.dir * skyLaneOff;
             f.x = f.laneCoord;
             f.z = f.dir > 0 ? B.skyMinZ + 2 : B.skyMaxZ - 2;
             f.targetY = FLYER_TIERS[f.tierIdx];
           } else {
-            f.laneCoord = k * P - f.dir * skyLaneOff;
+            f.laneCoord = k * P + f.dir * skyLaneOff;
             f.z = f.laneCoord;
             f.x = f.dir > 0 ? B.skyMinX + 2 : B.skyMaxX - 2;
             f.targetY = FLYER_TIERS[f.tierIdx] + FLYER_X_ALT_OFFSET;

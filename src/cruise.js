@@ -60,12 +60,15 @@ export function createCruiseController() {
     const R = city.endless ? 99999 : Math.max(1, city.radius || 3);
     if (alongZ) {
       const k = clamp(Math.round(x / P), -R, R);
-      st.laneCoord = k * P + dir * lo;
+      // Right-hand traffic in camBasis (right = [-cos(yaw), 0, sin(yaw)]):
+      // driving +Z has screen-right at -X, so right lane is k*P - dir*lo!
+      st.laneCoord = k * P - dir * lo;
       st.x = st.laneCoord;
       st.z = clamp(z, -R * P, R * P);
     } else {
       const k = clamp(Math.round(z / P), -R, R);
-      st.laneCoord = k * P - dir * lo;
+      // driving +X has screen-right at +Z, so right lane is k*P + dir*lo!
+      st.laneCoord = k * P + dir * lo;
       st.z = st.laneCoord;
       st.x = clamp(x, -R * P, R * P);
     }
@@ -109,14 +112,15 @@ export function createCruiseController() {
     st.headPitch = st.kind === 'flyer' ? -0.08 : -0.02;
   }
 
-  function switchKind(city) {
+  function switchKind(camOrCity, maybeCity) {
     if (!st.active) return;
+    const city = maybeCity || camOrCity;
     const next = st.kind === 'car' ? 'flyer' : 'car';
     st.kind = next;
     const P = Math.max(8, (city.block || 40) + (city.street || 12));
     const lo = laneOffset(city, next === 'flyer');
-    if (st.axis === 'z') st.laneCoord = Math.round(st.x / P) * P + st.dir * lo;
-    else st.laneCoord = Math.round(st.z / P) * P - st.dir * lo;
+    if (st.axis === 'z') st.laneCoord = Math.round(st.x / P) * P - st.dir * lo;
+    else st.laneCoord = Math.round(st.z / P) * P + st.dir * lo;
     if (next === 'flyer') {
       st.tierIdx = 1;
       st.targetY = FLYER_TIERS[1];
@@ -173,8 +177,9 @@ export function createCruiseController() {
     if (controls.throttle > 0.05) wantSpeed = baseCruise + (maxSpd - baseCruise) * controls.throttle;
     else if (controls.brake > 0.05) wantSpeed = Math.max(minSpd, baseCruise * (1 - controls.brake * 0.92));
 
-    // Smooth steering toward targetYaw
-    const yawErr = wrapAngle(st.targetYaw - st.yaw);
+    // Smooth steering toward targetYaw (stable across ±PI, never oscillates!)
+    let yawErr = wrapAngle(st.targetYaw - st.yaw);
+    if (Math.abs(Math.abs(yawErr) - Math.PI) < 0.04) yawErr = Math.PI - 0.04;
     const maxTurnRate = isFlyer ? 2.1 : 2.8;
     const dYaw = clamp(yawErr, -maxTurnRate * dt, maxTurnRate * dt);
     st.yaw = wrapAngle(st.yaw + dYaw);
@@ -256,9 +261,9 @@ export function createCruiseController() {
       if (st.turnQueued !== 0) {
         st.nextAutoTurn = st.turnQueued;
       } else {
-        // Check if finite perimeter forces a turn
+        // Check if finite perimeter forces a turn (only when heading OUTWARD toward edge!)
         const R = city.endless ? 99999 : Math.max(1, city.radius || 3);
-        const nearEdge = !city.endless && Math.abs(nextK) >= R;
+        const nearEdge = !city.endless && (st.dir * nextK >= R);
         if (nearEdge) {
           // Turn inward toward city center
           const crossCoord = st.axis === 'z' ? st.x : st.z;
@@ -290,9 +295,9 @@ export function createCruiseController() {
         st.dir = newDir;
         st.targetYaw = headingFor(newAxis, newDir);
         if (newAxis === 'z') {
-          st.laneCoord = Math.round(st.x / P) * P + newDir * lo;
+          st.laneCoord = Math.round(st.x / P) * P - newDir * lo;
         } else {
-          st.laneCoord = Math.round(st.z / P) * P - newDir * lo;
+          st.laneCoord = Math.round(st.z / P) * P + newDir * lo;
         }
         st.turnCooldown = isFlyer ? 1.8 : 1.4;
       }
@@ -301,17 +306,24 @@ export function createCruiseController() {
       st.turnSignal = 0;
     }
 
-    // Safety clamp only in finite mode if somehow past perimeter
+    // Safety perimeter guard in finite mode: only triggers if heading outward past maxB,
+    // and smoothly redirects inward without ever oscillating at the boundary!
     if (!city.endless) {
-      const maxB = (Math.max(1, city.radius || 3) + 0.65) * P;
-      if (Math.abs(st.x) > maxB || Math.abs(st.z) > maxB) {
+      const maxB = (Math.max(1, city.radius || 3) + 0.55) * P;
+      const outZ = st.axis === 'z' && st.z * st.dir > maxB;
+      const outX = st.axis === 'x' && st.x * st.dir > maxB;
+      if (outZ || outX) {
         st.dir = -st.dir;
         st.targetYaw = headingFor(st.axis, st.dir);
-        st.x = clamp(st.x, -maxB + 4, maxB - 4);
-        st.z = clamp(st.z, -maxB + 4, maxB - 4);
-        if (st.axis === 'z') st.laneCoord = Math.round(st.x / P) * P + st.dir * lo;
-        else st.laneCoord = Math.round(st.z / P) * P - st.dir * lo;
-        st.turnCooldown = 1.5;
+        st.yaw = st.targetYaw;
+        st.x = clamp(st.x, -maxB + 6, maxB - 6);
+        st.z = clamp(st.z, -maxB + 6, maxB - 6);
+        if (st.axis === 'z') st.laneCoord = Math.round(st.x / P) * P - st.dir * lo;
+        else st.laneCoord = Math.round(st.z / P) * P + st.dir * lo;
+        st.turnCooldown = 1.6;
+        st.turnQueued = 0;
+        st.nextAutoTurn = 0;
+        st.turnSignal = 0;
       }
     }
   }
@@ -348,6 +360,28 @@ export function createCruiseController() {
     };
   }
 
+  // Backward-looking camera for the live working Rearview Mirror (already optically mirrored!)
+  function rearviewCamera() {
+    if (!st.active) return null;
+    const sy = Math.sin(st.yaw), cy = Math.cos(st.yaw);
+    // Subtle parallax shift as you turn your head inside the cabin
+    const pYaw = st.headYaw * 0.14;
+    const by = st.yaw + Math.PI - pYaw;
+    const bPitch = -0.02 - st.pitch * 0.35 + st.headPitch * 0.08;
+    const cp = Math.cos(bPitch), sp = Math.sin(bPitch);
+    const fwd = [Math.sin(by) * cp, sp, Math.cos(by) * cp];
+    // Same right axis as forward view => true glass mirror horizontal reflection!
+    const right = [-Math.cos(st.yaw - pYaw), 0, Math.sin(st.yaw - pYaw)];
+    const up = [
+      -Math.sin(by) * sp,
+      cp,
+      -Math.cos(by) * sp,
+    ];
+    // Place mirror eye slightly above & behind driver seat so it sees cleanly down the rear avenue
+    const pos = [st.x - sy * 0.65, st.y + 0.35, st.z - cy * 0.65];
+    return { pos, fwd, right, up, fov: 46 };
+  }
+
   return {
     state: st,
     start,
@@ -360,6 +394,7 @@ export function createCruiseController() {
     update,
     applyToCamera,
     cockpitParams,
+    rearviewCamera,
     isActive: () => st.active,
   };
 }

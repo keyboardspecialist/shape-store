@@ -205,6 +205,7 @@ export async function createRenderer(canvas) {
   if (perr) throw new Error('Pipeline error: ' + perr.message);
 
   const uniformBuf = device.createBuffer({ size: U_VEC4S * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniformBufMirror = device.createBuffer({ size: U_VEC4S * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const postBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const pickTex = device.createTexture({ size: [1, 1], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
   const pickTexView = pickTex.createView();
@@ -213,6 +214,7 @@ export async function createRenderer(canvas) {
   let pickBusy = false;
   let buffers = [];
   let bindGroup = null;
+  let bindGroupMirror = null;
   // Default 1x1x1 r16float dummy jump-map texture (binding 13) & 1x1 rg32float dummy shell texture
   const dummyJumpTex = device.createTexture({
     dimension: '3d',
@@ -244,6 +246,13 @@ export async function createRenderer(canvas) {
   });
   device.queue.writeTexture({ texture: dummyShellTex }, new Float32Array([1200.0, -2.0]), { bytesPerRow: 8, rowsPerImage: 1 }, [1, 1]);
   const dummyShellView = dummyShellTex.createView();
+  const dummyPrepassTex = device.createTexture({
+    size: [1, 1],
+    format: 'r32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: dummyPrepassTex }, new Float32Array([0.0]), { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1]);
+  const dummyPrepassView = dummyPrepassTex.createView();
   let shellViewOverride = null;
   let shellPassHook = null;
 
@@ -252,13 +261,10 @@ export async function createRenderer(canvas) {
   let boundAtlasVer = -1;
   let boundTexVer = -1;
 
-  function rebuildSceneBindGroup() {
-    if (!buffers.length) return;
-    boundAtlasVer = volumeAtlas.version;
-    boundTexVer = textureAtlas.version;
-    bindGroup = device.createBindGroup({
+  function makeSceneBG(uBuf) {
+    return device.createBindGroup({
       layout: bgl,
-      entries: [{ binding: 0, resource: { buffer: uniformBuf } }]
+      entries: [{ binding: 0, resource: { buffer: uBuf } }]
         .concat(buffers.map((b, i) => ({ binding: i + 1, resource: { buffer: b } })))
         .concat([
           { binding: 8, resource: { buffer: actorBuf } },
@@ -270,6 +276,14 @@ export async function createRenderer(canvas) {
           { binding: 14, resource: fogTexView },
         ]),
     });
+  }
+
+  function rebuildSceneBindGroup() {
+    if (!buffers.length) return;
+    boundAtlasVer = volumeAtlas.version;
+    boundTexVer = textureAtlas.version;
+    bindGroup = makeSceneBG(uniformBuf);
+    bindGroupMirror = makeSceneBG(uniformBufMirror);
   }
 
   function setFogVolume(view, minVec4, invVec4) {
@@ -373,6 +387,8 @@ export async function createRenderer(canvas) {
   let lastFogBaked = null;
   let postOverlayHook = null;
   function setPostOverlay(fn) { postOverlayHook = fn || null; }
+  let mirrorCam = null;
+  function setMirrorCamera(cam) { mirrorCam = cam || null; }
   setShellPass((enc, w, h, uBuf, sc) => {
     shellPass.setEnabled(state.useShell);
     shellPass.ensureSize(w, h);
@@ -800,8 +816,48 @@ export async function createRenderer(canvas) {
 
   const ext = new Float32Array(U_VEC4S * 4);
   const extU32 = new Uint32Array(ext.buffer);
+  const extM = new Float32Array(U_VEC4S * 4);
   const postU = new Float32Array(8);
   let lastPostBloom = -1, lastPostLevels = -1, lastPostW = -1, lastPostH = -1;
+
+  // Compact live Rearview Mirror render target (256x80, lazily allocated only during Cruise Mode!)
+  const MIRROR_W = 256, MIRROR_H = 80;
+  let M = null;
+  function ensureMirrorTargets() {
+    if (M) return;
+    const mk = (ww, hh, f) => { const t = tex(ww, hh, f); return { t, v: t.createView(), w: ww, h: hh }; };
+    const mkS = (ww, hh) => { const t = storTex(ww, hh); return { t, v: t.createView(), w: ww, h: hh }; };
+    const gHit0 = mk(MIRROR_W, MIRROR_H, 'rg32float');
+    const gHit1 = mk(MIRROR_W, MIRROR_H, HDR);
+    const depth = mk(MIRROR_W, MIRROR_H, 'depth32float');
+    const g = GBUF.map((f) => mk(MIRROR_W, MIRROR_H, f));
+    const hdr = mkS(MIRROR_W, MIRROR_H);
+    const geomBG = device.createBindGroup({
+      layout: bglGeom,
+      entries: [
+        { binding: 0, resource: dummyPrepassView },
+        { binding: 1, resource: dummyShellView },
+      ],
+    });
+    const shadeBG = device.createBindGroup({
+      layout: bglShade,
+      entries: [
+        { binding: 0, resource: gHit0.v },
+        { binding: 1, resource: gHit1.v },
+        { binding: 2, resource: depth.v },
+      ],
+    });
+    const compFastBG = device.createBindGroup({
+      layout: pCompFast.getBindGroupLayout(0),
+      entries: [g[0].v, g[1].v, g[2].v, g[3].v, hdr.v].map((r, i) => ({ binding: i, resource: r })),
+    });
+    const geomDesc = {
+      colorAttachments: [mkAtt(gHit0.v, CLEAR_HIT0), mkAtt(gHit1.v, CLEAR_INVALID)],
+      depthStencilAttachment: { view: depth.v, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1.0 },
+    };
+    const shadeDesc = { colorAttachments: g.map((t) => mkAtt(t.v)) };
+    M = { w: MIRROR_W, h: MIRROR_H, gHit0, gHit1, depth, g, hdr, geomBG, shadeBG, compFastBG, geomDesc, shadeDesc };
+  }
 
   const pass = (enc, desc, pipe, group) => {
     const p = enc.beginRenderPass(desc);
@@ -956,7 +1012,59 @@ export async function createRenderer(canvas) {
 
     finalAtt.view = context.getCurrentTexture().createView();
     pass(enc, finalDesc, pFinal, T.finalBG);
-    if (postOverlayHook) postOverlayHook(enc, finalAtt.view, canvas.width, canvas.height);
+
+    // Optional live Rearview Mirror mini-raymarch (256x80, ~0.25ms, only active when cruising!)
+    const doMirror = !!(mirrorCam && bindGroupMirror);
+    if (doMirror) {
+      ensureMirrorTargets();
+      extM.set(ext);
+      extM[0] = mirrorCam.pos[0]; extM[1] = mirrorCam.pos[1]; extM[2] = mirrorCam.pos[2];
+      extM[4] = mirrorCam.fwd[0]; extM[5] = mirrorCam.fwd[1]; extM[6] = mirrorCam.fwd[2];
+      extM[7] = Math.tan(((mirrorCam.fov || 46) * Math.PI) / 360);
+      extM[8] = mirrorCam.right[0]; extM[9] = mirrorCam.right[1]; extM[10] = mirrorCam.right[2];
+      extM[11] = MIRROR_W / MIRROR_H;
+      extM[12] = mirrorCam.up[0]; extM[13] = mirrorCam.up[1]; extM[14] = mirrorCam.up[2];
+      extM[24] = MIRROR_W; extM[25] = MIRROR_H;
+      extM[41] = Math.min(ext[41], 128); // fast march cap for crisp rear street & skyline
+      extM[43] = 0; // no debug heatmap in mirror
+      extM[F0 + 1] = 0; // fast quality shading
+      extM[SM0] = 0; // single viewport
+      extM[SM0 + 3] = 0; // no prepass
+      extM[SC0] = mirrorCam.pos[0]; extM[SC0 + 1] = mirrorCam.pos[1]; extM[SC0 + 2] = mirrorCam.pos[2];
+      device.queue.writeBuffer(uniformBufMirror, 0, extM);
+
+      const mg = enc.beginRenderPass(M.geomDesc);
+      mg.setPipeline(pGeom);
+      mg.setBindGroup(0, bindGroupMirror);
+      mg.setBindGroup(1, M.geomBG);
+      mg.draw(3);
+      mg.end();
+
+      const ms = enc.beginRenderPass(M.shadeDesc);
+      ms.setPipeline(pShade);
+      ms.setBindGroup(0, bindGroupMirror);
+      ms.setBindGroup(1, M.shadeBG);
+      ms.draw(3);
+      ms.end();
+
+      const mc = enc.beginComputePass();
+      mc.setPipeline(pCompFast);
+      mc.setBindGroup(0, M.compFastBG);
+      mc.dispatchWorkgroups((MIRROR_W + 7) >> 3, (MIRROR_H + 7) >> 3);
+      mc.end();
+    }
+
+    if (postOverlayHook) {
+      const blurIdx = Math.min(1, T.down.length - 1);
+      postOverlayHook(enc, finalAtt.view, canvas.width, canvas.height, {
+        frontView: T.hdr.v,
+        blurView: state.bloom > 0 ? T.down[blurIdx].v : T.hdr.v,
+        mirrorView: doMirror ? M.hdr.v : T.hdr.v,
+        hasMirror: doMirror,
+        exposure: ext[40],
+        sampler,
+      });
+    }
 
     const doPick = pick && !pickBusy;
     if (doPick) {
@@ -982,7 +1090,7 @@ export async function createRenderer(canvas) {
   return {
     device, format, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
     setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, setFogOfWar, setVolBeams,
-    setJumpMap, setFogVolume, setShellTexture, setShellPass, setPostOverlay, getSceneBuffers: () => buffers, render,
+    setJumpMap, setFogVolume, setShellTexture, setShellPass, setPostOverlay, setMirrorCamera, getSceneBuffers: () => buffers, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },

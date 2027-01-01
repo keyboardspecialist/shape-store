@@ -13,8 +13,8 @@
 // Vertex layout: 12 floats (48 bytes) per vertex
 //   pos(3), norm(3), uv(2), color(3), matId(1)
 // matId encoding:
-//   0 = matte carbon / leather / trim
-//   1 = brushed dark titanium / metallic hood & frame
+//   0 = satin-carbon / leather / sculpted interior trim (diffuse reflective!)
+//   1 = brushed dark titanium / metallic hood & frame (glossy/anisotropic reflective!)
 //   2 = solid neon emissive strip / LED accent
 //   3 = main holographic gauge cluster (procedural animated speed / RPM / turn / horizon!)
 //   4 = center console touchscreen (procedural radar / synthwave EQ / telemetry!)
@@ -22,6 +22,7 @@
 //   6 = steering wheel / flight yoke (rotated dynamically in vertex shader by steer & pitch!)
 //   7 = steering wheel / yoke neon accent (rotated dynamically + emissive!)
 //   8 = overhead spinner HUD glass (translucent holographic pitch/altitude reticle!)
+//   9 = LIVE working rearview mirror (samples real backward-facing raymarched city!)
 
 const VERT_FLOATS = 12;
 
@@ -249,11 +250,18 @@ function buildCarCockpit() {
   op.strut([-0.62, -0.35, -0.42], [-0.58, 0.44, -0.38], 0.055, 0.06, C_CARBON, 0);
   op.strut([ 1.26, -0.35, -0.42], [ 1.22, 0.44, -0.38], 0.055, 0.06, C_CARBON, 0);
 
-  // Overhead Rearview Mirror + glowing status dot
-  op.strut([0.32, 0.41, 0.44], [0.32, 0.31, 0.56], 0.010, 0.010, C_METAL, 1);
-  op.box([0.32, 0.29, 0.57], [0.13, 0.034, 0.016], C_DARK, 1);
-  op.box([0.32, 0.29, 0.553], [0.118, 0.024, 0.004], [0.16, 0.24, 0.36], 1);
-  op.box([0.41, 0.265, 0.554], [0.008, 0.005, 0.004], C_HOT, 2);
+  // Overhead LIVE Working Rearview Mirror (angled slightly toward driver, matId = 9!)
+  op.strut([0.26, 0.42, 0.44], [0.26, 0.305, 0.565], 0.010, 0.010, C_METAL, 1);
+  op.box([0.26, 0.285, 0.58], [0.165, 0.046, 0.014], C_DARK, 1, [0.06, -0.14, 0]);
+  // Crisp driver-facing live mirror glass quad cleanly in front of housing (z ~ 0.54..0.58)
+  op.quad(
+    [0.105, 0.246, 0.538],
+    [0.415, 0.246, 0.582],
+    [0.415, 0.324, 0.587],
+    [0.105, 0.324, 0.543],
+    C_CYAN, 9,
+  );
+  op.box([0.39, 0.242, 0.562], [0.010, 0.004, 0.004], C_HOT, 2);
 
   // Left (Driver) & Right (Passenger) Side Door Sills + Door Panels + Neon Ambient Strips
   op.box([-0.64, -0.32, 0.22], [0.055, 0.20, 0.88], C_CARBON, 0);
@@ -378,12 +386,21 @@ function buildFlyerCockpit() {
   op.strut([-0.74, -0.24, -0.46], [-0.64, 0.44, -0.60], 0.042, 0.042, C_CARBON, 0);
   op.strut([ 0.74, -0.24, -0.46], [ 0.64, 0.44, -0.60], 0.042, 0.042, C_CARBON, 0);
 
-  // Overhead central avionics console spine with glowing LED switch bank!
+  // Overhead central avionics console spine + LIVE rear-cam monitor (matId = 9) + LED switch bank!
   op.box([0.0, 0.46, 0.34], [0.54, 0.034, 0.14], C_DARK, 0, [-0.14, 0, 0]);
   op.box([0.0, 0.48, -0.10], [0.16, 0.038, 0.48], C_CARBON, 0);
+  // Sleek panoramic overhead rear-camera display built into spinner roof header!
+  op.box([0.0, 0.335, 0.505], [0.185, 0.042, 0.012], C_METAL, 1, [0.10, 0, 0]);
+  op.quad(
+    [-0.172, 0.300, 0.486],
+    [ 0.172, 0.300, 0.486],
+    [ 0.172, 0.368, 0.494],
+    [-0.172, 0.368, 0.494],
+    C_CYAN, 9,
+  );
   for (let i = 0; i < 6; i++) {
     const sx = -0.22 + i * 0.088;
-    op.box([sx, 0.422, 0.34], [0.016, 0.008, 0.014], i === 2 || i === 3 ? C_CYAN : C_AMBER, 2);
+    op.box([sx, 0.428, 0.32], [0.016, 0.008, 0.014], i === 2 || i === 3 ? C_CYAN : C_AMBER, 2);
   }
   // Forward exterior spinner nose prongs (visible at bottom-left/right edges!)
   op.box([-0.76, -0.34, 1.65], [0.12, 0.06, 0.65], C_HOOD, 1, [0.04, 0.08, 0]);
@@ -435,9 +452,14 @@ struct CockpitU {
   pivot: vec4f,     // xyz = wheel/yoke pivot, w = steerAngle (rad)
   state0: vec4f,    // x = speed01 (0..1), y = altitude01 (0..1), z = turnSignal (-1,0,+1), w = mode (1=car, 2=flyer)
   state1: vec4f,    // x = daytime (0..1), y = rain (0..1), z = bankRad, w = pitchRad
+  envMeta: vec4f,   // x = exposure, y = hasMirror (0/1), z = 0, w = 0
 };
 
 @group(0) @binding(0) var<uniform> u: CockpitU;
+@group(0) @binding(1) var frontTex: texture_2d<f32>;
+@group(0) @binding(2) var blurTex: texture_2d<f32>;
+@group(0) @binding(3) var mirrorTex: texture_2d<f32>;
+@group(0) @binding(4) var envSamp: sampler;
 
 struct VIn {
   @location(0) pos: vec3f,
@@ -601,6 +623,54 @@ fn evalConsoleScreen(uv: vec2f, accent: vec3f) -> vec3f {
   return c;
 }
 
+// Filmic ACES-like tonemap matching the main display pipeline
+fn tonemapMirror(hdr: vec3f) -> vec3f {
+  let x = max(hdr * max(u.envMeta.x, 0.5), vec3f(0.0));
+  let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+  let mapped = clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+  return pow(mapped, vec3f(1.0 / 2.2));
+}
+
+// Soft tone-compressed linear HDR environment tap for diffuse & glossy cabin reflections
+fn envTap(hdr: vec3f) -> vec3f {
+  let x = max(hdr * max(u.envMeta.x, 0.6) * 0.85, vec3f(0.0));
+  return x / (x + vec3f(0.75));
+}
+
+// Live 360-degree vehicle-space city environment lookup from front HDR + pre-blurred mip + live rear mirror!
+fn sampleCityEnv(dir: vec3f, rough: f32) -> vec3f {
+  let d = normalize(dir);
+  // Forward hemisphere UV projection onto live front render
+  let fz = max(abs(d.z), 0.30);
+  let fuv = clamp(vec2f(0.5 + (d.x / fz) * 0.44, 0.5 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
+  // Rear hemisphere UV projection onto live rearview mirror render
+  let ruv = clamp(vec2f(0.5 + (d.x / fz) * 0.34, 0.52 - (d.y / fz) * 0.46), vec2f(0.03), vec2f(0.97));
+
+  let rad = 0.014 + rough * 0.075;
+  // 5-tap wide diffuse/rough filter on pre-blurred front city texture
+  var fBlur = textureSampleLevel(blurTex, envSamp, fuv, 0.0).rgb * 0.36;
+  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f( rad,  rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
+  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f(-rad,  rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
+  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f( rad, -rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
+  fBlur += textureSampleLevel(blurTex, envSamp, clamp(fuv + vec2f(-rad, -rad * 0.7), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.16;
+
+  // Sharper reflection contribution for low-roughness metals & wet hood
+  let fSharp = textureSampleLevel(frontTex, envSamp, fuv, 0.0).rgb;
+  let frontCol = mix(fSharp, fBlur, clamp(rough * 1.35, 0.18, 1.0));
+
+  // Rear hemisphere multi-tap from live mirrorTex (reflects signs/headlights behind the vehicle!)
+  let rRad = 0.022 + rough * 0.085;
+  var rearCol = textureSampleLevel(mirrorTex, envSamp, ruv, 0.0).rgb * 0.40;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f( rRad,  rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f(-rRad,  rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f( rRad, -rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
+  rearCol += textureSampleLevel(mirrorTex, envSamp, clamp(ruv + vec2f(-rRad, -rRad * 0.5), vec2f(0.02), vec2f(0.98)), 0.0).rgb * 0.15;
+
+  let frontWeight = smoothstep(-0.30, 0.30, d.z);
+  let blended = select(frontCol, mix(rearCol, frontCol, frontWeight), u.envMeta.y > 0.5);
+  return envTap(blended);
+}
+
 @fragment fn fsOpaque(v: VOut) -> @location(0) vec4f {
   let m = i32(round(v.mat));
   if (m == 2 || m == 7) {
@@ -613,13 +683,63 @@ fn evalConsoleScreen(uv: vec2f, accent: vec3f) -> vec3f {
   if (m == 4) {
     return vec4f(evalConsoleScreen(v.uv, v.col), 1.0);
   }
+  if (m == 9) {
+    // LIVE Working Rearview Mirror (real backward-facing city raymarch!)
+    let uv = v.uv;
+    let muv = vec2f(uv.x, 1.0 - uv.y);
+    let hdr = textureSampleLevel(mirrorTex, envSamp, clamp(muv, vec2f(0.004), vec2f(0.996)), 0.0).rgb;
+    var mc = tonemapMirror(hdr);
+    // Subtle electrochromic auto-dimming night-mirror tint + crisp glass edge vignette
+    let day = u.state1.x;
+    let tint = mix(vec3f(0.90, 0.99, 1.04), vec3f(0.98, 0.99, 1.0), day);
+    let edgeX = smoothstep(0.0, 0.04, uv.x) * smoothstep(1.0, 0.96, uv.x);
+    let edgeY = smoothstep(0.0, 0.09, uv.y) * smoothstep(1.0, 0.91, uv.y);
+    let vig = 0.72 + 0.28 * edgeX * edgeY;
+    mc = mc * tint * vig;
+    // Very faint diagonal specular glass reflection streak
+    let glint = smoothstep(0.16, 0.0, abs(uv.x * 0.65 - uv.y * 0.45 - 0.18)) * 0.06;
+    mc += vec3f(0.45, 0.85, 1.0) * glint;
+    // Razor-thin recessed cyan HUD border frame on the mirror glass
+    let bdr = step(uv.x, 0.012) + step(0.988, uv.x) + step(uv.y, 0.032) + step(0.968, uv.y);
+    mc = mix(mc, vec3f(0.06, 0.55, 0.68), clamp(bdr, 0.0, 1.0) * 0.55);
+    return vec4f(mc, 1.0);
+  }
 
-  let n = normalize(v.lnorm);
+  var n = normalize(v.lnorm);
   let viewDir = normalize(-v.lpos);
   let day = u.state1.x;
   let t = u.lookUp.w;
 
-  // Dynamic city neon rim lights sweeping across the cabin & hood as you cruise!
+  // Subtle satin micro-surface variation (silky-smooth, zero aliasing/moire!)
+  var base = v.col * 1.42;
+  if (m == 0) {
+    let wx = sin(v.lpos.x * 78.0 + v.lpos.z * 78.0);
+    let wz = cos(v.lpos.x * 78.0 - v.lpos.z * 78.0);
+    n = normalize(n + vec3f(wx, 0.0, wz) * 0.010);
+    let weave = (0.5 + 0.5 * wx * wz) * 0.012;
+    base += vec3f(weave * 0.85, weave * 1.0, weave * 1.15);
+  } else if (m == 1) {
+    let brush = sin(v.lpos.x * 90.0 + v.lpos.y * 45.0) * 0.006;
+    n = normalize(n + vec3f(0.0, brush, brush * 0.5));
+  }
+
+  let ndv = max(dot(n, viewDir), 0.0);
+  let reflDir = reflect(-viewDir, n);
+
+  // Material roughness & reflectance:
+  //   m == 0: satin-carbon / soft-touch dash / leather -> broad DIFFUSE-REFLECTIVE clearcoat sheen!
+  //   m == 1: brushed dark titanium / wet exterior hood -> crisp glossy + rough metallic reflection!
+  //   m == 6: steering wheel / flight yoke -> semi-gloss ergonomic grip & alloy spokes!
+  let rough = select(select(0.54, 0.22, m == 1), 0.36, m == 6);
+  let f0 = select(select(0.085, 0.28, m == 1), 0.14, m == 6);
+  let fres = f0 + (1.0 - f0) * pow(1.0 - ndv, 3.2);
+
+  // 1) LIVE Diffuse City Irradiance bouncing into the cabin from the actual passing neon buildings!
+  let envDiffuse = sampleCityEnv(n, 0.95);
+  // 2) LIVE Diffuse-Reflective / Rough Specular Environment Reflection along R = reflect(-V, N)!
+  let envRefl = sampleCityEnv(reflDir, rough);
+
+  // Dynamic neon rim sweeps + soft interior screen uplighting
   let sweep = sin(t * 1.35 + v.lpos.z * 1.2) * 0.5 + 0.5;
   let keyDir = normalize(vec3f(-0.35 + (sweep - 0.5) * 0.8, 0.72, 0.55));
   let rimDir = normalize(vec3f( 0.65, 0.45, 0.35));
@@ -629,35 +749,43 @@ fn evalConsoleScreen(uv: vec2f, accent: vec3f) -> vec3f {
   let ndl2 = max(dot(n, rimDir), 0.0);
   let ndlDash = max(dot(n, dashDir), 0.0);
 
-  let cityCyan = mix(vec3f(0.12, 0.84, 1.0), vec3f(0.95, 0.92, 0.85), day);
+  let cityCyan = mix(vec3f(0.10, 0.82, 1.0), vec3f(0.95, 0.92, 0.85), day);
   let cityHot  = mix(vec3f(1.0, 0.22, 0.58), vec3f(0.65, 0.78, 0.98), day);
-  let amb = mix(vec3f(0.085, 0.11, 0.165), vec3f(0.28, 0.32, 0.38), day);
+  let amb = mix(vec3f(0.055, 0.070, 0.105), vec3f(0.24, 0.28, 0.34), day);
 
-  // Subtle carbon-fiber / brushed alloy micro-texture
-  var base = v.col * 1.45;
-  if (m == 0) {
-    let weave = step(0.5, fract((v.lpos.x + v.lpos.z) * 44.0)) * 0.022;
-    base += vec3f(weave, weave * 1.1, weave * 1.25);
-  }
-  let rough = select(0.42, 0.16, m == 1);
   let h1 = normalize(keyDir + viewDir);
   let h2 = normalize(rimDir + viewDir);
-  let spExp = select(16.0, 56.0, m == 1);
-  let spec1 = pow(max(dot(n, h1), 0.0), spExp) * select(0.26, 0.72, m == 1);
-  let spec2 = pow(max(dot(n, h2), 0.0), spExp * 0.7) * select(0.20, 0.52, m == 1);
-  let fres = pow(1.0 - max(dot(n, viewDir), 0.0), 2.6) * select(0.14, 0.34, m == 1);
+  let spExp = select(select(16.0, 52.0, m == 1), 28.0, m == 6);
+  let spec1 = pow(max(dot(n, h1), 0.0), spExp) * select(0.18, 0.55, m == 1);
+  let spec2 = pow(max(dot(n, h2), 0.0), spExp * 0.7) * select(0.14, 0.40, m == 1);
 
   // Soft neon cabin bounce from the glowing instrument screens & door LEDs
   let cabinGlow = max(dot(n, normalize(vec3f(0.0, 0.35, -0.94))), 0.0);
-  var col = base * (amb + cityCyan * ndl1 * (0.62 + day * 0.55) + cityHot * ndl2 * 0.45 + vec3f(0.08, 0.58, 0.72) * ndlDash * 0.42 + vec3f(0.08, 0.42, 0.58) * cabinGlow * 0.48);
-  col += cityCyan * (spec1 + fres * 0.55) + cityHot * (spec2 + fres * 0.20);
-  // Subtle wet sheen on the exterior hood during rain
+  // Proximity falloff so the dash & wheel catch warm cyan/pink glow from the screens!
+  let screenProx = exp(-length(v.lpos - vec3f(0.15, -0.25, 0.76)) * 2.1);
+
+  var col = base * (
+    amb
+    + envDiffuse * (0.95 + day * 0.35)
+    + cityCyan * ndl1 * (0.34 + day * 0.40)
+    + cityHot * ndl2 * 0.22
+    + vec3f(0.06, 0.55, 0.70) * ndlDash * 0.26
+    + vec3f(0.08, 0.46, 0.65) * cabinGlow * (0.28 + screenProx * 0.48)
+  );
+  // Diffuse-reflective broad sheen (satin dash/console/door cards) + metallic reflection (hood/titanium)
+  let reflGain = select(select(0.72, 1.15, m == 1), 0.85, m == 6);
+  col += envRefl * fres * reflGain;
+  // Subtle broad diffuse-glossy highlight on upward-facing dash shelf & console
+  col += envDiffuse * max(n.y, 0.0) * select(0.18, 0.12, m == 1);
+  col += cityCyan * spec1 + cityHot * spec2;
+
+  // Rain-slicked wet reflections on the exterior hood during rain!
   if (v.lpos.z > 1.12 && u.state1.y > 0.5) {
     let rip = 0.5 + 0.5 * sin(v.lpos.x * 28.0 + t * 5.0) * cos(v.lpos.z * 22.0 - t * 6.0);
-    col += (cityCyan * 0.07 + cityHot * 0.05) * rip * (1.0 - rough);
+    col += envRefl * (0.32 + 0.22 * rip);
   }
   // Tone-mapped soft clamp matching the display swapchain
-  col = col / (col + vec3f(0.85)) * 1.35;
+  col = col / (col + vec3f(0.85)) * 1.32;
   return vec4f(col, 1.0);
 }
 
@@ -700,11 +828,15 @@ fn evalConsoleScreen(uv: vec2f, accent: vec3f) -> vec3f {
     return vec4f(hcol, alpha * 0.85);
   }
 
-  // Windshield & side glass: subtle edge tint + animated cyberpunk rain streaks!
+  // Windshield & side glass: subtle edge tint, faint lower-glass dash reflection, & animated rain streaks!
   let uv = v.uv;
   let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0;
   var alpha = 0.02 + smoothstep(0.76, 1.0, edge) * 0.10;
   var col = mix(vec3f(0.06, 0.22, 0.30), vec3f(0.35, 0.42, 0.50), u.state1.x);
+  // Subtle night-time dashboard glow reflected in the lower windshield glass
+  let dashRefl = smoothstep(0.28, 0.0, uv.y) * (1.0 - u.state1.x * 0.85);
+  col = mix(col, mix(vec3f(0.08, 0.85, 1.0), vec3f(1.0, 0.22, 0.55), smoothstep(0.35, 0.72, uv.x)), dashRefl * 0.45);
+  alpha = max(alpha, dashRefl * 0.09);
 
   if (rainOn > 0.5) {
     // 2 layers of sliding rain droplets & velocity-stretched streaks on the glass
@@ -742,7 +874,13 @@ export function createCockpitRenderer(device, format) {
   }
 
   const bgl = device.createBindGroupLayout({
-    entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+    ],
   });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
 
@@ -785,9 +923,39 @@ export function createCockpitRenderer(device, format) {
     depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
   });
 
-  const uBuf = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const uF32 = new Float32Array(24);
-  const bg = device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: uBuf } }] });
+  const uBuf = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uF32 = new Float32Array(28);
+  const fallbackTex = device.createTexture({
+    size: [1, 1],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: fallbackTex }, new Uint8Array([10, 18, 28, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1]);
+  const fallbackView = fallbackTex.createView();
+  const fallbackSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  let cachedBG = null;
+  let cachedF = null, cachedB = null, cachedM = null, cachedS = null;
+
+  function getBG(env) {
+    const f = (env && env.frontView) || fallbackView;
+    const b = (env && env.blurView) || f;
+    const m = (env && env.mirrorView) || f;
+    const s = (env && env.sampler) || fallbackSamp;
+    if (!cachedBG || f !== cachedF || b !== cachedB || m !== cachedM || s !== cachedS) {
+      cachedF = f; cachedB = b; cachedM = m; cachedS = s;
+      cachedBG = device.createBindGroup({
+        layout: bgl,
+        entries: [
+          { binding: 0, resource: { buffer: uBuf } },
+          { binding: 1, resource: f },
+          { binding: 2, resource: b },
+          { binding: 3, resource: m },
+          { binding: 4, resource: s },
+        ],
+      });
+    }
+    return cachedBG;
+  }
 
   const upload = (arr) => {
     const buf = device.createBuffer({ size: Math.max(48, arr.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
@@ -814,7 +982,7 @@ export function createCockpitRenderer(device, format) {
     depthW = w; depthH = h;
   }
 
-  function render(enc, targetView, w, h, params) {
+  function render(enc, targetView, w, h, params, env) {
     if (!params || !params.mode) return;
     const mdl = models[params.mode];
     if (!mdl) return;
@@ -837,13 +1005,16 @@ export function createCockpitRenderer(device, format) {
     uF32[12] = mdl.pivot[0]; uF32[13] = mdl.pivot[1]; uF32[14] = mdl.pivot[2]; uF32[15] = params.steerAngle || 0;
     uF32[16] = params.speed01 || 0; uF32[17] = params.alt01 || 0; uF32[18] = params.turnSignal || 0; uF32[19] = params.mode;
     uF32[20] = params.daytime || 0; uF32[21] = params.rain ? 1 : 0; uF32[22] = params.bank || 0; uF32[23] = params.pitch || 0;
+    uF32[24] = (env && env.exposure) || 1.2;
+    uF32[25] = (env && env.hasMirror) ? 1 : 0;
+    uF32[26] = 0; uF32[27] = 0;
     device.queue.writeBuffer(uBuf, 0, uF32);
 
     const rp = enc.beginRenderPass({
       colorAttachments: [{ view: targetView, loadOp: 'load', storeOp: 'store' }],
       depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
     });
-    rp.setBindGroup(0, bg);
+    rp.setBindGroup(0, getBG(env));
     if (mdl.opaque.count > 0) {
       rp.setPipeline(opaquePipe);
       rp.setVertexBuffer(0, mdl.opaque.buf);

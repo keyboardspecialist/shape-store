@@ -15,7 +15,7 @@ import { createCockpitRenderer } from './cockpit.js';
 import { createCruiseController } from './cruise.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.37';
+const BUILD_VERSION = 'v0.9.38';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -1207,6 +1207,23 @@ window.addEventListener('keydown', (e) => {
   const lot = lotById(state.selected);
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
+  // While cruising, route vehicle & cabin keys exclusively to Cruise Mode (never let tool hotkeys like 'C' hijack them!)
+  if (cruise.isActive()) {
+    switch (e.code) {
+      case 'Tab': e.preventDefault(); if (cityRadial) { if (cityRadial.isOpen()) cityRadial.close(false); else cityRadial.open(-1, false); } break;
+      case 'KeyV': if (e.shiftKey) toggleCruiseKind(); else stopCruise(); break;
+      case 'Space': e.preventDefault(); toggleCruiseKind(); break;
+      case 'KeyC': cruise.centerHead(); flash('view centered'); break;
+      case 'KeyA': case 'ArrowLeft': cruise.queueTurn(-1); flash('queued LEFT turn'); break;
+      case 'KeyD': case 'ArrowRight': cruise.queueTurn(1); flash('queued RIGHT turn'); break;
+      case 'KeyQ': if (cruise.state.kind === 'flyer') { cruise.shiftTier(-1); flash(`altitude tier ${cruise.state.tierIdx + 1}`); } break;
+      case 'KeyE': if (cruise.state.kind === 'flyer') { cruise.shiftTier(1); flash(`altitude tier ${cruise.state.tierIdx + 1}`); } break;
+      case 'KeyH': stopCruise(); resetCameraToCity(true); flash('centered camera on city'); break;
+      case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else stopCruise(); break;
+      default: break;
+    }
+    return;
+  }
   const tool = TOOLS.find((t) => t.key && 'Digit' + t.key === e.code);
   if (tool) { setMode(tool.id); return; }
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1222,39 +1239,18 @@ window.addEventListener('keydown', (e) => {
   }
   switch (e.code) {
     case 'Tab': e.preventDefault(); if (cityRadial) { if (cityRadial.isOpen()) cityRadial.close(false); else cityRadial.open(-1, false); } break;
-    case 'KeyV':
-      if (cruise.isActive()) { if (e.shiftKey) toggleCruiseKind(); else stopCruise(); }
-      else startCruise(e.shiftKey ? 'flyer' : 'car');
-      break;
-    case 'Space':
-      if (cruise.isActive()) { e.preventDefault(); toggleCruiseKind(); }
-      break;
-    case 'KeyC':
-      if (cruise.isActive()) { cruise.centerHead(); flash('view centered'); }
-      break;
-    case 'KeyA': case 'ArrowLeft':
-      if (cruise.isActive()) { cruise.queueTurn(-1); flash('queued LEFT turn'); }
-      break;
-    case 'KeyD': case 'ArrowRight':
-      if (cruise.isActive()) { cruise.queueTurn(1); flash('queued RIGHT turn'); }
-      break;
-    case 'KeyQ':
-      if (cruise.isActive() && cruise.state.kind === 'flyer') { cruise.shiftTier(-1); flash(`altitude tier ${cruise.state.tier + 1}`); }
-      break;
-    case 'KeyE':
-      if (cruise.isActive() && cruise.state.kind === 'flyer') { cruise.shiftTier(1); flash(`altitude tier ${cruise.state.tier + 1}`); }
-      break;
-    case 'Digit1': if (!cruise.isActive()) setMode('select'); break;
-    case 'Digit2': if (!cruise.isActive()) setMode('place'); break;
-    case 'KeyG': if (!cruise.isActive() && lot) startGrab(lot); break;
-    case 'KeyR': if (!cruise.isActive() && lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
-    case 'KeyN': if (!cruise.isActive() && lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
-    case 'KeyF': if (!cruise.isActive() && lot) focusLot(lot); break;
-    case 'KeyH': if (cruise.isActive()) stopCruise(); resetCameraToCity(true); flash('centered camera on city'); break;
-    case 'BracketRight': if (!cruise.isActive() && lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
-    case 'BracketLeft': if (!cruise.isActive() && lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
-    case 'Delete': case 'Backspace': if (!cruise.isActive() && lot) deleteLot(lot); break;
-    case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else if (cruise.isActive()) stopCruise(); else if (state.mode === 'grab') endGrab(false); else select(-1); break;
+    case 'KeyV': startCruise(e.shiftKey ? 'flyer' : 'car'); break;
+    case 'Digit1': setMode('select'); break;
+    case 'Digit2': setMode('place'); break;
+    case 'KeyG': if (lot) startGrab(lot); break;
+    case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
+    case 'KeyN': if (lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
+    case 'KeyF': if (lot) focusLot(lot); break;
+    case 'KeyH': resetCameraToCity(true); flash('centered camera on city'); break;
+    case 'BracketRight': if (lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
+    case 'BracketLeft': if (lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
+    case 'Delete': case 'Backspace': if (lot) deleteLot(lot); break;
+    case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else if (state.mode === 'grab') endGrab(false); else select(-1); break;
     default: break;
   }
 });
@@ -2771,10 +2767,10 @@ function updateCityGamepad(dt, now) {
       if (lsTier !== 0 && padCruiseTierLatched === 0) {
         cruise.shiftTier(lsTier);
         cityPad.rumble(0.1, 0.16, 40);
-        flash(`altitude tier ${cruise.state.tier + 1}`);
+        flash(`altitude tier ${cruise.state.tierIdx + 1}`);
       }
-      if (pad.dUp) { cruise.shiftTier(1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tier + 1}`); }
-      else if (pad.dDown) { cruise.shiftTier(-1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tier + 1}`); }
+      if (pad.dUp) { cruise.shiftTier(1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tierIdx + 1}`); }
+      else if (pad.dDown) { cruise.shiftTier(-1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tierIdx + 1}`); }
     }
     padCruiseTierLatched = lsTier;
 
@@ -3171,6 +3167,7 @@ function frame(now) {
   const endlessFadeW = state.city.endless ? Math.max(55, (state.city.block + state.city.street) * 1.55) : 0;
   U[80] = nCraters; U[81] = weapons.time; U[82] = 0; U[83] = endlessFadeW;
   packCityVolBeams(U[3]);
+  renderer.setMirrorCamera(cruise.isActive() ? cruise.rearviewCamera() : null);
   renderer.render(U, pickReq);
   requestAnimationFrame(frame);
 }
@@ -3198,12 +3195,12 @@ async function main() {
     ]);
     renderer = r;
     cockpit = createCockpitRenderer(renderer.device, renderer.format);
-    renderer.setPostOverlay((enc, targetView, width, height) => {
+    renderer.setPostOverlay((enc, targetView, width, height, env) => {
       if (!cockpit || !cruise.isActive()) return;
       const p = cruise.cockpitParams(state.view, lastFrameTimeSec);
       if (!p) return;
       p.fov = Math.max(state.view.fov || 60, 68);
-      cockpit.render(enc, targetView, width, height, p);
+      cockpit.render(enc, targetView, width, height, p, env);
     });
   } catch (e) {
     console.error(e);
