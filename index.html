@@ -97,6 +97,21 @@
   #status { position: fixed; left: 50%; top: 54px; transform: translateX(-50%); color: var(--acc); opacity: 0; transition: opacity 0.4s; pointer-events: none; z-index: 45; background: rgba(6, 10, 18, 0.86); padding: 4px 12px; border: 1px solid #22344a; border-left: 2px solid var(--acc); }
   #cityVer { position: fixed; left: 10px; top: 10px; z-index: 12; pointer-events: none; padding: 3px 8px; font-size: 10.5px; letter-spacing: 0.16em; color: var(--acc); background: rgba(6, 10, 18, 0.78); border: 1px solid #1d2a3a; border-left: 2px solid var(--hot); opacity: 0.85; }
   body.embed #cityVer, body.poster #cityVer { display: none !important; }
+  /* Cruise Mode HUD */
+  body.cruising #padReticle, body.cruising #help { display: none !important; }
+  body.cruising #gpu { cursor: grab; }
+  body.cruising #gpu:active { cursor: grabbing; }
+  #cruiseHud { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 18; display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; max-width: 94vw; }
+  body.embed #cruiseHud { display: none !important; }
+  .crz-bar { display: flex; align-items: center; gap: 10px; padding: 5px 12px; background: rgba(6, 10, 18, 0.86); border: 1px solid #1d2f44; border-left: 3px solid var(--ca, var(--acc)); box-shadow: 0 4px 18px rgba(0,0,0,0.65); white-space: nowrap; pointer-events: auto; }
+  .crz-tag { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ca, var(--acc)); font-weight: bold; }
+  .crz-stat { font-size: 12px; color: #fff; font-weight: bold; letter-spacing: 0.06em; padding-left: 8px; border-left: 1px solid #22344a; }
+  .crz-sig { font-size: 11px; color: #39ff7a; font-weight: bold; min-width: 34px; text-align: center; }
+  .crz-btn { padding: 2px 7px; font-size: 10.5px; letter-spacing: 0.06em; background: #0d1626; border: 1px solid #27405c; color: var(--fg); cursor: pointer; }
+  .crz-btn:hover { border-color: var(--acc); color: #fff; }
+  .crz-btn.hot { border-color: var(--hot); color: #ffd4e2; }
+  .crz-hints { padding: 3px 10px; background: rgba(6, 10, 18, 0.72); border: 1px solid #182636; color: var(--dim); font-size: 10.5px; letter-spacing: 0.03em; white-space: nowrap; }
+  .crz-hints b { color: var(--ca, var(--acc)); font-weight: normal; }
   /* embed (player card) mode */
   #embedBadge { display: none; }
   body.embed #ui, body.embed #help { display: none; }
@@ -112,9 +127,10 @@
 </head>
 <body>
 <canvas id="gpu"></canvas>
-<div id="cityVer">SHAPE//CITY v0.9.36</div>
+<div id="cityVer">SHAPE//CITY v0.9.37</div>
 <div id="padReticle"><i></i></div>
 <button id="padLockHint" class="hidden" type="button">Click anywhere to lock mouse for controller · Esc unlocks</button>
+<div id="cruiseHud" class="hidden"></div>
 <div id="cityPadHud" class="hidden"></div>
 <div id="cityRadial" class="hidden"></div>
 <div id="status"></div>
@@ -122,7 +138,7 @@
 <a id="embedBadge" href="./" target="_blank" rel="noopener"><b>SHAPE//CITY</b> <span>· drag to look · WASD to fly ·</span> open the editor ↗</a>
 
 <div id="ui">
-  <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="radialToggle" title="radial tool wheel (Tab)" style="padding:2px 6px">◎</button><button id="dayToggle" title="toggle day / night" style="padding:2px 6px">☾</button><a href="levels.html" style="color:var(--dim);text-decoration:none" title="the game: hub city and generated levels">descent ↗</a><button id="toggleUI" title="toggle UI">◐</button></div>
+  <div class="panel" id="topbar"><b>SHAPE//CITY</b><span id="fps"></span><button id="cruiseToggle" title="cruise mode: car / flying spinner (V)" style="padding:2px 6px">🚗</button><button id="radialToggle" title="radial tool wheel (Tab)" style="padding:2px 6px">◎</button><button id="dayToggle" title="toggle day / night" style="padding:2px 6px">☾</button><a href="levels.html" style="color:var(--dim);text-decoration:none" title="the game: hub city and generated levels">descent ↗</a><button id="toggleUI" title="toggle UI">◐</button></div>
 
   <div class="panel">
     <h3>Tools</h3>
@@ -148,6 +164,8 @@
     <div class="btns" id="lifeButtons"></div>
     <div id="lifeOpts"></div>
     <div class="btns">
+      <button id="cruiseCarBtn" title="Autopilot street coupe with modeled cyberpunk interior (V)">car cruise (V)</button>
+      <button id="cruiseFlyerBtn" title="Autopilot flying spinner with panoramic canopy (Shift+V)">flyer cruise</button>
       <button id="populateBtn">populate streets</button>
       <button id="clearLifeBtn">clear props &amp; crowd</button>
     </div>

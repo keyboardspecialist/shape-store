@@ -11,9 +11,11 @@ import { fractureLotPrims } from './fracture.js';
 import { LIFE_TOOLS, LIFE_TOOL_IDS, PROP_KINDS, CityLifeSim } from './props.js';
 import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
+import { createCockpitRenderer } from './cockpit.js';
+import { createCruiseController } from './cruise.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.36';
+const BUILD_VERSION = 'v0.9.37';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -435,6 +437,114 @@ const lifeEnv = {
   isBlocked: lifeBlocked,
   get camPos() { return cam.pos; },
 };
+
+// ------------------------------------------------------------------ Cyberpunk Car & Spinner Cruise Mode
+const cruise = createCruiseController();
+let cockpit = null;
+let cruisePrevNoUi = false;
+let cruisePadThrottle = 0;
+let cruisePadBrake = 0;
+let padCruiseTurnLatched = 0;
+let padCruiseTierLatched = 0;
+let lastFrameTimeSec = 0;
+let lastCruiseHudMs = 0;
+
+function updateCruiseHud(force = false) {
+  const el = $('#cruiseHud');
+  if (!el) return;
+  const active = cruise.isActive() && (!cityRadial || !cityRadial.isOpen());
+  el.classList.toggle('hidden', !active);
+  if (!active) return;
+  const now = performance.now();
+  if (!force && now - lastCruiseHudMs < 90) return;
+  lastCruiseHudMs = now;
+  const st = cruise.state;
+  const isFlyer = st.kind === 'flyer';
+  const kmh = Math.round(st.speed * 3.6);
+  const alt = Math.max(0, Math.round(st.y));
+  const sig = st.turnSignal < 0 ? '◄ TURN' : st.turnSignal > 0 ? 'TURN ►' : (st.turnQueued < 0 ? '◄ QUEUED' : st.turnQueued > 0 ? 'QUEUED ►' : 'AUTO');
+  const accent = isFlyer ? '#05d9e8' : '#ff2a6d';
+  const title = isFlyer ? 'TYRELL AV-9 // SPINNER' : 'QUADRA MK-IV // COUPE';
+  const switchLabel = isFlyer ? 'Street Car' : 'Flying Spinner';
+  let hints = '';
+  if (cityPad.isActive()) {
+    const p = cityPadLabels(cityPad.getStyle());
+    hints = `<b>RS</b> Look Around · <b>LS ◄►</b> Turn · ${isFlyer ? '<b>LS ▲▼</b> Altitude · ' : ''}<b>${p.fire}/${p.alt}</b> Speed · <b>${p.up}</b> ${switchLabel} · <b>${p.undo}</b> Center · <b>${p.down}</b> Exit · <b>${p.prev}</b> Radial`;
+  } else {
+    hints = `<b>Drag</b> Look Around · <b>A/D</b> Turn · ${isFlyer ? '<b>Q/E</b> Altitude · ' : ''}<b>W/S</b> Speed · <b>Space</b> ${switchLabel} · <b>C</b> Center · <b>Esc</b> Exit`;
+  }
+  el.style.setProperty('--ca', accent);
+  el.innerHTML = `<div class="crz-bar">`
+    + `<span class="crz-tag">${title}</span>`
+    + `<span class="crz-stat">${kmh} KM/H</span>`
+    + `<span class="crz-stat">${isFlyer ? `ALT ${alt}M` : 'STREET'}</span>`
+    + `<span class="crz-sig">${sig}</span>`
+    + `<button class="crz-btn" data-crz="switch">${switchLabel}</button>`
+    + `<button class="crz-btn" data-crz="center">Center</button>`
+    + `<button class="crz-btn hot" data-crz="exit">Exit</button>`
+    + `</div>`
+    + `<div class="crz-hints">${hints}</div>`;
+}
+
+function startCruise(kind = 'car') {
+  if (state.firing) { state.firing = false; if (scene.paint.stroke && !state.stroke) scene.paint.end(); }
+  if (state.stroke) endStroke();
+  if (state.mode === 'grab') endGrab(false);
+  if (cityRadial && cityRadial.isOpen()) cityRadial.close(false);
+  const wasActive = cruise.isActive();
+  if (!wasActive) {
+    cruisePrevNoUi = document.body.classList.contains('noui');
+    document.body.classList.add('cruising');
+    document.body.classList.add('noui');
+  }
+  cruise.start(kind, cam, state.city);
+  cruise.applyToCamera(cam);
+  // Make sure the city streets & skyways feel alive around the vehicle!
+  if (!cityLife.hasActive() && cityLife.skyTraffic === 0) {
+    endlessAutoLife = true;
+    cityLife.populateStreets(state.city, cam.pos);
+    cityLife.setSkyTraffic(32, state.city, cam.pos);
+    if (skyTrafficCtrl) skyTrafficCtrl.sync();
+  }
+  if ($('#cruiseToggle')) $('#cruiseToggle').classList.add('on');
+  updateCruiseHud(true);
+  updatePadHud();
+  flash(kind === 'flyer'
+    ? 'TYRELL AV-9 // FLYING SPINNER CRUISE — look around!'
+    : 'QUADRA MK-IV // STREET COUPE CRUISE — look around!');
+}
+
+function stopCruise() {
+  if (!cruise.isActive()) return;
+  cruise.stop();
+  cam.pos[1] = Math.max(cam.pos[1] + 8, 16);
+  document.body.classList.remove('cruising');
+  if (!cruisePrevNoUi) document.body.classList.remove('noui');
+  if ($('#cruiseToggle')) $('#cruiseToggle').classList.remove('on');
+  updateCruiseHud(true);
+  updatePadHud();
+  flash('exited cruise mode');
+}
+
+function toggleCruiseKind() {
+  if (!cruise.isActive()) { startCruise('car'); return; }
+  const next = cruise.switchKind(cam, state.city);
+  cruise.applyToCamera(cam);
+  updateCruiseHud(true);
+  flash(next === 'flyer' ? 'switched to FLYING SPINNER' : 'switched to STREET COUPE');
+}
+
+if ($('#cruiseHud')) {
+  $('#cruiseHud').addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-crz]') : null;
+    if (!btn) return;
+    e.stopPropagation();
+    const act = btn.dataset.crz;
+    if (act === 'switch') toggleCruiseKind();
+    else if (act === 'center') { cruise.centerHead(); flash('view centered'); }
+    else if (act === 'exit') stopCruise();
+  });
+}
 
 // ------------------------------------------------------------------ rules
 function applyRules(src) {
@@ -981,6 +1091,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
   drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button };
+  if (cruise.isActive()) return;
   if (isBrush() && e.button === 0) startStroke(e);
   else if (isLife() && e.button === 0) {
     const t = lifeTarget(rayFromScreen(e.clientX, e.clientY));
@@ -1030,6 +1141,10 @@ canvas.addEventListener('pointermove', (e) => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   drag.x = e.clientX; drag.y = e.clientY;
+  if (cruise.isActive()) {
+    cruise.addLook(dx * 0.0044, -dy * 0.0040);
+    return;
+  }
   if (drag.moved > 4 && !((isBrush() || isWeapon() || isLife()) && drag.button === 0)) {
     cam.yaw -= dx * 0.004;
     cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - dy * 0.004));
@@ -1038,6 +1153,7 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   const wasClick = drag && drag.moved <= 4 && drag.button === 0;
   drag = null;
+  if (cruise.isActive()) return;
   if (lifeDragLast) { lifeDragLast = null; return; }
   if (state.firing) {
     state.firing = false;
@@ -1106,17 +1222,39 @@ window.addEventListener('keydown', (e) => {
   }
   switch (e.code) {
     case 'Tab': e.preventDefault(); if (cityRadial) { if (cityRadial.isOpen()) cityRadial.close(false); else cityRadial.open(-1, false); } break;
-    case 'Digit1': setMode('select'); break;
-    case 'Digit2': setMode('place'); break;
-    case 'KeyG': if (lot) startGrab(lot); break;
-    case 'KeyR': if (lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
-    case 'KeyN': if (lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
-    case 'KeyF': if (lot) focusLot(lot); break;
-    case 'KeyH': resetCameraToCity(true); flash('centered camera on city'); break;
-    case 'BracketRight': if (lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
-    case 'BracketLeft': if (lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
-    case 'Delete': case 'Backspace': if (lot) deleteLot(lot); break;
-    case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else if (state.mode === 'grab') endGrab(false); else select(-1); break;
+    case 'KeyV':
+      if (cruise.isActive()) { if (e.shiftKey) toggleCruiseKind(); else stopCruise(); }
+      else startCruise(e.shiftKey ? 'flyer' : 'car');
+      break;
+    case 'Space':
+      if (cruise.isActive()) { e.preventDefault(); toggleCruiseKind(); }
+      break;
+    case 'KeyC':
+      if (cruise.isActive()) { cruise.centerHead(); flash('view centered'); }
+      break;
+    case 'KeyA': case 'ArrowLeft':
+      if (cruise.isActive()) { cruise.queueTurn(-1); flash('queued LEFT turn'); }
+      break;
+    case 'KeyD': case 'ArrowRight':
+      if (cruise.isActive()) { cruise.queueTurn(1); flash('queued RIGHT turn'); }
+      break;
+    case 'KeyQ':
+      if (cruise.isActive() && cruise.state.kind === 'flyer') { cruise.shiftTier(-1); flash(`altitude tier ${cruise.state.tier + 1}`); }
+      break;
+    case 'KeyE':
+      if (cruise.isActive() && cruise.state.kind === 'flyer') { cruise.shiftTier(1); flash(`altitude tier ${cruise.state.tier + 1}`); }
+      break;
+    case 'Digit1': if (!cruise.isActive()) setMode('select'); break;
+    case 'Digit2': if (!cruise.isActive()) setMode('place'); break;
+    case 'KeyG': if (!cruise.isActive() && lot) startGrab(lot); break;
+    case 'KeyR': if (!cruise.isActive() && lot) { lot.rot = ((lot.rot + (e.shiftKey ? -15 : 15) + 540) % 360) - 180; dirty = true; syncSelectionUI(); } break;
+    case 'KeyN': if (!cruise.isActive() && lot) { lot.seed = Math.floor(Math.random() * 1e9); dirty = true; syncSelectionUI(); } break;
+    case 'KeyF': if (!cruise.isActive() && lot) focusLot(lot); break;
+    case 'KeyH': if (cruise.isActive()) stopCruise(); resetCameraToCity(true); flash('centered camera on city'); break;
+    case 'BracketRight': if (!cruise.isActive() && lot) { lot.height = Math.min(300, lot.height + 6); dirty = true; syncSelectionUI(); } break;
+    case 'BracketLeft': if (!cruise.isActive() && lot) { lot.height = Math.max(4, lot.height - 6); dirty = true; syncSelectionUI(); } break;
+    case 'Delete': case 'Backspace': if (!cruise.isActive() && lot) deleteLot(lot); break;
+    case 'Escape': if (cityRadial && cityRadial.isOpen()) cityRadial.close(false); else if (cruise.isActive()) stopCruise(); else if (state.mode === 'grab') endGrab(false); else select(-1); break;
     default: break;
   }
 });
@@ -1523,6 +1661,12 @@ function buildUI() {
   const lo = $('#lifeOpts');
   skyTrafficCtrl = slider(lo, 'sky traffic', 0, 56, 2, () => cityLife.skyTraffic, (x) => cityLife.setSkyTraffic(x, state.city, cam.pos));
   selectBox(lo, 'prop type', PROP_KINDS, () => cityLife.propKind, (x) => (cityLife.propKind = x));
+  if ($('#cruiseCarBtn')) $('#cruiseCarBtn').addEventListener('click', () => startCruise('car'));
+  if ($('#cruiseFlyerBtn')) $('#cruiseFlyerBtn').addEventListener('click', () => startCruise('flyer'));
+  if ($('#cruiseToggle')) $('#cruiseToggle').addEventListener('click', () => {
+    if (cruise.isActive()) stopCruise();
+    else startCruise('car');
+  });
   $('#populateBtn').addEventListener('click', () => {
     endlessAutoLife = true;
     cityLife.populateStreets(state.city, cam.pos);
@@ -2065,6 +2209,34 @@ function buildRadialRings() {
     name: 'Living',
     color: '#39ff14',
     items: [
+      {
+        id: 'cruise-car',
+        icon: '🚗',
+        short: cruise.isActive() && cruise.state.kind === 'car' ? 'Exit Car' : 'Car Cruise',
+        badge: cruise.isActive() && cruise.state.kind === 'car' ? 'ON' : '',
+        label: cruise.isActive() && cruise.state.kind === 'car' ? 'Exit Street Car Cruise' : 'Street Car Cruise',
+        sub: 'Auto-drive cyberpunk coupe with modeled interior & free-look',
+        active: cruise.isActive() && cruise.state.kind === 'car',
+        keepOpen: false,
+        act: () => {
+          if (cruise.isActive() && cruise.state.kind === 'car') stopCruise();
+          else startCruise('car');
+        },
+      },
+      {
+        id: 'cruise-flyer',
+        icon: '🛸',
+        short: cruise.isActive() && cruise.state.kind === 'flyer' ? 'Exit Flyer' : 'Flyer Cruise',
+        badge: cruise.isActive() && cruise.state.kind === 'flyer' ? 'ON' : '',
+        label: cruise.isActive() && cruise.state.kind === 'flyer' ? 'Exit Spinner Cruise' : 'Flying Spinner Cruise',
+        sub: 'Auto-fly panoramic cyberpunk spinner through neon skyways',
+        active: cruise.isActive() && cruise.state.kind === 'flyer',
+        keepOpen: false,
+        act: () => {
+          if (cruise.isActive() && cruise.state.kind === 'flyer') stopCruise();
+          else startCruise('flyer');
+        },
+      },
       ...LIFE_TOOLS.map((t) => {
         const m = LIFE_META[t.id] || { icon: '●', short: t.label, label: t.label, sub: t.hint };
         return {
@@ -2367,9 +2539,24 @@ function buildRadialRings() {
         sub: 'Warp camera back to the city skyline overview (H)',
         keepOpen: false,
         act: () => {
+          if (cruise.isActive()) stopCruise();
           resetCameraToCity(true);
           if (state.city.endless) updateEndlessStream(performance.now() + 999);
           flash('centered camera on city');
+        },
+      },
+      {
+        id: 'world-cruise',
+        icon: cruise.isActive() ? '✕' : '🚗',
+        short: cruise.isActive() ? 'Exit Cruise' : 'Cruise Mode',
+        badge: cruise.isActive() ? (cruise.state.kind === 'flyer' ? 'AV-9' : 'CAR') : '',
+        label: cruise.isActive() ? 'Exit Cruise Mode' : 'Cyberpunk Cruise Mode',
+        sub: cruise.isActive() ? 'Leave vehicle interior & return to free-fly' : 'Hop into the autopilot cyberpunk coupe (switch to spinner inside!)',
+        active: cruise.isActive(),
+        keepOpen: false,
+        act: () => {
+          if (cruise.isActive()) stopCruise();
+          else startCruise('car');
         },
       },
       {
@@ -2440,6 +2627,7 @@ const cityRadial = createCityRadial($('#cityRadial'), buildRadialRings, {
   },
   onOpenChange: (isOpen) => {
     if (!isOpen) cityPad.swallowButtons();
+    updateCruiseHud(true);
     updatePadHud();
   },
 });
@@ -2465,7 +2653,7 @@ function updatePadHelp() {
 function updatePadHud() {
   const el = $('#cityPadHud');
   if (!el) return;
-  const show = !EMBED && cityPad.isActive() && (!cityRadial || !cityRadial.isOpen());
+  const show = !EMBED && cityPad.isActive() && !cruise.isActive() && (!cityRadial || !cityRadial.isOpen());
   el.classList.toggle('hidden', !show);
   if (!show) return;
   const p = cityPadLabels(cityPad.getStyle());
@@ -2557,6 +2745,54 @@ function updateCityGamepad(dt, now) {
     cityRadial.open(4, false); // Jump straight to City Gen ring (Endless, Size, District, Layout)!
     return;
   }
+
+  // 0.5) Cyberpunk Car & Flying Spinner Cruise Mode Controls!
+  if (cruise.isActive()) {
+    if (Math.hypot(pad.rs[0], pad.rs[1]) > 0.01) {
+      cruise.addLook(pad.rs[0] * 2.35 * dt, -pad.rs[1] * 1.85 * dt);
+    }
+    cruisePadThrottle = pad.fire ? 1 : 0;
+    cruisePadBrake = pad.alt ? 1 : 0;
+
+    // Edge-triggered turn queuing on LS ◄/► or D-Pad ◄/►
+    const lsTurn = pad.ls[0] > 0.58 ? 1 : pad.ls[0] < -0.58 ? -1 : 0;
+    if (lsTurn !== 0 && padCruiseTurnLatched === 0) {
+      cruise.queueTurn(lsTurn);
+      cityPad.rumble(0.12, 0.2, 45);
+      flash(lsTurn < 0 ? 'queued LEFT turn' : 'queued RIGHT turn');
+    }
+    padCruiseTurnLatched = lsTurn;
+    if (pad.dLeft) { cruise.queueTurn(-1); cityPad.rumble(0.12, 0.2, 45); flash('queued LEFT turn'); }
+    else if (pad.dRight) { cruise.queueTurn(1); cityPad.rumble(0.12, 0.2, 45); flash('queued RIGHT turn'); }
+
+    // Edge-triggered flyer altitude tier shift on LS ▲/▼ or D-Pad ▲/▼
+    const lsTier = pad.ls[1] < -0.58 ? 1 : pad.ls[1] > 0.58 ? -1 : 0;
+    if (cruise.state.kind === 'flyer') {
+      if (lsTier !== 0 && padCruiseTierLatched === 0) {
+        cruise.shiftTier(lsTier);
+        cityPad.rumble(0.1, 0.16, 40);
+        flash(`altitude tier ${cruise.state.tier + 1}`);
+      }
+      if (pad.dUp) { cruise.shiftTier(1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tier + 1}`); }
+      else if (pad.dDown) { cruise.shiftTier(-1); cityPad.rumble(0.1, 0.16, 40); flash(`altitude tier ${cruise.state.tier + 1}`); }
+    }
+    padCruiseTierLatched = lsTier;
+
+    if (pad.confirmJust || pad.nextTool) {
+      toggleCruiseKind();
+      cityPad.rumble(0.28, 0.35, 90);
+    } else if (pad.cancelJust) {
+      stopCruise();
+      cityPad.rumble(0.15, 0.2, 60);
+    } else if (pad.undo) {
+      cruise.centerHead();
+      flash('view centered');
+    }
+    if (pad.toggleDay && window._toggleDaytime) window._toggleDaytime();
+    return;
+  }
+  cruisePadThrottle = 0;
+  cruisePadBrake = 0;
 
   // 1) Twin-stick flight + elevation
   const lookSpeed = 2.25 * dt;
@@ -2762,10 +2998,24 @@ function frame(now) {
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 0.5) { $('#fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps · ${canvas.width}×${canvas.height}`; fpsAcc = 0; fpsN = 0; }
 
-  updateCamera(dt);
+  if (!cruise.isActive()) updateCamera(dt);
   updateCityGamepad(dt, now);
+  if (cruise.isActive()) {
+    const kbThrottle = (keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0;
+    const kbBrake = (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0;
+    cruise.update(dt, state.city, {
+      groundY: lifeEnv.groundY,
+      isBlocked: lifeEnv.isBlocked,
+      props: cityLife.props,
+    }, {
+      throttle: Math.max(kbThrottle, cruisePadThrottle),
+      brake: Math.max(kbBrake, cruisePadBrake),
+    });
+    cruise.applyToCamera(cam);
+    updateCruiseHud(false);
+  }
   updateEndlessStream(now);
-  autoOrbit(now, dt);
+  if (!cruise.isActive()) autoOrbit(now, dt);
   // holding the raise brush still keeps growing the columns
   const st = state.stroke;
   if (st && st.tool === 'raise' && state.mouse && now - st.t > 220) {
@@ -2802,14 +3052,14 @@ function frame(now) {
   }
 
   state.cursor = null;
-  if (isBrush() && state.mouse) {
+  if (!cruise.isActive() && isBrush() && state.mouse) {
     const hit = brushHit(rayFromScreen(state.mouse.x, state.mouse.y));
     if (hit) {
       const P = paintDims();
       const erase = st ? st.erase : state.mouse.shift;
       state.cursor = preview(scene.paint, state.mode, hit, state.brush, erase, P.cell, P.floor);
     }
-  } else if ((isWeapon() || isLife()) && state.mouse) {
+  } else if (!cruise.isActive() && (isWeapon() || isLife()) && state.mouse) {
     const ray = rayFromScreen(state.mouse.x, state.mouse.y);
     const t = isLife() ? lifeTarget(ray) : weaponTarget(ray);
     if (t) {
@@ -2834,7 +3084,7 @@ function frame(now) {
   }
   const cur = state.cursor;
   let pickReq = null, pickNdcX = 0, pickNdcY = 0;
-  const wantPick = (isBrush() || isWeapon() || isLife()) && state.mouse;
+  const wantPick = !cruise.isActive() && (isBrush() || isWeapon() || isLife()) && state.mouse;
   const pickInterval = state.firing ? 65 : 500;
   if (wantPick) {
     const mx = state.mouse.x, my = state.mouse.y;
@@ -2859,14 +3109,33 @@ function frame(now) {
     state.pick = null;
   }
 
-  const { fwd, right, up } = camBasis();
+  const { fwd, right: baseRight, up: baseUp } = camBasis();
+  let right = baseRight, up = baseUp;
+  if (cruise.isActive()) {
+    const roll = cruise.state.bank * 0.42 * Math.cos(cruise.state.headYaw);
+    if (Math.abs(roll) > 1e-4) {
+      const cr = Math.cos(roll), sr = Math.sin(roll);
+      right = [
+        baseRight[0] * cr + baseUp[0] * sr,
+        baseRight[1] * cr + baseUp[1] * sr,
+        baseRight[2] * cr + baseUp[2] * sr,
+      ];
+      up = [
+        baseUp[0] * cr - baseRight[0] * sr,
+        baseUp[1] * cr - baseRight[1] * sr,
+        baseUp[2] * cr - baseRight[2] * sr,
+      ];
+    }
+  }
   const shk = weapons.shakeOffset();
   const v = state.view, g = grid.grid;
   const time = (now - t0) / 1000;
+  lastFrameTimeSec = time;
+  const effFov = cruise.isActive() ? Math.max(v.fov || 60, 68) : v.fov;
   const lotSel = lotById(state.selected);
   let gh0 = 0, gh1 = 0, gh2 = 0, gh3 = 0;
   let gh20 = 1, gh21 = 0, gh22 = 0;
-  if (isBrush() || isWeapon() || isLife()) {
+  if (cruise.isActive() || isBrush() || isWeapon() || isLife()) {
     // gh20 = 1, gh21 = 0, gh22 = 0
   } else if (state.mode === 'place' && state.hover) {
     gh0 = state.hover[0]; gh1 = state.hover[1]; gh2 = state.place.w / 2; gh3 = state.place.d / 2;
@@ -2882,7 +3151,7 @@ function frame(now) {
   const glowEff = v.glow * (1 - day * 0.65);
   const expEff = v.exposure * (1 - day * 0.34);
   U[0] = cam.pos[0] + shk[0]; U[1] = cam.pos[1] + shk[1]; U[2] = cam.pos[2] + shk[2]; U[3] = time;
-  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = Math.tan((v.fov * Math.PI) / 360);
+  U[4] = fwd[0]; U[5] = fwd[1]; U[6] = fwd[2]; U[7] = Math.tan((effFov * Math.PI) / 360);
   U[8] = right[0]; U[9] = right[1]; U[10] = right[2]; U[11] = canvas.width / canvas.height;
   U[12] = up[0]; U[13] = up[1]; U[14] = up[2]; U[15] = day;
   U[16] = g.minX; U[17] = g.minZ; U[18] = g.cs; U[19] = g.maxY;
@@ -2928,6 +3197,14 @@ async function main() {
       })(),
     ]);
     renderer = r;
+    cockpit = createCockpitRenderer(renderer.device, renderer.format);
+    renderer.setPostOverlay((enc, targetView, width, height) => {
+      if (!cockpit || !cruise.isActive()) return;
+      const p = cruise.cockpitParams(state.view, lastFrameTimeSec);
+      if (!p) return;
+      p.fov = Math.max(state.view.fov || 60, 68);
+      cockpit.render(enc, targetView, width, height, p);
+    });
   } catch (e) {
     console.error(e);
     if (EMBED) {
@@ -2959,4 +3236,4 @@ function brushAt(tool, hit, opts, erase) {
   if (changed) dirty = true;
   return changed;
 }
-window.app = { version: BUILD_VERSION, get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, cityRadial, cityPadOpts, tryLockPointer, releasePointerLock, isPointerLocked, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };
+window.app = { version: BUILD_VERSION, get renderer() { return renderer; }, state, cam, scene, weapons, cityLife, cityPad, cityRadial, cityPadOpts, cruise, startCruise, stopCruise, toggleCruiseKind, tryLockPointer, releasePointerLock, isPointerLocked, fireWeaponAt, spawnLifeAt, rebuild: () => { dirty = true; }, select, focusLot, lotById, setMode, undo, redo, voxelizeLot, brushAt };

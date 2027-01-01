@@ -371,6 +371,8 @@ export async function createRenderer(canvas) {
   const shellPass = createShellPass(device);
   let lastJumpBaked = null;
   let lastFogBaked = null;
+  let postOverlayHook = null;
+  function setPostOverlay(fn) { postOverlayHook = fn || null; }
   setShellPass((enc, w, h, uBuf, sc) => {
     shellPass.setEnabled(state.useShell);
     shellPass.ensureSize(w, h);
@@ -954,6 +956,7 @@ export async function createRenderer(canvas) {
 
     finalAtt.view = context.getCurrentTexture().createView();
     pass(enc, finalDesc, pFinal, T.finalBG);
+    if (postOverlayHook) postOverlayHook(enc, finalAtt.view, canvas.width, canvas.height);
 
     const doPick = pick && !pickBusy;
     if (doPick) {
@@ -977,9 +980,9 @@ export async function createRenderer(canvas) {
   }
 
   return {
-    device, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
+    device, format, volumeAtlas, textureAtlas, info: { hasF16, hasRG11 },
     setScene, setActors, setCraters, setCoopPlayers, setSplitCameras, setRigBuffer, setFogOfWar, setVolBeams,
-    setJumpMap, setFogVolume, setShellTexture, setShellPass, getSceneBuffers: () => buffers, render,
+    setJumpMap, setFogVolume, setShellTexture, setShellPass, setPostOverlay, getSceneBuffers: () => buffers, render,
     setQuality: (q) => { state.quality = Math.max(0, Math.min(3, q | 0)); state.reset = true; },
     setRenderScale: (s) => { state.scale = Math.max(0.15, Math.min(2.0, s)); },
     setBloom: (b) => { state.bloom = b; },
