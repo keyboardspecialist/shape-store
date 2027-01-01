@@ -80,8 +80,8 @@
   #cityRadial { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; --ra: var(--acc); }
   .cr-backdrop { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(4, 8, 16, 0.45), rgba(2, 4, 10, 0.78)); backdrop-filter: blur(3px); }
   .cr-shell { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
-  .cr-tabs { display: flex; gap: 8px; pointer-events: auto; }
-  .cr-tab { --tc: var(--acc); padding: 5px 14px; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; background: rgba(8, 12, 22, 0.92); border: 1px solid #22344a; border-top: 2px solid color-mix(in srgb, var(--tc) 45%, #22344a); color: var(--dim); cursor: pointer; border-radius: 3px; }
+  .cr-tabs { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: center; }
+  .cr-tab { --tc: var(--acc); padding: 4px 11px; font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; background: rgba(8, 12, 22, 0.92); border: 1px solid #22344a; border-top: 2px solid color-mix(in srgb, var(--tc) 45%, #22344a); color: var(--dim); cursor: pointer; border-radius: 3px; }
   .cr-tab.on { border-color: var(--tc); color: #fff; background: color-mix(in srgb, var(--tc) 18%, #080c14); box-shadow: 0 0 14px color-mix(in srgb, var(--tc) 42%, transparent); }
   .cr-wheel-wrap { position: relative; width: min(480px, 84vmin); height: min(480px, 84vmin); pointer-events: auto; }
   .cr-svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 18px rgba(0, 0, 0, 0.85)); }
@@ -112,7 +112,7 @@
 </head>
 <body>
 <canvas id="gpu"></canvas>
-<div id="cityVer">SHAPE//CITY v0.9.31</div>
+<div id="cityVer">SHAPE//CITY v0.9.32</div>
 <div id="padReticle"><i></i></div>
 <button id="padLockHint" class="hidden" type="button">Click anywhere to lock mouse for controller · Esc unlocks</button>
 <div id="cityPadHud" class="hidden"></div>

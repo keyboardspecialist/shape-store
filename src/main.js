@@ -1,7 +1,7 @@
 import { compileRules, MATERIALS, PRIM } from './grammar.js';
 import { loadCustomGrammars } from './grammar_components.js';
 import { cachedFetchText } from './asset_cache.js';
-import { Scene, layoutCity, CITY_DEFAULTS } from './city.js';
+import { Scene, layoutCity, layoutBlock, CITY_DEFAULTS } from './city.js';
 import { buildGrid } from './accel.js';
 import { createRenderer, UNIFORM_VEC4S, MAX_VBEAMS, VBEAM_FLOATS } from './renderer.js';
 import { TOOLS, BRUSH_TOOLS, plan, apply, preview, planeHit } from './brush.js';
@@ -13,7 +13,7 @@ import { createCityGamepad, cityPadLabels } from './citypad.js';
 import { createCityRadial } from './city_radial.js';
 
 const $ = (s) => document.querySelector(s);
-const BUILD_VERSION = 'v0.9.31';
+const BUILD_VERSION = 'v0.9.32';
 if ($('#cityVer')) $('#cityVer').textContent = `SHAPE//CITY ${BUILD_VERSION}`;
 const canvas = $('#gpu');
 const statusEl = $('#status');
@@ -453,30 +453,112 @@ function applyRules(src) {
   }
 }
 
+// ------------------------------------------------------------------ Endless City chunk streaming
+let endlessCenter = { bx: 0, bz: 0 };
+let endlessStreamR = 5;
+let lastEndlessStream = 0;
+const endlessOverrides = new Map(); // 'bx,bz' -> lots[] (preserves edits, emplacements & battle damage!)
+
+function endlessBlockOf(x, z) {
+  const P = Math.max(8, (state.city.block || 40) + (state.city.street || 12));
+  return [Math.floor(x / P + 0.5), Math.floor(z / P + 0.5)];
+}
+function snapshotEndlessBlock(blkKey) {
+  if (!state.city.endless || !blkKey) return;
+  const arr = scene.lots.filter((l) => l._blk === blkKey);
+  endlessOverrides.set(blkKey, arr);
+}
+function snapshotDirtyEndlessBlocks() {
+  if (!state.city.endless) return;
+  const byBlk = new Map();
+  for (let i = 0; i < scene.lots.length; i++) {
+    const l = scene.lots[i];
+    if (!l._blk) {
+      const [bx, bz] = endlessBlockOf(l.x, l.z);
+      l._blk = `${bx},${bz}`;
+      l._edited = true;
+    }
+    if (l._edited || l.damagedPrims) {
+      let arr = byBlk.get(l._blk);
+      if (!arr) { arr = []; byBlk.set(l._blk, arr); }
+      arr.push(l);
+    }
+  }
+  for (const blkKey of byBlk.keys()) snapshotEndlessBlock(blkKey);
+}
+function buildEndlessWindow(cbx, cbz) {
+  const R = Math.max(4, Math.min(7, state.city.radius || 5));
+  endlessStreamR = R;
+  endlessCenter = { bx: cbx, bz: cbz };
+  const lots = [];
+  for (let bz = cbz - R; bz <= cbz + R; bz++) {
+    for (let bx = cbx - R; bx <= cbx + R; bx++) {
+      const key = `${bx},${bz}`;
+      if (endlessOverrides.has(key)) {
+        const saved = endlessOverrides.get(key);
+        for (let i = 0; i < saved.length; i++) lots.push(saved[i]);
+        continue;
+      }
+      const d = Math.hypot(bx - cbx, bz - cbz);
+      const det = d > R - 1.2 ? 0.6 : (d > R - 2.4 ? 0.8 : 1.0);
+      const bl = layoutBlock(bx, bz, state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts, det);
+      for (let i = 0; i < bl.length; i++) lots.push(bl[i]);
+    }
+  }
+  scene.lots = lots;
+  let maxId = nextId;
+  for (let i = 0; i < lots.length; i++) if (lots[i].id >= maxId) maxId = lots[i].id + 1;
+  nextId = maxId;
+}
+function updateEndlessStream(now) {
+  if (!state.city.endless || !scene.grammar) return;
+  if (now - lastEndlessStream < 260) return;
+  const [cbx, cbz] = endlessBlockOf(cam.pos[0], cam.pos[2]);
+  if (cbx === endlessCenter.bx && cbz === endlessCenter.bz) return;
+  lastEndlessStream = now;
+  snapshotDirtyEndlessBlocks();
+  buildEndlessWindow(cbx, cbz);
+  if (state.selected >= 0 && !lotById(state.selected)) select(-1);
+  dirty = true;
+  if (typeof updatePadHud === 'function') updatePadHud();
+}
+
 function regenerateCity() {
   weapons.clear();
   cityLife.clear(true);
-  scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts);
+  endlessOverrides.clear();
+  if (state.city.endless) {
+    const [cbx, cbz] = endlessBlockOf(cam.pos[0], cam.pos[2]);
+    buildEndlessWindow(cbx, cbz);
+  } else {
+    scene.lots = layoutCity(state.city, scene.grammar.types, scene.grammar.typeWeights, scene.grammar.typeDistricts);
+    nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+  }
   // converted/damaged lots from the old layout shouldn't come back on undo
   for (const e of scene.paint.undoStack.concat(scene.paint.redoStack)) { e.l = null; e.d = null; }
-  nextId = scene.lots.reduce((m, l) => Math.max(m, l.id), 0) + 1;
   if (cityLife.skyTraffic > 0) cityLife.populateSkyways(state.city, cityLife.skyTraffic);
   select(-1);
   dirty = true;
+  if (typeof updatePadHud === 'function') updatePadHud();
 }
 
 function rebuild() {
   const t0 = performance.now();
   const { prims, lights } = scene.assemble();
   const t1 = performance.now();
-  grid = buildGrid(prims, lights, state.view.cell);
+  // Auto-adapt grid cell size on giant mega-cities so buildGrid stays fast and sharp
+  const effCell = scene.lots.length > 420 ? Math.max(state.view.cell, 8)
+    : scene.lots.length > 200 ? Math.max(state.view.cell, 6)
+      : state.view.cell;
+  grid = buildGrid(prims, lights, effCell);
   const t2 = performance.now();
   renderer.setScene(grid);
   if (weapons.craters.length) weapons.craterDirty = true;
   const s = grid.stats;
+  const endTag = state.city.endless ? ` · ENDLESS [${endlessCenter.bx},${endlessCenter.bz}]` : '';
   $('#stats').textContent =
-    `lots ${scene.lots.length} · painted cells ${scene.paint.count} · prims ${s.prims} · lights ${s.lights}\n` +
-    `grid ${grid.grid.nx}×${grid.grid.nz} · refs ${s.refs} · max/cell ${s.maxPerCell}\n` +
+    `lots ${scene.lots.length}${endTag} · painted ${scene.paint.count} · prims ${s.prims} · lights ${s.lights}\n` +
+    `grid ${grid.grid.nx}×${grid.grid.nz} (${grid.grid.cs.toFixed(1)}m) · refs ${s.refs} · max/cell ${s.maxPerCell}\n` +
     `grammar ${(t1 - t0).toFixed(1)}ms · grid ${(t2 - t1).toFixed(1)}ms`;
   $('#warn').textContent = scene.warnings.slice(0, 6).join('\n');
   dirty = false;
@@ -1107,7 +1189,9 @@ function select(id) {
 }
 
 function deleteLot(lot) {
+  const blk = lot && lot._blk;
   scene.lots = scene.lots.filter((l) => l !== lot);
+  if (state.city.endless && blk) snapshotEndlessBlock(blk);
   select(-1);
   dirty = true;
 }
@@ -1285,11 +1369,17 @@ function buildUI() {
   const LIGHT = ['classic', 'shadows', 'full GI', 'analytical GI'];
   const lightCtrl = selectBox(v, 'lighting', LIGHT, () => LIGHT[renderer ? renderer.quality : 2], (x) => renderer && renderer.setQuality(LIGHT.indexOf(x)));
   slider(v, 'bloom', 0, 0.2, 0.005, () => state.view.bloom, (x) => { state.view.bloom = x; if (renderer) renderer.setBloom(x); });
-  checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
+  const reflCtrl = checkbox(v, 'reflections', () => state.view.reflections, (x) => (state.view.reflections = x));
   const rainCtrl = checkbox(v, 'rain', () => state.view.rain, (x) => (state.view.rain = x));
   selectBox(v, 'debug', ['off', 'steps', 'cell load', 'prim evals'], () => ['off', 'steps', 'cell load', 'prim evals'][state.view.debug], (x) => (state.view.debug = ['off', 'steps', 'cell load', 'prim evals'].indexOf(x)));
 
   const c = $('#cityPanel');
+  const endlessCtrl = checkbox(c, 'endless city', () => !!state.city.endless, (x) => {
+    state.city.endless = x;
+    if (x && state.city.radius < 4) { state.city.radius = 5; radiusCtrl.sync(); }
+    regenerateCity();
+    flash(x ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode');
+  });
   const layoutCtrl = selectBox(c, 'layout', ['grid', 'radial', 'organic'], () => state.city.layout || 'grid', (x) => { state.city.layout = x; regenerateCity(); });
   const ZONE_OPTS = ['mixed districts', 'heavy industrial', 'neon downtown'];
   const ZONE_IDS = ['mixed', 'industrial', 'downtown'];
@@ -1297,23 +1387,27 @@ function buildUI() {
     state.city.zone = ZONE_IDS[Math.max(0, ZONE_OPTS.indexOf(x))];
     regenerateCity();
   });
-  window._citySyncCtrls = { dayCtrl, lightCtrl, rainCtrl, layoutCtrl, zoneCtrl, LIGHT, ZONE_IDS, ZONE_OPTS };
-  slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));
-  slider(c, 'radius (blocks)', 0, 6, 1, () => state.city.radius, (x) => (state.city.radius = x));
-  slider(c, 'block size', 24, 80, 1, () => state.city.block, (x) => (state.city.block = x));
-  slider(c, 'street width', 6, 24, 1, () => state.city.street, (x) => (state.city.street = x));
-  slider(c, 'density', 0.1, 1, 0.01, () => state.city.density, (x) => (state.city.density = x));
-  slider(c, 'height scale', 0.2, 2.5, 0.05, () => state.city.heightScale, (x) => (state.city.heightScale = x));
+  const seedCtrl = slider(c, 'seed', 1, 9999, 1, () => state.city.seed, (x) => (state.city.seed = x));
+  const radiusCtrl = slider(c, 'radius (blocks)', 0, 12, 1, () => state.city.radius, (x) => (state.city.radius = x));
+  const blockCtrl = slider(c, 'block size', 24, 80, 1, () => state.city.block, (x) => (state.city.block = x));
+  const streetCtrl = slider(c, 'street width', 6, 24, 1, () => state.city.street, (x) => (state.city.street = x));
+  const densityCtrl = slider(c, 'density', 0.1, 1, 0.01, () => state.city.density, (x) => (state.city.density = x));
+  const heightCtrl = slider(c, 'height scale', 0.2, 2.5, 0.05, () => state.city.heightScale, (x) => (state.city.heightScale = x));
 
   const p = $('#placeOpts');
   typeSelects.push(selectBox(p, 'type', scene.grammar.types, () => state.place.type, (x) => (state.place.type = x)));
-  slider(p, 'width', 3, 60, 0.5, () => state.place.w, (x) => (state.place.w = x));
-  slider(p, 'depth', 3, 60, 0.5, () => state.place.d, (x) => (state.place.d = x));
-  slider(p, 'height', 4, 250, 1, () => state.place.height, (x) => (state.place.height = x));
+  const placeWCtrl = slider(p, 'width', 3, 60, 0.5, () => state.place.w, (x) => (state.place.w = x));
+  const placeDCtrl = slider(p, 'depth', 3, 60, 0.5, () => state.place.d, (x) => (state.place.d = x));
+  const placeHCtrl = slider(p, 'height', 4, 250, 1, () => state.place.height, (x) => (state.place.height = x));
+  window._citySyncCtrls = {
+    dayCtrl, lightCtrl, reflCtrl, rainCtrl, endlessCtrl, layoutCtrl, zoneCtrl,
+    seedCtrl, radiusCtrl, blockCtrl, streetCtrl, densityCtrl, heightCtrl,
+    placeWCtrl, placeDCtrl, placeHCtrl, LIGHT, ZONE_IDS, ZONE_OPTS,
+  };
 
   const s = $('#selPanel');
   const L = () => lotById(state.selected) || {};
-  const setL = (k) => (x) => { const l = lotById(state.selected); if (l) { l[k] = x; dirty = true; } };
+  const setL = (k) => (x) => { const l = lotById(state.selected); if (l) { l[k] = x; l._edited = true; dirty = true; } };
   const ts = selectBox(s, 'type', scene.grammar.types, () => L().type, setL('type'));
   typeSelects.push(ts);
   selControls = [
@@ -1387,7 +1481,9 @@ function buildUI() {
   $('#dupBtn').addEventListener('click', () => {
     const l = lotById(state.selected);
     if (!l) return;
-    const n = Object.assign({}, l, { id: nextId++, x: l.x + l.w + 4, seed: Math.floor(Math.random() * 1e9) });
+    const n = Object.assign({}, l, { id: nextId++, x: l.x + l.w + 4, seed: Math.floor(Math.random() * 1e9), _edited: true });
+    const [nbx, nbz] = endlessBlockOf(n.x, n.z);
+    n._blk = `${nbx},${nbz}`;
     scene.lots.push(n); select(n.id); dirty = true;
   });
   $('#applyRules').addEventListener('click', () => applyRules($('#rules').value));
@@ -1654,6 +1750,20 @@ function buildRadialRings() {
         act: () => { setMode(w.id); flash(`weapon: ${w.name}`); },
       })),
       {
+        id: 'blast-power',
+        icon: '⚡',
+        short: 'Power',
+        badge: `${weapons.power.toFixed(1)}×`,
+        label: `Blast Power: ${weapons.power.toFixed(1)}×`,
+        sub: 'LT / RT to adjust explosion & beam scale',
+        keepOpen: true,
+        step: (dir) => {
+          weapons.power = Math.max(0.5, Math.min(2.0, +(weapons.power + dir * 0.2).toFixed(1)));
+          flash(`blast power: ${weapons.power.toFixed(1)}×`);
+          updatePadHud();
+        },
+      },
+      {
         id: 'clear-wreck',
         icon: '✕',
         short: 'Clear',
@@ -1665,12 +1775,14 @@ function buildRadialRings() {
     ],
   };
 
-  const buildIds = ['select', 'place', 'raise', 'mass', 'add', 'erase', 'bridge', 'roof', 'sign', 'hue'];
+  const buildIds = ['select', 'place', 'raise', 'mass', 'add', 'erase', 'bridge', 'roof', 'sign', 'style'];
   const buildRing = {
     name: 'Build',
     color: '#05d9e8',
     items: buildIds.map((id) => {
-      const m = BUILD_META[id] || { icon: '◆', short: id, label: id, sub: '' };
+      const m = BUILD_META[id] || (id === 'style'
+        ? { icon: '▤', short: 'Style', label: 'Repaint Style', sub: 'RT repaint architectural style of cells' }
+        : { icon: '◆', short: id, label: id, sub: '' });
       return {
         id,
         icon: m.icon,
@@ -1681,6 +1793,191 @@ function buildRadialRings() {
         act: () => { setMode(id); flash(modeDisplayName(id)); },
       };
     }),
+  };
+
+  // Dedicated STYLE & LOT ring for full building size, style, hue, detail & lot actions on controller!
+  const G = scene.grammar || {};
+  const styles = (G.styles && G.styles.length) ? G.styles : ['concrete', 'glass', 'industrial'];
+  const types = (G.types && G.types.length) ? G.types : ['Tower'];
+  const selLot = lotById(state.selected);
+  const curType = selLot ? selLot.type : state.place.type;
+  const curW = selLot ? selLot.w : state.place.w;
+  const curD = selLot ? selLot.d : state.place.d;
+  const curH = selLot ? selLot.height : (state.mode === 'mass' ? state.brush.floors : state.place.height);
+  const curHueName = HUE_NAMES[state.brush.hue % HUE_NAMES.length];
+
+  const styleRing = {
+    name: 'Style',
+    color: '#c070ff',
+    items: [
+      {
+        id: 'brush-size',
+        icon: '◯',
+        short: 'Size',
+        badge: `${state.brush.radius}`,
+        label: `Brush Size: ${state.brush.radius}`,
+        sub: 'LT / RT to resize brush radius (0–8 cells)',
+        keepOpen: true,
+        step: (dir) => {
+          state.brush.radius = Math.max(0, Math.min(8, state.brush.radius + dir));
+          syncBrushUI(); updatePadHud();
+          flash(`brush size: ${state.brush.radius}`);
+        },
+      },
+      {
+        id: 'brush-round',
+        icon: state.brush.round ? '●' : '■',
+        short: state.brush.round ? 'Round' : 'Square',
+        badge: state.brush.round ? 'ON' : 'BOX',
+        label: `Brush Shape: ${state.brush.round ? 'Round' : 'Square'}`,
+        sub: 'Toggle round circular vs square box brush',
+        active: !!state.brush.round,
+        keepOpen: true,
+        act: () => {
+          state.brush.round = !state.brush.round;
+          syncBrushUI(); updatePadHud();
+          flash(state.brush.round ? 'brush: round' : 'brush: square');
+        },
+      },
+      {
+        id: 'paint-style',
+        icon: '▤',
+        short: 'Style',
+        badge: state.brush.style,
+        label: `Style: ${state.brush.style}`,
+        sub: 'LT / RT cycle architecture style for painted structures',
+        keepOpen: true,
+        step: (dir) => {
+          const i = (styles.indexOf(state.brush.style) + dir + styles.length) % styles.length;
+          state.brush.style = styles[i];
+          syncBrushUI(); updatePadHud();
+          flash(`paint style: ${state.brush.style}`);
+        },
+      },
+      {
+        id: 'paint-hue',
+        icon: '◐',
+        short: 'Hue',
+        badge: curHueName,
+        label: `Neon Hue: ${curHueName}`,
+        sub: selLot ? 'LT / RT change neon hue on brush & selected lot' : 'LT / RT change neon palette hue (0–7)',
+        keepOpen: true,
+        step: (dir) => {
+          state.brush.hue = (state.brush.hue + dir + 8) % 8;
+          if (selLot) { selLot.hue = state.brush.hue; selLot._edited = true; dirty = true; syncSelectionUI(); }
+          syncBrushUI(); updatePadHud();
+          flash(`neon hue: ${HUE_NAMES[state.brush.hue % HUE_NAMES.length]}`);
+        },
+      },
+      {
+        id: 'paint-detail',
+        icon: '❖',
+        short: 'Detail',
+        badge: `${state.brush.detail.toFixed(1)}`,
+        label: `Detail: ${state.brush.detail.toFixed(1)}`,
+        sub: 'LT / RT adjust detail (0 plain · 1 normal · 2 busy)',
+        keepOpen: true,
+        step: (dir) => {
+          state.brush.detail = Math.max(0, Math.min(2, +(state.brush.detail + dir * 0.5).toFixed(1)));
+          if (selLot) { selLot.detail = state.brush.detail; selLot._edited = true; dirty = true; syncSelectionUI(); }
+          syncBrushUI(); updatePadHud();
+          flash(`detail: ${state.brush.detail.toFixed(1)}`);
+        },
+      },
+      {
+        id: 'lot-type',
+        icon: '▣',
+        short: 'Bldg Type',
+        badge: curType.slice(0, 10),
+        label: `Type: ${curType}`,
+        sub: selLot ? 'LT / RT change selected building grammar' : 'LT / RT choose building type to emplace',
+        keepOpen: true,
+        step: (dir) => {
+          const i = (types.indexOf(curType) + dir + types.length) % types.length;
+          if (selLot) {
+            selLot.type = types[i]; selLot._edited = true; dirty = true; syncSelectionUI();
+          } else {
+            state.place.type = types[i];
+            for (const s of typeSelects) s.sync();
+          }
+          updatePadHud();
+          flash(`building type: ${types[i]}`);
+        },
+      },
+      {
+        id: 'lot-footprint',
+        icon: '⬚',
+        short: 'Footprint',
+        badge: `${Math.round(curW)}×${Math.round(curD)}m`,
+        label: `Footprint: ${Math.round(curW)}×${Math.round(curD)} m`,
+        sub: selLot ? 'LT / RT resize selected lot width & depth' : 'LT / RT resize emplace building width & depth',
+        keepOpen: true,
+        step: (dir) => {
+          if (selLot) {
+            selLot.w = Math.max(4, Math.min(80, selLot.w + dir * 3));
+            selLot.d = Math.max(4, Math.min(80, selLot.d + dir * 3));
+            selLot._edited = true; dirty = true; syncSelectionUI();
+            flash(`lot footprint: ${Math.round(selLot.w)}×${Math.round(selLot.d)}m`);
+          } else {
+            state.place.w = Math.max(4, Math.min(60, state.place.w + dir * 3));
+            state.place.d = Math.max(4, Math.min(60, state.place.d + dir * 3));
+            if (ctrls.placeWCtrl) ctrls.placeWCtrl.sync();
+            if (ctrls.placeDCtrl) ctrls.placeDCtrl.sync();
+            flash(`emplace footprint: ${Math.round(state.place.w)}×${Math.round(state.place.d)}m`);
+          }
+          updatePadHud();
+        },
+      },
+      {
+        id: 'lot-height',
+        icon: '⇕',
+        short: state.mode === 'mass' && !selLot ? 'Floors' : 'Height',
+        badge: state.mode === 'mass' && !selLot ? `${curH} fl` : `${Math.round(curH)}m`,
+        label: state.mode === 'mass' && !selLot ? `Mass Floors: ${curH}` : `Height: ${Math.round(curH)} m`,
+        sub: 'LT / RT adjust height (selected lot / emplace / mass)',
+        keepOpen: true,
+        step: (dir) => {
+          if (selLot) {
+            selLot.height = Math.max(4, Math.min(300, selLot.height + dir * 10));
+            selLot._edited = true; dirty = true; syncSelectionUI();
+            flash(`lot height: ${selLot.height}m`);
+          } else if (state.mode === 'mass') {
+            state.brush.floors = Math.max(1, Math.min(80, state.brush.floors + dir * 3));
+            syncBrushUI();
+            flash(`mass floors: ${state.brush.floors}`);
+          } else {
+            state.place.height = Math.max(4, Math.min(250, state.place.height + dir * 12));
+            if (ctrls.placeHCtrl) ctrls.placeHCtrl.sync();
+            flash(`emplace height: ${state.place.height}m`);
+          }
+          updatePadHud();
+        },
+      },
+      {
+        id: 'lot-dup-vox',
+        icon: selLot ? '⧉' : '◈',
+        short: selLot ? 'Voxelize' : 'Hue Paint',
+        label: selLot ? 'Voxelize → Paint' : 'Neon Hue Brush',
+        sub: selLot ? 'Convert selected lot to editable painted voxels' : 'Equip Neon Hue repaint brush',
+        keepOpen: false,
+        act: () => {
+          if (selLot) voxelizeLot(selLot);
+          else { setMode('hue'); flash('brush: hue'); }
+        },
+      },
+      {
+        id: 'lot-del-dup',
+        icon: selLot ? '✕' : '❖',
+        short: selLot ? 'Delete Lot' : 'Detail Brush',
+        label: selLot ? 'Delete Selected Lot' : 'Detail Brush',
+        sub: selLot ? 'Delete the currently selected building' : 'Equip Detail repaint brush',
+        keepOpen: false,
+        act: () => {
+          if (selLot) { deleteLot(selLot); flash('deleted building'); }
+          else { setMode('detail'); flash('brush: detail'); }
+        },
+      },
+    ],
   };
 
   const livingRing = {
@@ -1699,6 +1996,36 @@ function buildRadialRings() {
           act: () => { setMode(t.id); flash(`living city: ${t.label}`); },
         };
       }),
+      {
+        id: 'prop-kind',
+        icon: '⬡',
+        short: 'Prop Type',
+        badge: cityLife.propKind,
+        label: `Prop: ${cityLife.propKind}`,
+        sub: 'LT / RT choose street prop type to place',
+        keepOpen: true,
+        step: (dir) => {
+          const i = (PROP_KINDS.indexOf(cityLife.propKind) + dir + PROP_KINDS.length) % PROP_KINDS.length;
+          cityLife.propKind = PROP_KINDS[i];
+          flash(`prop: ${cityLife.propKind}`);
+          updatePadHud();
+        },
+      },
+      {
+        id: 'sky-traffic',
+        icon: '✈',
+        short: 'Traffic',
+        badge: `${cityLife.skyTraffic}`,
+        label: `Sky Traffic: ${cityLife.skyTraffic}`,
+        sub: 'LT / RT adjust flying spinner count (0–56)',
+        keepOpen: true,
+        step: (dir) => {
+          cityLife.setSkyTraffic(Math.max(0, Math.min(56, cityLife.skyTraffic + dir * 6)), state.city);
+          if (skyTrafficCtrl) skyTrafficCtrl.sync();
+          flash(`sky traffic: ${cityLife.skyTraffic}`);
+          updatePadHud();
+        },
+      },
       {
         id: 'populate',
         icon: '✦',
@@ -1727,6 +2054,161 @@ function buildRadialRings() {
           cityLife.clear(false);
           if (skyTrafficCtrl) skyTrafficCtrl.sync();
           flash('cleared props, traffic & crowd');
+        },
+      },
+    ],
+  };
+
+  // Dedicated CITY GEN ring: Endless Mode, Expanded Radius (1-12!), District, Layout, Height Scale, Density, Block/Street Size, Regen!
+  const curRadius = state.city.radius || 4;
+  const sideBlocks = state.city.endless ? (Math.max(4, Math.min(7, curRadius)) * 2 + 1) : (curRadius * 2 + 1);
+  const cityRing = {
+    name: 'City',
+    color: '#ff9e00',
+    items: [
+      {
+        id: 'endless',
+        icon: '∞',
+        short: 'Endless',
+        badge: state.city.endless ? 'ON' : 'OFF',
+        label: `Endless City (${state.city.endless ? 'ON' : 'OFF'})`,
+        sub: 'Stream infinite deterministic city blocks as you fly',
+        active: !!state.city.endless,
+        keepOpen: true,
+        act: () => {
+          state.city.endless = !state.city.endless;
+          if (state.city.endless && state.city.radius < 4) state.city.radius = 5;
+          if (ctrls.endlessCtrl) ctrls.endlessCtrl.sync();
+          if (ctrls.radiusCtrl) ctrls.radiusCtrl.sync();
+          regenerateCity();
+          flash(state.city.endless ? 'ENDLESS CITY MODE — fly forever!' : 'finite city mode');
+        },
+      },
+      {
+        id: 'city-size',
+        icon: '⊞',
+        short: state.city.endless ? 'Horizon' : 'City Size',
+        badge: `${sideBlocks}×${sideBlocks}`,
+        label: state.city.endless ? `Stream Window: ${sideBlocks}×${sideBlocks} blks` : `City Size: ${sideBlocks}×${sideBlocks} blocks`,
+        sub: state.city.endless ? 'LT / RT adjust active streaming horizon (9×9 to 15×15)' : 'LT / RT expand static city up to 25×25 blocks (>1.3 km!)',
+        keepOpen: true,
+        step: (dir) => {
+          const mn = state.city.endless ? 4 : 1;
+          const mx = state.city.endless ? 7 : 12;
+          state.city.radius = Math.max(mn, Math.min(mx, (state.city.radius || 4) + dir));
+          if (ctrls.radiusCtrl) ctrls.radiusCtrl.sync();
+          regenerateCity();
+          const sb = state.city.radius * 2 + 1;
+          flash(state.city.endless ? `stream horizon: ${sb}×${sb} blocks` : `city size: ${sb}×${sb} blocks`);
+        },
+      },
+      {
+        id: 'zone',
+        icon: '▣',
+        short: 'District',
+        badge: ZONE_SHORT[curZone] || curZone,
+        label: `District: ${ZONE_SHORT[curZone] || curZone}`,
+        sub: 'LT / RT cycle Mixed / Heavy Industrial / Downtown',
+        keepOpen: true,
+        step: (dir) => {
+          const next = ZONE_IDS[(ZONE_IDS.indexOf(curZone) + dir + ZONE_IDS.length) % ZONE_IDS.length];
+          state.city.zone = next;
+          if (ctrls.zoneCtrl) ctrls.zoneCtrl.sync();
+          regenerateCity();
+          flash(`district: ${ZONE_SHORT[next] || next}`);
+          updatePadHud();
+        },
+      },
+      {
+        id: 'layout',
+        icon: '◎',
+        short: 'Layout',
+        badge: curLayout,
+        label: `Layout: ${curLayout}`,
+        sub: 'LT / RT cycle Grid / Radial / Organic street plan',
+        keepOpen: true,
+        step: (dir) => {
+          const next = LAYOUTS[(LAYOUTS.indexOf(curLayout) + dir + LAYOUTS.length) % LAYOUTS.length];
+          state.city.layout = next;
+          if (ctrls.layoutCtrl) ctrls.layoutCtrl.sync();
+          regenerateCity();
+          flash(`layout: ${next}`);
+          updatePadHud();
+        },
+      },
+      {
+        id: 'height-scale',
+        icon: '⇕',
+        short: 'Skyline',
+        badge: `${(state.city.heightScale || 1).toFixed(2)}×`,
+        label: `Skyline Height: ${(state.city.heightScale || 1).toFixed(2)}×`,
+        sub: 'LT / RT scale city building heights (0.4×–2.4×)',
+        keepOpen: true,
+        step: (dir) => {
+          state.city.heightScale = Math.max(0.4, Math.min(2.4, +((state.city.heightScale || 1) + dir * 0.2).toFixed(2)));
+          if (ctrls.heightCtrl) ctrls.heightCtrl.sync();
+          regenerateCity();
+          flash(`skyline height: ${state.city.heightScale.toFixed(2)}×`);
+        },
+      },
+      {
+        id: 'density',
+        icon: '▦',
+        short: 'Density',
+        badge: `${Math.round((state.city.density || 0.9) * 100)}%`,
+        label: `City Density: ${Math.round((state.city.density || 0.9) * 100)}%`,
+        sub: 'LT / RT adjust building density (20%–100%)',
+        keepOpen: true,
+        step: (dir) => {
+          state.city.density = Math.max(0.2, Math.min(1.0, +((state.city.density || 0.9) + dir * 0.1).toFixed(2)));
+          if (ctrls.densityCtrl) ctrls.densityCtrl.sync();
+          regenerateCity();
+          flash(`city density: ${Math.round(state.city.density * 100)}%`);
+        },
+      },
+      {
+        id: 'block-size',
+        icon: '⬚',
+        short: 'Blocks',
+        badge: `${state.city.block}m`,
+        label: `Block Size: ${state.city.block} m`,
+        sub: 'LT / RT adjust city block width (24–76 m)',
+        keepOpen: true,
+        step: (dir) => {
+          state.city.block = Math.max(24, Math.min(76, (state.city.block || 40) + dir * 6));
+          if (ctrls.blockCtrl) ctrls.blockCtrl.sync();
+          regenerateCity();
+          flash(`block size: ${state.city.block}m`);
+        },
+      },
+      {
+        id: 'street-width',
+        icon: '═',
+        short: 'Streets',
+        badge: `${state.city.street}m`,
+        label: `Street Width: ${state.city.street} m`,
+        sub: 'LT / RT adjust avenue width (6–24 m)',
+        keepOpen: true,
+        step: (dir) => {
+          state.city.street = Math.max(6, Math.min(24, (state.city.street || 12) + dir * 2));
+          if (ctrls.streetCtrl) ctrls.streetCtrl.sync();
+          regenerateCity();
+          flash(`street width: ${state.city.street}m`);
+        },
+      },
+      {
+        id: 'regen',
+        icon: '↻',
+        short: 'New Seed',
+        badge: `#${state.city.seed}`,
+        label: `Regenerate (#${state.city.seed})`,
+        sub: 'Roll a new random seed and rebuild the city',
+        keepOpen: true,
+        act: () => {
+          state.city.seed = 1 + Math.floor(Math.random() * 9998);
+          if (ctrls.seedCtrl) ctrls.seedCtrl.sync();
+          regenerateCity();
+          flash(`new city · seed #${state.city.seed}`);
         },
       },
     ],
@@ -1764,65 +2246,45 @@ function buildRadialRings() {
         },
       },
       {
-        id: 'zone',
-        icon: '▣',
-        short: 'District',
-        badge: ZONE_SHORT[curZone] || curZone,
-        label: `District: ${ZONE_SHORT[curZone] || curZone}`,
-        sub: 'Cycle Mixed / Heavy Industrial / Downtown',
-        keepOpen: true,
-        act: () => {
-          const next = ZONE_IDS[(ZONE_IDS.indexOf(curZone) + 1) % ZONE_IDS.length];
-          state.city.zone = next;
-          if (ctrls.zoneCtrl) ctrls.zoneCtrl.sync();
-          regenerateCity();
-          flash(`district: ${ZONE_SHORT[next] || next}`);
-          updatePadHud();
-        },
-      },
-      {
-        id: 'layout',
-        icon: '◎',
-        short: 'Layout',
-        badge: curLayout,
-        label: `Layout: ${curLayout}`,
-        sub: 'Cycle Grid / Radial / Organic street plan',
-        keepOpen: true,
-        act: () => {
-          const next = LAYOUTS[(LAYOUTS.indexOf(curLayout) + 1) % LAYOUTS.length];
-          state.city.layout = next;
-          if (ctrls.layoutCtrl) ctrls.layoutCtrl.sync();
-          regenerateCity();
-          flash(`layout: ${next}`);
-          updatePadHud();
-        },
-      },
-      {
-        id: 'regen',
-        icon: '↻',
-        short: 'New City',
-        label: 'Regenerate City',
-        sub: 'Generate a fresh city with a new seed',
-        keepOpen: false,
-        act: () => {
-          state.city.seed = 1 + Math.floor(Math.random() * 9998);
-          regenerateCity();
-          flash(`new city · seed #${state.city.seed}`);
-        },
-      },
-      {
         id: 'lighting',
         icon: '✦',
         short: 'Lighting',
         badge: LIGHT[curLightIdx] || 'GI',
         label: `Lighting: ${LIGHT[curLightIdx] || 'GI'}`,
-        sub: 'Cycle Classic / Shadows / Full GI / Analytical GI',
+        sub: 'LT / RT cycle Classic / Shadows / Full GI / Analytical GI',
         keepOpen: true,
-        act: () => {
-          const next = (curLightIdx + 1) % LIGHT.length;
+        step: (dir) => {
+          const next = (curLightIdx + dir + LIGHT.length) % LIGHT.length;
           if (renderer) renderer.setQuality(next);
           if (ctrls.lightCtrl) ctrls.lightCtrl.sync();
           flash(`lighting: ${LIGHT[next]}`);
+        },
+      },
+      {
+        id: 'reflections',
+        icon: '◈',
+        short: 'Reflect',
+        badge: state.view.reflections ? 'ON' : 'OFF',
+        label: `Reflections (${state.view.reflections ? 'On' : 'Off'})`,
+        sub: 'Toggle wet-street & glass reflections',
+        active: !!state.view.reflections,
+        keepOpen: true,
+        act: () => {
+          state.view.reflections = !state.view.reflections;
+          if (ctrls.reflCtrl) ctrls.reflCtrl.sync();
+          flash(state.view.reflections ? 'reflections: on' : 'reflections: off');
+        },
+      },
+      {
+        id: 'save-city',
+        icon: '▤',
+        short: 'Save',
+        label: 'Save City',
+        sub: 'Save current lots, paint & camera to browser storage',
+        keepOpen: true,
+        act: () => {
+          localStorage.setItem('shapecity', JSON.stringify({ lots: scene.lots.map(stripLot), paint: scene.paint.serialize(), rules: rulesSrc, city: state.city, cam }));
+          flash('city saved');
         },
       },
       {
@@ -1831,7 +2293,7 @@ function buildRadialRings() {
         short: 'Lock Mouse',
         badge: cityPadOpts.ignoreMouse ? 'ON' : 'OFF',
         label: `Ignore Mouse (${cityPadOpts.ignoreMouse ? 'On' : 'Off'})`,
-        sub: 'SteamOS: block OS mouse & lock cursor',
+        sub: 'SteamOS: block OS mouse & keep cursor locked',
         active: !!cityPadOpts.ignoreMouse,
         keepOpen: true,
         act: () => {
@@ -1870,7 +2332,7 @@ function buildRadialRings() {
     ],
   };
 
-  return [weaponsRing, buildRing, livingRing, worldRing];
+  return [weaponsRing, buildRing, styleRing, livingRing, cityRing, worldRing];
 }
 
 const cityRadial = createCityRadial($('#cityRadial'), buildRadialRings, {
@@ -1935,9 +2397,10 @@ function updatePadHud() {
     name = lot ? `${lot.type} #${lot.id}` : 'Aim at building';
     meta = lot ? `H ${lot.height}m (▲▼) · Rot ${lot.rot}° (◄►) · ${p.undo} reseed` : `${p.fire} select · ${p.alt} grab`;
   }
+  const sectorBadge = state.city.endless ? ` · ∞ [${endlessCenter.bx},${endlessCenter.bz}]` : '';
   el.style.setProperty('--ha', accent);
-  el.innerHTML = `<div class="cph-main"><span class="cph-cat">${cat}</span><span class="cph-tool">${name}</span><span class="cph-meta">${meta}</span></div>`
-    + `<div class="cph-hints"><b>Hold ${p.prev} / ${p.radial}</b> Radial · <b>${p.next}</b> Next · <b>${p.world}</b> World · <b>${p.fire}</b> Use · <b>${p.alt}</b> Erase/Grab · <b>${p.undo}</b> Undo · <b>${p.boost}</b> Boost</div>`;
+  el.innerHTML = `<div class="cph-main"><span class="cph-cat">${cat}</span><span class="cph-tool">${name}</span><span class="cph-meta">${meta}${sectorBadge}</span></div>`
+    + `<div class="cph-hints"><b>Hold ${p.prev} / ${p.radial}</b> Radial · <b>${p.next}</b> Next · <b>${p.world}</b> City/World · <b>${p.fire}</b> Use · <b>${p.alt}</b> Erase/Grab · <b>${p.undo}</b> Undo · <b>${p.boost}</b> Boost</div>`;
 }
 
 function modeDisplayName(id) {
@@ -1967,6 +2430,13 @@ function updateCityGamepad(dt, now) {
     if (pad.nextTool || pad.dRight) { cityRadial.cycleRing(1); cityPad.rumble(0.1, 0.16, 35); }
     else if (pad.dLeft || (!cityRadial.isHoldMode() && pad.lbJust)) { cityRadial.cycleRing(-1); cityPad.rumble(0.1, 0.16, 35); }
 
+    // Live parameter tuning right on any tunable wedge via LT/RT or D-Pad ▲/▼!
+    if (pad.fireJust || pad.dUp) {
+      if (cityRadial.stepCurrent(1)) cityPad.rumble(0.12, 0.2, 35);
+    } else if (pad.altJust || pad.dDown) {
+      if (cityRadial.stepCurrent(-1)) cityPad.rumble(0.12, 0.2, 35);
+    }
+
     if (cityRadial.isHoldMode() && pad.lbRel) {
       cityRadial.close(true); // release LB confirms highlighted slice!
     } else if (pad.confirmJust) {
@@ -1977,7 +2447,7 @@ function updateCityGamepad(dt, now) {
     return;
   }
 
-  // Open Radial Wheel immediately on LB hold, Y toggle, or Menu (World ring)
+  // Open Radial Wheel immediately on LB hold, Y toggle, or Menu (City ring)
   if (pad.lbJust) {
     cityRadial.open(-1, true);
     return;
@@ -1987,7 +2457,7 @@ function updateCityGamepad(dt, now) {
     return;
   }
   if (pad.worldMenu) {
-    cityRadial.open(3, false); // Jump straight to World & City ring!
+    cityRadial.open(4, false); // Jump straight to City Gen ring (Endless, Size, District, Layout)!
     return;
   }
 
@@ -2197,6 +2667,7 @@ function frame(now) {
 
   updateCamera(dt);
   updateCityGamepad(dt, now);
+  updateEndlessStream(now);
   autoOrbit(now, dt);
   // holding the raise brush still keeps growing the columns
   const st = state.stroke;

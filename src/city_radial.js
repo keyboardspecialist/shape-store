@@ -203,15 +203,18 @@ export function createCityRadial(root, getRings, callbacks = {}) {
     iconEl.textContent = cur ? (cur.icon || '◆') : '';
     iconEl.style.color = accent;
     titleEl.textContent = cur ? cur.label : '';
+    const isTunable = !!(cur && typeof cur.step === 'function');
     subEl.textContent = cur ? (cur.sub || cur.badge || '') : '';
+    root.classList.toggle('tunable', isTunable);
 
     // 4) Bottom legend
-    const L = (callbacks.getLabels && callbacks.getLabels()) || { prev: 'LB', next: 'RB', up: 'A', down: 'B' };
-    const confirmLbl = L.name === 'Nintendo Pro' ? 'A' : 'A';
-    const cancelLbl = L.name === 'Nintendo Pro' ? 'B' : 'B';
+    const L = (callbacks.getLabels && callbacks.getLabels()) || { prev: 'LB', next: 'RB', alt: 'LT', fire: 'RT', confirm: 'A', cancel: 'B' };
+    const confirmLbl = L.confirm || 'A';
+    const cancelLbl = L.cancel || 'B';
+    const tuneHint = isTunable ? ` · <b>${L.alt || 'LT'}/${L.fire || 'RT'}</b> adjust` : '';
     legendEl.innerHTML = holdMode
-      ? `<b>Stick</b> aim · <b>${L.next} / D-Pad</b> category · release <b>${L.prev}</b> or press <b>${confirmLbl}</b> select · <b>${cancelLbl}</b> cancel`
-      : `<b>Stick</b> aim · <b>${L.prev}/${L.next}</b> category · <b>${confirmLbl}</b> select / toggle · <b>${cancelLbl}</b> close`;
+      ? `<b>Stick</b> aim · <b>${L.next} / D-Pad</b> tab${tuneHint} · release <b>${L.prev}</b> or <b>${confirmLbl}</b> pick · <b>${cancelLbl}</b> cancel`
+      : `<b>Stick</b> aim · <b>${L.prev}/${L.next}</b> tab${tuneHint} · <b>${confirmLbl}</b> select · <b>${cancelLbl}</b> close`;
   }
 
   function defaultHoverForRing(ring) {
@@ -250,15 +253,31 @@ export function createCityRadial(root, getRings, callbacks = {}) {
     if (callbacks.onOpenChange) callbacks.onOpenChange(false);
   }
 
+  function stepCurrent(dir = 1) {
+    if (!open) return false;
+    refreshRings();
+    const ring = rings[ringIdx];
+    const it = ring && ring.items && ring.items[hoverIdx];
+    if (!it) return false;
+    if (typeof it.step === 'function') {
+      it.step(dir >= 0 ? 1 : -1);
+      if (callbacks.onSelect) callbacks.onSelect(it, ring);
+      render();
+      return true;
+    }
+    return false;
+  }
+
   function confirm(forceClose = false) {
     if (!open) return;
     refreshRings();
     const ring = rings[ringIdx];
     const it = ring && ring.items && ring.items[hoverIdx];
     if (it && typeof it.act === 'function') it.act();
+    else if (it && typeof it.step === 'function') it.step(1);
     if (callbacks.onSelect) callbacks.onSelect(it, ring);
-    // Keep wheel open for toggle/cycle actions in latched mode so users can flip Rain + District + Day in one visit!
-    if (it && it.keepOpen && !holdMode && !forceClose) {
+    // Keep wheel open for toggle/cycle/step actions in latched mode so users can tune freely!
+    if (it && (it.keepOpen || typeof it.step === 'function') && !holdMode && !forceClose) {
       render();
       return;
     }
@@ -306,6 +325,7 @@ export function createCityRadial(root, getRings, callbacks = {}) {
     open: openWheel,
     close,
     confirm,
+    stepCurrent,
     cycleRing,
     updateStick,
     render,

@@ -11,13 +11,44 @@ export const CITY_DEFAULTS = {
   seed: 1337,
   layout: 'grid', // 'grid' | 'radial' | 'organic'
   zone: 'mixed',  // 'mixed' | 'industrial' | 'downtown'
-  radius: 3, // blocks / rings from center
+  endless: false, // infinite chunk-streamed rolling city on the flat XZ plane
+  radius: 4, // blocks / rings from center (1..12 static, 4..7 streaming window)
   block: 40, // block size
   street: 12, // street width
   sidewalk: 3,
   density: 0.92, // chance a lot gets built
   heightScale: 1,
 };
+
+function blockHash(seed, bx, bz) {
+  let h = (seed ^ 0x9e3779b9) >>> 0;
+  h = hashMix(h, (bx + 0x10000) >>> 0);
+  h = hashMix(h, (bz + 0x10000) >>> 0);
+  return h >>> 0;
+}
+
+// Smooth 2D value noise on block coordinates (0..1) for organic multi-district endless cities
+function blockNoise2D(seed, x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sz = fz * fz * (3 - 2 * fz);
+  const v00 = blockHash(seed, ix, iz) / 4294967296;
+  const v10 = blockHash(seed, ix + 1, iz) / 4294967296;
+  const v01 = blockHash(seed, ix, iz + 1) / 4294967296;
+  const v11 = blockHash(seed, ix + 1, iz + 1) / 4294967296;
+  const a = v00 + (v10 - v00) * sx;
+  const b = v01 + (v11 - v01) * sx;
+  return a + (b - a) * sz;
+}
+
+// Deterministic stable positive integer ID for streamed lots in block (bx, bz)
+export function blockLotId(bx, bz, localIdx) {
+  // Grid packing into safe 32-bit positive range (supports ±2000 blocks = ±100+ km)
+  const ux = (bx + 2048) & 0xFFF;
+  const uz = (bz + 2048) & 0xFFF;
+  return 100000 + ((ux * 4096 + uz) * 16 + (localIdx & 15));
+}
 
 const INDUSTRIAL_SET = new Set([
   'RefineryCracker', 'ChemTankFarm', 'PowerSubstation',
@@ -128,6 +159,20 @@ export function layoutCity(opts, types, typeWeights, typeDistricts) {
     return pickFrom(table);
   };
 
+  const isBigCity = o.radius >= 6;
+  const detailForDist = (dist) => {
+    if (!isBigCity) return 1;
+    const bDist = dist / P;
+    if (bDist > 6.5) return 0.5;
+    if (bDist > 4.0) return 0.75;
+    return 1;
+  };
+  const hMaxAt = (dist) => {
+    // Scale downtown skyline falloff gracefully with city radius so giant cities have wide skylines!
+    const falloff = P * Math.max(2.2, o.radius * 0.62);
+    return (28 + 155 * Math.exp(-Math.pow(dist / falloff, 2))) * o.heightScale;
+  };
+
   const lotHeightAndHue = (type, dist) => {
     if (INDUSTRIAL_SET.has(type)) {
       const s = o.heightScale;
@@ -138,7 +183,7 @@ export function layoutCity(opts, types, typeWeights, typeDistricts) {
       if (type === 'PowerSubstation') return { height: Math.round((22 + R() * 8) * s), hue: 1, lit: 0.35 };
       if (type === 'ChemTankFarm') return { height: Math.round((20 + R() * 10) * s), hue: 2, lit: 0.3 };
     }
-    const hMax = (28 + 150 * Math.exp(-Math.pow(dist / (P * 2.2), 2))) * o.heightScale;
+    const hMax = hMaxAt(dist);
     return { height: Math.round(hMax * (0.35 + 0.65 * R())), hue: -1, lit: 0.22 + R() * 0.25 };
   };
 
@@ -185,7 +230,7 @@ export function layoutCity(opts, types, typeWeights, typeDistricts) {
           type,
           seed: Math.floor(R() * 1e9),
           height: hh.height,
-          hue: hh.hue, detail: 1, lit: hh.lit,
+          hue: hh.hue, detail: detailForDist(rMid), lit: hh.lit,
         });
       }
     }
@@ -236,7 +281,7 @@ export function layoutCity(opts, types, typeWeights, typeDistricts) {
             type,
             seed: Math.floor(R() * 1e9),
             height: hh.height,
-            hue: hh.hue, detail: 1, lit: hh.lit,
+            hue: hh.hue, detail: detailForDist(cdist), lit: hh.lit,
           });
         }
       }
@@ -277,10 +322,143 @@ export function layoutCity(opts, types, typeWeights, typeDistricts) {
           id: id++, x: cx, z: cz, w, d, rot: 0, type,
           seed: Math.floor(R() * 1e9),
           height: hh.height,
-          hue: hh.hue, detail: 1, lit: hh.lit,
+          hue: hh.hue, detail: detailForDist(dist), lit: hh.lit,
+          _blk: `${bx},${bz}`,
         });
       }
     }
+  }
+  return lots;
+}
+
+// Deterministic per-block generator for Endless City Mode!
+// Each (bx, bz) block depends ONLY on (seed, bx, bz, cityOpts) so blocks stream seamlessly
+// in any direction across the infinite flat XZ plane with organic district biomes & mega-spire hubs.
+export function layoutBlock(bx, bz, opts, types, typeWeights, typeDistricts, detailScale = 1) {
+  const o = Object.assign({}, CITY_DEFAULTS, opts || {});
+  const P = o.block + o.street;
+  const bSeed = blockHash(o.seed, bx, bz);
+  const R = rng(bSeed);
+  const zoneMode = o.zone || 'mixed';
+  const BUILTINS = { Tower: 1, Megablock: 1, Stack: 1, Spire: 1, Plaza: 1 };
+  const isIndCustom = (ty) => {
+    const d = typeDistricts && typeDistricts[ty];
+    return Array.isArray(d) ? d.includes('industrial') : INDUSTRIAL_SET.has(ty);
+  };
+  const isDowntownCustom = (ty) => {
+    if (BUILTINS[ty] || ty.indexOf('Holo') === 0) return false;
+    const d = typeDistricts && typeDistricts[ty];
+    if (Array.isArray(d) && d.length) {
+      return zoneMode === 'downtown' ? d.includes('downtown') : (d.includes('downtown') || d.includes('mixed'));
+    }
+    return !INDUSTRIAL_SET.has(ty);
+  };
+  const availInd = (types || []).filter((ty) => INDUSTRIAL_SET.has(ty) || isIndCustom(ty));
+  const extraIndCustom = (types || []).filter((ty) => !BUILTINS[ty] && !INDUSTRIAL_SET.has(ty) && isIndCustom(ty));
+  const hasInd = availInd.length > 0;
+  const downtownCustom = (types || []).filter(isDowntownCustom);
+
+  // Large-scale 2D biome & skyline density fields (~5-block districts across the infinite plane)
+  const biomeVal = blockNoise2D((o.seed ^ 0x51a7b3) >>> 0, bx * 0.19, bz * 0.19);
+  const skylineVal = blockNoise2D((o.seed ^ 0x92c41d) >>> 0, bx * 0.24, bz * 0.24);
+  const indBlock = hasInd && (zoneMode === 'industrial' || (zoneMode === 'mixed' && biomeVal > 0.62));
+  const isCore = skylineVal > 0.62;
+  const isSpireHub = skylineVal > 0.78 && !indBlock;
+
+  const pickFrom = (table) => {
+    const valid = table.filter((t) => t[1] > 0 && types.indexOf(t[0]) >= 0);
+    if (!valid.length) return types[0];
+    let tot = 0;
+    for (const t of valid) tot += t[1];
+    let r = R() * tot;
+    for (const t of valid) { r -= t[1]; if (r <= 0) return t[0]; }
+    return valid[0][0];
+  };
+
+  const pickType = (w, d) => {
+    const big = Math.min(w, d) >= 16;
+    const small = Math.min(w, d) < 12;
+    if (indBlock) {
+      const tbl = biomeVal > 0.78
+        ? [['RefineryCracker', 4.6], ['ChemTankFarm', 3.8], ['CoolingTowerPair', big ? 3.2 : 1.3], ['PowerTurbineHall', 1.8], ['GridRelayTower', 1.6], ['Stack', 0.8]]
+        : [['PowerTurbineHall', big ? 3.8 : 1.6], ['PowerSubstation', 3.8], ['GridRelayTower', 3.6], ['RefineryCracker', 2.4], ['ChemTankFarm', 2.4], ['CoolingTowerPair', 1.8], ['Stack', 1.0]];
+      for (let i = 0; i < extraIndCustom.length; i++) {
+        const ty = extraIndCustom[i];
+        const cw = typeWeights && typeWeights[ty] !== undefined ? Number(typeWeights[ty]) : 1.5;
+        if (cw > 0) tbl.push([ty, cw]);
+      }
+      return pickFrom(tbl);
+    }
+    const tbl = [
+      ['Tower', isCore ? 6.0 : 3.0],
+      ['Megablock', big ? 4.2 : 1.0],
+      ['Stack', small ? 3.0 : isCore ? 0.35 : 1.8],
+      ['Spire', isSpireHub && big ? 3.2 : (isCore && big ? 1.4 : 0.25)],
+      ['Plaza', small ? 0.2 : (isCore ? 0.45 : 0.85)],
+    ];
+    for (let i = 0; i < downtownCustom.length; i++) {
+      const ty = downtownCustom[i];
+      const cw = typeWeights && typeWeights[ty] !== undefined ? Number(typeWeights[ty]) : 1.5;
+      if (cw > 0) tbl.push([ty, cw]);
+    }
+    return pickFrom(tbl);
+  };
+
+  const lotHeightAndHue = (type) => {
+    const s = o.heightScale;
+    if (INDUSTRIAL_SET.has(type)) {
+      if (type === 'GridRelayTower') return { height: Math.round((56 + R() * 22) * s), hue: 1, lit: 0.25 };
+      if (type === 'RefineryCracker') return { height: Math.round((46 + R() * 30) * s), hue: 2, lit: 0.3 };
+      if (type === 'CoolingTowerPair') return { height: Math.round((34 + R() * 18) * s), hue: 2, lit: 0.25 };
+      if (type === 'PowerTurbineHall') return { height: Math.round((26 + R() * 16) * s), hue: 1, lit: 0.3 };
+      if (type === 'PowerSubstation') return { height: Math.round((22 + R() * 8) * s), hue: 1, lit: 0.35 };
+      if (type === 'ChemTankFarm') return { height: Math.round((20 + R() * 10) * s), hue: 2, lit: 0.3 };
+    }
+    const hMax = (28 + 160 * Math.pow(skylineVal, 1.85)) * s;
+    return { height: Math.round(hMax * (0.38 + 0.62 * R())), hue: -1, lit: 0.22 + R() * 0.25 };
+  };
+
+  const x0 = bx * P + o.street / 2 + o.sidewalk;
+  const z0 = bz * P + o.street / 2 + o.sidewalk;
+  const size = o.block - 2 * o.sidewalk;
+  const rects = [];
+  const subdivide = (x, z, w, d, depth) => {
+    const maxLot = indBlock ? (18 + R() * 14) : (13 + R() * 15);
+    if ((w <= maxLot && d <= maxLot) || depth > 4 || rects.length >= 12) { rects.push([x, z, w, d]); return; }
+    const gap = indBlock ? 2.4 : (R() < 0.5 ? 1.5 : 0.6);
+    if (w >= d) {
+      const t = w * (0.38 + R() * 0.24);
+      subdivide(x, z, t - gap / 2, d, depth + 1);
+      subdivide(x + t + gap / 2, z, w - t - gap / 2, d, depth + 1);
+    } else {
+      const t = d * (0.38 + R() * 0.24);
+      subdivide(x, z, w, t - gap / 2, depth + 1);
+      subdivide(x, z + t + gap / 2, w, d - t - gap / 2, depth + 1);
+    }
+  };
+  subdivide(x0, z0, size, size, 0);
+
+  const blkKey = `${bx},${bz}`;
+  const rotBase = o.layout === 'organic' ? Math.round((blockNoise2D((o.seed ^ 0x3319) >>> 0, bx * 0.4, bz * 0.4) - 0.5) * 48) : 0;
+  const lots = [];
+  let localIdx = 0;
+  for (const [x, z, w, d] of rects) {
+    if (R() > o.density) { localIdx++; continue; }
+    const cx = x + w / 2, cz = z + d / 2;
+    const type = pickType(w, d);
+    const hh = lotHeightAndHue(type);
+    lots.push({
+      id: blockLotId(bx, bz, localIdx++),
+      x: cx, z: cz, w, d,
+      rot: rotBase,
+      type,
+      seed: Math.floor(R() * 1e9),
+      height: hh.height,
+      hue: hh.hue,
+      detail: detailScale,
+      lit: hh.lit,
+      _blk: blkKey,
+    });
   }
   return lots;
 }
@@ -401,7 +579,16 @@ export class Scene {
       for (const w of r.warnings) warnings.add(w);
       if (r.truncated) warnings.add('lot ' + lot.id + ' hit the primitive budget');
     }
-    for (const k of Array.from(this.cache.keys())) if (!live.has(k)) this.cache.delete(k);
+    // Keep an LRU cache margin (up to +450 inactive lots) so Endless City block streaming
+    // reuses recently-visited blocks at 0 ms grammar cost when flying back and forth!
+    if (this.cache.size > live.size + 450) {
+      for (const k of Array.from(this.cache.keys())) {
+        if (!live.has(k)) {
+          this.cache.delete(k);
+          if (this.cache.size <= live.size + 300) break;
+        }
+      }
+    }
 
     // painted structures, cached per chunk version
     const g = this.grammar;
@@ -446,21 +633,41 @@ export class Scene {
   }
 
   addCables(anchors, prims) {
+    if (!anchors || anchors.length < 2) return;
     const used = new Set();
     const cableColor = parseColor('#0a0a0c');
+    // O(N) spatial hash bucket (36m cells) so mega-cities & endless streaming link cables in <1 ms!
+    const CS = 36;
+    const buckets = new Map();
+    for (let i = 0; i < anchors.length; i++) {
+      const p = anchors[i].p;
+      const k = `${Math.floor(p[0] / CS)},${Math.floor(p[2] / CS)}`;
+      let arr = buckets.get(k);
+      if (!arr) { arr = []; buckets.set(k, arr); }
+      arr.push(i);
+    }
     let count = 0;
-    for (let i = 0; i < anchors.length && count < 260; i++) {
+    const maxCables = 300;
+    for (let i = 0; i < anchors.length && count < maxCables; i++) {
       const A = anchors[i];
-      let best = -1, bestD = 1e9;
-      for (let j = 0; j < anchors.length; j++) {
-        if (j === i || anchors[j].lot === A.lot) continue;
-        const B = anchors[j];
-        const dx = B.p[0] - A.p[0], dz = B.p[2] - A.p[2], dy = B.p[1] - A.p[1];
-        const d = Math.hypot(dx, dz);
-        if (d < 6 || d > 34 || Math.abs(dy) > d * 0.6) continue;
-        const key = i < j ? i + ':' + j : j + ':' + i;
-        if (used.has(key)) continue;
-        if (d < bestD) { bestD = d; best = j; }
+      const bx = Math.floor(A.p[0] / CS), bz = Math.floor(A.p[2] / CS);
+      let best = -1, bestD = 34;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const arr = buckets.get(`${bx + dx},${bz + dz}`);
+          if (!arr) continue;
+          for (let ai = 0; ai < arr.length; ai++) {
+            const j = arr[ai];
+            if (j === i || anchors[j].lot === A.lot) continue;
+            const B = anchors[j];
+            const ddx = B.p[0] - A.p[0], ddz = B.p[2] - A.p[2], ddy = B.p[1] - A.p[1];
+            const d = Math.hypot(ddx, ddz);
+            if (d < 6 || d > bestD || Math.abs(ddy) > d * 0.6) continue;
+            const key = i < j ? i + ':' + j : j + ':' + i;
+            if (used.has(key)) continue;
+            bestD = d; best = j;
+          }
+        }
       }
       if (best < 0) continue;
       if (hashMix(this.cableSeed, i) / 4294967296 > 0.55) continue;
@@ -498,22 +705,39 @@ export class Scene {
       if (list.length < 2) return;
       const usedPairs = new Set();
       const degree = new Int32Array(list.length);
+      const CS = Math.max(24, maxD);
+      const buckets = new Map();
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i].sk.pos;
+        const k = `${Math.floor(p[0] / CS)},${Math.floor(p[2] / CS)}`;
+        let arr = buckets.get(k);
+        if (!arr) { arr = []; buckets.set(k, arr); }
+        arr.push(i);
+      }
       let count = 0;
       for (let i = 0; i < list.length && count < maxLinks; i++) {
         if (degree[i] >= 3) continue;
         const A = list[i];
+        const bx = Math.floor(A.sk.pos[0] / CS), bz = Math.floor(A.sk.pos[2] / CS);
         let best = -1, bestD = maxD;
-        for (let j = i + 1; j < list.length; j++) {
-          if (degree[j] >= 3 || list[j].lot === A.lot) continue;
-          const B = list[j];
-          const dx = B.sk.pos[0] - A.sk.pos[0];
-          const dy = B.sk.pos[1] - A.sk.pos[1];
-          const dz = B.sk.pos[2] - A.sk.pos[2];
-          const d = Math.hypot(dx, dz);
-          if (d < minD || d > bestD || Math.abs(dy) > d * 0.85 + 8) continue;
-          const pk = i + ':' + j;
-          if (usedPairs.has(pk)) continue;
-          bestD = d; best = j;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const arr = buckets.get(`${bx + dx},${bz + dz}`);
+            if (!arr) continue;
+            for (let ai = 0; ai < arr.length; ai++) {
+              const j = arr[ai];
+              if (j <= i || degree[j] >= 3 || list[j].lot === A.lot) continue;
+              const B = list[j];
+              const ddx = B.sk.pos[0] - A.sk.pos[0];
+              const ddy = B.sk.pos[1] - A.sk.pos[1];
+              const ddz = B.sk.pos[2] - A.sk.pos[2];
+              const d = Math.hypot(ddx, ddz);
+              if (d < minD || d > bestD || Math.abs(ddy) > d * 0.85 + 8) continue;
+              const pk = i + ':' + j;
+              if (usedPairs.has(pk)) continue;
+              bestD = d; best = j;
+            }
+          }
         }
         if (best < 0) continue;
         usedPairs.add(i + ':' + best);
